@@ -82,6 +82,30 @@ real synthesizable RTL, not just simulatable.
 - The Pocket needs the bitstream bit-reversed — that's the `pf reverse` step producing
   `bitstream.rbf_r`.
 
+## 3D views of the placed design
+
+`docs/04-floorplan.html` and `docs/05-wires.html` render the real fit as a 3D skyline: one column
+per placement site, height = how many cells landed there, orange = cells generated from
+`src/main.spade`. `05-wires.html` adds the net graph as arcs.
+
+Data comes straight out of Quartus' chip database, no bitstream reverse engineering:
+
+```sh
+# placement: name -> chip coordinates (read_netlist must run before get_nodes)
+quartus_cdb -t tools/export_placement.tcl      # -> nodes.csv
+# connectivity: post-fit netlist, cell -> net
+quartus_cdb ap_core --vqm=ap_core.vqm
+python3 tools/export_wires.py nodes.csv ap_core.vqm wires.json
+```
+
+The VQM names cells with Quartus' suffixes (`~I`, `~feeder_I`, `~DUPLICATE_I`) plus a hierarchy
+prefix, while Chip Planner reports bare short names — `tools/export_wires.py` peels both until the
+name resolves, which takes the join from 55% to 100% of logic cells.
+
+What these views are not: the arcs are **logical nets** (cell to cell), drawn as idealized curves.
+The physical routing — which wire segments and muxes actually carry them — is not in the netlist,
+and there is no public routing model for this chip, so a true routing view needs Mistral to grow up.
+
 ## Installing on the Pocket
 
 `./package.sh` produces `Packy.SpadeTest_0.1.0_<date>.zip`. Unzip it at the root of the
