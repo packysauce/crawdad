@@ -45,6 +45,7 @@ Spade (src/main.spade)
 
 Prereqs: `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools`
 (brings iverilog/verilator/yosys), and `pip install pf-dev-tools` (for `pf reverse`).
+`quartus.sh` looks for `pf` on PATH, then at `~/.venvs/pf/bin/pf`, and tells you if neither exists.
 
 ## What the seam looks like
 

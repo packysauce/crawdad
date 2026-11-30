@@ -17,6 +17,14 @@ q quartus_sh --flow compile ap_core
 q quartus_cpf -c -o bitstream_compression=on \
     output_files/ap_core.sof output_files/ap_core.rbf
 
-# The Pocket wants the bitstream bit-reversed, named bitstream.rbf_r
-pf reverse output_files/ap_core.rbf ../../output/bitstream.rbf_r
+# The Pocket wants the bitstream bit-reversed, named bitstream.rbf_r.
+# pf-dev-tools lives in its own venv here, so don't rely on PATH.
+PF_BIN="${PF_BIN:-$(command -v pf || true)}"
+[ -n "$PF_BIN" ] || PF_BIN="$HOME/.venvs/pf/bin/pf"
+if [ ! -x "$PF_BIN" ]; then
+    echo "error: pf-dev-tools not found (pip install pf-dev-tools); tried PATH and ~/.venvs/pf/bin/pf" >&2
+    echo "       the .rbf is built at pocket/src/fpga/output_files/ap_core.rbf — only the reversal is missing" >&2
+    exit 1
+fi
+"$PF_BIN" reverse output_files/ap_core.rbf ../../output/bitstream.rbf_r
 echo "ok: pocket/output/bitstream.rbf_r"
