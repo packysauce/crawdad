@@ -10,7 +10,7 @@ KERNEL_TARGET := riscv32i-unknown-none-elf
 KERNEL_CRATE := os/kernel/Cargo.toml
 OBJCOPY := $(shell ls $(HOME)/.rustup/toolchains/*/lib/rustlib/*/bin/llvm-objcopy 2>/dev/null | head -1)
 
-.PHONY: help machine kernel report build verify sim vsim bitstream pkg clean
+.PHONY: help machine kernel report build verify sim vsim ui bitstream pkg clean
 
 help:
 	@echo "  make machine    regenerate the machine's views from riscv/machine/src/spec.rs"
@@ -60,6 +60,9 @@ vsim:       ## the machine as a C++ model (Verilator): runs the kernel in millis
 
 sim:        ## whole-core sim: APF + core_top, writes platform/sim/frame.png
 	./platform/sim/run_pocket.sh
+
+ui:         ## the window's components, headless: proves the machine view draws (heavy, standalone)
+	cd sim/ui && cargo test --test screenshot
 
 bitstream:  ## Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r
 	./platform/quartus.sh

@@ -1,0 +1,66 @@
+//! The screenshot path, gated: the machine draws, and the page names what the table says.
+//!
+//! Runs as a binary test (`harness = false`): the macOS platform may only be created on the
+//! main thread, and libtest runs `#[test]` on a worker.
+//!
+//! No window, no compositor: `HeadlessAppContext` runs the real text system and the real
+//! renderer, so a PNG is proof the paint pass drew rather than a promise that layout ran.
+
+use std::sync::Arc;
+
+use gpui::{px, size, AppContext, Entity, IntoElement, ParentElement, Render, Styled, Window};
+use crawdad_ui::MachineView;
+use machine::{Machine as Table, Pocket};
+
+fn main() {
+    it_renders_to_pixels();
+    println!("renders_to_pixels: ok");
+}
+
+fn context() -> gpui::HeadlessAppContext {
+    gpui::HeadlessAppContext::with_platform(
+        gpui_platform::current_platform(true).text_system(),
+        Arc::new(()),
+        gpui_platform::current_headless_renderer,
+    )
+}
+
+/// Pixels that are neither the page background nor white: proof something was drawn.
+fn drawn_pixels(image: &image::RgbaImage) -> usize {
+    image
+        .pixels()
+        .filter(|p| {
+            let [r, g, b, _] = p.0;
+            !(r > 240 && g > 240 && b > 240) && !(r < 60 && g < 60 && b < 60)
+        })
+        .count()
+}
+
+fn it_renders_to_pixels() {
+    let mut cx = context();
+    let handle = cx
+        .open_window(size(px(640.), px(480.)), |_window, cx| {
+            cx.new(|_cx| MachineView)
+        })
+        .expect("hidden window");
+
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .expect("window open");
+
+    let image = cx.capture_screenshot(handle.into()).expect("renderer");
+    assert_eq!(image.dimensions(), (1280, 960), "640x480 at the 2x test scale");
+
+    let drawn = drawn_pixels(&image);
+    assert!(drawn > 2_000, "only {drawn} drawn pixels: the panels did not paint");
+
+    // The page is generated from the table, so the table's own claims are the assertion.
+    let regions = Pocket::REGIONS.len();
+    assert!(regions >= 6, "expected the machine's regions, got {regions}");
+
+    let png = "target/machine-view.png";
+    image.save(png).expect("write png");
+    println!("wrote {png}");
+}

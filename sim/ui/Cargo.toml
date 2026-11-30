@@ -1,0 +1,28 @@
+[package]
+name = "crawdad-ui"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Standalone workspace: gpui is heavy and pre-1.0, and `make verify` should not pay for it.
+[workspace]
+
+[dependencies]
+# `gpui-pre`, not Community Edition: the component crate pins `gpui-pre =0.3.14` exactly, and
+# two `gpui` crates cannot share a binary. Same spelling so both resolve to one gpui.
+gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
+gpui-component = { version = "0.11.0", default-features = false, features = ["test-support"] }
+
+# The machine, as data: every panel below is built from these, not from literals.
+machine = { path = "../../riscv/machine" }
+
+[dev-dependencies]
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["test-support", "runtime_shaders"] }
+image = { version = "0.25.1", default-features = false, features = ["png"] }
+
+# The macOS platform may only be created on the main thread, so the screenshot test brings its
+# own main instead of running as a libtest worker.
+[[test]]
+name = "screenshot"
+path = "tests/screenshot.rs"
+harness = false
