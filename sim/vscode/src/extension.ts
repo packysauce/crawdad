@@ -23,6 +23,12 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("crawdad.report", () => showReport(context)),
   );
+
+  // F5 should land on the page, not on an empty window hunting the palette. Only in a
+  // development host: an installed extension waits to be asked.
+  if (context.extensionMode === vscode.ExtensionMode.Development) {
+    void showReport(context);
+  }
 }
 
 async function showReport(context: vscode.ExtensionContext): Promise<void> {
