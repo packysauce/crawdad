@@ -115,13 +115,13 @@ speed. That is when kernel work stops being slow.
 
 ## The instruction table
 
-`riscv/isa/src/lib.rs` is the whole ISA, and the identifier is the mnemonic — written once:
+`riscv/isa/src/lib.rs` is the whole ISA: families of enums, one mnemonic per member, written once.
 
 Both of the things below are spliced in from `riscv/isa/src/lib.rs` at build time, so this
 chapter cannot describe an older version of the code than the one that exists.
 
 ```rust
-{{include riscv/isa/src/lib.rs#declared}}
+{{include riscv/isa/src/lib.rs#families}}
 ```
 
 ```rust
@@ -129,9 +129,10 @@ chapter cannot describe an older version of the code than the one that exists.
 ```
 
 - One line per opcode class (opcode, format), one line per instruction.
-- `instructions!` emits a unit struct per instruction (the type), an `Op` variant (the row tag, so
-  the table stays one const array) and `Display`, all derived from `stringify!`. Lowercase is
-  deliberate: an ISA mnemonic *is* `beq`, and `Beq` plus a string would be the same fact twice.
+- Instruction families are enums in Rust's own case — `Branch::{Eq, Ne, Lt, Ge, Ltu, Geu}` — and each
+  family's `const fn name` is the only place its members' mnemonics are spelled. `Op` wraps the
+  families so the table stays one const array of one type, and `Op::name` delegates: `Op::Branch(Branch::Eq)`
+  is `beq`, and nobody writes `"beq"` a second time.
 - Four row shapes, one per discriminator: `plain` (opcode alone), `f3`, `f7`, `imm`. The "no such
   field here" case is `None`, not a sentinel, so the data never lies about which bits exist.
 - The decoder is `decode_in(table, word)` — a search over whatever table it is given — and
@@ -160,7 +161,8 @@ decoder.
 The chapter, in the order that makes the compiler your to-do list.
 
 1. **The row.** One line in the class that already has the opcode: `f7(Op::mul, 0, 0b0000001)`.
-   Add the identifier to `instructions!` if it is new — that is where the type comes from.
+   If the family has no such member, add the variant — the exhaustive matches then name every place
+   that has to learn about it.
 2. **The arm.** `Cpu::step`'s `match` is exhaustive, so the compiler names the semantics you owe:
    `error[E0004]: non-exhaustive patterns: Op::mul not covered`. One arm, and the manual decides
    the corner cases (`wrapping_mul`, not `*`).

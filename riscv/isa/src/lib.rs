@@ -21,76 +21,241 @@ pub enum Format {
     J,
 }
 
-/// One instruction, as a type.
+// region: families
+// Instruction families.
+//
+// The ISA is a small number of families with a handful of members each, and the RISC-V manual is
+// organised that way: `Branch::{Eq, Ne, Lt, Ge, Ltu, Geu}` is one paragraph. Keeping that shape
+// means a `match` mirrors the manual, and a new member is a compile error at every place that
+// has to handle it.
+//
+// Every family knows the spelling its members have. Those literals are written once, inside the
+// family, in Rust's own case — and the table never repeats them.
+
+/// `lui`, `auipc`: the U-format family, immediate in the top twenty bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Upper {
+    Lui,
+    Auipc,
+}
+
+/// `jal`, `jalr`: the two ways to write the program counter.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Jump {
+    Jal,
+    Jalr,
+}
+
+/// The six conditional branches.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Branch {
+    Eq,
+    Ne,
+    Lt,
+    Ge,
+    Ltu,
+    Geu,
+}
+
+/// The five integer loads.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Load {
+    B,
+    H,
+    W,
+    Bu,
+    Hu,
+}
+
+/// The three integer stores.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Store {
+    B,
+    H,
+    W,
+}
+
+/// Register-immediate arithmetic, including the three shifts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AluImm {
+    Add,
+    Slt,
+    Sltu,
+    Xor,
+    Or,
+    And,
+    Sll,
+    Srl,
+    Sra,
+}
+
+/// Register-register arithmetic, including the three shifts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Alu {
+    Add,
+    Sub,
+    Sll,
+    Slt,
+    Sltu,
+    Xor,
+    Srl,
+    Sra,
+    Or,
+    And,
+}
+
+/// What remains: a hint, and the two environment calls.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Misc {
+    Fence,
+    Ecall,
+    Ebreak,
+}
+
+impl Upper {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Upper::Lui => "lui",
+            Upper::Auipc => "auipc",
+        }
+    }
+}
+
+impl Jump {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Jump::Jal => "jal",
+            Jump::Jalr => "jalr",
+        }
+    }
+}
+
+impl Branch {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Branch::Eq => "beq",
+            Branch::Ne => "bne",
+            Branch::Lt => "blt",
+            Branch::Ge => "bge",
+            Branch::Ltu => "bltu",
+            Branch::Geu => "bgeu",
+        }
+    }
+}
+
+impl Load {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Load::B => "lb",
+            Load::H => "lh",
+            Load::W => "lw",
+            Load::Bu => "lbu",
+            Load::Hu => "lhu",
+        }
+    }
+}
+
+impl Store {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Store::B => "sb",
+            Store::H => "sh",
+            Store::W => "sw",
+        }
+    }
+}
+
+impl AluImm {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            AluImm::Add => "addi",
+            AluImm::Slt => "slti",
+            AluImm::Sltu => "sltiu",
+            AluImm::Xor => "xori",
+            AluImm::Or => "ori",
+            AluImm::And => "andi",
+            AluImm::Sll => "slli",
+            AluImm::Srl => "srli",
+            AluImm::Sra => "srai",
+        }
+    }
+}
+
+impl Alu {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Alu::Add => "add",
+            Alu::Sub => "sub",
+            Alu::Sll => "sll",
+            Alu::Slt => "slt",
+            Alu::Sltu => "sltu",
+            Alu::Xor => "xor",
+            Alu::Srl => "srl",
+            Alu::Sra => "sra",
+            Alu::Or => "or",
+            Alu::And => "and",
+        }
+    }
+}
+
+impl Misc {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Misc::Fence => "fence",
+            Misc::Ecall => "ecall",
+            Misc::Ebreak => "ebreak",
+        }
+    }
+}
+
+/// Any instruction: the row tag, so a table stays one const array of one type.
 ///
-/// The identifier *is* the mnemonic: it is written once, in the ISA's own spelling, and every
-/// representation — disassembly, docs, and the Spade module the hardware will use — renders
-/// from it. There is no second literal to drift.
-pub trait Instruction {
-    const NAME: &'static str;
+/// The wrapper is the price of that const array, and it earns it: `Op::Branch(Branch::Eq)` says
+/// which family the instruction belongs to at every call site that names it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Op {
+    Upper(Upper),
+    Jump(Jump),
+    Branch(Branch),
+    Load(Load),
+    Store(Store),
+    AluImm(AluImm),
+    Alu(Alu),
+    Misc(Misc),
 }
 
-/// Declare instructions once each.
-///
-/// Emits three things per name: a unit struct (the type), a variant on [`Op`] (the row tag, so
-/// the table can stay a const array of one type), and `Display` for both. The lowercase
-/// identifiers are deliberate — an ISA mnemonic is `beq`, and hiding that behind `Beq` plus a
-/// string is the duplication this removes.
-macro_rules! instructions {
-    ($($name:ident),+ $(,)?) => {
-        $(
-            #[doc = concat!("`", stringify!($name), "`")]
-            #[allow(non_camel_case_types)]
-            #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-            pub struct $name;
-
-            impl Instruction for $name {
-                const NAME: &'static str = stringify!($name);
-            }
-
-            impl core::fmt::Display for $name {
-                fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                    f.write_str(<Self as Instruction>::NAME)
-                }
-            }
-        )+
-
-        /// The row tag: one variant per instruction, named as the ISA names it.
-        #[allow(non_camel_case_types)]
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub enum Op {
-            $($name),+
+impl Op {
+    /// The mnemonic, as a `const fn` so a compile-time check can name an instruction. Each family
+    /// supplies its own members' spellings, so nothing is written twice.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Op::Upper(k) => k.name(),
+            Op::Jump(k) => k.name(),
+            Op::Branch(k) => k.name(),
+            Op::Load(k) => k.name(),
+            Op::Store(k) => k.name(),
+            Op::AluImm(k) => k.name(),
+            Op::Alu(k) => k.name(),
+            Op::Misc(k) => k.name(),
         }
-
-        impl Op {
-            /// The mnemonic. A match over the variants, so adding an instruction above adds
-            /// it here without anyone remembering to.
-            pub const fn name(self) -> &'static str {
-                match self {
-                    $(Op::$name => $name::NAME),+
-                }
-            }
-        }
-
-        impl core::fmt::Display for Op {
-            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                f.write_str(self.name())
-            }
-        }
-    };
+    }
 }
 
-// region: declared
-instructions! {
-    lui, auipc, jal, jalr,
-    beq, bne, blt, bge, bltu, bgeu,
-    lb, lh, lw, lbu, lhu,
-    sb, sh, sw,
-    addi, slti, sltiu, xori, ori, andi, slli, srli, srai,
-    add, sub, sll, slt, sltu, xor, srl, sra, or, and,
-    fence, ecall, ebreak,
+impl core::fmt::Display for Op {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.name())
+    }
 }
-// endregion: declared
+// endregion: families
+
 /// A decoded instruction: the fields, and what to do with them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Decoded {
@@ -197,70 +362,74 @@ pub const fn imm(op: Op, funct3: u32, funct7: u32, imm: u32) -> Row {
 /// is the opcode the ISA gives them.
 // region: table
 pub const RV32I: &[Class] = &[
-    Class::new(0b0110111, Format::U, &[plain(Op::lui)]),
-    Class::new(0b0010111, Format::U, &[plain(Op::auipc)]),
-    Class::new(0b1101111, Format::J, &[plain(Op::jal)]),
-    Class::new(0b1100111, Format::I, &[f3(Op::jalr, 0)]),
+    Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]),
+    Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]),
+    Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]),
+    Class::new(0b1100111, Format::I, &[f3(Op::Jump(Jump::Jalr), 0)]),
     Class::new(
         0b1100011,
         Format::B,
         &[
-            f3(Op::beq, 0),
-            f3(Op::bne, 1),
-            f3(Op::blt, 4),
-            f3(Op::bge, 5),
-            f3(Op::bltu, 6),
-            f3(Op::bgeu, 7),
+            f3(Op::Branch(Branch::Eq), 0),
+            f3(Op::Branch(Branch::Ne), 1),
+            f3(Op::Branch(Branch::Lt), 4),
+            f3(Op::Branch(Branch::Ge), 5),
+            f3(Op::Branch(Branch::Ltu), 6),
+            f3(Op::Branch(Branch::Geu), 7),
         ],
     ),
     Class::new(
         0b0000011,
         Format::I,
         &[
-            f3(Op::lb, 0),
-            f3(Op::lh, 1),
-            f3(Op::lw, 2),
-            f3(Op::lbu, 4),
-            f3(Op::lhu, 5),
+            f3(Op::Load(Load::B), 0),
+            f3(Op::Load(Load::H), 1),
+            f3(Op::Load(Load::W), 2),
+            f3(Op::Load(Load::Bu), 4),
+            f3(Op::Load(Load::Hu), 5),
         ],
     ),
     Class::new(
         0b0100011,
         Format::S,
-        &[f3(Op::sb, 0), f3(Op::sh, 1), f3(Op::sw, 2)],
+        &[
+            f3(Op::Store(Store::B), 0),
+            f3(Op::Store(Store::H), 1),
+            f3(Op::Store(Store::W), 2),
+        ],
     ),
     Class::new(
         0b0010011,
         Format::I,
         &[
-            f3(Op::addi, 0),
-            f3(Op::slti, 2),
-            f3(Op::sltiu, 3),
-            f3(Op::xori, 4),
-            f3(Op::ori, 6),
-            f3(Op::andi, 7),
-            f7(Op::slli, 1, 0b0000000),
-            f7(Op::srli, 5, 0b0000000),
-            f7(Op::srai, 5, 0b0100000),
+            f3(Op::AluImm(AluImm::Add), 0),
+            f3(Op::AluImm(AluImm::Slt), 2),
+            f3(Op::AluImm(AluImm::Sltu), 3),
+            f3(Op::AluImm(AluImm::Xor), 4),
+            f3(Op::AluImm(AluImm::Or), 6),
+            f3(Op::AluImm(AluImm::And), 7),
+            f7(Op::AluImm(AluImm::Sll), 1, 0b0000000),
+            f7(Op::AluImm(AluImm::Srl), 5, 0b0000000),
+            f7(Op::AluImm(AluImm::Sra), 5, 0b0100000),
         ],
     ),
     Class::new(
         0b0110011,
         Format::R,
         &[
-            f7(Op::add, 0, 0b0000000),
-            f7(Op::sub, 0, 0b0100000),
-            f7(Op::sll, 1, 0b0000000),
-            f7(Op::slt, 2, 0b0000000),
-            f7(Op::sltu, 3, 0b0000000),
-            f7(Op::xor, 4, 0b0000000),
-            f7(Op::srl, 5, 0b0000000),
-            f7(Op::sra, 5, 0b0100000),
-            f7(Op::or, 6, 0b0000000),
-            f7(Op::and, 7, 0b0000000),
+            f7(Op::Alu(Alu::Add), 0, 0b0000000),
+            f7(Op::Alu(Alu::Sub), 0, 0b0100000),
+            f7(Op::Alu(Alu::Sll), 1, 0b0000000),
+            f7(Op::Alu(Alu::Slt), 2, 0b0000000),
+            f7(Op::Alu(Alu::Sltu), 3, 0b0000000),
+            f7(Op::Alu(Alu::Xor), 4, 0b0000000),
+            f7(Op::Alu(Alu::Srl), 5, 0b0000000),
+            f7(Op::Alu(Alu::Sra), 5, 0b0100000),
+            f7(Op::Alu(Alu::Or), 6, 0b0000000),
+            f7(Op::Alu(Alu::And), 7, 0b0000000),
         ],
     ),
-    Class::new(0b0001111, Format::I, &[f3(Op::fence, 0)]),
+    Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]),
     // The privileged opcode. Zicsr joins this class in M1:
     //   f3(Op::csrrw, 1), f3(Op::csrrs, 2), f3(Op::csrrc, 3),
     //   f3(Op::csrrwi, 5), f3(Op::csrrsi, 6), f3(Op::csrrci, 7),
@@ -269,8 +438,8 @@ pub const RV32I: &[Class] = &[
         0b1110011,
         Format::I,
         &[
-            imm(Op::ecall, 0, 0b0000000, 0),
-            imm(Op::ebreak, 0, 0b0000000, 1),
+            imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
+            imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
         ],
     ),
 ];
@@ -385,35 +554,53 @@ pub fn disassemble(word: u32) -> String {
         Ok(d) => {
             let name = d.op.name();
             match d.op {
-                Op::lui | Op::auipc => format!("{name} x{}, {:#x}", d.rd, d.imm >> 12),
-                Op::jal => format!("{name} x{}, {}", d.rd, d.imm as i32),
-                Op::jalr => format!("{name} x{}, {}(x{})", d.rd, d.imm as i32, d.rs1),
-                Op::beq | Op::bne | Op::blt | Op::bge | Op::bltu | Op::bgeu => {
+                Op::Upper(Upper::Lui) | Op::Upper(Upper::Auipc) => {
+                    format!("{name} x{}, {:#x}", d.rd, d.imm >> 12)
+                }
+                Op::Jump(Jump::Jal) => format!("{name} x{}, {}", d.rd, d.imm as i32),
+                Op::Jump(Jump::Jalr) => format!("{name} x{}, {}(x{})", d.rd, d.imm as i32, d.rs1),
+                Op::Branch(Branch::Eq)
+                | Op::Branch(Branch::Ne)
+                | Op::Branch(Branch::Lt)
+                | Op::Branch(Branch::Ge)
+                | Op::Branch(Branch::Ltu)
+                | Op::Branch(Branch::Geu) => {
                     format!("{name} x{}, x{}, {}", d.rs1, d.rs2, d.imm as i32)
                 }
-                Op::lb | Op::lh | Op::lw | Op::lbu | Op::lhu => {
+                Op::Load(Load::B)
+                | Op::Load(Load::H)
+                | Op::Load(Load::W)
+                | Op::Load(Load::Bu)
+                | Op::Load(Load::Hu) => {
                     format!("{name} x{}, {}(x{})", d.rd, d.imm as i32, d.rs1)
                 }
-                Op::sb | Op::sh | Op::sw => {
+                Op::Store(Store::B) | Op::Store(Store::H) | Op::Store(Store::W) => {
                     format!("{name} x{}, {}(x{})", d.rs2, d.imm as i32, d.rs1)
                 }
-                Op::addi | Op::slti | Op::sltiu | Op::xori | Op::ori | Op::andi => {
+                Op::AluImm(AluImm::Add)
+                | Op::AluImm(AluImm::Slt)
+                | Op::AluImm(AluImm::Sltu)
+                | Op::AluImm(AluImm::Xor)
+                | Op::AluImm(AluImm::Or)
+                | Op::AluImm(AluImm::And) => {
                     format!("{name} x{}, x{}, {}", d.rd, d.rs1, d.imm as i32)
                 }
-                Op::slli | Op::srli | Op::srai => {
+                Op::AluImm(AluImm::Sll) | Op::AluImm(AluImm::Srl) | Op::AluImm(AluImm::Sra) => {
                     format!("{name} x{}, x{}, {}", d.rd, d.rs1, d.imm & 0x1f)
                 }
-                Op::add
-                | Op::sub
-                | Op::sll
-                | Op::slt
-                | Op::sltu
-                | Op::xor
-                | Op::srl
-                | Op::sra
-                | Op::or
-                | Op::and => format!("{name} x{}, x{}, x{}", d.rd, d.rs1, d.rs2),
-                Op::fence | Op::ecall | Op::ebreak => name.to_string(),
+                Op::Alu(Alu::Add)
+                | Op::Alu(Alu::Sub)
+                | Op::Alu(Alu::Sll)
+                | Op::Alu(Alu::Slt)
+                | Op::Alu(Alu::Sltu)
+                | Op::Alu(Alu::Xor)
+                | Op::Alu(Alu::Srl)
+                | Op::Alu(Alu::Sra)
+                | Op::Alu(Alu::Or)
+                | Op::Alu(Alu::And) => format!("{name} x{}, x{}, x{}", d.rd, d.rs1, d.rs2),
+                Op::Misc(Misc::Fence) | Op::Misc(Misc::Ecall) | Op::Misc(Misc::Ebreak) => {
+                    name.to_string()
+                }
             }
         }
         Err(_) => format!("{word:08x} .word"),
@@ -477,100 +664,114 @@ impl Cpu {
         let b = self.reg(d.rs2);
         let mut next = self.pc.wrapping_add(4);
 
+        // One arm per family, then one per member. The initialiser arms read like the manual:
+        // the family says what kind of thing happens, the member says which.
         match d.op {
-            Op::lui => self.set(d.rd, d.imm),
-            Op::auipc => self.set(d.rd, self.pc.wrapping_add(d.imm)),
-            Op::jal => {
-                self.set(d.rd, next);
-                next = self.pc.wrapping_add(d.imm);
+            Op::Upper(k) => {
+                let value = match k {
+                    Upper::Lui => d.imm,
+                    Upper::Auipc => self.pc.wrapping_add(d.imm),
+                };
+                self.set(d.rd, value);
             }
-            Op::jalr => {
-                let target = a.wrapping_add(d.imm) & !1;
+            Op::Jump(k) => {
+                let target = match k {
+                    Jump::Jal => self.pc.wrapping_add(d.imm),
+                    Jump::Jalr => a.wrapping_add(d.imm) & !1,
+                };
                 self.set(d.rd, next);
                 next = target;
             }
-            Op::beq | Op::bne | Op::blt | Op::bge | Op::bltu | Op::bgeu => {
-                let taken = match d.op {
-                    Op::beq => a == b,
-                    Op::bne => a != b,
-                    Op::blt => (a as i32) < (b as i32),
-                    Op::bge => (a as i32) >= (b as i32),
-                    Op::bltu => a < b,
-                    _ => a >= b,
+            Op::Branch(k) => {
+                let taken = match k {
+                    Branch::Eq => a == b,
+                    Branch::Ne => a != b,
+                    Branch::Lt => (a as i32) < (b as i32),
+                    Branch::Ge => (a as i32) >= (b as i32),
+                    Branch::Ltu => a < b,
+                    Branch::Geu => a >= b,
                 };
                 if taken {
                     next = self.pc.wrapping_add(d.imm);
                 }
             }
-            Op::lb => {
+            Op::Load(k) => {
                 let addr = a.wrapping_add(d.imm);
-                self.set(d.rd, sext(bus.read8(addr), 8));
+                // Width and sign belong to the member, and so does the alignment it requires.
+                let value = match k {
+                    Load::B => sext(bus.read8(addr), 8),
+                    Load::Bu => bus.read8(addr) & 0xff,
+                    Load::H | Load::Hu => {
+                        if addr & 1 != 0 {
+                            return Err(Trap::LoadMisaligned(addr));
+                        }
+                        let half = bus.read16(addr);
+                        match k {
+                            Load::H => sext(half, 16),
+                            _ => half & 0xffff,
+                        }
+                    }
+                    Load::W => {
+                        if addr & 3 != 0 {
+                            return Err(Trap::LoadMisaligned(addr));
+                        }
+                        bus.read32(addr)
+                    }
+                };
+                self.set(d.rd, value);
             }
-            Op::lh => {
+            Op::Store(k) => {
                 let addr = a.wrapping_add(d.imm);
-                if addr & 1 != 0 {
-                    return Err(Trap::LoadMisaligned(addr));
+                match k {
+                    Store::B => bus.write8(addr, b & 0xff),
+                    Store::H => {
+                        if addr & 1 != 0 {
+                            return Err(Trap::StoreMisaligned(addr));
+                        }
+                        bus.write16(addr, b & 0xffff);
+                    }
+                    Store::W => {
+                        if addr & 3 != 0 {
+                            return Err(Trap::StoreMisaligned(addr));
+                        }
+                        bus.write32(addr, b);
+                    }
                 }
-                self.set(d.rd, sext(bus.read16(addr), 16));
             }
-            Op::lw => {
-                let addr = a.wrapping_add(d.imm);
-                if addr & 3 != 0 {
-                    return Err(Trap::LoadMisaligned(addr));
-                }
-                self.set(d.rd, bus.read32(addr));
+            Op::AluImm(k) => {
+                let value = match k {
+                    AluImm::Add => a.wrapping_add(d.imm),
+                    AluImm::Slt => ((a as i32) < (d.imm as i32)) as u32,
+                    AluImm::Sltu => (a < d.imm) as u32,
+                    AluImm::Xor => a ^ d.imm,
+                    AluImm::Or => a | d.imm,
+                    AluImm::And => a & d.imm,
+                    AluImm::Sll => a << (d.imm & 0x1f),
+                    AluImm::Srl => a >> (d.imm & 0x1f),
+                    AluImm::Sra => ((a as i32) >> (d.imm & 0x1f)) as u32,
+                };
+                self.set(d.rd, value);
             }
-            Op::lbu => {
-                let addr = a.wrapping_add(d.imm);
-                self.set(d.rd, bus.read8(addr) & 0xff);
+            Op::Alu(k) => {
+                let value = match k {
+                    Alu::Add => a.wrapping_add(b),
+                    Alu::Sub => a.wrapping_sub(b),
+                    Alu::Sll => a << (b & 0x1f),
+                    Alu::Slt => ((a as i32) < (b as i32)) as u32,
+                    Alu::Sltu => (a < b) as u32,
+                    Alu::Xor => a ^ b,
+                    Alu::Srl => a >> (b & 0x1f),
+                    Alu::Sra => ((a as i32) >> (b & 0x1f)) as u32,
+                    Alu::Or => a | b,
+                    Alu::And => a & b,
+                };
+                self.set(d.rd, value);
             }
-            Op::lhu => {
-                let addr = a.wrapping_add(d.imm);
-                if addr & 1 != 0 {
-                    return Err(Trap::LoadMisaligned(addr));
-                }
-                self.set(d.rd, bus.read16(addr) & 0xffff);
-            }
-            Op::sb => {
-                let addr = a.wrapping_add(d.imm);
-                bus.write8(addr, b & 0xff);
-            }
-            Op::sh => {
-                let addr = a.wrapping_add(d.imm);
-                if addr & 1 != 0 {
-                    return Err(Trap::StoreMisaligned(addr));
-                }
-                bus.write16(addr, b & 0xffff);
-            }
-            Op::sw => {
-                let addr = a.wrapping_add(d.imm);
-                if addr & 3 != 0 {
-                    return Err(Trap::StoreMisaligned(addr));
-                }
-                bus.write32(addr, b);
-            }
-            Op::addi => self.set(d.rd, a.wrapping_add(d.imm)),
-            Op::slti => self.set(d.rd, ((a as i32) < (d.imm as i32)) as u32),
-            Op::sltiu => self.set(d.rd, (a < d.imm) as u32),
-            Op::xori => self.set(d.rd, a ^ d.imm),
-            Op::ori => self.set(d.rd, a | d.imm),
-            Op::andi => self.set(d.rd, a & d.imm),
-            Op::slli => self.set(d.rd, a << (d.imm & 0x1f)),
-            Op::srli => self.set(d.rd, a >> (d.imm & 0x1f)),
-            Op::srai => self.set(d.rd, ((a as i32) >> (d.imm & 0x1f)) as u32),
-            Op::add => self.set(d.rd, a.wrapping_add(b)),
-            Op::sub => self.set(d.rd, a.wrapping_sub(b)),
-            Op::sll => self.set(d.rd, a << (b & 0x1f)),
-            Op::slt => self.set(d.rd, ((a as i32) < (b as i32)) as u32),
-            Op::sltu => self.set(d.rd, (a < b) as u32),
-            Op::xor => self.set(d.rd, a ^ b),
-            Op::srl => self.set(d.rd, a >> (b & 0x1f)),
-            Op::sra => self.set(d.rd, ((a as i32) >> (b & 0x1f)) as u32),
-            Op::or => self.set(d.rd, a | b),
-            Op::and => self.set(d.rd, a & b),
-            Op::fence => {}
-            Op::ecall => return Err(Trap::Ecall),
-            Op::ebreak => return Err(Trap::Ebreak),
+            Op::Misc(k) => match k {
+                Misc::Fence => {}
+                Misc::Ecall => return Err(Trap::Ecall),
+                Misc::Ebreak => return Err(Trap::Ebreak),
+            },
         }
 
         self.pc = next;
@@ -688,7 +889,11 @@ mod tests {
         // A table with one branch in it. Nothing in the decoder knows `beq` exists, so the
         // same call decodes it here and rejects `bne` — which is the whole extension story:
         // M1 adds rows and `Op` variants, not decoder code.
-        static ONE_BRANCH: &[Class] = &[Class::new(0b1100011, Format::B, &[f3(Op::beq, 0)])];
+        static ONE_BRANCH: &[Class] = &[Class::new(
+            0b1100011,
+            Format::B,
+            &[f3(Op::Branch(Branch::Eq), 0)],
+        )];
 
         // The unit structs own the names `beq` and `bne`, so the words are `w_beq`, `w_bne`.
         let w_beq = 0b1100011;
