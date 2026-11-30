@@ -175,6 +175,8 @@ impl Render for ReportView {
             .gap_3()
             .p_4()
             .size_full()
+            // The page is longer than the window; it scrolls rather than clipping the plan.
+            .overflow_y_scroll()
             .bg(t.surface)
             .text_color(t.text)
             .child(
@@ -205,7 +207,7 @@ impl Render for ReportView {
                         div()
                             .flex()
                             .flex_col()
-                            .flex_1()
+                            .w(px(560.0))
                             .gap_3()
                             .child(panel(&t, "clocks", clocks))
                             .child(panel(
