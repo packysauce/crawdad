@@ -11,6 +11,9 @@
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
+pub mod model;
+pub mod workbench;
+
 use gpui::{div, prelude::*, px, rgb, Div, SharedString};
 use machine::{bus_bits, Kind, Machine as Table, Pocket, DEVICE_OUT};
 

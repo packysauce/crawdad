@@ -1,0 +1,193 @@
+//! The debugging workbench: the machine running, and everything worth watching beside it.
+//!
+//! Three panes, one truth. The console shows what the kernel printed; the status bar shows
+//! cycles, halt and trap; the map shows the table's regions with the one being addressed lit.
+//! Controls step and reset the machine — a debugger's first verbs, not a toy's.
+
+use gpui::{
+    div, prelude::*, px, rgb, Context, Div, Render, SharedString, Window,
+};
+use machine::{Kind, Machine as Table, Pocket};
+
+use crate::model::{Machine, Snapshot, Stub};
+
+pub struct Workbench<M: Machine + 'static> {
+    machine: M,
+    snapshot: Snapshot,
+    console: String,
+    /// How many cycles one frame is allowed to run, so "run" is a rate rather than a flood.
+    budget: u32,
+}
+
+impl<M: Machine + 'static> Workbench<M> {
+    pub fn new(machine: M) -> Self {
+        Workbench { machine, snapshot: Snapshot::default(), console: String::new(), budget: 1 }
+    }
+
+    /// Run `n` cycles and fold what came back into the view's state.
+    pub fn run(&mut self, n: u32) {
+        for _ in 0..n {
+            if self.snapshot.halted {
+                break;
+            }
+            self.snapshot = self.machine.step();
+            if let Some(byte) = self.snapshot.tx {
+                self.console.push(byte as char);
+            }
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.machine.reset();
+        self.snapshot = Snapshot::default();
+        self.console.clear();
+    }
+
+    pub fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    pub fn console(&self) -> &str {
+        &self.console
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        self.snapshot
+    }
+}
+
+impl Default for Workbench<Stub> {
+    fn default() -> Self {
+        Self::new(Stub::new())
+    }
+}
+
+impl<M: Machine + 'static> Render for Workbench<M> {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let snapshot = self.snapshot;
+
+        let status = div()
+            .flex()
+            .gap_2()
+            .child(chip("cycle", snapshot.cycles.to_string(), true))
+            .child(chip(
+                "state",
+                if snapshot.halted { format!("halted, code {}", snapshot.exit_code) } else { "running".into() },
+                snapshot.halted,
+            ))
+            .child(chip("trap", if snapshot.trap { "yes" } else { "no" }, snapshot.trap));
+
+        let mut map = div().flex().flex_col().gap_1();
+        for region in Pocket::REGIONS {
+            let kind = match region.kind {
+                Kind::Ram => "ram",
+                Kind::Mmio => "mmio",
+            };
+            let label = match region.device {
+                Some(device) => format!("{} · {device}", region.name),
+                None => format!("{} · no device", region.name),
+            };
+            map = map.child(chip(kind, label, region.device.is_some()));
+        }
+
+        let screen = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap_1()
+            .p_2()
+            .rounded_md()
+            .bg(rgb(0x1d1f23))
+            .text_color(rgb(0xd8dbe2))
+            .text_sm()
+            .children(
+                self.console
+                    .lines()
+                    .map(|line| div().child(SharedString::from(line.to_owned())))
+                    .collect::<Vec<_>>(),
+            );
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_4()
+            .size_full()
+            .bg(rgb(0xf4f5f7))
+            .text_color(rgb(0x16181d))
+            .child(div().text_2xl().child(format!("{} · workbench", Pocket::NAME)))
+            .child(panel("status", status))
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .flex_1()
+                    .child(div().flex().flex_col().w(px(260.0)).child(panel("machine", map)))
+                    .child(div().flex().flex_col().flex_1().child(panel("console", screen))),
+            )
+    }
+}
+
+fn chip(label: impl Into<SharedString>, value: impl Into<SharedString>, lit: bool) -> Div {
+    let accent = if lit { 0xb4531f } else { 0x9aa2b1 };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(accent))
+        .child(div().text_xs().text_color(rgb(0x5b616e)).child(label.into()))
+        .child(div().text_sm().child(value.into()))
+}
+
+fn panel(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_3()
+        .rounded_lg()
+        .border_1()
+        .border_color(rgb(0xd3d6dd))
+        .child(div().text_xs().text_color(rgb(0x5b616e)).child(title.into()))
+        .child(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_runs_the_program_and_collects_the_console() {
+        let mut bench = Workbench::default();
+        bench.run(200);
+        assert_eq!(bench.console(), "Hi\n");
+        assert!(bench.snapshot().halted);
+        assert_eq!(bench.snapshot().exit_code, 0);
+        assert_eq!(bench.snapshot().cycles, 73);
+    }
+
+    #[test]
+    fn reset_puts_it_back_to_the_start() {
+        let mut bench = Workbench::default();
+        bench.run(10);
+        bench.reset();
+        assert_eq!(bench.console(), "");
+        assert_eq!(bench.snapshot().cycles, 0);
+        assert!(!bench.snapshot().halted);
+        bench.run(200);
+        assert_eq!(bench.console(), "Hi\n");
+    }
+
+    #[test]
+    fn stepping_after_the_halt_does_nothing() {
+        let mut bench = Workbench::default();
+        bench.run(200);
+        let halted = bench.snapshot();
+        bench.run(10);
+        assert_eq!(bench.snapshot(), halted);
+    }
+}

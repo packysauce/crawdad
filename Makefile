@@ -62,7 +62,7 @@ sim:        ## whole-core sim: APF + core_top, writes platform/sim/frame.png
 	./platform/sim/run_pocket.sh
 
 ui:         ## the window's components, headless: proves the machine view draws (heavy, standalone)
-	cd sim/ui && cargo test --test screenshot
+	cd sim/ui && cargo test --lib && cargo test --test screenshot
 
 bitstream:  ## Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r
 	./platform/quartus.sh

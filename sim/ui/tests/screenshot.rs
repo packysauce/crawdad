@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use gpui::{px, size, AppContext, Entity, IntoElement, ParentElement, Render, Styled, Window};
-use crawdad_ui::MachineView;
+use crawdad_ui::workbench::Workbench;
 use machine::{Machine as Table, Pocket};
 
 fn main() {
@@ -40,7 +40,7 @@ fn it_renders_to_pixels() {
     let mut cx = context();
     let handle = cx
         .open_window(size(px(640.), px(480.)), |_window, cx| {
-            cx.new(|_cx| MachineView)
+            cx.new(|_cx| Workbench::default())
         })
         .expect("hidden window");
 
