@@ -127,3 +127,37 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     }
     lines
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soc::facts::Facts;
+
+    /// Every view renders for every layout.
+    ///
+    /// This is the whole claim of the table being generic: a second platform is a second impl,
+    /// not a second generator. What it does *not* prove is that the rendering is *right* for
+    /// that platform — the hifive page is a sketch — only that nothing assumed `Pocket`'s shape.
+    fn render_all<M: Layout>() -> Vec<(&'static str, usize)> {
+        all::<M>()
+            .iter()
+            .map(|view| (view.path, (view.render)(&Facts::empty()).len()))
+            .collect()
+    }
+
+    #[test]
+    fn every_layout_renders_every_view() {
+        let ours = render_all::<soc::spec::Crawdad>();
+        let theirs = render_all::<soc::spec::Hifive>();
+        assert_eq!(
+            ours.len(),
+            theirs.len(),
+            "the same views, whatever the machine"
+        );
+        for ((path, ours), (path2, theirs)) in ours.iter().zip(theirs.iter()) {
+            assert_eq!(path, path2);
+            assert!(*ours > 0, "{path} rendered nothing for our machine");
+            assert!(*theirs > 0, "{path} rendered nothing for hifive");
+        }
+    }
+}

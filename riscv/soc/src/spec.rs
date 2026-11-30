@@ -14,6 +14,10 @@
 pub const KiB: u32 = 1024;
 #[allow(non_upper_case_globals)]
 pub const MiB: u32 = 1024 * 1024;
+/// 2 GiB does not fit a `u32` count of bytes at 0x8000_0000, so sizes are `u32` and this is only
+/// used where the region starts low enough. See the note on `Hifive`.
+#[allow(non_upper_case_globals)] // KiB and MiB are already spelled this way.
+pub const GiB: u32 = 1024 * MiB;
 
 /// The machine addresses 4 GiB; a region may end exactly at the top.
 pub const ADDR_SPACE: u64 = 1 << 32;
@@ -418,4 +422,102 @@ pub const fn bus_bits() -> u32 {
         i += 1;
     }
     sum
+}
+
+/// A second platform, for the day the same description has to describe different silicon.
+///
+/// The SiFive HiFive Unleashed (FU540): four RV64GC cores, 2 GiB of DDR, a UART and a PLIC at
+/// the addresses the ISA ecosystem expects. Nothing here is generated for it yet — the machine
+/// is not the one this repository builds — but it is a `Layout`, so every view already renders
+/// it, and the places where it does not fit are the places where the abstraction is not yet
+/// general enough.
+///
+/// What it forces, and what is not done:
+/// - **addresses wider than 32 bits.** `Region::base` is a `u32`, which covers 0x8000_0000 but
+///   not a 56-bit physical address. `u64` is the fix, and it is a one-line change everywhere
+///   that assumes a word.
+/// - **RV64.** `riscv/isa` is RV32I only. A second platform needs the ISA to be a parameter
+///   alongside the machine, which is the point of the table being data.
+/// - **real devices.** The UART here has a register map from the manual, not from our RTL:
+///   the first evidence that the device shape generalises past what we wrote ourselves.
+pub struct Hifive;
+
+impl Layout for Hifive {
+    const NAME: &'static str = "hifive";
+
+    const DOC: &'static str =
+        "A SiFive HiFive Unleashed: four RV64GC cores, 2 GiB of DDR, and the devices the \
+         ecosystem expects. A second platform, kept in the table so the abstraction is tested \
+         by something other than the machine it was written for.";
+
+    const REGIONS: &'static [Region] = &[
+        region("clint")
+            .at(0x0200_0000)
+            .size(64 * KiB)
+            .kind(Kind::Mmio)
+            .doc("Core local interrupts: mtime and mtimecmp per hart.")
+            .registers(&[
+                register("mtimecmp0")
+                    .at(0x4000)
+                    .width(64)
+                    .access(Access::Rw)
+                    .doc("Timer compare for hart 0; the same shape as our own timer device."),
+                register("msip0")
+                    .at(0x0000)
+                    .width(32)
+                    .access(Access::Rw)
+                    .doc("Software interrupt, written to poke another hart."),
+            ]),
+        region("uart0")
+            .at(0x1001_0000)
+            .size(4 * KiB)
+            .kind(Kind::Mmio)
+            .doc("The first console: an NS16550A, one byte at offset 0.")
+            .registers(&[
+                register("thr")
+                    .at(0x0)
+                    .width(8)
+                    .access(Access::Wo)
+                    .doc("Transmit holding register."),
+                register("lsr")
+                    .at(0x5)
+                    .width(8)
+                    .access(Access::Ro)
+                    .doc("Line status; bit 5 says the fifo is empty."),
+            ]),
+        region("plic")
+            .at(0x0c00_0000)
+            .size(4 * MiB)
+            .kind(Kind::Mmio)
+            .doc("Platform-level interrupt controller: 53 sources, one enable bit each.")
+            .registers(&[
+                register("priority1")
+                    .at(0x4)
+                    .width(32)
+                    .access(Access::Rw)
+                    .doc("Priority of source 1 (uart0)."),
+                register("enable")
+                    .at(0x2000)
+                    .width(32)
+                    .access(Access::Rw)
+                    .doc("Enable bits for hart 0, context 0."),
+            ]),
+        region("ddr")
+            .at(0x8000_0000)
+            .size(2 * GiB)
+            .kind(Kind::Ram)
+            .doc("2 GiB of DDR3: the reset vector, the kernel, and everything else."),
+    ];
+
+    const IRQS: &'static [Irq] = &[
+        irq("uart0")
+            .code(10)
+            .doc("UART0 interrupt, through the PLIC."),
+        irq("clint")
+            .code(7)
+            .doc("Machine timer, the same cause code our own machine uses."),
+    ];
+
+    const CLOCKS: &'static [Clock] = &[clock("core", 1_000_000_000, Source::Pin("coreclk"))
+        .doc("1 GHz from the on-board PLL; one domain for all four harts.")];
 }
