@@ -389,9 +389,9 @@ impl Repr {
 
     pub const fn note(self) -> &'static str {
         match self {
-            Repr::Bool => "one wire",
-            Repr::Word => "the data or the answer",
-            Repr::Byte => "1 tag bit + 8 data",
+            Repr::Bool => "a single wire",
+            Repr::Word => "whatever you asked for",
+            Repr::Byte => "a flag bit and 8 data bits",
         }
     }
 }

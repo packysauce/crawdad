@@ -111,15 +111,6 @@ impl<T: Widget> From<T> for Node {
     }
 }
 
-/// A run of nodes with no wrapper — what a section returns.
-pub struct Fragment(pub Vec<Node>);
-
-impl Widget for Fragment {
-    fn into_node(self) -> Node {
-        Node::Element(Element::new("div").children(self.0))
-    }
-}
-
 impl Widget for Element {
     fn into_node(self) -> Node {
         Node::Element(self)
