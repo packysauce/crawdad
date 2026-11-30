@@ -40,6 +40,7 @@ verify:     ## unit sims: HAL seam, machine table + wiring, video timing, SDRAM 
 	rustc --edition 2021 --crate-type lib --emit=metadata -o riscv/build/machine.rmeta os/src/machine.rs
 	./riscv/verify/run.sh
 	./riscv/verify/run_sdram.sh
+	./riscv/verify/run_cpu.sh
 	./riscv/verify/run_soc.sh
 	./riscv/verify/run_bus.sh
 	./riscv/verify/run_devices.sh

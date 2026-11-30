@@ -58,13 +58,20 @@ pub fn render() -> String {
         let _ = writeln!(out, "    );");
     }
 
+    // Combinational read: the acknowledge has to land in the same cycle as the data, which is
+    // what picorv32 waits for. A registered read would put data a cycle after the request.
     for lane in 0..4 {
-        let _ = writeln!(out, "\n    reg(clk) r{lane}: uint<8> = inst read_memory(lane{lane}, word);");
+        let _ = writeln!(out, "\n    let r{lane}: uint<8> = inst read_memory(lane{lane}, word);");
     }
     let _ = writeln!(out, "\n    // the read completes one cycle after the request");
-    let _ = writeln!(out, "    reg(clk) answered: bool reset(rst: false) = valid;");
+    let _ = writeln!(
+        out,
+        "    // One cycle of acknowledge per request: picorv32 holds mem_valid until it sees ready,
+    // so a level would make every subsequent cycle look like a fresh handshake."
+    );
+    let _ = writeln!(out, "    reg(clk) answered: bool reset(rst: false) = valid && !answered;");
     let _ = writeln!(out, "\n    DeviceOut {{");
-    let _ = writeln!(out, "        ready: answered,");
+    let _ = writeln!(out, "        ready: valid,");
     let _ = writeln!(out, "        rdata: zext(r0) | (zext(r1) << 8) | (zext(r2) << 16) | (zext(r3) << 24),");
     let _ = writeln!(out, "        irq: false,");
     let _ = writeln!(out, "        tx: None,");
