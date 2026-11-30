@@ -1,4 +1,4 @@
-//! RV32I as data: encodings, a decoder, a disassembler, and an instruction-set simulator.
+//! RV32IM as data: encodings, a decoder, a disassembler, and an instruction-set simulator.
 //!
 //! One table describes the instructions, and everything else reads it: the decoder, the
 //! disassembler, and (in time) the Spade decode the hardware uses. The simulator is the
@@ -118,6 +118,22 @@ pub enum Alu {
     And,
 }
 
+/// The M extension: multiply and divide.
+///
+/// A family of its own because the operands are the point — every member reads two registers and
+/// writes one — and because the encodings are one funct7 with eight funct3 values.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mul {
+    Mul,
+    Mulh,
+    Mulhsu,
+    Mulhu,
+    Div,
+    Divu,
+    Rem,
+    Remu,
+}
+
 /// What remains: a hint, and the two environment calls.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Misc {
@@ -227,6 +243,22 @@ impl Alu {
     }
 }
 
+impl Mul {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Mul::Mul => "mul",
+            Mul::Mulh => "mulh",
+            Mul::Mulhsu => "mulhsu",
+            Mul::Mulhu => "mulhu",
+            Mul::Div => "div",
+            Mul::Divu => "divu",
+            Mul::Rem => "rem",
+            Mul::Remu => "remu",
+        }
+    }
+}
+
 impl Misc {
     /// The mnemonic the ISA gives this member.
     pub const fn name(self) -> &'static str {
@@ -252,6 +284,7 @@ pub enum Op {
     AluImm(AluImm),
     Shift(Shift),
     Alu(Alu),
+    Mul(Mul),
     Misc(Misc),
 }
 
@@ -268,6 +301,7 @@ impl Op {
             Op::AluImm(k) => k.name(),
             Op::Shift(k) => k.name(),
             Op::Alu(k) => k.name(),
+            Op::Mul(k) => k.name(),
             Op::Misc(k) => k.name(),
         }
     }
@@ -379,6 +413,12 @@ pub enum Instr {
         rs1: Xreg,
         rs2: Xreg,
     },
+    Mul {
+        k: Mul,
+        rd: Xreg,
+        rs1: Xreg,
+        rs2: Xreg,
+    },
     /// `fence`. The immediate encodes the predecessor and successor sets; nothing on this
     /// machine reorders memory yet, so it is carried rather than interpreted.
     Fence {
@@ -402,6 +442,7 @@ impl Instr {
             Instr::AluImm { k, .. } => Op::AluImm(k),
             Instr::Shift { k, .. } => Op::Shift(k),
             Instr::Alu { k, .. } => Op::Alu(k),
+            Instr::Mul { k, .. } => Op::Mul(k),
             Instr::Fence { .. } => Op::Misc(Misc::Fence),
             Instr::Ecall => Op::Misc(Misc::Ecall),
             Instr::Ebreak => Op::Misc(Misc::Ebreak),
@@ -444,6 +485,12 @@ impl Instr {
             Instr::Shift { rd, rs1, shamt, .. } => {
                 (rd.number() as u32, rs1.number() as u32, 0, shamt.0 as u32)
             }
+            Instr::Mul { rd, rs1, rs2, .. } => (
+                rd.number() as u32,
+                rs1.number() as u32,
+                rs2.number() as u32,
+                0,
+            ),
             Instr::Alu { rd, rs1, rs2, .. } => (
                 rd.number() as u32,
                 rs1.number() as u32,
@@ -462,8 +509,8 @@ impl Instr {
 /// Where an instruction lives: its opcode, its format, and the discriminator bits to write.
 const fn encoding(op: Op) -> Option<(u32, Format, u32, u32, u32)> {
     let mut c = 0;
-    while c < RV32I.len() {
-        let class = RV32I[c];
+    while c < RV32IM.len() {
+        let class = RV32IM[c];
         let mut r = 0;
         while r < class.rows.len() {
             let row = class.rows[r];
@@ -489,6 +536,52 @@ const fn encoding(op: Op) -> Option<(u32, Format, u32, u32, u32)> {
     None
 }
 
+// Division in RISC-V is total: dividing by zero has a defined answer and signed overflow does not
+// trap. Writing those two rules into four arms is how a simulator gets them subtly wrong, so they
+// live here, once, and the arms just call them.
+
+// `checked_div` is the clippy-preferred spelling and is not a `const fn` yet.
+#[allow(clippy::manual_checked_ops)]
+const fn div(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        -1
+    } else if a == i32::MIN && b == -1 {
+        // The one quotient that does not fit in an i32.
+        i32::MIN
+    } else {
+        a / b
+    }
+}
+
+#[allow(clippy::manual_checked_ops)]
+const fn divu(a: u32, b: u32) -> u32 {
+    if b == 0 {
+        u32::MAX
+    } else {
+        a / b
+    }
+}
+
+#[allow(clippy::manual_checked_ops)]
+const fn rem(a: i32, b: i32) -> i32 {
+    if b == 0 {
+        a
+    } else if a == i32::MIN && b == -1 {
+        0
+    } else {
+        a % b
+    }
+}
+
+#[allow(clippy::manual_checked_ops)]
+const fn remu(a: u32, b: u32) -> u32 {
+    if b == 0 {
+        a
+    } else {
+        a % b
+    }
+}
+
 /// `Op` has no `==` at const time, so the comparison is spelled out.
 const fn same_op(a: Op, b: Op) -> bool {
     match (a, b) {
@@ -501,6 +594,7 @@ const fn same_op(a: Op, b: Op) -> bool {
         (Op::AluImm(x), Op::AluImm(y)) => x as u8 == y as u8,
         (Op::Shift(x), Op::Shift(y)) => x as u8 == y as u8,
         (Op::Alu(x), Op::Alu(y)) => x as u8 == y as u8,
+        (Op::Mul(x), Op::Mul(y)) => x as u8 == y as u8,
         (Op::Misc(x), Op::Misc(y)) => x as u8 == y as u8,
         _ => false,
     }
@@ -616,6 +710,9 @@ impl core::fmt::Display for Instr {
             Instr::Alu { k, rd, rs1, rs2 } => {
                 write!(f, "{} {}, {}, {}", k.name(), rd, rs1, rs2)
             }
+            Instr::Mul { k, rd, rs1, rs2 } => {
+                write!(f, "{} {}, {}, {}", k.name(), rd, rs1, rs2)
+            }
             Instr::Fence { .. } => f.write_str("fence"),
             Instr::Ecall => f.write_str("ecall"),
             Instr::Ebreak => f.write_str("ebreak"),
@@ -710,14 +807,15 @@ pub const fn imm(op: Op, funct3: u32, funct7: u32, imm: u32) -> Row {
     }
 }
 
-/// Every RV32I instruction, once per opcode class.
+/// Every instruction the machine decodes, once per opcode class: the 40 of RV32I, then the
+/// 8 of the M extension sharing the R-type opcode.
 ///
 /// Reading it: one line per class (opcode, format, rows), one line per instruction. Adding an
 /// extension is a row here — the decoder is a search over this data and never changes. M1's
 /// Zicsr and the privileged returns land in the `0b1110011` class beside `ecall`, because that
 /// is the opcode the ISA gives them.
 // region: table
-pub const RV32I: &[Class] = &[
+pub const RV32IM: &[Class] = &[
     Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]),
     Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]),
     Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]),
@@ -783,6 +881,15 @@ pub const RV32I: &[Class] = &[
             f7(Op::Alu(Alu::Sra), 5, 0b0100000),
             f7(Op::Alu(Alu::Or), 6, 0b0000000),
             f7(Op::Alu(Alu::And), 7, 0b0000000),
+            // The M extension shares the R-type opcode: one funct7, eight funct3 values.
+            f7(Op::Mul(Mul::Mul), 0, 0b0000001),
+            f7(Op::Mul(Mul::Mulh), 1, 0b0000001),
+            f7(Op::Mul(Mul::Mulhsu), 2, 0b0000001),
+            f7(Op::Mul(Mul::Mulhu), 3, 0b0000001),
+            f7(Op::Mul(Mul::Div), 4, 0b0000001),
+            f7(Op::Mul(Mul::Divu), 5, 0b0000001),
+            f7(Op::Mul(Mul::Rem), 6, 0b0000001),
+            f7(Op::Mul(Mul::Remu), 7, 0b0000001),
         ],
     ),
     Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]),
@@ -803,7 +910,7 @@ pub const RV32I: &[Class] = &[
 
 /// How many instructions the table holds, without walking it by hand.
 pub fn count() -> usize {
-    RV32I.iter().map(|class| class.rows.len()).sum()
+    RV32IM.iter().map(|class| class.rows.len()).sum()
 }
 
 /// Sign-extend the low `bits` of `value`.
@@ -876,9 +983,9 @@ pub const fn decode_in(table: &[Class], word: u32) -> Result<Instr, Trap> {
     Err(Trap::Illegal(word))
 }
 
-/// Decode against the base integer set.
+/// Decode against the set this machine implements.
 pub const fn decode(word: u32) -> Result<Instr, Trap> {
-    decode_in(RV32I, word)
+    decode_in(RV32IM, word)
 }
 
 /// Turn a matched row into the node its family needs, with the operands that family has.
@@ -929,6 +1036,7 @@ const fn build(op: Op, word: u32, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Instr {
             shamt: Shamt(((word >> 20) & 0x1f) as u8),
         },
         Op::Alu(k) => Instr::Alu { k, rd, rs1, rs2 },
+        Op::Mul(k) => Instr::Mul { k, rd, rs1, rs2 },
         Op::Misc(Misc::Fence) => Instr::Fence { imm: imm_i(word) },
         Op::Misc(Misc::Ecall) => Instr::Ecall,
         Op::Misc(Misc::Ebreak) => Instr::Ebreak,
@@ -1133,6 +1241,20 @@ impl Cpu {
                 };
                 self.set(rd, value);
             }
+            Instr::Mul { k, rd, rs1, rs2 } => {
+                let (a, b) = (self.get(rs1), self.get(rs2));
+                let value = match k {
+                    Mul::Mul => a.wrapping_mul(b),
+                    Mul::Mulh => ((a as i32 as i64 * b as i32 as i64) >> 32) as u32,
+                    Mul::Mulhsu => ((a as i32 as i64 * b as i64) >> 32) as u32,
+                    Mul::Mulhu => ((a as u64 * b as u64) >> 32) as u32,
+                    Mul::Div => div(a as i32, b as i32) as u32,
+                    Mul::Divu => divu(a, b),
+                    Mul::Rem => rem(a as i32, b as i32) as u32,
+                    Mul::Remu => remu(a, b),
+                };
+                self.set(rd, value);
+            }
             Instr::Fence { .. } => {}
             Instr::Ecall => return Err(Trap::Ecall),
             Instr::Ebreak => return Err(Trap::Ebreak),
@@ -1214,9 +1336,25 @@ mod tests {
             | 0x63
     }
 
+    /// Every row is distinguishable from every other. This is what a count protects, and unlike
+    /// a count it does not need editing when an extension lands.
     #[test]
-    fn the_table_has_every_rv32i_instruction() {
-        assert_eq!(count(), 40, "RV32I is 40 instructions");
+    fn every_row_has_a_unique_encoding() {
+        // Everything that tells one row from another.
+        type Encoding = (u32, Option<u32>, Option<u32>, Option<u32>);
+        let mut seen: Vec<Encoding> = Vec::new();
+        for class in RV32IM {
+            for row in class.rows {
+                let key = (class.opcode, row.funct3, row.funct7, row.imm);
+                assert!(
+                    !seen.contains(&key),
+                    "{} duplicates another row's encoding",
+                    row.op.name()
+                );
+                seen.push(key);
+            }
+        }
+        assert_eq!(seen.len(), count(), "count() walks the same rows");
     }
 
     /// Every row decodes to itself, from a word built out of that row's own discriminators.
@@ -1225,7 +1363,7 @@ mod tests {
     /// forgotten immediate shows up as a row that cannot find itself.
     #[test]
     fn every_row_decodes_to_itself() {
-        for class in RV32I {
+        for class in RV32IM {
             for row in class.rows {
                 let funct7 = row.funct7.unwrap_or(0);
                 let funct3 = row.funct3.unwrap_or(0);
@@ -1398,7 +1536,7 @@ mod ast {
     /// cannot round-trip fails where it is written.
     #[test]
     fn every_row_round_trips() {
-        for class in RV32I {
+        for class in RV32IM {
             for row in class.rows {
                 let funct7 = row.funct7.unwrap_or(0);
                 let funct3 = row.funct3.unwrap_or(0);
@@ -1518,5 +1656,93 @@ mod ast {
         };
         assert_eq!(i.to_string(), "lw x3, -4(x2)");
         assert_eq!(disassemble(0xfff0_0093), "addi x1, x0, -1");
+    }
+}
+
+#[cfg(test)]
+mod extension_m {
+    use super::*;
+
+    /// Run one M instruction and return what it wrote to `rd`.
+    fn run(instr: Instr, a: u32, b: u32) -> u32 {
+        let mut ram = crate::tests::Ram::new(0x100);
+        // Put the encoded instruction at the reset vector.
+        ram.load_words(&[instr.encode()]);
+        let mut cpu = Cpu::new();
+        cpu.regs[1] = a;
+        cpu.regs[2] = b;
+        cpu.step(&mut ram).expect("no trap");
+        cpu.regs[3]
+    }
+
+    fn mul(k: Mul) -> Instr {
+        Instr::Mul {
+            k,
+            rd: Xreg::new(3),
+            rs1: Xreg::new(1),
+            rs2: Xreg::new(2),
+        }
+    }
+
+    #[test]
+    fn the_eight_members_are_in_the_table() {
+        let rows = RV32IM
+            .iter()
+            .flat_map(|class| class.rows.iter())
+            .filter(|row| matches!(row.op, Op::Mul(_)))
+            .count();
+        assert_eq!(rows, 8, "mul, mulh, mulhsu, mulhu, div, divu, rem, remu");
+    }
+
+    #[test]
+    fn multiply_is_the_low_and_high_halves() {
+        assert_eq!(run(mul(Mul::Mul), 6, 7), 42);
+        // -6 * 7 = -42, and the high word is the sign extension.
+        assert_eq!(run(mul(Mul::Mul), (-6i32) as u32, 7), (-42i32) as u32);
+        assert_eq!(
+            run(mul(Mul::Mulh), (-6i32) as u32, 7),
+            u32::MAX,
+            "high word of -42 is -1"
+        );
+        assert_eq!(run(mul(Mul::Mulhu), u32::MAX, u32::MAX), u32::MAX - 1);
+        assert_eq!(
+            run(mul(Mul::Mulhsu), (-1i32) as u32, 2),
+            u32::MAX,
+            "-1 * 2 as unsigned"
+        );
+    }
+
+    /// The two rules a hand-written simulator gets wrong: division by zero, and `MIN / -1`.
+    #[test]
+    fn division_is_total() {
+        assert_eq!(run(mul(Mul::Div), 7, 0), u32::MAX, "x / 0 is -1");
+        assert_eq!(run(mul(Mul::Divu), 7, 0), u32::MAX, "x / 0 is all ones");
+        assert_eq!(run(mul(Mul::Rem), 7, 0), 7, "x % 0 is x");
+        assert_eq!(run(mul(Mul::Remu), 7, 0), 7, "x % 0 is x");
+        assert_eq!(
+            run(mul(Mul::Div), i32::MIN as u32, (-1i32) as u32),
+            i32::MIN as u32,
+            "MIN / -1 wraps to MIN rather than trapping"
+        );
+        assert_eq!(run(mul(Mul::Rem), i32::MIN as u32, (-1i32) as u32), 0);
+        assert_eq!(
+            run(mul(Mul::Div), (-7i32) as u32, 2),
+            (-3i32) as u32,
+            "truncates to zero"
+        );
+        assert_eq!(
+            run(mul(Mul::Rem), (-7i32) as u32, 2),
+            (-1i32) as u32,
+            "sign follows the dividend"
+        );
+    }
+
+    /// The helper rules are also checkable without a machine.
+    #[test]
+    fn the_rules_stand_alone() {
+        assert_eq!(div(i32::MIN, -1), i32::MIN);
+        assert_eq!(rem(i32::MIN, -1), 0);
+        assert_eq!(divu(1, 0), u32::MAX);
+        assert_eq!(remu(1, 0), 1);
     }
 }

@@ -209,6 +209,22 @@ pub enum Alu {
     And,
 }
 
+/// The M extension: multiply and divide.
+///
+/// A family of its own because the operands are the point — every member reads two registers and
+/// writes one — and because the encodings are one funct7 with eight funct3 values.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mul {
+    Mul,
+    Mulh,
+    Mulhsu,
+    Mulhu,
+    Div,
+    Divu,
+    Rem,
+    Remu,
+}
+
 /// What remains: a hint, and the two environment calls.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Misc {
@@ -318,6 +334,22 @@ impl Alu {
     }
 }
 
+impl Mul {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Mul::Mul => "mul",
+            Mul::Mulh => "mulh",
+            Mul::Mulhsu => "mulhsu",
+            Mul::Mulhu => "mulhu",
+            Mul::Div => "div",
+            Mul::Divu => "divu",
+            Mul::Rem => "rem",
+            Mul::Remu => "remu",
+        }
+    }
+}
+
 impl Misc {
     /// The mnemonic the ISA gives this member.
     pub const fn name(self) -> &'static str {
@@ -343,6 +375,7 @@ pub enum Op {
     AluImm(AluImm),
     Shift(Shift),
     Alu(Alu),
+    Mul(Mul),
     Misc(Misc),
 }
 
@@ -359,6 +392,7 @@ impl Op {
             Op::AluImm(k) => k.name(),
             Op::Shift(k) => k.name(),
             Op::Alu(k) => k.name(),
+            Op::Mul(k) => k.name(),
             Op::Misc(k) => k.name(),
         }
     }
@@ -373,7 +407,7 @@ impl core::fmt::Display for Op {
 ```
 
 ```rust
-pub const RV32I: &[Class] = &[
+pub const RV32IM: &[Class] = &[
     Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]),
     Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]),
     Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]),
@@ -439,6 +473,15 @@ pub const RV32I: &[Class] = &[
             f7(Op::Alu(Alu::Sra), 5, 0b0100000),
             f7(Op::Alu(Alu::Or), 6, 0b0000000),
             f7(Op::Alu(Alu::And), 7, 0b0000000),
+            // The M extension shares the R-type opcode: one funct7, eight funct3 values.
+            f7(Op::Mul(Mul::Mul), 0, 0b0000001),
+            f7(Op::Mul(Mul::Mulh), 1, 0b0000001),
+            f7(Op::Mul(Mul::Mulhsu), 2, 0b0000001),
+            f7(Op::Mul(Mul::Mulhu), 3, 0b0000001),
+            f7(Op::Mul(Mul::Div), 4, 0b0000001),
+            f7(Op::Mul(Mul::Divu), 5, 0b0000001),
+            f7(Op::Mul(Mul::Rem), 6, 0b0000001),
+            f7(Op::Mul(Mul::Remu), 7, 0b0000001),
         ],
     ),
     Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]),

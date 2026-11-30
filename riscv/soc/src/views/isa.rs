@@ -10,12 +10,12 @@
 
 use std::fmt::Write as _;
 
-use isa::{Class, Row, RV32I};
+use isa::{Class, Row, RV32IM};
 
 /// Every op in table order, so an index is a stable wire value.
 fn ops() -> Vec<&'static str> {
     let mut out = Vec::new();
-    for class in RV32I {
+    for class in RV32IM {
         for row in class.rows {
             out.push(row.op.name());
         }
@@ -61,7 +61,7 @@ pub fn spade() -> String {
         "// One tag per instruction, in table order, plus the illegal word."
     );
     let _ = writeln!(out, "pub enum Op {{");
-    for class in RV32I {
+    for class in RV32IM {
         for row in class.rows {
             let _ = writeln!(out, "    {}, // {}", variant(row.op.name()), row.op.name());
         }
@@ -85,7 +85,7 @@ pub fn spade() -> String {
     // One branch per opcode class, and inside it one arm per row. Rows are chained with
     // `else if` because Spade treats `if` as an expression and wants it total.
     let mut first = true;
-    for class in RV32I {
+    for class in RV32IM {
         let keyword = if first { "if" } else { "} else if" };
         first = false;
         let _ = writeln!(out, "    {keyword} opcode == {} {{", hex(class.opcode));
@@ -153,7 +153,7 @@ pub fn vectors() -> String {
     let _ = writeln!(out, "// {{word, tag}}");
     let _ = writeln!(out, "localparam [31:0] ISA_WORD [0:ISA_LEGAL-1] = '{{");
     let mut words = Vec::new();
-    for class in RV32I {
+    for class in RV32IM {
         for row in class.rows {
             words.push(format!("32'h{}", word_of(class, row)));
         }
