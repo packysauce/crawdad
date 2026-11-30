@@ -8,7 +8,15 @@
 //! Only the base integer set is here. Zicsr, M, A and C come later, and each records its own
 //! reason in docs/CPU.md.
 
+#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
+
+// `disassemble` returns a `String`, which is alloc, not std — so the crate builds for the
+// bare-metal kernel target too, which is why the generator can depend on it.
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::{String, ToString};
 
 /// The instruction formats: how the immediate is spread through the word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

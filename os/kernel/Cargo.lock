@@ -7,6 +7,10 @@ name = "hal"
 version = "0.1.0"
 
 [[package]]
+name = "isa"
+version = "0.1.0"
+
+[[package]]
 name = "kernel"
 version = "0.1.0"
 dependencies = [
@@ -18,4 +22,5 @@ name = "soc"
 version = "0.1.0"
 dependencies = [
  "hal",
+ "isa",
 ]

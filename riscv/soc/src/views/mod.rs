@@ -11,6 +11,7 @@ use soc::facts::Facts;
 
 pub mod bench;
 pub mod docs;
+pub mod isa;
 pub mod json;
 pub mod kernel;
 pub mod manual;
@@ -28,7 +29,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Layout>() -> [View; 8] {
+pub fn all<M: Layout>() -> [View; 10] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -58,6 +59,16 @@ pub fn all<M: Layout>() -> [View; 8] {
         View {
             path: "riscv/hdl/extern_ports.vh",
             render: |_| ports::render(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/soc/decode.spade",
+            render: |_| isa::spade(),
+            stable: true,
+        },
+        View {
+            path: "riscv/bench/isa_vectors.vh",
+            render: |_| isa::vectors(),
             stable: true,
         },
         View {

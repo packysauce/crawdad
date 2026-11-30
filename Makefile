@@ -55,6 +55,7 @@ verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SD
 	$(SOC) build --quiet --lib --no-default-features --target $(KERNEL_TARGET) --manifest-path $(SOC_CRATE)
 	./riscv/verify/run.sh
 	./riscv/verify/run_sdram.sh
+	./riscv/verify/run_isa.sh
 	./riscv/verify/run_cpu.sh
 	./riscv/verify/run_soc.sh
 	./riscv/verify/run_bus.sh
@@ -70,9 +71,10 @@ sim:        ## whole-core sim: APF + core_top, writes platform/sim/frame.png
 ui:         ## the window's components, headless: proves the machine view draws (heavy, standalone)
 	cd sim/ui && cargo test --lib && cargo test --test theme && cargo test --test screenshot
 
-vscode:     ## the report as a webview: compile both halves, check the renderer, render both palettes
+vscode:     ## the extension: compile, check the manifest, drive the debugger, render the pages
 	cd sim/vscode && npx tsc -p tsconfig.json && npx tsc -p tsconfig.app.json \
-	  && node scripts/check.mjs && node scripts/preview.mjs && node scripts/preview.mjs --dark
+	  && npx tsc -p tsconfig.trace.json && node scripts/check.mjs && node scripts/dap-check.mjs \
+	  && node scripts/preview.mjs --dark && node scripts/trace.mjs --dark
 
 bitstream:  ## Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r
 	./platform/quartus.sh

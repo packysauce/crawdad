@@ -736,10 +736,15 @@ fn map<M: Layout>(width: i32) -> String {
         let y = TOP + i as i32 * PITCH;
         let mid = y + CHIP_H / 2;
         let live = r.device.is_some();
-        let stroke = if live { "var(--accent)" } else { "var(--text-muted)" };
+        let stroke = if live {
+            "var(--accent)"
+        } else {
+            "var(--text-muted)"
+        };
         let fact = facts_for(r);
         let _ = writeln!(out, "    <line x1=\"{SPINE_X}\" y1=\"{mid}\" x2=\"{CHIP_X}\" y2=\"{mid}\" stroke=\"{stroke}\" stroke-opacity=\".6\"/>");
-        let _ = writeln!(
+        let _ =
+            writeln!(
             out,
             "    <circle cx=\"{SPINE_X}\" cy=\"{mid}\" r=\"2.5\" fill=\"{}\" stroke=\"{stroke}\"/>",
             if live { "var(--accent)" } else { "var(--raised)" }

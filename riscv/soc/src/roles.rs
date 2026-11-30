@@ -162,11 +162,7 @@ pub fn variables(selector: &str) -> String {
                 role.name(),
                 role.fallback()
             )),
-            None => out.push_str(&format!(
-                "  --{}: {};\n",
-                role.name(),
-                role.fallback()
-            )),
+            None => out.push_str(&format!("  --{}: {};\n", role.name(), role.fallback())),
         }
     }
     for cat in Category::ALL {
@@ -189,8 +185,14 @@ mod tests {
     fn every_role_has_a_name_a_fallback_and_a_host_var() {
         for role in Role::ALL {
             assert!(!role.name().is_empty(), "{role:?} has no name");
-            assert!(role.fallback().starts_with('#'), "{role:?} has no browser default");
-            assert!(role.vscode().is_some(), "{role:?} cannot join the editor's theme");
+            assert!(
+                role.fallback().starts_with('#'),
+                "{role:?} has no browser default"
+            );
+            assert!(
+                role.vscode().is_some(),
+                "{role:?} cannot join the editor's theme"
+            );
         }
         // Names are CSS identifiers and unique, so a stylesheet cannot see one role as another.
         let mut names: Vec<&str> = Role::ALL.iter().map(|r| r.name()).collect();
@@ -248,10 +250,18 @@ mod tests {
         let css = variables("#pg");
         assert!(css.starts_with("#pg {"));
         for role in Role::ALL {
-            assert!(css.contains(&format!("--{}:", role.name())), "{} missing", role.name());
+            assert!(
+                css.contains(&format!("--{}:", role.name())),
+                "{} missing",
+                role.name()
+            );
         }
         for cat in Category::ALL {
-            assert!(css.contains(&format!("--{}:", cat.name())), "{} missing", cat.name());
+            assert!(
+                css.contains(&format!("--{}:", cat.name())),
+                "{} missing",
+                cat.name()
+            );
         }
         // A host variable is preferred over the fallback: that is the whole point.
         assert!(css.contains("var(--vscode-editor-background, #f4f5f7)"));

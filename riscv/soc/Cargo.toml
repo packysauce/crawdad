@@ -20,3 +20,4 @@ default = ["std"]
 
 [dependencies]
 hal = { path = "../../os/hal" }
+isa = { path = "../isa" }

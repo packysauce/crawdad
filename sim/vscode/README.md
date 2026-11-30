@@ -1,60 +1,88 @@
 # sim/vscode
 
-The report, rendered in the editor.
-
-This is a renderer, not a wrapper around the HTML page. The soc crate prints its model as JSON
-(`cargo run -- --json`), `src/app.ts` draws that model in the webview, and the page's stylesheet
-is layout only. Three renderers now read one value — the HTML page, the gpui workbench in
-[sim/ui](../ui), and this — so none of them can invent a region, an address or a colour.
+The machine, in the editor: a container with the layout, the signal trace, the memory map and the
+roadmap; a debugger that runs the ROM one instruction at a time; and a page renderer that draws
+the model the soc crate publishes.
 
 ```sh
-npm install     # once: typescript and the vscode types
-make vscode     # compile both halves, check the renderer, render both palettes
+npm install     # once: typescript, the vscode types, the debug adapter library
+make vscode     # compile, check the manifest, drive the debugger, render the pages
 ```
 
-Press `r` in the panel to regenerate; `1`/`2`/`3` switch tabs.
+Then `F5` in this folder (or `code --extensionDevelopmentPath=sim/vscode .`). In the editor:
+`F5` with the "Crawdad: run the ROM" configuration to debug, `Crawdad: Show SoC Report` for the
+page in a tab, and the container's refresh icon to regenerate the model.
 
-## The pieces
+## What is where
 
-| file | role |
+| piece | file |
 | --- | --- |
-| `src/app.ts` | the renderer: builds the DOM from the model. Runs *inside* the webview, so it is a plain script with no imports. |
-| `media/report.css` | layout, spacing, motion. No colour of any kind. |
-| `src/webview.ts` | the document: CSP, nonce, the model as a `<script type="application/json">`, the app, the bootstrap. Pure. |
-| `src/assets.ts` | reads the stylesheet and the compiled app, and puts the role block in front of them. |
-| `src/extension.ts` | `crawdad.report`: run the generator, hand the model to a panel. No renderer of its own. |
-| `scripts/preview.mjs` | the same document outside VS Code, light and dark. |
-| `scripts/check.mjs` | the assertions a screenshot cannot make. |
+| the container, the views, the commands, the debugger | [src/extension.ts](src/extension.ts) |
+| the model, once per refresh | [src/model.ts](src/model.ts) |
+| memory map tree (regions → registers) | [src/layout-tree.ts](src/layout-tree.ts) |
+| roadmap tree (recent / upcoming) | [src/plan-tree.ts](src/plan-tree.ts) |
+| the report, as a view and as a tab | [src/report.ts](src/report.ts) |
+| the signal trace window | [src/trace.ts](src/trace.ts) + [src/trace-app.ts](src/trace-app.ts) |
+| the report renderer | [src/app.ts](src/app.ts) |
+| DAP ↔ the engine | [src/debug.ts](src/debug.ts) |
+| the child process and its line protocol | [src/engine.ts](src/engine.ts) |
+| the webview document (CSP, nonce, payload) | [src/webview.ts](src/webview.ts) |
+| stylesheets — layout only, no colour | [media/](media) |
 
-## What it draws
+## Three renderers, one value
 
-- **Layout** — a not-to-scale map on the left (log₂ height, so 4 KiB and 64 MiB both have a
-  target; every block carries its exact base address), the regions on the right as rows that
-  open where the pointer is and slide their neighbours. The open row shows the doc, the device,
-  the kind and any registers.
-- **Roadmap** — recent slices against the empty ones waiting on `plans`.
-- **Reference** — the packed device word as one segment per field, then the address space.
+The report is `soc::Report`; the published page, the gpui workbench in [sim/ui](../ui) and the
+webview app here all read it. `cargo run -- --json` prints it, `app.ts` draws it, and every fact —
+an address, a size, a frequency, a formatted offset — is formatted in Rust, where the table is.
 
-## Colour
+Colour works the same way: `riscv/soc/src/roles.rs` emits a block of custom properties that
+prefers the editor's variables and falls back to the repo's palette, and the model carries that
+block in its own JSON. So no renderer names a colour, and the pages follow the theme.
 
-The page names no colour. `riscv/soc/src/roles.rs` holds eight roles and five category hues, each
-with a VS Code variable and a browser fallback, and the model carries that block. So the page
-inherits whatever theme the editor has, light or dark, with no palette of its own — and
-`scripts/check.mjs` fails if `app.ts` or `report.css` names a literal colour or a role the model
-does not declare.
+## The debugger
 
-## Two traps worth keeping
+`soc` has a ROM and no loader, so a frame is an instruction and a breakpoint is an address. The
+engine is [sim/dap](../dap): the ROM under the ISA simulator from `riscv/isa`, with the console,
+exit, timer and mailbox at the addresses the table declares, behind a line protocol (`step 3`,
+`run 1000 0x10`, `trace`). [src/debug.ts](src/debug.ts) translates DAP to that.
 
-- **The CSP.** `style-src 'nonce-…' 'unsafe-inline'` does not mean "either". Per the spec a nonce
-  makes `'unsafe-inline'` be *ignored*, so every style the app applies from script is blocked and
-  the page looks *nearly* right. Styles get `'unsafe-inline'` with no nonce; scripts get the
-  nonce.
-- **`</script>` in a payload.** The model and the app are text inside `<script>` blocks, so a
-  `</script` in either ends the block early. Both are escaped as `<\/`, which JSON and JavaScript
-  strings both accept, and the check reads the blocks back to prove they arrived whole.
+What works: stop on entry, single step (the debug toolbar), continue, pause, instruction
+breakpoints (`setInstructionBreakpoints`), the variables pane (Core: pc, instruction, cycles,
+retired, halted, trap, console; Registers: x0..x31), and `evaluate` for `xN`, `pc`, `mem[0x…]`.
 
-## Not here yet
+What is not there: source mapping (there is no source in the ROM), memory writes from the
+debugger, and a cycle-accurate view — the engine steps instructions, not clocks.
 
-The debugger. The gpui workbench talks to a `Target`; a webview would need that behind a process
-boundary — a sidecar speaking line-delimited JSON over stdio. That protocol gets designed before
-it gets written.
+## The signal trace
+
+A waveform needs a scope; this window needs the shape of the last 256 instructions. One tick per
+instruction: the height is where the pc was, the colour is what it did (green wrote, orange
+jumped), then the console and the last few instructions. The debugger pushes state in on every
+stop, so the window and the variables pane are looking at the same step.
+
+## The traps this directory has paid for
+
+- **`pathFormat` is required.** `@vscode/debugadapter` rejects an `initialize` without
+  `pathFormat: "path"` — with `success: false` and no explanation in the UI. VS Code always sends
+  it; a harness that guesses does not.
+- **DAP is framed in bytes, not characters.** A `Content-Length` counts bytes, and register
+  aliases carry a `·`. Reading the stream as a string and slicing by the header's number silently
+  eats the next frame — which looks exactly like an adapter that ignores requests.
+- **A contributed view that is not registered is an empty box.** `contributes.views` and
+  `registerWebviewViewProvider`/`registerTreeDataProvider` are two halves of one fact;
+  `scripts/check.mjs` compares them.
+- **`<viewId>.focus` is registered by the editor.** Registering a command with that name to "show"
+  the view calls itself.
+- **A nonce in `style-src` disables `'unsafe-inline'`.** Styles get `'unsafe-inline'` and no
+  nonce; scripts get the nonce. Anything else and every style applied from script is blocked while
+  the page still looks nearly right.
+- **`</script>` in a payload ends the block.** Both inline blocks escape `</` as `<\/`, which JSON
+  and JavaScript strings both accept.
+- **Two webview apps in one `tsc` project share a scope.** `app.ts` and `trace-app.ts` each get
+  their own tsconfig; wrapping them in IIFEs breaks `declare global` and `Window` merging.
+- **The preview needs the editor's variables *before* the app runs.** The app replaces
+  `<body>`'s children, so a palette stub parked in the body is swept away on load; put it in the
+  head.
+- **A dev host inherits the folder's attach target.** `--extensionDevelopmentPath` on a folder
+  that was opened in a dev container gives you an extension host in the container; open a plain
+  folder (or a symlink to one) to test locally.

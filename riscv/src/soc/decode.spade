@@ -1,0 +1,120 @@
+// Generated from riscv/isa/src/lib.rs by the `machine` crate — do not edit.
+//
+// Which instruction a word is. The table in riscv/isa is the source; this is the
+// same rows spelled for the hardware, and tb_isa checks the two agree.
+
+// One tag per instruction, in table order, plus the illegal word.
+pub enum Op {
+    Lui, // lui
+    Auipc, // auipc
+    Jal, // jal
+    Jalr, // jalr
+    Beq, // beq
+    Bne, // bne
+    Blt, // blt
+    Bge, // bge
+    Bltu, // bltu
+    Bgeu, // bgeu
+    Lb, // lb
+    Lh, // lh
+    Lw, // lw
+    Lbu, // lbu
+    Lhu, // lhu
+    Sb, // sb
+    Sh, // sh
+    Sw, // sw
+    Addi, // addi
+    Slti, // slti
+    Sltiu, // sltiu
+    Xori, // xori
+    Ori, // ori
+    Andi, // andi
+    Slli, // slli
+    Srli, // srli
+    Srai, // srai
+    Add, // add
+    Sub, // sub
+    Sll, // sll
+    Slt, // slt
+    Sltu, // sltu
+    Xor, // xor
+    Srl, // srl
+    Sra, // sra
+    Or, // or
+    And, // and
+    Fence, // fence
+    Ecall, // ecall
+    Ebreak, // ebreak
+    Illegal, // an encoding the table does not describe
+}
+
+// The instruction a word is, or `Illegal`.
+#[no_mangle]
+pub fn decode(word: uint<32>) -> Op {
+    let opcode: uint<7> = trunc(word);
+    let funct3: uint<3> = trunc(word >> 12);
+    let funct7: uint<7> = trunc(word >> 25);
+    let imm5: uint<5> = trunc(word >> 20);
+
+    if opcode == 0b110111 {
+        Op::Lui
+    } else if opcode == 0b10111 {
+        Op::Auipc
+    } else if opcode == 0b1101111 {
+        Op::Jal
+    } else if opcode == 0b1100111 {
+        if funct3 == 0 { Op::Jalr }
+        else { Op::Illegal }
+    } else if opcode == 0b1100011 {
+        if funct3 == 0 { Op::Beq }
+        else if funct3 == 1 { Op::Bne }
+        else if funct3 == 4 { Op::Blt }
+        else if funct3 == 5 { Op::Bge }
+        else if funct3 == 6 { Op::Bltu }
+        else if funct3 == 7 { Op::Bgeu }
+        else { Op::Illegal }
+    } else if opcode == 0b11 {
+        if funct3 == 0 { Op::Lb }
+        else if funct3 == 1 { Op::Lh }
+        else if funct3 == 2 { Op::Lw }
+        else if funct3 == 4 { Op::Lbu }
+        else if funct3 == 5 { Op::Lhu }
+        else { Op::Illegal }
+    } else if opcode == 0b100011 {
+        if funct3 == 0 { Op::Sb }
+        else if funct3 == 1 { Op::Sh }
+        else if funct3 == 2 { Op::Sw }
+        else { Op::Illegal }
+    } else if opcode == 0b10011 {
+        if funct3 == 0 { Op::Addi }
+        else if funct3 == 2 { Op::Slti }
+        else if funct3 == 3 { Op::Sltiu }
+        else if funct3 == 4 { Op::Xori }
+        else if funct3 == 6 { Op::Ori }
+        else if funct3 == 7 { Op::Andi }
+        else if funct3 == 1 && funct7 == 0b0 { Op::Slli }
+        else if funct3 == 5 && funct7 == 0b0 { Op::Srli }
+        else if funct3 == 5 && funct7 == 0b100000 { Op::Srai }
+        else { Op::Illegal }
+    } else if opcode == 0b110011 {
+        if funct3 == 0 && funct7 == 0b0 { Op::Add }
+        else if funct3 == 0 && funct7 == 0b100000 { Op::Sub }
+        else if funct3 == 1 && funct7 == 0b0 { Op::Sll }
+        else if funct3 == 2 && funct7 == 0b0 { Op::Slt }
+        else if funct3 == 3 && funct7 == 0b0 { Op::Sltu }
+        else if funct3 == 4 && funct7 == 0b0 { Op::Xor }
+        else if funct3 == 5 && funct7 == 0b0 { Op::Srl }
+        else if funct3 == 5 && funct7 == 0b100000 { Op::Sra }
+        else if funct3 == 6 && funct7 == 0b0 { Op::Or }
+        else if funct3 == 7 && funct7 == 0b0 { Op::And }
+        else { Op::Illegal }
+    } else if opcode == 0b1111 {
+        if funct3 == 0 { Op::Fence }
+        else { Op::Illegal }
+    } else if opcode == 0b1110011 {
+        if funct3 == 0 && funct7 == 0b0 && imm5 == 0 { Op::Ecall }
+        else if funct3 == 0 && funct7 == 0b0 && imm5 == 1 { Op::Ebreak }
+        else { Op::Illegal }
+    }
+    else { Op::Illegal }
+}

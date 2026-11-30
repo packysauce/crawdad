@@ -62,22 +62,13 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
     let regions: Vec<String> = report.regions.iter().map(region).collect();
     field(&mut out, "regions", &array(&regions));
 
-    let clocks: Vec<String> = report
-        .clocks
-        .iter()
-        .map(clock)
-        .collect();
+    let clocks: Vec<String> = report.clocks.iter().map(clock).collect();
     field(&mut out, "clocks", &array(&clocks));
 
     let irqs: Vec<String> = report
         .interrupts
         .iter()
-        .map(|i| {
-            object(&[
-                ("name", quote(i.name)),
-                ("code", i.code.to_string()),
-            ])
-        })
+        .map(|i| object(&[("name", quote(i.name)), ("code", i.code.to_string())]))
         .collect();
     field(&mut out, "interrupts", &array(&irqs));
 
@@ -136,7 +127,10 @@ fn region(r: &RegionRow) -> String {
         ("endHex", quote(&hex(r.end()))),
         ("size", quote(&size(r.size))),
         ("live", r.device.is_some().to_string()),
-        ("device", r.device.map(quote).unwrap_or_else(|| "null".into())),
+        (
+            "device",
+            r.device.map(quote).unwrap_or_else(|| "null".into()),
+        ),
         ("doc", quote(r.doc)),
         ("registers", array(&registers)),
     ])
@@ -251,7 +245,10 @@ mod tests {
         assert!(json.contains("\"size\": \"16 KiB\""));
         assert!(json.contains("\"mhz\": \"74.250 MHz\""));
         // And the palette travels with it, so the renderer cannot invent one.
-        assert!(json.contains("--text:"), "the role block is part of the document");
+        assert!(
+            json.contains("--text:"),
+            "the role block is part of the document"
+        );
     }
 
     #[test]

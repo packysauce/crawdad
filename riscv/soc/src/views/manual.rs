@@ -15,14 +15,13 @@
 
 use std::path::{Path, PathBuf};
 
-
 /// Where the prose lives, relative to the repository root.
 const TEMPLATE: &str = "docs/CPU.tmpl.md";
 
 pub fn render() -> String {
     let root = repo_root();
-    let template = std::fs::read_to_string(root.join(TEMPLATE))
-        .unwrap_or_else(|e| panic!("{TEMPLATE}: {e}"));
+    let template =
+        std::fs::read_to_string(root.join(TEMPLATE)).unwrap_or_else(|e| panic!("{TEMPLATE}: {e}"));
 
     let mut out = String::with_capacity(template.len() + 2048);
     for line in template.lines() {
@@ -80,4 +79,3 @@ fn repo_root() -> PathBuf {
         .expect("the crate lives two levels below the root")
         .to_path_buf()
 }
-

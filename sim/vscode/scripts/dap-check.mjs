@@ -23,20 +23,21 @@ let sequence = 0;
 const inbox = [];
 const frames = new PassThrough();
 
+// DAP is framed by *bytes*, and the variables carry a middle dot, so the buffer stays a Buffer:
+// slicing a decoded string by a byte count silently eats the next frame.
+let buffer = Buffer.alloc(0);
 frames.on("data", (chunk) => {
-  buffer += chunk.toString("utf8");
+  buffer = Buffer.concat([buffer, chunk]);
   for (;;) {
-    const header = /Content-Length: (\d+)\r\n\r\n/.exec(buffer);
-    if (header === null) return;
-    const start = header.index + header[0].length;
-    const length = Number(header[1]);
+    const header = buffer.indexOf("\r\n\r\n");
+    if (header < 0) return;
+    const length = Number(/Content-Length: (\d+)/.exec(buffer.subarray(0, header).toString("utf8"))[1]);
+    const start = header + 4;
     if (buffer.length < start + length) return;
-    const body = buffer.slice(start, start + length);
-    buffer = buffer.slice(start + length);
-    inbox.push(JSON.parse(body));
+    inbox.push(JSON.parse(buffer.subarray(start, start + length).toString("utf8")));
+    buffer = buffer.subarray(start + length);
   }
 });
-let buffer = "";
 
 const input = new PassThrough();
 const seen = [];
