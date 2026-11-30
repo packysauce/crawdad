@@ -1,7 +1,10 @@
-# flint
+# crawdad
 
 An Analogue Pocket openFPGA core in [Spade](https://spade-lang.org), built on Analogue's
 `open-fpga/core-template` — and the place where a RISC-V SoC on this fabric is being grown.
+
+Named for a hybrid: the kernel is Rust, whose mascot is a crab; the hardware is Spade, whose
+name is a fish; a crawdad is both at once.
 
 Today it is a video generator: the Spade code replaces the template's hardcoded gray test
 screen with a scrolling RGB gradient, 320x240 at 60 Hz, driven by a frame counter.

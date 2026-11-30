@@ -1,4 +1,4 @@
-name = "flint"
+name = "crawdad"
 
 verilog.sources = [
   "hdl/picorv32_core.v",

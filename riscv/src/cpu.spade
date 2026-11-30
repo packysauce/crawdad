@@ -6,7 +6,7 @@
 
 use std::ports;
 
-use flint::machine;
+use crawdad::machine;
 
 mod picorv32 {
     #[no_mangle]
