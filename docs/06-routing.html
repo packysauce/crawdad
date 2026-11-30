@@ -18,12 +18,12 @@
     along the tile coordinates they actually cross — not idealized arcs. Drag to orbit.
   </div>
 
-  <canvas id="scene" width="900" height="470" style="width:100%;height:470px;cursor:grab"></canvas>
+  <canvas id="scene" width="900" height="400" style="width:100%;height:400px;cursor:grab"></canvas>
 
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
     <button id="long" class="on">long routes only</button>
     <button id="only">only routes touching the Spade module</button>
-    <button id="spin" class="on">auto-rotate</button>
+    <button id="spin">auto-rotate</button>
     <button id="reset">reset view</button>
     <span class="mono note">
       <b id="nr" style="color:var(--F)">0</b> routes ·
@@ -68,14 +68,14 @@
   document.getElementById('nh').textContent =
     ROUTES.reduce((a, r) => a + (r.p.length / 2 - 2), 0).toLocaleString();
 
-  let yaw = 0.7, pitch = 0.5, zoom = 1, spin = true;
+  let yaw = 0.5, pitch = 0.8, zoom = 1, spin = false;
   let hideShort = true, onlySpade = false, dragging = false, lastX = 0, lastY = 0;
   let scale = 1, ox = 0, oy = 0;
 
   function fit() {
     const dpr = window.devicePixelRatio || 1;
     cv.width = cv.clientWidth * dpr;
-    cv.height = 470 * dpr;
+    cv.height = 400 * dpr;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
@@ -89,9 +89,9 @@
   }
 
   function draw() {
-    const W = cv.clientWidth, H = 470;
+    const W = cv.clientWidth, H = 400;
     c.clearRect(0, 0, W, H);
-    scale = Math.min(W, H) / (Math.max(w, h) * 1.45) * zoom;
+    scale = Math.min(H * 0.98, W * 0.70) / (Math.max(w, h) * 1.45) * zoom;
     ox = W / 2; oy = H * 0.76;
 
     c.strokeStyle = BOR;
@@ -183,7 +183,7 @@
   document.getElementById('long').onclick = e => { hideShort = !hideShort; e.target.classList.toggle('on', hideShort); };
   document.getElementById('only').onclick = e => { onlySpade = !onlySpade; e.target.classList.toggle('on', onlySpade); };
   document.getElementById('spin').onclick = e => { spin = !spin; e.target.classList.toggle('on', spin); };
-  document.getElementById('reset').onclick = () => { yaw = 0.7; pitch = 0.5; zoom = 1; };
+  document.getElementById('reset').onclick = () => { yaw = 0.5; pitch = 0.8; zoom = 1; };
 
   window.addEventListener('resize', fit);
   fit();

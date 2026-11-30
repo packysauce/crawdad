@@ -18,12 +18,12 @@
     Drag to orbit, scroll to zoom.
   </div>
 
-  <canvas id="scene" width="900" height="460" style="width:100%;height:460px;cursor:grab"></canvas>
+  <canvas id="scene" width="900" height="380" style="width:100%;height:380px;cursor:grab"></canvas>
 
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
     <button id="wires" class="on">nets</button>
     <button id="only">only nets from the Spade module</button>
-    <button id="spin" class="on">auto-rotate</button>
+    <button id="spin">auto-rotate</button>
     <button id="reset">reset view</button>
     <span class="mono note">
       <b id="nw" style="color:var(--F)">0</b> nets ·
@@ -64,7 +64,7 @@
   const heights = new Map();
   TILES.forEach(d => heights.set(d[0] + ',' + d[1], 2 + (d[2] / maxN) * 22));
 
-  let yaw = 0.7, pitch = 0.5, zoom = 1, spin = true;
+  let yaw = 0.5, pitch = 0.8, zoom = 1, spin = false;
   let showWires = true, onlySpade = false, dragging = false, lastX = 0, lastY = 0;
 
   const spadeCount = WIRES.filter(e => e[4]).length;
@@ -76,7 +76,7 @@
   function fit() {
     const dpr = window.devicePixelRatio || 1;
     cv.width = cv.clientWidth * dpr;
-    cv.height = 460 * dpr;
+    cv.height = 380 * dpr;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
@@ -92,9 +92,9 @@
   }
 
   function draw() {
-    const W = cv.clientWidth, H = 460;
+    const W = cv.clientWidth, H = 380;
     c.clearRect(0, 0, W, H);
-    scale = Math.min(W, H) / (Math.max(w, h) * 1.5) * zoom;
+    scale = Math.min(H * 0.98, W * 0.70) / (Math.max(w, h) * 1.5) * zoom;
     ox = W / 2; oy = H * 0.74;
 
     // floor grid
@@ -205,7 +205,7 @@
     spin = !spin;
     e.target.classList.toggle('on', spin);
   };
-  document.getElementById('reset').onclick = () => { yaw = 0.7; pitch = 0.5; zoom = 1; };
+  document.getElementById('reset').onclick = () => { yaw = 0.5; pitch = 0.8; zoom = 1; };
 
   window.addEventListener('resize', fit);
   fit();

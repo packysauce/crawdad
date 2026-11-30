@@ -18,11 +18,11 @@
     placement site; height is how many logic cells landed there. Drag to orbit, scroll to zoom.
   </div>
 
-  <canvas id="scene" width="900" height="420" style="width:100%;height:420px;cursor:grab"></canvas>
+  <canvas id="scene" width="900" height="340" style="width:100%;height:340px;cursor:grab"></canvas>
 
   <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
     <button id="only">show only the Spade module</button>
-    <button id="spin" class="on">auto-rotate</button>
+    <button id="spin">auto-rotate</button>
     <button id="reset">reset view</button>
     <span class="mono note">
       sites <b id="s1" style="color:var(--F)">0</b>
@@ -58,7 +58,7 @@
   const minY = Math.min(...ys), maxY = Math.max(...ys);
   const w = maxX - minX + 1, h = maxY - minY + 1;
 
-  let yaw = 0.7, pitch = 0.55, zoom = 1, spin = true, onlySpade = false;
+  let yaw = 0.5, pitch = 0.8, zoom = 1, spin = false, onlySpade = false;
   let dragging = false, lastX = 0, lastY = 0;
 
   document.getElementById('s1').textContent = DATA.length;
@@ -68,7 +68,7 @@
   function fit() {
     const dpr = window.devicePixelRatio || 1;
     cv.width = cv.clientWidth * dpr;
-    cv.height = 420 * dpr;
+    cv.height = 340 * dpr;
     c.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
@@ -83,12 +83,12 @@
   }
 
   function draw() {
-    const W = cv.clientWidth, H = 420;
+    const W = cv.clientWidth, H = 340;
     c.clearRect(0, 0, W, H);
 
     const maxN = Math.max(...DATA.map(d => d[2]));
     const span = Math.max(w, h);
-    const scale = Math.min(W, H) / (span * 1.55) * zoom;
+    const scale = Math.min(H * 0.98, W * 0.70) / (span * 1.55) * zoom;
     const ox = W / 2, oy = H * 0.72;
 
     // floor grid
@@ -186,7 +186,7 @@
     spin = !spin;
     e.target.classList.toggle('on', spin);
   };
-  document.getElementById('reset').onclick = () => { yaw = 0.7; pitch = 0.55; zoom = 1; };
+  document.getElementById('reset').onclick = () => { yaw = 0.5; pitch = 0.8; zoom = 1; };
 
   window.addEventListener('resize', fit);
   fit();
