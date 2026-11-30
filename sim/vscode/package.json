@@ -1,0 +1,31 @@
+{
+  "name": "crawdad",
+  "displayName": "Crawdad",
+  "description": "The SoC's report, in the editor: one page, generated from the same table as the RTL.",
+  "version": "0.0.1",
+  "publisher": "packysauce",
+  "private": true,
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Other"],
+  "activationEvents": [],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "crawdad.report",
+        "title": "Crawdad: Show SoC Report",
+        "category": "Crawdad"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -p . --watch",
+    "preview": "node scripts/preview.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}

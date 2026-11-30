@@ -20,3 +20,6 @@ riscv/build/vsim/
 sim/ui/target/
 sim/ui/shots/*.png
 os/kernel/target/
+sim/vscode/node_modules/
+sim/vscode/out/
+sim/vscode/preview*.html
