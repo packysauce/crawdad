@@ -9,6 +9,7 @@ use machine::Machine;
 
 use crate::facts::Facts;
 
+pub mod bench;
 pub mod docs;
 pub mod kernel;
 pub mod progress;
@@ -23,7 +24,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Machine>() -> [View; 4] {
+pub fn all<M: Machine>() -> [View; 5] {
     [
         View {
             path: "riscv/src/machine/main.spade",
@@ -38,6 +39,11 @@ pub fn all<M: Machine>() -> [View; 4] {
         View {
             path: "docs/09-machine.html",
             render: |_| docs::render::<M>(),
+            stable: true,
+        },
+        View {
+            path: "riscv/bench/device_io.vh",
+            render: |_| bench::render(),
             stable: true,
         },
         View {

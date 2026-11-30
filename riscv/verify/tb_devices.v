@@ -3,6 +3,8 @@
 //
 // Nothing above them exists yet, so this is the bottom layer's harness: console bytes out,
 // time in, memory that remembers. If a port or a field position changes, this fails.
+`include "../bench/device_io.vh"
+
 module tb_devices;
     reg clk = 0;
     reg rst = 1;
@@ -15,9 +17,9 @@ module tb_devices;
     reg         c_valid = 0, c_write = 0;
     reg  [31:0] c_addr = 0, c_wdata = 0;
     reg  [3:0]  c_strb = 0;
-    wire [51:0] c_out;
-    wire [7:0]  c_tx = c_out[16:9];
-    wire        c_tx_valid = c_out[17];
+    wire [DEVICE_BITS-1:0] c_out;
+    wire [7:0]  c_tx = c_out[DEVOUT_TX_LSB+7:DEVOUT_TX_LSB];
+    wire        c_tx_valid = c_out[DEVOUT_TX_MSB];
 
     console con (
         .clk_i(clk), .rst_i(rst), .valid_i(c_valid), .write_i(c_write),
@@ -38,9 +40,9 @@ module tb_devices;
     reg         t_valid = 0, t_write = 0;
     reg  [31:0] t_addr = 0, t_wdata = 0;
     reg  [3:0]  t_strb = 0;
-    wire [51:0] t_out;
-    wire [31:0] t_rdata = t_out[50:19];
-    wire        t_irq = t_out[18];
+    wire [DEVICE_BITS-1:0] t_out;
+    wire [31:0] t_rdata = t_out[DEVOUT_RDATA_MSB:DEVOUT_RDATA_LSB];
+    wire        t_irq = t_out[DEVOUT_IRQ_MSB];
 
     timer tim (
         .clk_i(clk), .rst_i(rst), .valid_i(t_valid), .write_i(t_write),
@@ -51,9 +53,9 @@ module tb_devices;
     reg         b_valid = 0, b_write = 0;
     reg  [31:0] b_addr = 0, b_wdata = 0;
     reg  [3:0]  b_strb = 0;
-    wire [51:0] b_out;
-    wire [31:0] b_rdata = b_out[50:19];
-    wire        b_ready = b_out[51];
+    wire [DEVICE_BITS-1:0] b_out;
+    wire [31:0] b_rdata = b_out[DEVOUT_RDATA_MSB:DEVOUT_RDATA_LSB];
+    wire        b_ready = b_out[DEVOUT_READY_MSB];
 
     bram mem (
         .clk_i(clk), .rst_i(rst), .valid_i(b_valid), .write_i(b_write),

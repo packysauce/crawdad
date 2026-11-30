@@ -4,6 +4,8 @@
 // This is the test that matters for the table: every address below comes from
 // riscv/machine/src/spec.rs, and the decode, the per-device offset and the mux are all
 // generated. If a region changes in the table and the bus is not regenerated, this fails.
+`include "../bench/device_io.vh"
+
 module tb_bus;
     reg clk = 0;
     reg rst = 1;
@@ -12,20 +14,21 @@ module tb_bus;
     reg         valid = 0, write = 0;
     reg  [31:0] addr = 0, wdata = 0;
     reg  [3:0]  strb = 0;
-    wire [51:0] out;
-    wire        ready = out[51];
-    wire [31:0] rdata = out[50:19];
-    wire        irq = out[18];
-    wire        tx_valid = out[17];
-    wire [7:0]  tx = out[16:9];
-    wire        halt_valid = out[8];
-    wire [7:0]  halt_code = out[7:0];
+    wire [DEVICE_BITS-1:0] out;
+    wire        ready = out[DEVOUT_READY_MSB];
+    wire [31:0] rdata = out[DEVOUT_RDATA_MSB:DEVOUT_RDATA_LSB];
+    wire        irq = out[DEVOUT_IRQ_MSB];
+    wire        tx_valid = out[DEVOUT_TX_MSB];
+    wire [7:0]  tx = out[DEVOUT_TX_LSB+7:DEVOUT_TX_LSB];
+    wire        halt_valid = out[DEVOUT_HALT_MSB];
+    wire [7:0]  halt_code = out[DEVOUT_HALT_LSB+7:DEVOUT_HALT_LSB];
 
     bus dut (
         .clk_i(clk), .rst_i(rst), .valid_i(valid), .write_i(write),
         .addr_i(addr), .wdata_i(wdata), .strb_i(strb), .output__(out)
     );
 
+    reg     verbose = 0; // +VERBOSE logs every transaction by name
     integer checks = 0;
     integer errors = 0;
 
@@ -63,6 +66,7 @@ module tb_bus;
             @(posedge clk); #1;
             acked = ready;
             got = rdata;
+            if (verbose) describe_out(out, a);
             @(negedge clk);
             valid = 0; write = 0; strb = 0;
             @(negedge clk);
@@ -90,6 +94,7 @@ module tb_bus;
     reg acked;
 
     initial begin
+        if ($test$plusargs("VERBOSE")) verbose = 1;
         repeat (3) @(negedge clk);
         rst = 0;
         repeat (2) @(negedge clk);

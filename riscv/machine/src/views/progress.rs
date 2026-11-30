@@ -62,7 +62,10 @@ fn raw(html: String) -> Node {
 /// The plan is the stack: changes with no description are slices still to come.
 fn plan(facts: &Facts) -> Section {
     // The working copy itself carries no description; it is not a slice of the plan.
-    let described = facts.stack.iter().filter(|c| !c.title.starts_with("(no description)"));
+    let described = facts
+        .stack
+        .iter()
+        .filter(|c| !c.title.starts_with("(no description)"));
     let done: Vec<&Commit> = described.clone().filter(|c| !c.empty).collect();
     let todo: Vec<&Commit> = described.filter(|c| c.empty).collect();
     let mut rows = Vec::new();
