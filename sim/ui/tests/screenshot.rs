@@ -40,7 +40,13 @@ fn it_renders_to_pixels() {
     let mut cx = context();
     let handle = cx
         .open_window(size(px(640.), px(480.)), |_window, cx| {
-            cx.new(|_cx| Workbench::default())
+            cx.new(|_cx| {
+                // A debugger that has never run has an empty console; step it so the capture shows
+                // what a session actually looks like.
+                let mut bench = Workbench::default();
+                bench.run(200);
+                bench
+            })
         })
         .expect("hidden window");
 

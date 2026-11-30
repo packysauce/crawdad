@@ -15,13 +15,22 @@ pub struct Workbench<M: Machine + 'static> {
     machine: M,
     snapshot: Snapshot,
     console: String,
+    /// Whether the machine advances on its own. A debugger starts paused: the first thing you
+    /// want is to look, not to miss it.
+    running: bool,
     /// How many cycles one frame is allowed to run, so "run" is a rate rather than a flood.
     budget: u32,
 }
 
 impl<M: Machine + 'static> Workbench<M> {
     pub fn new(machine: M) -> Self {
-        Workbench { machine, snapshot: Snapshot::default(), console: String::new(), budget: 1 }
+        Workbench {
+            machine,
+            snapshot: Snapshot::default(),
+            console: String::new(),
+            running: false,
+            budget: 1,
+        }
     }
 
     /// Run `n` cycles and fold what came back into the view's state.
@@ -38,6 +47,7 @@ impl<M: Machine + 'static> Workbench<M> {
     }
 
     pub fn reset(&mut self) {
+        self.running = false;
         self.machine.reset();
         self.snapshot = Snapshot::default();
         self.console.clear();
@@ -45,6 +55,25 @@ impl<M: Machine + 'static> Workbench<M> {
 
     pub fn budget(&self) -> u32 {
         self.budget
+    }
+
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
+    /// Start advancing on its own; the frame loop in `render` does the work.
+    pub fn play(&mut self) {
+        self.running = !self.snapshot.halted;
+    }
+
+    pub fn pause(&mut self) {
+        self.running = false;
+    }
+
+    /// One cycle.
+    pub fn step(&mut self) {
+        self.running = false;
+        self.run(1);
     }
 
     pub fn console(&self) -> &str {
@@ -63,25 +92,54 @@ impl Default for Workbench<Stub> {
 }
 
 impl<M: Machine + 'static> Render for Workbench<M> {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Step on every frame, and ask for another while the machine can still move. A window is
         // a clock: the timer belongs to the platform, not to a loop of our own.
-        if !self.snapshot.halted && self.budget > 0 {
+        if self.running && !self.snapshot.halted && self.budget > 0 {
             self.run(self.budget);
             window.request_animation_frame();
         }
         let snapshot = self.snapshot;
 
+        let controls = div()
+            .flex()
+            .gap_2()
+            .items_center()
+            .child(button("step", cx.listener(|this, _event, _window, cx| {
+                this.step();
+                cx.notify();
+            })))
+            .child(button(
+                if self.running { "pause" } else { "run" },
+                cx.listener(|this, _event, _window, cx| {
+                    if this.running { this.pause() } else { this.play() }
+                    cx.notify();
+                }),
+            ))
+            .child(button("reset", cx.listener(|this, _event, _window, cx| {
+                this.reset();
+                cx.notify();
+            })));
+
         let status = div()
             .flex()
             .gap_2()
+            .items_center()
             .child(chip("cycle", snapshot.cycles.to_string(), true))
             .child(chip(
                 "state",
-                if snapshot.halted { format!("halted, code {}", snapshot.exit_code) } else { "running".into() },
+                if snapshot.halted {
+                    format!("halted, code {}", snapshot.exit_code)
+                } else if self.running {
+                    "running".to_string()
+                } else {
+                    "paused".to_string()
+                },
                 snapshot.halted,
             ))
-            .child(chip("trap", if snapshot.trap { "yes" } else { "no" }, snapshot.trap));
+            .child(chip("trap", if snapshot.trap { "yes" } else { "no" }, snapshot.trap))
+            .child(div().flex_1())
+            .child(controls);
 
         let mut map = div().flex().flex_col().gap_1();
         for region in Pocket::REGIONS {
@@ -89,11 +147,11 @@ impl<M: Machine + 'static> Render for Workbench<M> {
                 Kind::Ram => "ram",
                 Kind::Mmio => "mmio",
             };
-            let label = match region.device {
-                Some(device) => format!("{} · {device}", region.name),
-                None => format!("{} · no device", region.name),
+            let name = match region.device {
+                Some(device) => format!("{device}"),
+                None => "no device yet".to_string(),
             };
-            map = map.child(chip(kind, label, region.device.is_some()));
+            map = map.child(chip(format!("{kind} · {}", region.name), name, region.device.is_some()));
         }
 
         let screen = div()
@@ -211,4 +269,24 @@ mod tests {
         bench.run(10);
         assert_eq!(bench.snapshot(), halted);
     }
+}
+
+/// A control button: a label, a border, a click.
+fn button<H>(label: impl Into<SharedString>, on_click: H) -> impl IntoElement
+where
+    H: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+{
+    let label: SharedString = label.into();
+    let id = SharedString::from(format!("btn-{label}"));
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(rgb(0x5b616e))
+        .text_xs()
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(label)
 }
