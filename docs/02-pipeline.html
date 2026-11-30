@@ -1,0 +1,182 @@
+<style>
+  #pt { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7); }
+  #pt .pal { display: none; }
+</style>
+<div id="pt" style="font-size:13px;line-height:1.5;color:var(--F)">
+  <div style="font-weight:600;margin-bottom:2px">from a .spade file to a core on the SD card</div>
+  <div style="color:var(--M);margin-bottom:14px">
+    Nine steps, five tools, two languages. Click any stage or just watch it play.
+  </div>
+
+  <div id="track" style="display:flex;gap:10px;flex-wrap:wrap"></div>
+
+  <div style="margin-top:16px;display:flex;gap:16px;flex-wrap:wrap">
+    <div style="flex:1 1 380px;min-width:300px;border:1px solid var(--B);border-radius:6px;padding:12px">
+      <div id="stageTitle" style="font-weight:600;margin-bottom:6px"></div>
+      <div id="stageBody" style="color:var(--M);font-size:12.5px"></div>
+      <div id="cmd" style="margin-top:10px;font:12px ui-monospace,Menlo,monospace;color:var(--A);white-space:pre-wrap"></div>
+    </div>
+    <div style="flex:1 1 380px;min-width:300px;border:1px solid var(--B);border-radius:6px;padding:12px">
+      <div id="artTitle" style="font-weight:600;margin-bottom:6px;color:var(--M);font-size:12px;text-transform:uppercase;letter-spacing:.04em"></div>
+      <pre id="art" style="margin:0;font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap;color:var(--F)"></pre>
+    </div>
+  </div>
+
+  <div style="display:flex;align-items:center;gap:12px;margin-top:14px">
+    <button id="play" style="font:12px inherit;padding:4px 12px;border-radius:4px;border:1px solid var(--B);background:var(--C);color:var(--F);cursor:pointer">pause</button>
+    <div style="flex:1;height:3px;background:var(--B);border-radius:2px;overflow:hidden">
+      <div id="bar" style="height:100%;width:0%;background:var(--A);transition:width .1s linear"></div>
+    </div>
+    <span id="stepNo" style="font:12px ui-monospace,Menlo,monospace;color:var(--M)"></span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const stages = [
+    {
+      label: 'main.spade',
+      title: 'You write hardware that looks like software',
+      body: 'Entities have state, functions are pure logic, and types carry the bit widths. ' +
+            'A register is declared as a next-value expression, so nothing is inferred from code shape.',
+      cmd: 'entity video(clk: clock, rst: bool) -> VideoOut',
+      art: 'reg(clk) x: uint<10> reset(rst: 0) =\n' +
+           '    if x == 399 { 0 } else { trunc(x +. 1) };\n\n' +
+           'reg(clk) hs_out: bool reset(rst: false) = x == 3;',
+    },
+    {
+      label: 'swim build',
+      title: 'One flat Verilog file comes out',
+      body: 'Spade emits plain Verilog-2005: every entity, function and stdlib helper becomes a ' +
+            'module. You never edit this file, and you never read it unless a vendor tool complains.',
+      cmd: 'swim build   →   build/spade.sv',
+      art: 'module video (\n' +
+           '    input clk_i,\n' +
+           '    input rst_i,\n' +
+           '    output[26:0] output__\n' +
+           ');\n\n' +
+           '// { r[7:0], g[7:0], b[7:0], de, vs, hs }',
+    },
+    {
+      label: 'name flattening',
+      title: 'Quartus cannot read Spade module names',
+      body: 'Spade encodes the source path in the identifier. Quartus truncates the name at the ' +
+            '"#" and then reports "instantiates undefined entity core" — a confusing error for a ' +
+            'correct design. tools/sanitize_verilog.py rewrites definitions and references to plain sp_* names.',
+      cmd: 'python3 tools/sanitize_verilog.py build/spade.sv build/spade.clean.sv',
+      art: 'before:  module \\core::ops::impl#76::wrapping_add[1539] (\n' +
+           'after:   module sp_core_ops_impl_76_wrapping_add_1539 (',
+    },
+    {
+      label: 'core_top.v',
+      title: 'The APF wrapper calls into your design',
+      body: 'Analogue\'s framework owns the pins, PLL, cartridge and bridge. Your core gets a ' +
+            '12.288 MHz pixel clock and returns pixels. That is the entire seam.',
+      cmd: 'pocket/src/fpga/core/core_top.v',
+      art: 'video spade_video_inst (\n' +
+           '    .clk_i     ( clk_core_12288 ),\n' +
+           '    .rst_i     ( ~reset_n ),   // Spade resets are synchronous\n' +
+           '    .output__  ( spade_video )\n' +
+           ');',
+    },
+    {
+      label: 'Analysis & Synthesis',
+      title: 'Verilog becomes gates',
+      body: 'The whole core fits in 2% of the chip. Most of the area is Analogue\'s framework, ' +
+            'not the video generator: your module alone is 475 cells and 55 flip-flops.',
+      cmd: 'quartus_sh --flow compile ap_core',
+      art: 'Logic utilization (ALMs): 422 / 18,480  (2%)\n' +
+           'Total registers:            749\n' +
+           'Total pins:                 224 / 224\n' +
+           'PLLs:                       1 / 4',
+    },
+    {
+      label: 'Fitter & Assembler',
+      title: 'Gates become a bitstream',
+      body: 'Place and route with a fixed pinout, then the assembler writes a .sof. Timing closes ' +
+            'with 5.9 ns of setup slack on the 74 MHz bus clock.',
+      cmd: '→ pocket/src/fpga/output_files/ap_core.sof  (2.44 MB)',
+      art: 'Setup slack clk_74a:      +5.956 ns\n' +
+           'Setup slack bridge_spiclk: +10.011 ns\n' +
+           'TNS:                        0.000\n' +
+           'Errors:                     0',
+    },
+    {
+      label: 'quartus_cpf',
+      title: 'The programming file is repacked',
+      body: 'The .sof is a Quartus container. cpf extracts the raw configuration stream the ' +
+            'Cyclone V actually shifts in, optionally compressing it.',
+      cmd: 'quartus_cpf -c -o bitstream_compression=on ap_core.sof ap_core.rbf',
+      art: '→ ap_core.rbf\n' +
+           '  788,224 bytes of configuration data',
+    },
+    {
+      label: 'pf reverse',
+      title: 'The Pocket wants the bits backwards',
+      body: 'Analogue loads the bitstream with the opposite bit order to the one Quartus writes. ' +
+            'Reverse every byte and rename it .rbf_r, or the Pocket shows a black screen.',
+      cmd: 'pf reverse ap_core.rbf output/bitstream.rbf_r',
+      art: 'Reversing 788224 bytes.\n' +
+           'Writing \'output/bitstream.rbf_r\'.',
+    },
+    {
+      label: 'package.sh',
+      title: 'Snapshot the SD filesystem',
+      body: 'A core is just a folder the Pocket scans. The folder name must match ' +
+            'author + shortname in core.json, and the platform metadata lives beside Cores/, not inside it.',
+      cmd: '→ Packy.SpadeTest_0.1.0_2026-11-29.zip',
+      art: 'Cores/Packy.SpadeTest/{core.json,video.json,bitstream.rbf_r,icon.bin}\n' +
+           'Platforms/ex_platform.json\n' +
+           'Platforms/_images/ex_platform.bin',
+    },
+  ];
+
+  const track = document.getElementById('track');
+  const cards = stages.map((s, i) => {
+    const d = document.createElement('div');
+    d.style.cssText = 'flex:0 0 auto;cursor:pointer;border:1px solid var(--B);border-radius:6px;' +
+      'padding:7px 11px;font:12px ui-monospace,Menlo,monospace;color:var(--M);' +
+      'transition:all .2s';
+    d.textContent = (i + 1) + '. ' + s.label;
+    d.onclick = () => { cur = i; render(); tick = 0; };
+    track.appendChild(d);
+    return d;
+  });
+
+  let cur = 0, tick = 0, playing = true, PER = 320;
+
+  function render() {
+    const s = stages[cur];
+    document.getElementById('stageTitle').textContent = s.title;
+    document.getElementById('stageBody').textContent = s.body;
+    document.getElementById('cmd').textContent = s.cmd;
+    document.getElementById('art').textContent = s.art;
+    document.getElementById('artTitle').textContent = 'artifact';
+    document.getElementById('stepNo').textContent = (cur + 1) + ' / ' + stages.length;
+    cards.forEach((c, i) => {
+      c.style.borderColor = i === cur ? 'var(--A)' : 'var(--B)';
+      c.style.color = i === cur ? 'var(--F)' : 'var(--M)';
+      c.style.background = i === cur
+        ? 'color-mix(in srgb, var(--A) 14%, transparent)' : 'transparent';
+    });
+  }
+
+  document.getElementById('play').onclick = (e) => {
+    playing = !playing;
+    e.target.textContent = playing ? 'pause' : 'play';
+  };
+
+  function loop() {
+    if (playing) {
+      tick++;
+      if (tick >= PER) { tick = 0; cur = (cur + 1) % stages.length; render(); }
+      document.getElementById('bar').style.width = (tick / PER * 100) + '%';
+    }
+    requestAnimationFrame(loop);
+  }
+
+  render();
+  loop();
+})();
+</script>

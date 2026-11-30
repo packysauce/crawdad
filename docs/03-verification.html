@@ -1,0 +1,189 @@
+<style>
+  #vf { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7); }
+  #vf .hd { font-weight: 600; margin-bottom: 2px; }
+  #vf .note { color: var(--M); font-size: 12px; }
+  #vf .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #vf button { font: 12px ui-monospace, Menlo, monospace; padding: 5px 11px; border-radius: 4px;
+               border: 1px solid var(--B); background: var(--C); color: var(--F); cursor: pointer; }
+  #vf button:hover { border-color: var(--A); }
+  #vf button.on { border-color: var(--A); color: var(--A); }
+</style>
+
+<div id="vf" style="font-size:13px;line-height:1.5;color:var(--F)">
+  <div class="hd">how the Spade port was proven, clock by clock</div>
+  <div class="note" style="margin-bottom:12px">
+    Two designs run in the same testbench. Every clock, three signals are compared. The scope
+    shows one full 400-clock line. Break it on purpose and watch what a real bug looks like.
+  </div>
+
+  <canvas id="scope" width="900" height="250" style="width:100%;height:250px"></canvas>
+
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px">
+    <button id="skew">1-clock skew</button>
+    <button id="offset">window off by 1px</button>
+    <button id="pause">pause</button>
+    <button id="reset">reset</button>
+    <span class="mono note">
+      clocks <b id="n" style="color:var(--F)">0</b>
+      · checks <b id="k" style="color:var(--F)">0</b>
+      · mismatches <b id="m" style="color:var(--A)">0</b>
+    </span>
+  </div>
+
+  <div id="verdict" style="margin-top:10px;padding:9px 12px;border-radius:6px;border:1px solid var(--B);
+       color:var(--M);font-size:12.5px"></div>
+</div>
+
+<script>
+(() => {
+  const root = document.getElementById('vf');
+  const [FG, MUT, ACC, BOR] = ['--F', '--M', '--A', '--B'].map(v => {
+    const e = document.createElement('span');
+    e.style.color = 'var(' + v + ')';
+    root.appendChild(e);
+    return getComputedStyle(e).color;
+  });
+
+  const N = 400;                                  // one line, 400 clocks
+  const scope = document.getElementById('scope');
+  const c = scope.getContext('2d');
+
+  let x = 0, y = 0, frame = 0;
+  let skew = false, offset = false, paused = false;
+  let clocks = 0, checks = 0, mismatches = 0;
+  let prevRef = [0, 0, 0];
+  let hist = [];
+
+  const inWindow = px => offset ? (px >= 11 && px < 330) : (px >= 10 && px < 330);
+
+  function clockEdge() {
+    const ref = [
+      (inWindow(x) && y >= 10 && y < 250) ? 1 : 0,   // de
+      (x === 0 && y === 0) ? 1 : 0,                  // vs
+      (x === 3) ? 1 : 0,                             // hs
+    ];
+    const dut = skew ? prevRef : ref;                // skewed design lands one clock late
+    prevRef = ref;
+
+    const bad = dut[0] !== ref[0] || dut[1] !== ref[1] || dut[2] !== ref[2];
+    clocks++; checks += 3;
+    if (bad) mismatches++;
+    hist.push({ dut, ref, bad });
+    if (hist.length > N) hist.shift();
+
+    if (x === 399) { x = 0; y = (y === 511) ? 0 : y + 1; } else { x++; }
+    if (x === 0 && y === 0) frame = (frame + 1) & 255;
+  }
+
+  function traceRow(idx, y0, h) {
+    const left = 82, w = scope.width - left - 12;
+    const cw = w / N;
+
+    c.strokeStyle = BOR;
+    c.lineWidth = 1;
+    c.globalAlpha = 0.55;
+    c.beginPath(); c.moveTo(left, y0 + h); c.lineTo(scope.width - 12, y0 + h); c.stroke();
+    c.globalAlpha = 1;
+
+    [['dut', MUT, 0], ['ref', ACC, h / 2]].forEach(([which, colour, off]) => {
+      c.strokeStyle = colour;
+      c.lineWidth = 1.7;
+      c.beginPath();
+      hist.forEach((s, i) => {
+        const px = left + i * cw;
+        const py = y0 + off + (s[which][idx] ? 2 : h / 2 - 2);
+        if (i === 0) c.moveTo(px, py); else c.lineTo(px, py);
+        c.lineTo(px + cw, py);
+      });
+      c.stroke();
+    });
+  }
+
+  function draw() {
+    c.clearRect(0, 0, scope.width, scope.height);
+    const left = 82, w = scope.width - left - 12, cw = w / N;
+
+    c.fillStyle = ACC;
+    hist.forEach((s, i) => {
+      if (!s.bad) return;
+      c.globalAlpha = 0.28;
+      c.fillRect(left + i * cw, 18, Math.max(cw, 2), 190);
+      c.globalAlpha = 1;
+    });
+
+    c.font = '11px ui-monospace,Menlo,monospace';
+    [[0, 'de'], [1, 'vs'], [2, 'hs']].forEach(([idx, label]) => {
+      c.fillStyle = MUT;
+      c.fillText(label, 8, 44 + idx * 62);
+      traceRow(idx, 22 + idx * 62, 52);
+    });
+
+    for (let t = 0; t <= 400; t += 50) {
+      const px = left + t / N * w;
+      c.globalAlpha = 0.3;
+      c.strokeStyle = BOR;
+      c.beginPath(); c.moveTo(px, 18); c.lineTo(px, 206); c.stroke();
+      c.globalAlpha = 1;
+      c.fillStyle = MUT;
+      c.fillText(String(t), px + 2, 218);
+    }
+
+    c.fillStyle = MUT;
+    c.fillText('clock within the line', left, 232);
+    c.fillText('grey = Spade video  ·  orange = original core_top.v  ·  orange band = mismatch',
+              left, 246);
+
+    document.getElementById('n').textContent = clocks.toLocaleString();
+    document.getElementById('k').textContent = checks.toLocaleString();
+    document.getElementById('m').textContent = mismatches.toLocaleString();
+
+    const v = document.getElementById('verdict');
+    if (mismatches === 0) {
+      v.style.borderColor = BOR;
+      v.innerHTML = 'Real numbers from the actual testbench: <b>614,401 clocks, 844,800 checks, ' +
+        '0 mismatches</b>. The Spade design is trusted because it is indistinguishable from the ' +
+        'Verilog it replaced — not because it looks right on screen.';
+    } else {
+      v.style.borderColor = ACC;
+      v.innerHTML = '<b>' + mismatches.toLocaleString() + ' mismatches.</b> ' +
+        (skew
+          ? 'A one-clock delay looks harmless but moves every decision boundary: de rises and falls ' +
+            'one clock late, so the image shifts a pixel and the sync pulses land in the wrong place. ' +
+            'Invisible on screen, obvious in a cycle diff.'
+          : 'The visible window now starts one pixel late, so de is a pixel narrow on every line. ' +
+            'Nothing crashes and nothing looks obviously wrong — exactly the class of bug the ' +
+            '"line is 320 px" assertion catches and your eyes never will.');
+    }
+  }
+
+  document.getElementById('skew').onclick = e => { skew = !skew; e.target.classList.toggle('on', skew); };
+  document.getElementById('offset').onclick = e => { offset = !offset; e.target.classList.toggle('on', offset); };
+  document.getElementById('pause').onclick = e => {
+    paused = !paused;
+    e.target.textContent = paused ? 'run' : 'pause';
+    e.target.classList.toggle('on', paused);
+  };
+  document.getElementById('reset').onclick = () => {
+    skew = offset = paused = false;
+    clocks = checks = mismatches = 0;
+    hist = []; x = 0; y = 0; frame = 0; prevRef = [0, 0, 0];
+    document.getElementById('skew').classList.remove('on');
+    document.getElementById('offset').classList.remove('on');
+    const p = document.getElementById('pause');
+    p.textContent = 'pause';
+    p.classList.remove('on');
+  };
+
+  function loop() {
+    if (!paused) for (let i = 0; i < 12; i++) clockEdge();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  // debug hook: advance n clocks and redraw
+  window.__vfTick = (n = 400) => { for (let i = 0; i < n; i++) clockEdge(); draw(); };
+
+  for (let i = 0; i < N; i++) clockEdge();
+  loop();
+})();
+</script>

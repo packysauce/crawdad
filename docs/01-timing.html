@@ -1,0 +1,256 @@
+<style>
+  #sp { --f: var(--foreground, #16181d); --m: var(--muted-foreground, #5b616e);
+        --a: var(--accent, #b4531f); --b: var(--border, #d3d6dd); --c: var(--card, #f4f5f7); }
+  #sp .hd { font-weight: 600; margin-bottom: 6px; }
+  #sp .note { color: var(--m); font-size: 12px; }
+  #sp .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #sp button { font: 12px ui-monospace, Menlo, monospace; padding: 4px 10px; border-radius: 4px;
+               border: 1px solid var(--b); background: var(--c); color: var(--f); cursor: pointer; }
+  #sp button:hover { border-color: var(--a); }
+  #sp .pal { display: none; }
+</style>
+
+<div id="sp" style="font-size:13px;line-height:1.5;color:var(--f)">
+  <span class="pal" style="color:var(--f)"></span>
+  <span class="pal" style="color:var(--m)"></span>
+  <span class="pal" style="color:var(--a)"></span>
+  <span class="pal" style="color:var(--b)"></span>
+
+  <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start">
+    <div style="flex:1 1 600px;min-width:300px">
+      <div class="hd">src/main.spade — the entire design</div>
+      <div id="code" class="mono" style="font-size:11.5px;line-height:1.6;border:1px solid var(--b);
+           border-radius:6px;padding:8px 0;white-space:pre;overflow-x:auto"></div>
+      <div class="note" style="margin-top:8px">
+        The highlighted lines are the ones whose condition is true on the clock being
+        simulated. Everything else is idle hardware.
+      </div>
+    </div>
+
+    <div style="flex:0 0 auto">
+      <div class="hd">what the Pocket draws</div>
+      <canvas id="vid" width="320" height="240"
+              style="width:320px;height:240px;image-rendering:pixelated;border:1px solid var(--b);border-radius:6px"></canvas>
+      <div class="mono" style="display:flex;gap:14px;margin-top:8px;font-size:12px;color:var(--m)">
+        <span>x <b id="cx" style="color:var(--a)">0</b>/399</span>
+        <span>y <b id="cy" style="color:var(--a)">0</b>/511</span>
+        <span>frame <b id="cf" style="color:var(--a)">0</b></span>
+        <span>de <b id="cde">0</b> vs <b id="cvs">0</b> hs <b id="chs">0</b></span>
+      </div>
+      <div style="display:flex;gap:10px;margin-top:10px;align-items:flex-start">
+        <canvas id="raster" width="64" height="102"
+                style="width:64px;height:102px;border:1px solid var(--b);border-radius:4px"></canvas>
+        <div class="note mono" style="font-size:11px">
+          the full 400 x 512 raster<br>
+          the bright box is the<br>
+          320 x 240 visible window<br>
+          the dot is the scan head
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin-top:16px;border-top:1px solid var(--b);padding-top:12px">
+    <div class="hd">the first 24 clocks of a line, one clock at a time</div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+      <button id="prev">◀ clock</button>
+      <button id="next">clock ▶</button>
+      <button id="auto">auto</button>
+      <span id="phase" class="note mono"></span>
+    </div>
+    <canvas id="trace" width="880" height="130" style="width:100%;height:130px"></canvas>
+    <div class="note" style="margin-top:6px">
+      x=0 starts the frame (vs pulses, the frame counter ticks), x=3 is the line sync,
+      x=10 is the first visible pixel — that gap is the back porch. <b>de</b> only rises
+      when both counters are inside the window, which is why the picture sits inset in
+      the raster.
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const LINES = [
+    "entity video(clk: clock, rst: bool) -> VideoOut {",
+    "    reg(clk) x: uint<10> reset(rst: 0) = if x == 399 { 0 } else { trunc(x +. 1) };",
+    "    reg(clk) y: uint<10> reset(rst: 0) = if x == 399 {",
+    "        if y == 511 { 0 } else { trunc(y +. 1) }",
+    "    } else { y };",
+    "",
+    "    reg(clk) frame: uint<8> reset(rst: 0) =",
+    "        if (x == 0) && (y == 0) { trunc(frame +. 1) } else { frame };",
+    "",
+    "    let visible = (x >= 10) && (x < 330) && (y >= 10) && (y < 250);",
+    "    let (r, g, b) = if visible { pixel(x -. 10, y -. 10, frame) } else { (0,0,0) };",
+    "",
+    "    reg(clk) r_out: uint<8> reset(rst: 0) = r;      // + g_out, b_out",
+    "    reg(clk) de_out: bool reset(rst: false) = visible;",
+    "    reg(clk) vs_out: bool reset(rst: false) = (x == 0) && (y == 0);",
+    "    reg(clk) hs_out: bool reset(rst: false) = x == 3;",
+  ];
+
+  const root = document.getElementById('sp');
+  const pal = [...root.querySelectorAll('.pal')].map(e => getComputedStyle(e).color);
+  const [FG, MUT, ACC, BOR] = pal;
+
+  const codeEl = document.getElementById('code');
+  const lineEls = LINES.map(txt => {
+    const d = document.createElement('div');
+    d.style.padding = '0 10px';
+    d.style.borderLeft = '2px solid transparent';
+    d.textContent = txt || ' ';
+    codeEl.appendChild(d);
+    return d;
+  });
+
+  const vctx = document.getElementById('vid').getContext('2d');
+  const img = vctx.createImageData(320, 240);
+  const rctx = document.getElementById('raster').getContext('2d');
+  const trace = document.getElementById('trace');
+  const tctx = trace.getContext('2d');
+
+  let x = 0, y = 0, frame = 0;
+
+  const visibleAt = (px, py) => px >= 10 && px < 330 && py >= 10 && py < 250;
+
+  function tick() {
+    if (visibleAt(x, y)) {
+      const i = ((y - 10) * 320 + (x - 10)) * 4;
+      img.data[i] = (x - 10 + frame) & 255;
+      img.data[i + 1] = (y - 10) & 255;
+      img.data[i + 2] = (x - 10 + y - 10 + frame) & 255;
+      img.data[i + 3] = 255;
+    }
+    if (x === 399) { x = 0; y = (y === 511) ? 0 : y + 1; } else { x++; }
+    if (x === 0 && y === 0) frame = (frame + 1) & 255;
+  }
+
+  for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+  for (let line = 0; line < 512; line++) for (let c = 0; c < 400; c++) tick();
+  vctx.putImageData(img, 0, 0);
+
+  function highlight() {
+    const on = [];
+    if (x === 0 && y === 0) on.push(6, 7, 14);
+    if (x === 3) on.push(15);
+    if (x === 399) on.push(1, 2, 3);
+    if (visibleAt(x, y)) on.push(9, 10, 12, 13);
+    if (!on.length) on.push(1);
+    lineEls.forEach((el, i) => {
+      const hit = on.includes(i);
+      el.style.background = hit ? 'color-mix(in srgb, ' + ACC + ' 20%, transparent)' : 'transparent';
+      el.style.borderLeft = '2px solid ' + (hit ? ACC : 'transparent');
+      el.style.color = hit ? FG : MUT;
+    });
+  }
+
+  function paint() {
+    vctx.putImageData(img, 0, 0);
+    if (visibleAt(x, y)) {                       // scan-head marker on the picture
+      vctx.fillStyle = ACC;
+      vctx.globalAlpha = 0.85;
+      vctx.fillRect(0, y - 10, 320, 1);
+      vctx.globalAlpha = 1;
+    }
+    document.getElementById('cx').textContent = x;
+    document.getElementById('cy').textContent = y;
+    document.getElementById('cf').textContent = frame;
+    document.getElementById('cde').textContent = visibleAt(x, y) ? 1 : 0;
+    document.getElementById('cvs').textContent = (x === 0 && y === 0) ? 1 : 0;
+    document.getElementById('chs').textContent = (x === 3) ? 1 : 0;
+    highlight();
+
+    rctx.clearRect(0, 0, 64, 102);
+    rctx.strokeStyle = BOR; rctx.lineWidth = 1;
+    rctx.strokeRect(0.5, 0.5, 63, 101);
+    rctx.strokeStyle = ACC;
+    rctx.globalAlpha = 0.7;
+    rctx.strokeRect(10 / 400 * 64 + 0.5, 10 / 512 * 102 + 0.5, 320 / 400 * 64, 240 / 512 * 102);
+    rctx.globalAlpha = 1;
+    rctx.fillStyle = ACC;
+    rctx.fillRect(x / 400 * 64 - 1, y / 512 * 102 - 1, 3, 3);
+  }
+
+  function loop() {
+    for (let l = 0; l < 2; l++) for (let c = 0; c < 400; c++) tick();
+    paint();
+    requestAnimationFrame(loop);
+  }
+
+  // ---- clock-level trace
+  const WIN = 24;
+  let tx = 0, autoT = null;
+
+  function drawTrace() {
+    const w = trace.width, h = trace.height;
+    tctx.clearRect(0, 0, w, h);
+    const left = 78, cw = Math.min(32, (w - left - 10) / WIN), top = 14, rowH = 24;
+    const rows = ['x', 'visible', 'de_out', 'hs_out', 'vs_out'];
+    tctx.font = '11px ui-monospace,Menlo,monospace';
+
+    rows.forEach((label, r) => {
+      tctx.fillStyle = MUT;
+      tctx.fillText(label, 8, top + r * rowH + 4);
+    });
+
+    for (let i = 0; i < WIN; i++) {
+      const px = left + i * cw;
+      const upTo = i <= tx;
+      if (upTo) {
+        tctx.globalAlpha = 0.10;
+        tctx.fillStyle = ACC;
+        tctx.fillRect(px, top - 12, cw - 2, rowH * rows.length);
+        tctx.globalAlpha = 1;
+      }
+      tctx.fillStyle = i === tx ? ACC : (upTo ? FG : MUT);
+      tctx.globalAlpha = upTo ? 1 : 0.45;
+      tctx.fillText(String(i), px + 2, top + 4);
+      tctx.globalAlpha = 1;
+
+      const hi = [true, i >= 10, i >= 10, i === 3, i === 0];
+      for (let r = 1; r < rows.length; r++) {
+        const y0 = top + r * rowH;
+        tctx.strokeStyle = BOR;
+        tctx.globalAlpha = 0.4;
+        tctx.beginPath(); tctx.moveTo(px, y0 + 14); tctx.lineTo(px + cw - 2, y0 + 14); tctx.stroke();
+        tctx.globalAlpha = upTo ? 1 : 0.3;
+        tctx.strokeStyle = hi[r] ? ACC : MUT;
+        tctx.lineWidth = 2.5;
+        tctx.beginPath();
+        tctx.moveTo(px, y0 + (hi[r] ? 2 : 14));
+        tctx.lineTo(px + cw - 2, y0 + (hi[r] ? 2 : 14));
+        tctx.stroke();
+        tctx.globalAlpha = 1;
+      }
+    }
+
+    const hx = left + tx * cw + cw - 2;
+    tctx.strokeStyle = ACC;
+    tctx.setLineDash([3, 3]);
+    tctx.lineWidth = 1;
+    tctx.beginPath(); tctx.moveTo(hx, top - 12); tctx.lineTo(hx, top + rowH * rows.length - 6); tctx.stroke();
+    tctx.setLineDash([]);
+
+    document.getElementById('phase').textContent =
+      tx === 0 ? 'x=0, y=0 → vs pulse + frame++'
+      : tx === 3 ? 'x=3 → hs pulse'
+      : tx < 10 ? 'back porch: no pixels'
+      : tx < 20 ? 'visible: de=1, pixel(x-10, y-10)'
+      : 'rest of the 400-clock line';
+  }
+
+  document.getElementById('next').onclick = () => { tx = Math.min(WIN - 1, tx + 1); drawTrace(); };
+  document.getElementById('prev').onclick = () => { tx = Math.max(0, tx - 1); drawTrace(); };
+  document.getElementById('auto').onclick = () => {
+    if (autoT) { clearInterval(autoT); autoT = null; return; }
+    autoT = setInterval(() => {
+      if (tx >= WIN - 1) { tx = 0; } else { tx++; }
+      drawTrace();
+    }, 420);
+  };
+
+  drawTrace();
+  paint();
+  requestAnimationFrame(loop);
+})();
+</script>
