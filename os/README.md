@@ -4,6 +4,7 @@ The kernel and the programs above it — the L5/L6 planes in [PLAN.md](../docs/P
 
 | path | what |
 |---|---|
+| `kernel/` | the first kernel: no_std, our own `_start`, `panic`, and the console + exit ports — built by `make kernel` to `riscv/build/kernel.bin`, which the generated RAM starts with |
 | `hal/` | the seam between kernel and machine: `Need`, `Hal` (what a machine fills), `Platform` (what the kernel gets) |
 | `src/machine.rs` | generated: the one table as constants, for the linker script and boot code |
 

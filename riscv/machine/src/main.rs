@@ -6,6 +6,7 @@
 //! ```
 
 mod facts;
+mod image;
 mod html;
 mod views;
 

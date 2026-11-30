@@ -6,9 +6,11 @@ MACHINE := CARGO_TARGET_DIR=riscv/build/machine cargo
 MACHINE_CRATE := riscv/machine/Cargo.toml
 HAL := CARGO_TARGET_DIR=os/target cargo
 HAL_CRATE := os/hal/Cargo.toml
-KERNEL_TARGET := riscv32imac-unknown-none-elf
+KERNEL_TARGET := riscv32i-unknown-none-elf
+KERNEL_CRATE := os/kernel/Cargo.toml
+OBJCOPY := $(shell ls $(HOME)/.rustup/toolchains/*/lib/rustlib/*/bin/llvm-objcopy 2>/dev/null | head -1)
 
-.PHONY: help machine report build verify sim bitstream pkg clean
+.PHONY: help machine kernel report build verify sim bitstream pkg clean
 
 help:
 	@echo "  make machine    regenerate the machine's views from riscv/machine/src/spec.rs"
@@ -19,6 +21,13 @@ help:
 	@echo "  make bitstream  Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r"
 	@echo "  make pkg        SD-card zip"
 	@echo "  make clean"
+
+kernel:     ## build os/kernel to riscv/build/kernel.bin (RV32I, our own _start)
+	RUSTFLAGS="-C link-arg=-T$(PWD)/os/kernel/link.ld" \
+	  CARGO_TARGET_DIR=os/kernel/target cargo build --release --target $(KERNEL_TARGET) \
+	  --manifest-path $(KERNEL_CRATE)
+	$(OBJCOPY) -O binary os/kernel/target/$(KERNEL_TARGET)/release/kernel riscv/build/kernel.bin
+	@echo "ok: $(shell wc -c < riscv/build/kernel.bin 2>/dev/null) bytes -> riscv/build/kernel.bin"
 
 machine:    ## regenerate the Spade decode, the kernel constants and the docs page
 	$(MACHINE) run --quiet --manifest-path $(MACHINE_CRATE)
@@ -31,7 +40,7 @@ build: machine  ## Spade -> Verilog -> Quartus project sources
 
 # The lib holds the tests; the bin is formatting. Testing the lib alone is also what makes a
 # broken table a readable failure instead of the const evaluator's E0080.
-verify:     ## unit sims: HAL seam, machine table + wiring, video timing, SDRAM timing
+verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SDRAM timing
 	$(HAL) test --quiet --manifest-path $(HAL_CRATE)
 	$(HAL) test --quiet --features clock-trace --manifest-path $(HAL_CRATE)
 	$(MACHINE) test --quiet --lib --manifest-path $(MACHINE_CRATE)

@@ -6,14 +6,14 @@
 
 use std::fmt::Write as _;
 
-use machine::{PROGRAM, WORDS};
+use machine::WORDS;
 
 pub fn render() -> String {
     let mut out = String::new();
     let _ = writeln!(out, "// Generated from riscv/machine/src/rom.rs by the `machine` crate — do not edit.");
     let _ = writeln!(out, "//");
     let _ = writeln!(out, "// 16 KiB of block RAM as the bus sees it: {} words with byte enables,", WORDS);
-    let _ = writeln!(out, "// preloaded with the first program ({} instructions).", PROGRAM.len());
+    let _ = writeln!(out, "// preloaded with the program: {}.", crate::image::source());
     let _ = writeln!(out, "//");
     let _ = writeln!(out, "// Four byte-wide memories rather than one word-wide one, because a byte store must not");
     let _ = writeln!(out, "// read-modify-write: each lane has its own write enable straight from the strobe. The read");
@@ -38,10 +38,7 @@ pub fn render() -> String {
     }
     let _ = writeln!(out, "\n    // The program, as the memory's initial contents.");
 
-    let mut bytes = vec![0u8; WORDS * 4];
-    for (i, word) in PROGRAM.iter().enumerate() {
-        bytes[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
-    }
+    let bytes = crate::image::bytes();
 
     for lane in 0..4 {
         let _ = writeln!(out, "    let lane{lane}: Memory<uint<8>, {WORDS}> = inst clocked_memory_init(");
