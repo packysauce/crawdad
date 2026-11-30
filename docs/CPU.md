@@ -115,23 +115,33 @@ speed. That is when kernel work stops being slow.
 
 ## The instruction table
 
-`riscv/isa/src/lib.rs` is the whole ISA, grouped by opcode class:
+`riscv/isa/src/lib.rs` is the whole ISA, and the identifier is the mnemonic — written once:
 
 ```rust
-Class::new(0b1100011, Format::B, &[
-    f3(Op::Beq, "beq", 0),
-    f3(Op::Bne, "bne", 1),
-    ...
-]),
-Class::new(0b0110111, Format::U, &[plain(Op::Lui, "lui")]),
+instructions! { lui, auipc, jal, jalr, beq, bne, blt, bge, bltu, bgeu, ... }
+
+pub const RV32I: &[Class] = &[
+    Class::new(0b1100011, Format::B, &[
+        f3(Op::beq, 0),
+        f3(Op::bne, 1),
+        ...
+    ]),
+    Class::new(0b0110111, Format::U, &[plain(Op::lui)]),
+];
 ```
 
-- One line per class (opcode, format), one line per instruction.
-- Four row shapes, one per discriminator: `plain` (opcode alone), `f3`, `f7`, `imm`.
-  The "no such field here" case is `None`, not a sentinel.
+- One line per opcode class (opcode, format), one line per instruction.
+- `instructions!` emits a unit struct per instruction (the type), an `Op` variant (the row tag, so
+  the table stays one const array) and `Display`, all derived from `stringify!`. Lowercase is
+  deliberate: an ISA mnemonic *is* `beq`, and `Beq` plus a string would be the same fact twice.
+- Four row shapes, one per discriminator: `plain` (opcode alone), `f3`, `f7`, `imm`. The "no such
+  field here" case is `None`, not a sentinel, so the data never lies about which bits exist.
 - The decoder is `decode_in(table, word)` — a search over whatever table it is given — and
   `decode(word)` is that call against `RV32I`. Adding an extension never touches the decoder.
-- `Decoded` carries the row's mnemonic, so a trace disassembles without searching.
+- Both are `const fn`, so a table can be decoded where it is written and a generated file can name
+  an instruction at build time.
+- `Decoded` carries `op`, and `disassemble` renders it through `Op::name()`; the mnemonic has no
+  second home to drift to.
 
 Extending it, concretely:
 
@@ -146,3 +156,26 @@ Extending it, concretely:
 
 The last row is the point: S mode adds *one* instruction class and *one* data table, not a new
 decoder.
+
+## How to add an instruction
+
+The chapter, in the order that makes the compiler your to-do list.
+
+1. **The row.** One line in the class that already has the opcode: `f7(Op::mul, 0, 0b0000001)`.
+   Add the identifier to `instructions!` if it is new — that is where the type comes from.
+2. **The arm.** `Cpu::step`'s `match` is exhaustive, so the compiler names the semantics you owe:
+   `error[E0004]: non-exhaustive patterns: Op::mul not covered`. One arm, and the manual decides
+   the corner cases (`wrapping_mul`, not `*`).
+3. **The case.** The table test — *every row decodes to itself* — already covers the encoding. What
+   you add is behaviour: `mul 6 * 7 == 42`, and the sign cases.
+4. **The RTL.** Decode is generated; the multiplier and its timing are the one genuinely new thing.
+5. **The diff.** Simulator and hardware run the same program; neither is trusted alone.
+
+**Decode is generated, semantics are hand-written.** Decoding is field extraction and comparison —
+mechanical, and where typos hide. Execution is a decision about what the machine does. That line is
+where the leverage lives; if your change touches the *decoder*, you are not adding an instruction,
+you are adding a class.
+
+What the framework cannot catch: **timing** (a three-cycle `mul` changes the pipeline and no table
+knows it), **traps** (semantics, not encoding — the simulator is the spec until the hardware
+disagrees), and **corner cases the manual argues about**. The row is cheap. The datapath is not.
