@@ -35,3 +35,14 @@
 - When a slice is finished it is rebased onto `main` and the bookmark follows; `plans` is
   rebased onto the new tip. Both push together: `jj git push -b main -b plans`.
 - `base` is the imported template, so `base..` is the whole journey the report draws.
+
+## Two lanes
+
+- **Core lane** owns behaviour: `riscv/src/machine/*.spade`, `riscv/src/cpu.spade`, `os/`,
+  and `spec.rs` as the data.
+- **Docs lane** owns presentation: `html.rs`, `widgets.rs`, `views/*` (except `spec.rs`),
+  `docs/*.html`.
+- They meet at `spec.rs`: a region or field added there becomes a card on the map for free.
+- The docs lane may only render what the table or `facts.rs` knows — never a hand-typed number.
+- `make machine` writes the table's views; `make report` writes only the page that reads the
+  jj log, so core work does not drag report churn into every commit.

@@ -8,10 +8,11 @@ HAL := CARGO_TARGET_DIR=os/target cargo
 HAL_CRATE := os/hal/Cargo.toml
 KERNEL_TARGET := riscv32imac-unknown-none-elf
 
-.PHONY: help machine build verify sim bitstream pkg clean
+.PHONY: help machine report build verify sim bitstream pkg clean
 
 help:
 	@echo "  make machine    regenerate the machine's views from riscv/machine/src/spec.rs"
+	@echo "  make report     regenerate only docs/11-progress.html (reads jj)"
 	@echo "  make build      Spade -> Verilog -> Quartus project sources"
 	@echo "  make verify     unit sims: HAL seam, machine table, devices, generated bus, video, SDRAM"
 	@echo "  make sim        whole-core sim (APF + core_top), writes platform/sim/frame.png"
@@ -21,6 +22,9 @@ help:
 
 machine:    ## regenerate the Spade decode, the kernel constants and the docs page
 	$(MACHINE) run --quiet --manifest-path $(MACHINE_CRATE)
+
+report:     ## regenerate only the report page (reads jj and the tree, so it moves every commit)
+	$(MACHINE) run --quiet --manifest-path $(MACHINE_CRATE) -- --report
 
 build: machine  ## Spade -> Verilog -> Quartus project sources
 	./platform/build.sh

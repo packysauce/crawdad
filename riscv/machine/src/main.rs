@@ -17,7 +17,10 @@ use machine::{Invalid, Irq, Machine, Pocket, Region};
 use crate::facts::Facts;
 
 fn main() -> ExitCode {
-    let check = std::env::args().skip(1).any(|a| a == "--check");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let check = args.iter().any(|a| a == "--check");
+    // `--report` writes only the page that reads the world (the jj log, the tree).
+    let report_only = args.iter().any(|a| a == "--report");
 
     if let Err(invalid) = machine::check(Pocket::REGIONS, Pocket::IRQS) {
         eprintln!(
@@ -40,6 +43,9 @@ fn main() -> ExitCode {
     let mut stale = Vec::new();
 
     for view in &views {
+        if report_only && view.stable {
+            continue;
+        }
         let rendered = (view.render)(&facts);
         let path = root.join(view.path);
 
