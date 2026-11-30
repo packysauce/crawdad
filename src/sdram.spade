@@ -1,0 +1,238 @@
+// SDRAM controller for the Analogue Pocket's AS4C32M16MSA-6BIN.
+//
+// 32M x 16 mobile SDRAM: 4 banks x 8192 rows x 1024 columns, 64 MB, 1.8 V.
+// Byte masking via DQM. One open row at a time (single bank-open policy) — simple, and
+// enough to get a CPU off the ground; a per-bank row cache is a later optimisation.
+//
+// Clock agnostic within 70-110 MHz. Worst case here is 100 MHz (tCK = 10 ns):
+//   tRCD 18 ns -> 2 clocks, tRP 18 ns -> 2, tRC 60 ns -> 6, tRAS 42 ns -> 5,
+//   tRFC 72 ns -> 8, tMRD 12 ns -> 2, CL 3.
+// Refresh deadline is 8192 rows / 64 ms = 7.81 us: 780 clocks at 100 MHz, 580 at 74.25 MHz
+// (the APF clock). Refreshing at 500 satisfies both, so the threshold is set there and the
+// dispatch latency still has 80 clocks of slack at 74 MHz.
+// Re-check against the AS4C32M16MSA table before hardware. Every number is a one-line edit
+// here, and verify/sdram_model.v enforces whatever is written.
+
+enum Op {
+    Nop,
+    Act,
+    Rd,
+    Wr,
+    Pre,
+    Ref,
+    Mode,
+}
+
+enum State {
+    Boot,
+    Dispatch,
+    Issue,
+    Wait,
+    Capture,
+}
+
+struct Ctrl {
+    state: State,
+    op: Op,
+    timer: uint<16>,
+    init_step: uint<3>,
+    open_valid: bool,
+    open_bank: uint<2>,
+    open_row: uint<13>,
+    refi: uint<16>,
+}
+
+pub struct SdramOut {
+    addr: uint<13>,
+    ba: uint<2>,
+    dq_out: uint<16>,
+    dq_oe: bool,
+    dqm: uint<2>,
+    ras_n: bool,
+    cas_n: bool,
+    we_n: bool,
+    cs_n: bool,
+    cke: bool,
+    // handshake with whatever is upstream
+    ack: bool,      // request consumed this cycle (write data sampled now)
+    rdata: uint<16>,
+    rvalid: bool,   // read data valid this cycle
+}
+
+fn delay_of(op: Op) -> uint<16> {
+    match op {
+        Op::Act => 2,     // tRCD
+        Op::Rd => 2,      // CAS latency 3, minus the Issue->Wait transition
+        Op::Wr => 2,      // tWR
+        Op::Pre => 2,     // tRP
+        Op::Ref => 8,     // tRFC
+        Op::Mode => 2,    // tMRD
+        Op::Nop => 1,
+    }
+}
+
+// One clock of the controller: given the current control state and the request, produce the next.
+fn step(c: Ctrl, bank: uint<2>, row: uint<13>, req_valid: bool, req_write: bool) -> Ctrl {
+    // refresh early: dispatch + precharge latency must still beat the 780-clock deadline
+    let refresh_due: bool = c.refi >= 500;
+    let row_hit: bool = c.open_valid && (c.open_bank == bank) && (c.open_row == row);
+
+    let chosen: Op = if c.init_step != 0 {
+        if c.init_step == 4 { Op::Pre } else if c.init_step == 1 { Op::Mode } else { Op::Ref }
+    } else if refresh_due {
+        if c.open_valid { Op::Pre } else { Op::Ref }
+    } else if req_valid {
+        if row_hit {
+            if req_write { Op::Wr } else { Op::Rd }
+        } else if c.open_valid {
+            Op::Pre
+        } else {
+            Op::Act
+        }
+    } else {
+        Op::Nop
+    };
+
+    let op: Op = match c.state {
+        State::Dispatch => chosen,
+        _ => c.op,
+    };
+
+    let state: State = match (c.state, c.timer, c.op) {
+        (State::Boot, 0, _) => State::Dispatch,
+        (State::Boot, _, _) => State::Boot,
+        (State::Dispatch, _, _) => State::Issue,
+        (State::Issue, _, _) => State::Wait,
+        (State::Wait, 0, Op::Rd) => State::Capture,
+        (State::Wait, 0, _) => State::Dispatch,
+        (State::Wait, _, _) => State::Wait,
+        (State::Capture, _, _) => State::Dispatch,
+    };
+
+    let timer: uint<16> = match c.state {
+        State::Boot => if c.timer == 0 { 0 } else { trunc(c.timer - 1) },
+        State::Issue => delay_of(op),
+        State::Wait => if c.timer == 0 { 0 } else { trunc(c.timer - 1) },
+        _ => c.timer,
+    };
+
+    let issuing: bool = match c.state {
+        State::Issue => true,
+        _ => false,
+    };
+    let is_act: bool = match c.op { Op::Act => true, _ => false };
+    let is_pre: bool = match c.op { Op::Pre => true, _ => false };
+    let is_ref: bool = match c.op { Op::Ref => true, _ => false };
+
+    let init_step: uint<3> = if issuing && (c.init_step != 0) {
+        trunc(c.init_step - 1)
+    } else {
+        c.init_step
+    };
+
+    let open_valid: bool = if issuing && is_act {
+        true
+    } else if issuing && (is_pre || is_ref) {
+        false
+    } else {
+        c.open_valid
+    };
+
+    let open_bank: uint<2> = if issuing && is_act { bank } else { c.open_bank };
+    let open_row: uint<13> = if issuing && is_act { row } else { c.open_row };
+
+    let refi: uint<16> = if issuing && is_ref {
+        0
+    } else if c.refi >= 900 {
+        900
+    } else {
+        trunc(c.refi + 1)
+    };
+
+    Ctrl { state, op, timer, init_step, open_valid, open_bank, open_row, refi }
+}
+
+#[no_mangle]
+pub entity sdram(
+    clk: clock,
+    rst: bool,
+    req_valid: bool,
+    req_write: bool,
+    req_addr: uint<25>,
+    req_wdata: uint<16>,
+    req_be: uint<2>,
+    dq_in: uint<16>,
+) -> SdramOut {
+    // word address = {bank[2], row[13], col[10]}
+    let word: uint<25> = trunc(req_addr >> 1);
+    let col: uint<10> = trunc(word);
+    let row: uint<13> = trunc(word >> 10);
+    let bank: uint<2> = trunc(word >> 23);
+
+    reg(clk) c: Ctrl reset(rst: Ctrl {
+        state: State::Boot,
+        op: Op::Nop,
+        timer: 15000,
+        init_step: 4,
+        open_valid: false,
+        open_bank: 0,
+        open_row: 0,
+        refi: 0,
+    }) = step(c, bank, row, req_valid, req_write);
+
+    // capture, then present one cycle later so rvalid and rdata line up
+    reg(clk) rdata_r: uint<16> reset(rst: 0) = match c.state {
+        State::Capture => dq_in,
+        _ => rdata_r,
+    };
+    reg(clk) rvalid_r: bool reset(rst: false) = match c.state {
+        State::Capture => true,
+        _ => false,
+    };
+
+    let issuing: bool = match c.state {
+        State::Issue => true,
+        _ => false,
+    };
+    let is_wr: bool = match c.op { Op::Wr => true, _ => false };
+    let is_rd: bool = match c.op { Op::Rd => true, _ => false };
+
+    // command truth table; true = asserted (pin driven low)
+    let (ras, cas, we) = match c.op {
+        Op::Nop => (false, false, false),
+        Op::Act => (true, false, false),
+        Op::Rd => (false, true, false),
+        Op::Wr => (false, true, true),
+        Op::Pre => (true, false, true),
+        Op::Ref => (true, true, false),
+        Op::Mode => (true, true, true),
+    };
+    let col13: uint<13> = zext(col);
+
+    let out_addr: uint<13> = match c.op {
+        // burst length 1, sequential, CAS latency 3
+        Op::Mode => 0b0_0000_0011_0001,
+        // A10 high = precharge all banks
+        Op::Pre => 0b0_0100_0000_0000,
+        Op::Act => row,
+        Op::Rd => col13,
+        Op::Wr => col13,
+        _ => 0,
+    };
+
+    SdramOut {
+        addr: if issuing { out_addr } else { 0 },
+        ba: if issuing { bank } else { c.open_bank },
+        dq_out: req_wdata,
+        dq_oe: issuing && is_wr,
+        dqm: if req_be == 0b11 { 0b00 } else { trunc(~req_be) },
+        ras_n: !(issuing && ras),
+        cas_n: !(issuing && cas),
+        we_n: !(issuing && we),
+        cs_n: false,
+        cke: true,
+        ack: issuing && (is_rd || is_wr),
+        rdata: rdata_r,
+        rvalid: rvalid_r,
+    }
+}

@@ -285,15 +285,48 @@ assign cram1_we_n = 1;
 assign cram1_ub_n = 1;
 assign cram1_lb_n = 1;
 
-assign dram_a = 'h0;
-assign dram_ba = 'h0;
-assign dram_dq = {16{1'bZ}};
-assign dram_dqm = 'h0;
-assign dram_clk = 'h0;
-assign dram_cke = 'h0;
-assign dram_ras_n = 'h1;
-assign dram_cas_n = 'h1;
-assign dram_we_n = 'h1;
+// ---------------------------------------------------------------------------
+// SDRAM: the Spade controller from src/sdram.spade, driving the real
+// AS4C32M16MSA pins. No master is attached yet, so it just runs its init
+// sequence and refreshes; that is exactly what a CPU SoC will build on.
+// ---------------------------------------------------------------------------
+wire [56:0] sdram_out;
+wire [15:0] sdram_dq_i;
+wire [12:0] sdram_addr;
+wire [1:0]  sdram_ba;
+wire [15:0] sdram_dq_o;
+wire        sdram_dq_oe;
+wire [1:0]  sdram_dqm;
+wire        sdram_ras_n, sdram_cas_n, sdram_we_n, sdram_cs_n, sdram_cke;
+wire        sdram_ack, sdram_rvalid;
+wire [15:0] sdram_rdata;
+
+sdram sdram_inst (
+    .clk_i       ( clk_74a ),
+    .rst_i       ( ~reset_n ),
+    .req_valid_i ( 1'b0 ),
+    .req_write_i ( 1'b0 ),
+    .req_addr_i  ( 25'd0 ),
+    .req_wdata_i ( 16'd0 ),
+    .req_be_i    ( 2'b11 ),
+    .dq_in_i     ( sdram_dq_i ),
+    .output__    ( sdram_out )
+);
+
+assign { sdram_addr, sdram_ba, sdram_dq_o, sdram_dq_oe, sdram_dqm, sdram_ras_n,
+         sdram_cas_n, sdram_we_n, sdram_cs_n, sdram_cke, sdram_ack, sdram_rdata,
+         sdram_rvalid } = sdram_out;
+
+assign dram_a     = sdram_addr;
+assign dram_ba    = sdram_ba;
+assign dram_dq    = sdram_dq_oe ? sdram_dq_o : 16'hzzzz;
+assign sdram_dq_i = dram_dq;
+assign dram_dqm   = sdram_dqm;
+assign dram_clk   = clk_74a;
+assign dram_cke   = sdram_cke;
+assign dram_ras_n = sdram_ras_n;
+assign dram_cas_n = sdram_cas_n;
+assign dram_we_n  = sdram_we_n;
 
 assign sram_a = 'h0;
 assign sram_dq = {16{1'bZ}};

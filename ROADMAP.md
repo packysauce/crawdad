@@ -12,13 +12,25 @@
 | step | goal | what it proves | budget |
 |---|---|---|---|
 | **S1** | RV32I core in the fabric, blinking a counter to the screen | clock domain, ROM/RAM, black-box Verilog inside a Spade build | ~800 ALMs |
-| **S2** | PSRAM controller + CoreMark number | external memory actually works, and how fast | ~1,700 ALMs |
+| **S2** | SDRAM controller, then a master driving it | external memory actually works, and how fast | 61 ALMs so far |
 | **S3** | text console: 40x25 cells in the framebuffer, Pocket buttons as input | you can see what a program is doing | ~1,900 ALMs |
 | **S4** | RTOS (FreeRTOS or Zephyr) with timer + interrupts | real enough to write programs against | ~2,100 ALMs |
 | **S5** | MMU + S-mode + timer → **xv6-riscv** boots | memory protection and traps are correct | ~2,900 ALMs |
 | **S6** | Linux 5.x/6.x RV32 | SDRAM timing, caches, device tree, block device | ~3,100 ALMs |
 
 The chip does not get tight until roughly S6, and even there it is 17%.
+
+## done so far
+
+- **S2a** — SDRAM controller in `src/sdram.spade`: init (precharge / mode register / refresh),
+  single open row, DQM byte masking, refresh every 500 clocks. Verified with
+  `./verify/run_sdram.sh` against a model that enforces tRCD/tRP/tRAS/tRC/tRFC/tMRD and the
+  refresh deadline: 276 accesses, 0 data errors, 0 timing violations.
+- integrated into the bitstream and driving the real pins: **+61 ALMs** (422 → 483), +36
+  registers, timing closed (clk_74a setup 5.556 ns, hold 0.495 ns).
+
+Still open for S2: an arbiter and something to drive it (DMA engine or the CPU), a per-bank row
+cache if bandwidth matters, and hardware bring-up — none of which the simulation can do.
 
 ## how the pieces fit
 

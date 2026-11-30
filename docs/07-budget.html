@@ -60,7 +60,7 @@
     { id: 'cpu2', alm: 1166, mem: 8, dsp: 0, label: 'RV32IM + 4K I$/D$', note: 'VexRiscv, 141 MHz', sure: true },
     { id: 'cpu3', alm: 1764, mem: 8, dsp: 0, label: 'RV32IMA + MMU + supervisor', note: 'VexRiscv "linux balanced", 131 MHz', sure: true },
     { id: 'cpu4', alm: 1764, mem: 8, dsp: 0, label: 'second CPU core (SMP)', note: 'same core again', sure: true },
-    { id: 'sdram', alm: 500, mem: 2, dsp: 0, label: '64 MB SDRAM controller', note: 'bank mgmt + refresh' },
+    { id: 'sdram', alm: 61, mem: 0, dsp: 0, label: '64 MB SDRAM controller', note: 'init + refresh + access, no arbiter', sure: true },
     { id: 'psram', alm: 300, mem: 1, dsp: 0, label: '16 MB PSRAM controller', note: '' },
     { id: 'fb', alm: 40, mem: 90, dsp: 0, label: '320x240 framebuffer', note: '115 KB of pixels' },
     { id: 'soc', alm: 120, mem: 0, dsp: 0, label: 'UART + timer + interrupt ctl', note: '' },

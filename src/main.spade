@@ -1,3 +1,5 @@
+mod sdram;
+
 // Video generator for an Analogue Pocket openFPGA core, written in Spade.
 //
 // Timing ported from the Canonical "core-template" core_top.v: 12.288 MHz pixel
