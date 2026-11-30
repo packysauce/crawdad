@@ -1,0 +1,145 @@
+<style>
+  #bd { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7); }
+  #bd .hd { font-weight: 600; margin-bottom: 2px; }
+  #bd .note { color: var(--M); font-size: 12px; }
+  #bd .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #bd button { font: 12px ui-monospace, Menlo, monospace; padding: 4px 10px; border-radius: 4px;
+               border: 1px solid var(--B); background: var(--C); color: var(--F); cursor: pointer; }
+  #bd button:hover { border-color: var(--A); }
+  #bd button.on { border-color: var(--A); color: var(--A); }
+  #bd label { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; cursor: pointer; }
+  #bd .bar { height: 10px; border-radius: 3px; background: var(--B); overflow: hidden; margin: 4px 0 2px; }
+  #bd .fill { height: 100%; background: var(--A); width: 0%; transition: width .18s; }
+  #bd .over { background: #b3261e; }
+</style>
+
+<div id="bd" style="font-size:13px;line-height:1.5;color:var(--F)">
+  <div class="hd">what fits in 18,480 ALMs</div>
+  <div class="note" style="margin-bottom:12px">
+    Tick blocks and watch the three budgets. The chip: 18,480 ALMs, 308 M10K, 66 DSP
+    (from your own <span class="mono">ap_core.fit.summary</span>). CPU figures are VexRiscv's
+    published Cyclone V synthesis results; controllers and peripherals are estimates and labelled.
+  </div>
+
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+    <button data-preset="now" class="on">as built now</button>
+    <button data-preset="cpu">RV32I test CPU</button>
+    <button data-preset="rtos">RTOS SoC</button>
+    <button data-preset="linux">Linux</button>
+  </div>
+
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px">
+    <div id="list"></div>
+    <div>
+      <div class="mono" style="display:flex;justify-content:space-between">
+        <span>ALMs</span><span><b id="almTxt">0</b> / 18,480</span>
+      </div>
+      <div class="bar"><div class="fill" id="almBar"></div></div>
+      <div class="mono" style="display:flex;justify-content:space-between;margin-top:10px">
+        <span>M10K blocks</span><span><b id="memTxt">0</b> / 308</span>
+      </div>
+      <div class="bar"><div class="fill" id="memBar"></div></div>
+      <div class="mono" style="display:flex;justify-content:space-between;margin-top:10px">
+        <span>DSP blocks</span><span><b id="dspTxt">0</b> / 66</span>
+      </div>
+      <div class="bar"><div class="fill" id="dspBar"></div></div>
+      <div id="verdict" class="note" style="margin-top:14px;border-left:2px solid var(--B);padding-left:10px"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const ALM_MAX = 18480, MEM_MAX = 308, DSP_MAX = 66;
+
+  // alm/m10k/dsp, label, note, measured?
+  const PARTS = [
+    { id: 'apf', alm: 422, mem: 2, dsp: 0, label: 'APF framework + your video core', note: 'your fit report', sure: true },
+    { id: 'cpu1', alm: 352, mem: 0, dsp: 0, label: 'RV32I core (small)', note: 'VexRiscv, 174 MHz', sure: true },
+    { id: 'cpu2', alm: 1166, mem: 8, dsp: 0, label: 'RV32IM + 4K I$/D$', note: 'VexRiscv, 141 MHz', sure: true },
+    { id: 'cpu3', alm: 1764, mem: 8, dsp: 0, label: 'RV32IMA + MMU + supervisor', note: 'VexRiscv "linux balanced", 131 MHz', sure: true },
+    { id: 'cpu4', alm: 1764, mem: 8, dsp: 0, label: 'second CPU core (SMP)', note: 'same core again', sure: true },
+    { id: 'sdram', alm: 500, mem: 2, dsp: 0, label: '64 MB SDRAM controller', note: 'bank mgmt + refresh' },
+    { id: 'psram', alm: 300, mem: 1, dsp: 0, label: '16 MB PSRAM controller', note: '' },
+    { id: 'fb', alm: 40, mem: 90, dsp: 0, label: '320x240 framebuffer', note: '115 KB of pixels' },
+    { id: 'soc', alm: 120, mem: 0, dsp: 0, label: 'UART + timer + interrupt ctl', note: '' },
+    { id: 'audio', alm: 40, mem: 0, dsp: 0, label: 'I2S audio out', note: '' },
+    { id: 'blk', alm: 250, mem: 4, dsp: 0, label: 'block device over APF file API', note: 'how cores already read ROMs' },
+  ];
+
+  const PRESETS = {
+    now: ['apf'],
+    cpu: ['apf', 'cpu1'],
+    rtos: ['apf', 'cpu2', 'psram', 'soc', 'fb'],
+    linux: ['apf', 'cpu3', 'sdram', 'soc', 'fb', 'blk', 'audio'],
+  };
+
+  const state = new Set(PRESETS.now);
+  const list = document.getElementById('list');
+
+  PARTS.forEach(p => {
+    const row = document.createElement('label');
+    row.innerHTML =
+      '<input type="checkbox" data-id="' + p.id + '"' + (state.has(p.id) ? ' checked' : '') + '>' +
+      '<span style="flex:1">' + p.label +
+        '<span class="note" style="display:block">' + p.note +
+          (p.sure ? ' · measured' : ' · estimate') + '</span></span>' +
+      '<span class="mono note">' + p.alm + '</span>';
+    row.querySelector('input').addEventListener('change', e => {
+      e.target.checked ? state.add(p.id) : state.delete(p.id);
+      render();
+    });
+    list.appendChild(row);
+  });
+
+  function sum() {
+    let a = 0, m = 0, d = 0;
+    PARTS.forEach(p => { if (state.has(p.id)) { a += p.alm; m += p.mem; d += p.dsp; } });
+    return { a, m, d };
+  }
+
+  function render() {
+    const { a, m, d } = sum();
+    document.getElementById('almTxt').textContent = a.toLocaleString();
+    document.getElementById('memTxt').textContent = m;
+    document.getElementById('dspTxt').textContent = d;
+
+    const set = (barId, val, max) => {
+      const el = document.getElementById(barId);
+      el.style.width = Math.min(100, val / max * 100) + '%';
+      el.classList.toggle('over', val > max);
+    };
+    set('almBar', a, ALM_MAX);
+    set('memBar', m, MEM_MAX);
+    set('dspBar', d, DSP_MAX);
+
+    const pct = (a / ALM_MAX * 100).toFixed(1);
+    const v = document.getElementById('verdict');
+    v.innerHTML = a > ALM_MAX
+      ? '<b>Does not fit.</b> ' + pct + '% of the fabric — the fitter will either fail or run the design at a humiliating clock.'
+      : '<b>Fits — ' + pct + '% of the fabric.</b> ' +
+        (state.has('cpu3')
+          ? 'A Linux-capable RV32 core plus memory controller and framebuffer still leaves ' +
+            (ALM_MAX - a).toLocaleString() + ' ALMs for whatever the SoC drives.'
+          : state.has('cpu2')
+          ? 'Comfortable: an RTOS-class SoC with external RAM and a framebuffer is a light load here.'
+          : state.has('cpu1')
+          ? 'A toy CPU next to the video path. This is the "does my pipeline work" build.'
+          : 'The video core alone, which is where you are today: 2% of the chip.');
+  }
+
+  document.querySelectorAll('button[data-preset]').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('button[data-preset]').forEach(x => x.classList.remove('on'));
+      b.classList.add('on');
+      state.clear();
+      PRESETS[b.dataset.preset].forEach(id => state.add(id));
+      document.querySelectorAll('#list input').forEach(i => { i.checked = state.has(i.dataset.id); });
+      render();
+    });
+  });
+
+  render();
+})();
+</script>
