@@ -24,3 +24,4 @@ sim/vscode/node_modules/
 sim/vscode/out/
 sim/vscode/preview*.html
 riscv/isa/target/
+sim/dap/target/
