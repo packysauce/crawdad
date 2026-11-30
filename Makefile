@@ -4,7 +4,12 @@ SHELL := /bin/bash
 .PHONY: help build verify sim bitstream pkg clean
 
 help:
-	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F'##' '{printf "  %-12s %s\n", substr($1,1,index($1,":")-1), $2}'
+	@echo "  make build      Spade -> Verilog -> Quartus project sources"
+	@echo "  make verify     unit sims: video timing diff + SDRAM timing model"
+	@echo "  make sim        whole-core sim (APF + core_top), writes sim/frame.png"
+	@echo "  make bitstream  Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r"
+	@echo "  make pkg        SD-card zip"
+	@echo "  make clean"
 
 build:      ## Spade -> Verilog -> Quartus project sources
 	./build.sh
