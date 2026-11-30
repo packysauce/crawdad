@@ -3,22 +3,10 @@
 // The parameterisation is the point: PROGADDR_RESET and STACKADDR come from the machine
 // table's idea of where BRAM is, and the optional look-ahead/IRQ plumbing is tied off so
 // Spade sees one small entity instead of forty ports.
-// Port names carry Spade's `_i`/`_o` convention: an extern entity maps inputs to
-// `<name>_i` and outputs to `<name>_o`.
+`include "../hdl/extern_ports.vh"
+
 module picorv32_core (
-    input  clk_i,
-    input  resetn_i,
-    output trap_o,
-
-    output        mem_valid_o,
-    output        mem_instr_o,
-    input         mem_ready_i,
-    output [31:0] mem_addr_o,
-    output [31:0] mem_wdata_o,
-    output [ 3:0] mem_wstrb_o,
-    input  [31:0] mem_rdata_i,
-
-    input  irq_i
+`PICORV32_CORE_PORTS
 );
     picorv32 #(
         .ENABLE_COUNTERS(1),

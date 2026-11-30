@@ -12,6 +12,7 @@ use crate::facts::Facts;
 pub mod bench;
 pub mod docs;
 pub mod kernel;
+pub mod ports;
 pub mod progress;
 pub mod spade;
 pub mod widgets;
@@ -24,7 +25,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Machine>() -> [View; 5] {
+pub fn all<M: Machine>() -> [View; 6] {
     [
         View {
             path: "riscv/src/machine/main.spade",
@@ -44,6 +45,11 @@ pub fn all<M: Machine>() -> [View; 5] {
         View {
             path: "riscv/bench/device_io.vh",
             render: |_| bench::render(),
+            stable: true,
+        },
+        View {
+            path: "riscv/hdl/extern_ports.vh",
+            render: |_| ports::render(),
             stable: true,
         },
         View {
