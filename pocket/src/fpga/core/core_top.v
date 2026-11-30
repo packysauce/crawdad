@@ -562,7 +562,7 @@ assign video_hs = vidout_hs;
         .output__  ( spade_video )
     );
 
-    wire [23:0] vidout_rgb  = spade_video[26:19];
+    wire [23:0] vidout_rgb  = { spade_video[26:19], spade_video[18:11], spade_video[10:3] };
     wire        vidout_de   = spade_video[2];
     wire        vidout_vs   = spade_video[1];
     wire        vidout_hs   = spade_video[0];

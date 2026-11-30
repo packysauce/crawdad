@@ -6,3 +6,6 @@ pocket/src/fpga/db/
 pocket/src/fpga/incremental_db/
 verify/sim
 *.vqm
+sim/frame.ppm
+sim/build/
+sim/pocketsim

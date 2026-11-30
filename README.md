@@ -60,6 +60,33 @@ video spade_video_inst (
 );
 ```
 
+## Simulation
+
+`./sim/run_pocket.sh` boots the whole thing in iverilog — APF framework, `core_top`, the Spade
+video generator and the SDRAM controller — captures a frame and writes `sim/frame.png`. About
+25 s for three frames.
+
+```
+framework out of reset at 441326000
+--- video: 3 frames, 76800 pixels captured
+--- dram: 1 MRS, 4858 refresh, 0 activate, 2485508 nop
+RESULT: PASS - video frames captured, SDRAM initialised and refreshing
+```
+
+Three things make this work without hardware:
+
+- `sim/quartus_stubs.v` — behavioural stand-ins for `altera_pll`, `altsyncram`,
+  `altddio_bidir` and `altddio_out`. Not vendor models, no timing meaning.
+- `sim/hoist_decls.py` — Quartus accepts signals used before they are declared, iverilog does
+  not, so patched copies are generated under `sim/build/` instead of editing vendor RTL.
+- `force top.ic.reset_n` — the core's reset is released by a host command over the bridge, and
+  there is no host in a testbench, so the harness asserts it directly.
+
+The first run of this caught a real bug: `core_top.v` unpacked only the red byte of the
+packed `{r,g,b,de,vs,hs}` word, so the Pocket would have shown a blue screen. It is exactly
+the kind of mistake that survives four frames of cycle-accurate unit testing because the unit
+test never looked at the whole picture.
+
 ## Verification
 
 `./verify/run.sh` runs 4 frames (614,401 cycles, 844,800 checks) against a replica of the
