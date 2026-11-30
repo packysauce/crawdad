@@ -1,0 +1,64 @@
+// Video generator for an Analogue Pocket openFPGA core, written in Spade.
+//
+// Timing ported from the Canonical "core-template" core_top.v: 12.288 MHz pixel
+// clock, 400 clocks per line (320 visible, 10 back porch), 512 lines per frame
+// (240 visible, 10 back porch), 60 Hz.
+//
+// The Verilog wrapper only wires these ports to the APF video bus and packs the
+// three colour bytes into video_rgb.
+
+struct VideoOut {
+    r: uint<8>,
+    g: uint<8>,
+    b: uint<8>,
+    de: bool,
+    vs: bool,
+    hs: bool,
+}
+
+// Scrolling diagonal gradient. Cheap on purpose: no comparators, just add+widen.
+fn pixel(x: uint<10>, y: uint<10>, frame: uint<8>) -> (uint<8>, uint<8>, uint<8>) {
+    let x8: uint<8> = trunc(x);
+    let y8: uint<8> = trunc(y);
+    (x8 +. frame, y8, x8 +. y8 +. frame)
+}
+
+#[no_mangle]
+entity video(clk: clock, rst: bool) -> VideoOut {
+    // Integer pixel coordinates including blanking.
+    reg(clk) x: uint<10> reset(rst: 0) = if x == 399 { 0 } else { trunc(x +. 1) };
+    reg(clk) y: uint<10> reset(rst: 0) = if x == 399 {
+        if y == 511 { 0 } else { trunc(y +. 1) }
+    } else { y };
+
+    // Free-running frame counter, used as the animation phase.
+    reg(clk) frame: uint<8> reset(rst: 0) =
+        if (x == 0) && (y == 0) { trunc(frame +. 1) } else { frame };
+
+    // Visible region is 320x240 inset by the 10 px back porch.
+    let visible = (x >= 10) && (x < 330) && (y >= 10) && (y < 250);
+    let (r, g, b) = if visible {
+        pixel(x -. 10, y -. 10, frame)
+    } else {
+        (0u8, 0u8, 0u8)
+    };
+
+    // Same one-cycle registration the Verilog had: outputs are computed from the
+    // current counters and appear on the next edge.
+    reg(clk) r_out: uint<8> reset(rst: 0) = r;
+    reg(clk) g_out: uint<8> reset(rst: 0) = g;
+    reg(clk) b_out: uint<8> reset(rst: 0) = b;
+
+    reg(clk) de_out: bool reset(rst: false) = visible;
+    reg(clk) vs_out: bool reset(rst: false) = (x == 0) && (y == 0);
+    reg(clk) hs_out: bool reset(rst: false) = x == 3;
+
+    VideoOut {
+        r: r_out,
+        g: g_out,
+        b: b_out,
+        de: de_out,
+        vs: vs_out,
+        hs: hs_out,
+    }
+}
