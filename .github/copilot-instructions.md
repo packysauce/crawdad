@@ -36,6 +36,15 @@
   rebased onto the new tip. Both push together: `jj git push -b main -b plans`.
 - `base` is the imported template, so `base..` is the whole journey the report draws.
 
+## The window (sim/ui)
+
+- `sim/ui` is a standalone workspace: gpui is heavy and pre-1.0, so `make verify` does not pay for it.
+  `make ui` runs its tests, including the headless screenshot that asserts glyphs.
+- Run it with `cargo run --bin crawdad-ui` (add `report` to open on the report tab).
+- Widgets take `theme::Tokens`; `rgb(` outside `theme.rs` fails `tests/theme.rs`.
+- Read `.github/skills/gpui/SKILL.md` before touching it: the font and theme traps there each
+  cost a debugging session.
+
 ## Two lanes
 
 - **Core lane** owns behaviour: `riscv/src/machine/*.spade`, `riscv/src/cpu.spade`, `os/`,
