@@ -49,8 +49,15 @@ pub fn stack(root: &Path) -> Vec<Commit> {
     );
     // `trunk()` is the root commit in a repo with no remote, so `main` is the baseline.
     // `main..` is everything above the baseline, including the plan changes stacked above @.
-    // `base` is the imported template; `main` follows the tip so it can be pushed.
-    let out = run(root, &["log", "-r", "base..", "--no-graph", "-T", FORMAT]);
+    // `base` is the imported template; a fresh checkout may not have it, so fall back to
+    // main and then to a window, rather than reporting an empty roadmap.
+    let mut out = String::new();
+    for revset in ["base..", "main..", "152720..@"] {
+        out = run(root, &["log", "-r", revset, "--no-graph", "-T", FORMAT]);
+        if !out.trim().is_empty() {
+            break;
+        }
+    }
     let mut commits: Vec<Commit> = out
         .lines()
         .collect::<Vec<&str>>()
