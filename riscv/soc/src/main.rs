@@ -19,6 +19,8 @@ use soc::facts::Facts;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let check = args.iter().any(|a| a == "--check");
+    // `--json` prints the report for a renderer that is not Rust: a webview reads stdout.
+    let json = args.iter().any(|a| a == "--json");
     // `--report` writes only the page that reads the world (the jj log, the tree).
     let report_only = args.iter().any(|a| a == "--report");
 
@@ -32,6 +34,12 @@ fn main() -> ExitCode {
 
     let root = repo_root();
     let views = views::all::<Crawdad>();
+
+    if json {
+        let facts = Facts::collect(&root);
+        print!("{}", views::json::render::<Crawdad>(&facts));
+        return ExitCode::SUCCESS;
+    }
 
     // The progress page reads the jj log, so it is regenerated but never compared.
     let facts = if check && views.iter().all(|v| v.stable) {

@@ -11,6 +11,7 @@ use soc::facts::Facts;
 
 pub mod bench;
 pub mod docs;
+pub mod json;
 pub mod kernel;
 pub mod manual;
 pub mod ports;

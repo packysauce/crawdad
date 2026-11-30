@@ -70,8 +70,9 @@ sim:        ## whole-core sim: APF + core_top, writes platform/sim/frame.png
 ui:         ## the window's components, headless: proves the machine view draws (heavy, standalone)
 	cd sim/ui && cargo test --lib && cargo test --test theme && cargo test --test screenshot
 
-vscode:     ## the same page as a webview: compile, check the wrapper, render both palettes
-	cd sim/vscode && npx tsc -p . && node scripts/check.mjs && node scripts/preview.mjs && node scripts/preview.mjs --dark
+vscode:     ## the report as a webview: compile both halves, check the renderer, render both palettes
+	cd sim/vscode && npx tsc -p tsconfig.json && npx tsc -p tsconfig.app.json \
+	  && node scripts/check.mjs && node scripts/preview.mjs && node scripts/preview.mjs --dark
 
 bitstream:  ## Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r
 	./platform/quartus.sh

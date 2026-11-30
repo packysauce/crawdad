@@ -1,22 +1,20 @@
-// The extension: one command, one panel.
+// The extension: one command, one panel, and no renderer of its own.
 //
-// It runs the same generator `make report` runs, and shows what it wrote. No second renderer,
-// no duplicated facts — the panel is the file.
+// It asks the soc crate for the model (`--json`), hands it to the webview with the app that
+// draws it, and never touches the page again. Regenerating is re-running the generator, which is
+// the same thing `make report` does — so the panel and the published page cannot disagree.
 
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import * as vscode from "vscode";
 
+import { page } from "./assets";
 import { nonce, webviewDocument } from "./webview";
 
 const run = promisify(execFile);
 
-/** Where the report lands, relative to the repository root. */
-const REPORT = join("docs", "11-progress.html");
-
-/** The crate that writes it. */
+/** The crate that owns the table. */
 const CRATE = join("riscv", "soc", "Cargo.toml");
 
 export function activate(context: vscode.ExtensionContext): void {
@@ -42,12 +40,16 @@ async function showReport(context: vscode.ExtensionContext): Promise<void> {
     "crawdad.report",
     "Crawdad",
     vscode.ViewColumn.Active,
-    // The page is self-contained: no local resources, no remote loads.
+    // The document is self-contained: no local resources, no remote loads, nothing to allow.
     { enableScripts: true, localResourceRoots: [] },
   );
 
   const render = async (): Promise<void> => {
-    panel.webview.html = webviewDocument(await generate(root), nonce());
+    const model = await generate(root);
+    panel.webview.html = webviewDocument(
+      await page(context.extensionPath, model),
+      nonce(),
+    );
   };
 
   panel.webview.onDidReceiveMessage(
@@ -69,17 +71,22 @@ async function showReport(context: vscode.ExtensionContext): Promise<void> {
 }
 
 /**
- * Regenerate the page and return its text.
+ * Ask the crate for the model.
  *
- * The generator writes a file rather than a stdout stream because it also writes the Spade and
- * Kernel views; `--report` limits it to the one page that reads the working copy's history.
+ * Stdout rather than a file: a page generated into the tree can go stale, and this one is only
+ * ever as old as the panel showing it.
  */
 async function generate(root: string): Promise<string> {
-  await run("cargo", ["run", "--quiet", "--manifest-path", CRATE, "--", "--report"], {
-    cwd: root,
-    env: { ...process.env, CARGO_TARGET_DIR: join("riscv", "build", "soc") },
-  });
-  return readFile(join(root, REPORT), "utf8");
+  const { stdout } = await run(
+    "cargo",
+    ["run", "--quiet", "--manifest-path", CRATE, "--", "--json"],
+    {
+      cwd: root,
+      env: { ...process.env, CARGO_TARGET_DIR: join("riscv", "build", "soc") },
+      maxBuffer: 8 * 1024 * 1024,
+    },
+  );
+  return stdout;
 }
 
 function workspaceRoot(): string | undefined {

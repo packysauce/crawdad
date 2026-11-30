@@ -1,41 +1,39 @@
-// The webview document around a generated fragment.
+// The webview document: a model, a stylesheet and the app that draws them.
 //
-// The page the SoC crate writes is already a fragment: a <style> block, a <div id="pg">, a
-// <script>. A webview wants exactly that, plus three things a bare file does not need —
-// a content-security-policy, a nonce on the inline script, and the editor's own colours.
-// This function is the whole port, and it is pure so `scripts/preview.mjs` can run it.
+// The report is no longer an HTML fragment handed to a browser — the soc crate prints the model
+// as JSON, `app.ts` draws it with the editor's own theme, and this function is the only thing
+// that knows how the three parts fit together. It stays pure so `scripts/preview.mjs` can render
+// the same document outside VS Code.
+
+/** The three pieces a webview page is made of. */
+export interface Page {
+  /** The report as JSON, from `cargo run -- --json`. */
+  model: string;
+  /** `media/report.css`, plus the role block that came with the model. */
+  css: string;
+  /** `out/app.js`, the renderer. */
+  app: string;
+}
 
 /**
- * Wrap the report fragment for a webview.
+ * Wrap the pieces in a document the editor will run.
  *
- * @param fragment the generated page, already containing `<style>`, markup and `<script>`
- * @param nonce    a per-render token; the fragment's inline script is allowed by it
+ * Styles are cosmetic and the app also sets a few from script, so `unsafe-inline` is right for
+ * them. A nonce in `style-src` would silently switch `unsafe-inline` off and block every style
+ * the app applies at runtime. Scripts get the nonce instead.
  */
-export function webviewDocument(fragment: string, nonce: string): string {
-  // Styles are cosmetic and the page also sets a few from script, so `unsafe-inline` is right
-  // for them. A nonce in `style-src` would silently switch `unsafe-inline` off and block every
-  // style the report applies at runtime. Scripts get the nonce instead.
+export function webviewDocument(page: Page, nonce: string): string {
   const csp = [
     "default-src 'none'",
     "style-src 'unsafe-inline'",
     `script-src 'nonce-${nonce}'`,
   ].join("; ");
 
-  // The editor publishes its palette as CSS variables on the document element; the report's
-  // own style block prefers them and falls back to the browser defaults.
-  const scripted = fragment.replace("<script>", `<script nonce="${nonce}">`);
-
-  // Host-side behaviour, kept out of the page so the browser report has no notion of a host.
-  // `acquireVsCodeApi` is the only channel back to the extension and may be called once, so it
-  // happens here, guarded: in a plain browser the report still runs, just without the host.
-  const host = `<script nonce="${nonce}">
-const host = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : undefined;
-addEventListener("keydown", (event) => {
-  if (host && event.key === "r" && !event.metaKey && !event.ctrlKey) {
-    host.postMessage("refresh");
-  }
-});
-</script>`;
+  // Both blocks are text inside a `<script>`, so a `</script` in either would end it early: in
+  // the model it is a title, in the app it would be a string. `\/` is a legal escape in JSON and
+  // in a JavaScript string, so the payload survives byte for byte.
+  const model = page.model.replace(/<\//g, "<\\/");
+  const app = page.app.replace(/<\/(script)/gi, "<\\/$1");
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -43,11 +41,14 @@ addEventListener("keydown", (event) => {
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<style>body { margin: 0; color: var(--vscode-editor-foreground); background: var(--vscode-editor-background); }</style>
+<style>${page.css}</style>
 </head>
 <body>
-${scripted}
-${host}
+<script type="application/json" id="model">${model}</script>
+<script nonce="${nonce}">${app}</script>
+<script nonce="${nonce}">
+crawdadRender(JSON.parse(document.getElementById("model").textContent));
+</script>
 </body>
 </html>`;
 }
