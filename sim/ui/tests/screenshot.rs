@@ -8,9 +8,9 @@
 
 use std::sync::Arc;
 
-use gpui::{px, size, AppContext, Entity, IntoElement, ParentElement, Render, Styled, Window};
 use crawdad_ui::workbench::Workbench;
-use machine::{Machine as Table, Pocket};
+use gpui::{px, size, AppContext, Entity, IntoElement, ParentElement, Render, Styled, Window};
+use soc::{Crawdad, Layout};
 
 fn main() {
     it_renders_to_pixels();
@@ -57,10 +57,17 @@ fn it_renders_to_pixels() {
     .expect("window open");
 
     let image = cx.capture_screenshot(handle.into()).expect("renderer");
-    assert_eq!(image.dimensions(), (1280, 960), "640x480 at the 2x test scale");
+    assert_eq!(
+        image.dimensions(),
+        (1280, 960),
+        "640x480 at the 2x test scale"
+    );
 
     let drawn = drawn_pixels(&image);
-    assert!(drawn > 2_000, "only {drawn} drawn pixels: the panels did not paint");
+    assert!(
+        drawn > 2_000,
+        "only {drawn} drawn pixels: the panels did not paint"
+    );
 
     // Glyphs, not just shapes. This is the regression test for a silent failure: without the
     // `font-kit` feature the platform installs NoopTextSystem and the page renders with no text
@@ -72,11 +79,17 @@ fn it_renders_to_pixels() {
             r < 90 && g < 90 && b < 90
         })
         .count();
-    assert!(dark > 500, "only {dark} dark pixels: the text did not render");
+    assert!(
+        dark > 500,
+        "only {dark} dark pixels: the text did not render"
+    );
 
     // The page is generated from the table, so the table's own claims are the assertion.
-    let regions = Pocket::REGIONS.len();
-    assert!(regions >= 6, "expected the machine's regions, got {regions}");
+    let regions = Crawdad::REGIONS.len();
+    assert!(
+        regions >= 6,
+        "expected the machine's regions, got {regions}"
+    );
 
     let png = "target/machine-view.png";
     image.save(png).expect("write png");

@@ -57,7 +57,7 @@
     <tr><td class="k">trunc(x)</td><td>x as u8</td><td>keep the low bits</td></tr>
     <tr><td class="k">#[no_mangle]</td><td>same</td>
         <td>keeps the module name; without it you get
-            <span class="mono">\pocket_spade::machine::region_bases</span> and Quartus truncates
+            <span class="mono">\crawdad::soc::region_bases</span> and Quartus truncates
             at the <span class="mono">#</span></td></tr>
   </table>
   <p class="note">
@@ -102,7 +102,7 @@ pub entity sdram(...) -&gt; SdramOut {
   <h3>the practice</h3>
   <p>
     The habit is to declare the shape you want and let a red build become the to-do list. Not
-    "write a console", but "the table says the machine has a console, so say so in a place the
+    "write a console", but "the table says the SoC has a console, so say so in a place the
     compiler can see" — and then follow the error.
   </p>
 <pre>// riscv/src/machine/main.spade, generated from the table

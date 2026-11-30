@@ -6,7 +6,7 @@
 //! printing.
 //!
 //! The components are deliberately small and named: a [`chip`], a [`panel`], a [`bit_ladder`],
-//! and the [`Machine`] view that arranges them. A second screen (registers, a trace, a
+//! and the [`Target`] view that arranges them. A second screen (registers, a trace, a
 //! framebuffer) reuses them.
 
 #![deny(clippy::wildcard_enum_match_arm)]
@@ -15,7 +15,7 @@ pub mod model;
 pub mod workbench;
 
 use gpui::{div, prelude::*, px, rgb, Div, SharedString};
-use machine::{bus_bits, Kind, Machine as Table, Pocket, DEVICE_OUT};
+use soc::{bus_bits, Crawdad, Kind, Layout, DEVICE_OUT};
 
 /// A small labelled box — the atom every panel is made of.
 pub fn chip(label: impl Into<SharedString>, value: impl Into<SharedString>, lit: bool) -> Div {
@@ -29,7 +29,12 @@ pub fn chip(label: impl Into<SharedString>, value: impl Into<SharedString>, lit:
         .rounded_md()
         .border_1()
         .border_color(rgb(accent))
-        .child(div().text_xs().text_color(rgb(0x5b616e)).child(label.into()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(0x5b616e))
+                .child(label.into()),
+        )
         .child(div().text_sm().child(value.into()))
 }
 
@@ -43,7 +48,12 @@ pub fn panel(title: impl Into<SharedString>, body: Div) -> Div {
         .rounded_lg()
         .border_1()
         .border_color(rgb(0xd3d6dd))
-        .child(div().text_xs().text_color(rgb(0x5b616e)).child(title.into()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(0x5b616e))
+                .child(title.into()),
+        )
         .child(body)
 }
 
@@ -73,7 +83,12 @@ pub fn bit_ladder() -> Div {
                         .text_xs()
                         .child(field.name),
                 )
-                .child(div().text_xs().text_color(rgb(0x5b616e)).child(format!("{bits}b"))),
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(0x5b616e))
+                        .child(format!("{bits}b")),
+                ),
         );
     }
     row
@@ -83,9 +98,13 @@ pub fn bit_ladder() -> Div {
 pub struct MachineView;
 
 impl Render for MachineView {
-    fn render(&mut self, _window: &mut gpui::Window, _cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        _cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
         let mut regions = div().flex().flex_col().gap_1();
-        for region in Pocket::REGIONS {
+        for region in Crawdad::REGIONS {
             let lit = region.device.is_some();
             let kind = match region.kind {
                 Kind::Ram => "ram",
@@ -99,12 +118,8 @@ impl Render for MachineView {
         }
 
         let mut clocks = div().flex().flex_col().gap_1();
-        for clock in Pocket::CLOCKS {
-            clocks = clocks.child(chip(
-                format!("{} Hz", clock.hz),
-                clock.name,
-                true,
-            ));
+        for clock in Crawdad::CLOCKS {
+            clocks = clocks.child(chip(format!("{} Hz", clock.hz), clock.name, true));
         }
 
         div()
@@ -115,7 +130,7 @@ impl Render for MachineView {
             .size_full()
             .bg(rgb(0xf4f5f7))
             .text_color(rgb(0x16181d))
-            .child(div().text_2xl().child(Pocket::NAME))
+            .child(div().text_2xl().child(Crawdad::NAME))
             .child(panel("regions", regions))
             .child(panel("clocks", clocks))
             .child(panel(

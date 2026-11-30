@@ -25,9 +25,9 @@ Three concepts at the root, plus the two directories that span all of them.
 
 | path | what |
 |---|---|
-| `riscv/` | **the machine** — Spade RTL, the vendor core, unit testbenches |
+| `riscv/` | **the SoC** — Spade RTL, the vendor CPU, unit testbenches |
 | `platform/` | **the Pocket** — APF seam, Quartus project, core JSONs, whole-core sim, bitstream scripts |
-| `os/` | **the kernel** — the HAL seam that the machine fills, and the kernel to come |
+| `os/` | **crawdad OS** — the kernel, and the HAL seam the SoC fills |
 | `docs/` | explainers, placement data, `PLAN.md`, `ROADMAP.md` |
 | `tools/` | scripts that serve all three |
 
@@ -36,9 +36,9 @@ Inside them:
 | path | what |
 |---|---|
 | `riscv/src/main.spade` | the actual hardware design |
-| `riscv/machine/` | the machine as a Rust type — memory map, registers, IRQs as associated consts — plus the wiring the kernel consumes and the views it generates |
+| `riscv/soc/` | the SoC as a Rust type — memory map, registers, IRQs, clocks as associated consts — plus the wiring the kernel consumes and the views it generates |
 | `os/hal/` | the seam between kernel and machine: the slots a machine fills and the platform it seals |
-| `riscv/machine/src/consts.rs` | generated: the same table as constants, which the kernel links against (`machine::CONSOLE_BASE`) |
+| `riscv/soc/src/consts.rs` | generated: the same table as constants, which the kernel links against (`soc::CONSOLE_BASE`) |
 | `riscv/swim.toml` | Spade build config |
 | `riscv/vendor/picorv32/` | the CPU, to be imported as a black box into the Spade top |
 | `riscv/verify/` | iverilog testbenches: video timing diff, SDRAM timing model |
@@ -64,15 +64,15 @@ Inside them:
 
 `make` prints the same list, plus the whole-core sim.
 
-The machine is a type in `riscv/machine/src/spec.rs` — `struct Pocket`, implementing a
+The SoC is a type in `riscv/soc/src/spec.rs` — `struct Crawdad`, implementing a
 `Machine` trait of associated consts, each entry built by a `const fn`. It is all checked at
 compile time: a region that overlaps, a size that is not a power of two, or a base that is
 not aligned does not build. `make machine` regenerates its three views —
-`riscv/src/machine/main.spade`, `riscv/machine/src/consts.rs`, `riscv/src/machine/bram.spade` — and `make verify`
+`riscv/src/soc/main.spade`, `riscv/soc/src/consts.rs`, `riscv/src/soc/bram.spade` — and `make verify`
 fails if any of them is stale, so an address is written once.
 
 The same table is also a program, twice over. In Rust, `Pocket::init` binds each region to
-the device that needs it and `machine::PLATFORM` is that wiring sealed at compile time by
+the device that needs it and `soc::READY` is that wiring sealed at compile time by
 `os/hal`; a machine that forgets the console does not build. In Spade, the table generates
 the bus itself — decode, one instance per device, and the mux — and requires a device file
 for every region, so a region can be neither unwired nor unanswered. `docs/09-machine.html`

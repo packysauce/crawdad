@@ -13,7 +13,7 @@ module tb_dbg;
     wire [31:0] dbg_addr  = out[63:32];
     wire [31:0] dbg_rdata = out[31:0];
 
-    soc dut (.clk_i(clk), .rst_i(rst), .output__(out));
+    pocket dut (.clk_i(clk), .rst_i(rst), .output__(out));
 
     integer i;
     initial begin

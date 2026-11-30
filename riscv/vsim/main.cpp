@@ -1,10 +1,10 @@
 // Fastest possible sanity check: run the machine under Verilator and print what it says.
 #include <cstdio>
-#include "Vsoc.h"
-#include "Vsoc___024root.h"
+#include "Vpocket.h"
+#include "Vpocket___024root.h"
 
 int main() {
-    Vsoc dut;
+    Vpocket dut;
     dut.clk_i = 0;
     dut.rst_i = 1;
     for (int i = 0; i < 4; i++) { dut.clk_i = !dut.clk_i; dut.eval(); }

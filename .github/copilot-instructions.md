@@ -10,7 +10,7 @@
 
 ## Project
 
-- Code generation is Rust: the machine lives in `riscv/machine/src/spec.rs` as const data and
+- Code generation is Rust: the SoC lives in `riscv/soc/src/spec.rs` as const data and
   the views emit Spade, Rust constants and docs. No Python for code generation.
 - Compiler-guided development: declare what should exist, then follow the errors. A red build
   is a to-do list, and every error should name the next file or field.

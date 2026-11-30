@@ -9,9 +9,9 @@ The kernel and the programs above it — the L5/L6 planes in [PLAN.md](../docs/P
 | `src/machine.rs` | generated: the one table as constants, for the linker script and boot code |
 
 The kernel never spells an address. A machine implements `Pocket::init`, which fills the HAL
-from its own table by name and seals it — `machine::PLATFORM` — so the kernel holds a typed
+from its own table by name and seals it — `soc::READY` — so the kernel holds a typed
 platform, and a machine that forgets a device fails to compile instead of reading zero.
 
-This is a peer of `riscv/` (the machine) and `platform/` (the Pocket), not a subdirectory of
+This is a peer of `riscv/` (the SoC) and `platform/` (the Pocket), not a subdirectory of
 either, because the kernel talks to the hardware through `hal` and to the board through
 nothing at all.

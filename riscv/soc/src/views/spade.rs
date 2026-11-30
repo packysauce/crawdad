@@ -1,0 +1,213 @@
+//! The RTL view: one bit per region, and the bases the bus subtracts.
+
+use std::fmt::Write as _;
+
+use crate::views::{banner, hex32};
+use soc::{Layout, Region, ADDR_SPACE};
+
+pub fn render<M: Layout>() -> String {
+    let mut out = String::new();
+    banner::<M>(&mut out, "//");
+    out.push('\n');
+
+    let _ = writeln!(
+        out,
+        "// Every device answers in one shape, so the bus never has to know which"
+    );
+    let _ = writeln!(
+        out,
+        "// device it is talking to. `tx` is the console's side channel: a device"
+    );
+    let _ = writeln!(out, "// with nothing to say returns None.");
+    let _ = writeln!(out, "pub struct DeviceOut {{");
+    let _ = writeln!(out, "    ready: bool,");
+    let _ = writeln!(out, "    rdata: uint<32>,");
+    let _ = writeln!(out, "    irq: bool,");
+    let _ = writeln!(out, "    tx: Option<uint<8>>,");
+    let _ = writeln!(out, "    halt: Option<uint<8>>,");
+    let _ = writeln!(out, "}}");
+    out.push('\n');
+
+    let _ = writeln!(
+        out,
+        "// Every region the machine declares must have a device beside this"
+    );
+    let _ = writeln!(
+        out,
+        "// file: `src/soc/<region>.spade`. A missing one is a build error."
+    );
+    for r in M::REGIONS {
+        let _ = writeln!(out, "mod {};", r.name);
+    }
+    out.push('\n');
+
+    let _ = writeln!(
+        out,
+        "// One bit per region, plus a fall-through. Exactly one is true for any"
+    );
+    let _ = writeln!(out, "// address; the bus ANDs them with the CPU's request.");
+    let _ = writeln!(out, "struct Decode {{");
+    for r in M::REGIONS {
+        let _ = writeln!(out, "    {}: bool,", r.name);
+    }
+    let _ = writeln!(out, "    unmapped: bool,");
+    let _ = writeln!(out, "}}");
+    out.push('\n');
+
+    let _ = writeln!(out, "#[no_mangle]");
+    let _ = writeln!(out, "entity bus_decode(addr: uint<32>) -> Decode {{");
+    for r in M::REGIONS {
+        let _ = writeln!(out, "    let {}: bool = {};", r.name, span(r.base, r.size));
+    }
+    let mapped: Vec<&str> = M::REGIONS.iter().map(|r| r.name).collect();
+    let _ = writeln!(out, "    let mapped: bool = {};", mapped.join(" || "));
+    let _ = writeln!(out, "    Decode {{");
+    for r in M::REGIONS {
+        let _ = writeln!(out, "        {}: {},", r.name, r.name);
+    }
+    let _ = writeln!(out, "        unmapped: !mapped,");
+    let _ = writeln!(out, "    }}");
+    let _ = writeln!(out, "}}");
+    out.push('\n');
+
+    let _ = writeln!(
+        out,
+        "// Region bases, so the bus turns an address into a device-local offset"
+    );
+    let _ = writeln!(
+        out,
+        "// with a subtraction instead of a second copy of the map."
+    );
+    let _ = writeln!(out, "struct RegionBases {{");
+    for r in M::REGIONS {
+        let _ = writeln!(out, "    {}: uint<32>,", r.name);
+    }
+    let _ = writeln!(out, "}}");
+    out.push('\n');
+
+    let _ = writeln!(out, "fn region_bases() -> RegionBases {{");
+    let _ = writeln!(out, "    RegionBases {{");
+    for r in M::REGIONS {
+        let _ = writeln!(out, "        {}: {},", r.name, hex32(r.base));
+    }
+    let _ = writeln!(out, "    }}");
+    let _ = writeln!(out, "}}");
+
+    bus::<M>(&mut out);
+    out
+}
+
+/// The interconnect: the decode above, one instance per device, and a mux.
+///
+/// All of it is generated because all of it is glue — there is no logic here worth
+/// hand-writing, and a region added to the table cannot be forgotten by it.
+fn bus<M: Layout>(out: &mut String) {
+    let live: Vec<&Region> = M::REGIONS.iter().filter(|r| r.device.is_some()).collect();
+    let silent: Vec<&Region> = M::REGIONS.iter().filter(|r| r.device.is_none()).collect();
+
+    out.push('\n');
+    let _ = writeln!(out, "pub struct BusOut {{");
+    let _ = writeln!(out, "    ready: bool,");
+    let _ = writeln!(out, "    rdata: uint<32>,");
+    let _ = writeln!(out, "    irq: bool,");
+    let _ = writeln!(out, "    tx: Option<uint<8>>,");
+    let _ = writeln!(out, "    halt: Option<uint<8>>,");
+    let _ = writeln!(out, "}}");
+    out.push('\n');
+
+    let _ = writeln!(
+        out,
+        "// The bus: decode, dispatch, mux. Each device sees its own offset,"
+    );
+    let _ = writeln!(
+        out,
+        "// not a global address, so a device never has to know where it lives."
+    );
+    let _ = writeln!(out, "#[no_mangle]");
+    let _ = writeln!(out, "pub entity bus(");
+    let _ = writeln!(out, "    clk: clock,");
+    let _ = writeln!(out, "    rst: bool,");
+    let _ = writeln!(out, "    valid: bool,");
+    let _ = writeln!(out, "    write: bool,");
+    let _ = writeln!(out, "    addr: uint<32>,");
+    let _ = writeln!(out, "    wdata: uint<32>,");
+    let _ = writeln!(out, "    strb: uint<4>,");
+    let _ = writeln!(out, ") -> BusOut {{");
+    let _ = writeln!(out, "    let d = inst bus_decode(addr);");
+    let _ = writeln!(out, "    let base = region_bases();");
+    out.push('\n');
+
+    for r in &live {
+        let _ = writeln!(
+            out,
+            "    let {}_out = inst {}(clk, rst, valid && d.{}, write, addr -. base.{}, wdata, strb);",
+            r.name,
+            r.device.unwrap(),
+            r.name,
+            r.name
+        );
+    }
+
+    out.push('\n');
+    if !silent.is_empty() {
+        let names: Vec<&str> = silent.iter().map(|r| r.name).collect();
+        let _ = writeln!(
+            out,
+            "    // No device answers for {} yet: the decode still claims the range,",
+            names.join(", ")
+        );
+        let _ = writeln!(
+            out,
+            "    // so an access there waits rather than landing somewhere else."
+        );
+    }
+    let terms: Vec<String> = live
+        .iter()
+        .map(|r| format!("(d.{} && {}_out.ready)", r.name, r.name))
+        .collect();
+    let _ = writeln!(out, "    let ready: bool = {};", terms.join(" || "));
+
+    let irqs: Vec<String> = live
+        .iter()
+        .map(|r| format!("(d.{} && {}_out.irq)", r.name, r.name))
+        .collect();
+    let _ = writeln!(out, "    let irq: bool = {};", irqs.join(" || "));
+
+    let mut tx_chain = String::new();
+    for r in &live {
+        tx_chain.push_str(&format!("if d.{} {{ {}_out.tx }} else ", r.name, r.name));
+    }
+    tx_chain.push_str("{ None }");
+    let _ = writeln!(out, "    let tx: Option<uint<8>> = {tx_chain};");
+
+    let mut halt_chain = String::new();
+    for r in &live {
+        halt_chain.push_str(&format!("if d.{} {{ {}_out.halt }} else ", r.name, r.name));
+    }
+    halt_chain.push_str("{ None }");
+    let _ = writeln!(out, "    let halt: Option<uint<8>> = {halt_chain};");
+
+    let mut chain = String::new();
+    for r in &live {
+        chain.push_str(&format!("if d.{} {{ {}_out.rdata }} else ", r.name, r.name));
+    }
+    chain.push_str("{ 0 }");
+    let _ = writeln!(out, "    let rdata: uint<32> = {chain};");
+    out.push('\n');
+    let _ = writeln!(
+        out,
+        "    BusOut {{ ready: ready, rdata: rdata, irq: irq, tx: tx, halt: halt }}"
+    );
+    let _ = writeln!(out, "}}");
+}
+
+/// The comparison that is true for an address inside `[base, base + size)`.
+fn span(base: u32, size: u32) -> String {
+    let end = base as u64 + size as u64;
+    match (base, end == ADDR_SPACE) {
+        (0, true) => "true".to_string(),
+        (0, false) => format!("addr < {}", hex32(end as u32)),
+        (lo, true) => format!("addr >= {}", hex32(lo)),
+        (lo, false) => format!("(addr >= {}) && (addr < {})", hex32(lo), hex32(end as u32)),
+    }
+}

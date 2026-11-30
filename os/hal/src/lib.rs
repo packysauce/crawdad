@@ -2,7 +2,7 @@
 //! The seam between a machine and the kernel.
 //!
 //! The kernel says what it needs; a machine says where it is. [`Hal`] is the half-built
-//! thing only a machine can write into, and [`Platform`] is the sealed result — [`Hal::seal`]
+//! thing only a machine can write into, and [`Soc`] is the sealed result — [`Hal::seal`]
 //! refuses to produce one with a slot still empty. Both sides are `const fn`, so the whole
 //! exchange happens at compile time and its completeness is a build error, not a boot error.
 //!
@@ -93,14 +93,14 @@ impl Hal {
     }
 
     /// Refuse to hand the kernel a platform with a hole in it.
-    pub const fn seal(self) -> Platform {
+    pub const fn seal(self) -> Soc {
         assert!(self.console.base.is_some(), "the machine has no console");
         assert!(self.timer.base.is_some(), "the machine has no timer");
         assert!(
             self.timer.irq.is_some(),
             "the machine has no timer interrupt"
         );
-        Platform {
+        Soc {
             console: self.console.base.unwrap(),
             timer: self.timer.base.unwrap(),
             irq_timer: self.timer.irq.unwrap(),
@@ -116,7 +116,7 @@ impl Default for Hal {
 
 /// What the kernel gets: every need filled.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Platform {
+pub struct Soc {
     pub console: u32,
     pub timer: u32,
     pub irq_timer: u32,
@@ -139,7 +139,7 @@ mod tests {
         let platform = COMPLETE.seal();
         assert_eq!(
             platform,
-            Platform {
+            Soc {
                 console: 0x8000_0000,
                 timer: 0x8004_0000,
                 irq_timer: 7
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn the_same_wiring_works_in_a_const() {
-        const PLATFORM: Platform = COMPLETE.seal();
+        const PLATFORM: Soc = COMPLETE.seal();
         assert_eq!(PLATFORM.console, 0x8000_0000);
     }
 

@@ -3,7 +3,7 @@
 //! The view steps the machine once per frame and asks for the next frame while it can still
 //! move, so the platform's own timer drives the machine rather than a loop of ours.
 
-use gpui::{point, px, size, Application, AppContext, Bounds, WindowBounds, WindowOptions};
+use gpui::{point, px, size, AppContext, Application, Bounds, WindowBounds, WindowOptions};
 
 use crawdad_ui::workbench::Workbench;
 

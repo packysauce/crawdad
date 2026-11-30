@@ -12,8 +12,8 @@ cd "$(dirname "$0")/../.."
   export PATH="$HOME/.local/share/swim/bin/oss-cad-suite/bin:$PATH"
 
 ( cd riscv && swim build >/dev/null )
-verilator --cc --exe --build -j 4 -Wno-fatal --top-module soc \
+verilator --cc --exe --build -j 4 -Wno-fatal --top-module pocket \
   -Mdir riscv/build/vsim -Iriscv/hdl \
   riscv/build/spade.sv riscv/hdl/picorv32_core.v riscv/vendor/picorv32/picorv32.v \
   riscv/vsim/main.cpp >/dev/null
-./riscv/build/vsim/Vsoc
+./riscv/build/vsim/Vpocket

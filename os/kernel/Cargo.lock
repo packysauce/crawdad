@@ -10,11 +10,11 @@ version = "0.1.0"
 name = "kernel"
 version = "0.1.0"
 dependencies = [
- "machine",
+ "soc",
 ]
 
 [[package]]
-name = "machine"
+name = "soc"
 version = "0.1.0"
 dependencies = [
  "hal",

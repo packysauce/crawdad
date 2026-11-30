@@ -6,7 +6,7 @@ description = "The first kernel: no_std, our own entry point, printing through t
 publish = false
 
 [dependencies]
-machine = { path = "../../riscv/machine", default-features = false }
+soc = { path = "../../riscv/soc", default-features = false }
 
 [profile.release]
 panic = "abort"

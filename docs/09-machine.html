@@ -15,17 +15,17 @@
   #mc .h2 { font-weight: 600; margin: 18px 0 2px; }
 </style>
 <div id="mc">
-  <div class="hd">the machine, in one table</div>
+  <div class="hd">the SoC, in one table</div>
   <div class="note" style="margin-bottom:12px">
     crawdad: A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, no memory management: the kernel is trusted and so is everything it runs.
   </div>
   <div class="note" style="margin-bottom:14px">
-    Generated from <span class="mono">riscv/machine/src/spec.rs</span> by the
+    Generated from <span class="mono">riscv/soc/src/spec.rs</span> by the
     <span class="mono">machine</span> crate. The same table produces the RTL bus
     decode and the kernel's constants, so an address here is that address everywhere.
   </div>
 
-  <svg viewBox="0 0 720 382" width="100%" role="img" aria-label="block diagram of the machine" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 720px; display: block">
+  <svg viewBox="0 0 720 382" width="100%" role="img" aria-label="block diagram of the SoC" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 720px; display: block">
     <rect width="720" height="382" rx="4" fill="#f4f5f7" stroke="#d3d6dd"/>
     <rect x="14" y="187" width="104" height="46" rx="3" fill="#ffffff" stroke="#5b616e"/>
     <text x="66" y="206" text-anchor="middle" font-size="13" font-weight="600" fill="#16181d">CPU</text>
@@ -110,6 +110,6 @@
   <div class="h2">interrupts</div>
   <table>
     <tr><th>source</th><th>code</th><th>what</th></tr>
-    <tr><td class="mono">timer</td><td class="addr">7</td><td>Machine timer interrupt; mcause reads 0x8000_0007.</td></tr>
+    <tr><td class="mono">timer</td><td class="addr">7</td><td>Layout timer interrupt; mcause reads 0x8000_0007.</td></tr>
   </table>
 </div>

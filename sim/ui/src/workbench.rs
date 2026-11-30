@@ -1,17 +1,15 @@
-//! The debugging workbench: the machine running, and everything worth watching beside it.
+//! The debugging workbench: the SoC running, and everything worth watching beside it.
 //!
 //! Three panes, one truth. The console shows what the kernel printed; the status bar shows
 //! cycles, halt and trap; the map shows the table's regions with the one being addressed lit.
 //! Controls step and reset the machine — a debugger's first verbs, not a toy's.
 
-use gpui::{
-    div, prelude::*, px, rgb, Context, Div, Render, SharedString, Window,
-};
-use machine::{Kind, Machine as Table, Pocket};
+use gpui::{div, prelude::*, px, rgb, Context, Div, Render, SharedString, Window};
+use soc::{Crawdad, Kind, Layout};
 
-use crate::model::{Machine, Snapshot, Stub};
+use crate::model::{Snapshot, Stub, Target};
 
-pub struct Workbench<M: Machine + 'static> {
+pub struct Workbench<M: Target + 'static> {
     machine: M,
     snapshot: Snapshot,
     console: String,
@@ -22,7 +20,7 @@ pub struct Workbench<M: Machine + 'static> {
     budget: u32,
 }
 
-impl<M: Machine + 'static> Workbench<M> {
+impl<M: Target + 'static> Workbench<M> {
     pub fn new(machine: M) -> Self {
         Workbench {
             machine,
@@ -91,7 +89,7 @@ impl Default for Workbench<Stub> {
     }
 }
 
-impl<M: Machine + 'static> Render for Workbench<M> {
+impl<M: Target + 'static> Render for Workbench<M> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Step on every frame, and ask for another while the machine can still move. A window is
         // a clock: the timer belongs to the platform, not to a loop of our own.
@@ -105,21 +103,31 @@ impl<M: Machine + 'static> Render for Workbench<M> {
             .flex()
             .gap_2()
             .items_center()
-            .child(button("step", cx.listener(|this, _event, _window, cx| {
-                this.step();
-                cx.notify();
-            })))
             .child(button(
-                if self.running { "pause" } else { "run" },
+                "step",
                 cx.listener(|this, _event, _window, cx| {
-                    if this.running { this.pause() } else { this.play() }
+                    this.step();
                     cx.notify();
                 }),
             ))
-            .child(button("reset", cx.listener(|this, _event, _window, cx| {
-                this.reset();
-                cx.notify();
-            })));
+            .child(button(
+                if self.running { "pause" } else { "run" },
+                cx.listener(|this, _event, _window, cx| {
+                    if this.running {
+                        this.pause()
+                    } else {
+                        this.play()
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(button(
+                "reset",
+                cx.listener(|this, _event, _window, cx| {
+                    this.reset();
+                    cx.notify();
+                }),
+            ));
 
         let status = div()
             .flex()
@@ -137,12 +145,16 @@ impl<M: Machine + 'static> Render for Workbench<M> {
                 },
                 snapshot.halted,
             ))
-            .child(chip("trap", if snapshot.trap { "yes" } else { "no" }, snapshot.trap))
+            .child(chip(
+                "trap",
+                if snapshot.trap { "yes" } else { "no" },
+                snapshot.trap,
+            ))
             .child(div().flex_1())
             .child(controls);
 
         let mut map = div().flex().flex_col().gap_1();
-        for region in Pocket::REGIONS {
+        for region in Crawdad::REGIONS {
             let kind = match region.kind {
                 Kind::Ram => "ram",
                 Kind::Mmio => "mmio",
@@ -151,7 +163,11 @@ impl<M: Machine + 'static> Render for Workbench<M> {
                 Some(device) => format!("{device}"),
                 None => "no device yet".to_string(),
             };
-            map = map.child(chip(format!("{kind} · {}", region.name), name, region.device.is_some()));
+            map = map.child(chip(
+                format!("{kind} · {}", region.name),
+                name,
+                region.device.is_some(),
+            ));
         }
 
         let screen = div()
@@ -180,14 +196,24 @@ impl<M: Machine + 'static> Render for Workbench<M> {
             .size_full()
             .bg(rgb(0xf4f5f7))
             .text_color(rgb(0x16181d))
-            .child(div().text_2xl().child(format!("{} · workbench", Pocket::NAME)))
+            .child(
+                div()
+                    .text_2xl()
+                    .child(format!("{} · SoC workbench", Crawdad::NAME)),
+            )
             .child(panel("status", status))
             .child(
                 div()
                     .flex()
                     .gap_3()
                     .flex_1()
-                    .child(div().flex().flex_col().w(px(260.0)).child(panel("machine", map)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .w(px(260.0))
+                            .child(panel("SoC", map)),
+                    )
                     .child(
                         div()
                             .flex()
@@ -213,13 +239,20 @@ fn chip(label: impl Into<SharedString>, value: impl Into<SharedString>, lit: boo
         .rounded_md()
         .border_1()
         .border_color(rgb(accent))
-        .child(div().text_xs().text_color(rgb(0x5b616e)).child(label.into()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(0x5b616e))
+                .child(label.into()),
+        )
         .child(div().text_xs().child(value.into()))
 }
 
 /// A panel that takes the height it is given: for a pane that should fill its column.
 fn panel_filling(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
-    panel(title, div().flex().flex_col().flex_1().h_full().child(body)).flex_1().h_full()
+    panel(title, div().flex().flex_col().flex_1().h_full().child(body))
+        .flex_1()
+        .h_full()
 }
 
 fn panel(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
@@ -231,7 +264,12 @@ fn panel(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
         .rounded_lg()
         .border_1()
         .border_color(rgb(0xd3d6dd))
-        .child(div().text_xs().text_color(rgb(0x5b616e)).child(title.into()))
+        .child(
+            div()
+                .text_xs()
+                .text_color(rgb(0x5b616e))
+                .child(title.into()),
+        )
         .child(body)
 }
 

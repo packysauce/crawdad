@@ -1,6 +1,6 @@
 //! What the workbench drives.
 //!
-//! The window talks to a [`Machine`], not to Verilator directly: stepping it returns a
+//! The window talks to a [`Target`], not to Verilator directly: stepping it returns a
 //! [`Snapshot`], and everything the panels draw comes from that. The real implementation is
 //! the Verilator model (see `riscv/vsim`); [`Stub`] is the one the tests use, replaying what
 //! the kernel does so the workbench can be developed and proven without a C++ build.
@@ -17,7 +17,7 @@ pub struct Snapshot {
 }
 
 /// A machine the workbench can clock.
-pub trait Machine {
+pub trait Target {
     /// One clock cycle.
     fn step(&mut self) -> Snapshot;
     /// Start again from reset.
@@ -34,7 +34,20 @@ pub struct Stub {
 impl Stub {
     pub fn new() -> Stub {
         // One byte every few cycles, roughly where the real machine emits them.
-        Stub { cycles: 0, script: &[None, None, Some(b'H'), None, None, Some(b'i'), None, Some(b'\n')], halted: false }
+        Stub {
+            cycles: 0,
+            script: &[
+                None,
+                None,
+                Some(b'H'),
+                None,
+                None,
+                Some(b'i'),
+                None,
+                Some(b'\n'),
+            ],
+            halted: false,
+        }
     }
 }
 
@@ -44,18 +57,31 @@ impl Default for Stub {
     }
 }
 
-impl Machine for Stub {
+impl Target for Stub {
     fn step(&mut self) -> Snapshot {
         self.cycles += 1;
         if self.halted {
-            return Snapshot { cycles: self.cycles, halted: true, ..Snapshot::default() };
+            return Snapshot {
+                cycles: self.cycles,
+                halted: true,
+                ..Snapshot::default()
+            };
         }
         if self.cycles >= 73 {
             self.halted = true;
-            return Snapshot { cycles: self.cycles, halted: true, exit_code: 0, ..Snapshot::default() };
+            return Snapshot {
+                cycles: self.cycles,
+                halted: true,
+                exit_code: 0,
+                ..Snapshot::default()
+            };
         }
         let tx = self.script.get(self.cycles as usize).copied().flatten();
-        Snapshot { cycles: self.cycles, tx, ..Snapshot::default() }
+        Snapshot {
+            cycles: self.cycles,
+            tx,
+            ..Snapshot::default()
+        }
     }
 
     fn reset(&mut self) {

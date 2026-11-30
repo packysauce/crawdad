@@ -1,0 +1,17 @@
+[package]
+name = "soc"
+version = "0.1.0"
+edition = "2021"
+description = "The machine as data a kernel can compile against, plus the generator that writes its Spade decode and docs page."
+publish = false
+
+[lib]
+name = "soc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "soc"
+path = "src/main.rs"
+
+[dependencies]
+hal = { path = "../../os/hal" }

@@ -1,4 +1,4 @@
-// Generated from riscv/machine/src/spec.rs by the `machine` crate — do not edit.
+// Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit.
 //
 // Where each field of the device interface sits, and how to say it out loud.
 // Include from a bench: `include "../bench/device_io.vh"

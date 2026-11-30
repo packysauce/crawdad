@@ -18,7 +18,7 @@ gpui-component = { version = "0.11.0", default-features = false, features = ["te
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["runtime_shaders", "font-kit"] }
 
 # The machine, as data: every panel below is built from these, not from literals.
-machine = { path = "../../riscv/machine" }
+soc = { path = "../../riscv/soc" }
 
 [dev-dependencies]
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["test-support", "runtime_shaders", "font-kit"] }

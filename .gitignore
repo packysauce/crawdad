@@ -1,5 +1,5 @@
 riscv/build/
-riscv/machine/target/
+riscv/soc/target/
 os/hal/target/
 pkg/
 *.zip
@@ -19,3 +19,4 @@ docs/11-progress.html
 riscv/build/vsim/
 sim/ui/target/
 sim/ui/shots/*.png
+os/kernel/target/

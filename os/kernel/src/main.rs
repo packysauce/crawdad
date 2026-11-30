@@ -11,8 +11,8 @@ use core::panic::PanicInfo;
 
 /// Both addresses come from the machine table — the same one the RTL is generated from, so
 /// the kernel cannot disagree with the bus about where anything lives.
-const CONSOLE: *mut u8 = machine::CONSOLE_BASE as *mut u8;
-const EXIT: *mut u8 = machine::EXIT_BASE as *mut u8;
+const CONSOLE: *mut u8 = soc::CONSOLE_BASE as *mut u8;
+const EXIT: *mut u8 = soc::EXIT_BASE as *mut u8;
 
 fn put(byte: u8) {
     unsafe { core::ptr::write_volatile(CONSOLE, byte) }

@@ -1,4 +1,4 @@
-// The CPU, and the machine it talks to.
+// The CPU, and the SoC it talks to.
 //
 // picorv32 is vendor Verilog behind a shim (`hdl/picorv32_core.v`) that fixes its
 // parameters; here it is an extern entity whose outputs come back through mutable wires,
@@ -6,7 +6,7 @@
 
 use std::ports;
 
-use crawdad::machine;
+use crawdad::soc;
 
 mod picorv32 {
     #[no_mangle]
@@ -32,7 +32,7 @@ pub struct SocOut {
 }
 
 #[no_mangle]
-pub entity soc(clk: clock, rst: bool) -> SocOut {
+pub entity pocket(clk: clock, rst: bool) -> SocOut {
     let trap = inst ports::new_mut_wire();
     let mem_valid = inst ports::new_mut_wire();
     let mem_instr = inst ports::new_mut_wire();
@@ -46,7 +46,7 @@ pub entity soc(clk: clock, rst: bool) -> SocOut {
     let wstrb: uint<4> = inst ports::read_mut_wire(mem_wstrb);
     let writing: bool = wstrb != 0;
 
-    let bus = inst machine::bus(clk, rst, valid, writing, addr, wdata, wstrb);
+    let bus = inst soc::bus(clk, rst, valid, writing, addr, wdata, wstrb);
 
     let _ = inst picorv32::picorv32_core(
         clk,
