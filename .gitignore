@@ -4,3 +4,4 @@ pkg/
 pocket/src/fpga/output_files/
 pocket/src/fpga/db/
 pocket/src/fpga/incremental_db/
+verify/sim
