@@ -16,3 +16,4 @@ platform/sim/frame.png
 os/target/
 platform/pocket/src/fpga/spade/
 docs/11-progress.html
+riscv/build/vsim/

@@ -10,7 +10,7 @@ KERNEL_TARGET := riscv32i-unknown-none-elf
 KERNEL_CRATE := os/kernel/Cargo.toml
 OBJCOPY := $(shell ls $(HOME)/.rustup/toolchains/*/lib/rustlib/*/bin/llvm-objcopy 2>/dev/null | head -1)
 
-.PHONY: help machine kernel report build verify sim bitstream pkg clean
+.PHONY: help machine kernel report build verify sim vsim bitstream pkg clean
 
 help:
 	@echo "  make machine    regenerate the machine's views from riscv/machine/src/spec.rs"
@@ -18,6 +18,7 @@ help:
 	@echo "  make build      Spade -> Verilog -> Quartus project sources"
 	@echo "  make verify     unit sims: HAL seam, machine table, devices, generated bus, video, SDRAM"
 	@echo "  make sim        whole-core sim (APF + core_top), writes platform/sim/frame.png"
+	@echo "  make vsim       the machine as a C++ model (Verilator); runs the kernel in ms"
 	@echo "  make bitstream  Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r"
 	@echo "  make pkg        SD-card zip"
 	@echo "  make clean"
@@ -53,6 +54,9 @@ verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SD
 	./riscv/verify/run_bus.sh
 	./riscv/verify/run_devices.sh
 	./riscv/verify/run_machine.sh
+
+vsim:       ## the machine as a C++ model (Verilator): runs the kernel in milliseconds
+	./riscv/vsim/run.sh
 
 sim:        ## whole-core sim: APF + core_top, writes platform/sim/frame.png
 	./platform/sim/run_pocket.sh
