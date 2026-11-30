@@ -5,7 +5,6 @@
 //! cargo run --manifest-path riscv/soc/Cargo.toml -- --check # fail if a stable view is stale
 //! ```
 
-mod facts;
 mod html;
 mod image;
 mod views;
@@ -15,7 +14,7 @@ use std::process::ExitCode;
 
 use soc::{Crawdad, Invalid, Irq, Layout, Region};
 
-use crate::facts::Facts;
+use soc::facts::Facts;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

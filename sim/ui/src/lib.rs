@@ -11,7 +11,9 @@
 
 #![deny(clippy::wildcard_enum_match_arm)]
 
+pub mod app;
 pub mod model;
+pub mod report;
 pub mod workbench;
 
 use gpui::{div, prelude::*, px, rgb, Div, SharedString};

@@ -1,4 +1,4 @@
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(all(not(test), not(feature = "std")), no_std)]
 //! The machine, as data a kernel can compile against.
 //!
 //! [`Crawdad`] implements [`Layout`] — the consts the views turn into RTL, kernel constants
@@ -10,6 +10,10 @@
 //! binary: `make machine` writes them, `make verify` fails if they are stale.
 
 pub mod consts;
+#[cfg(feature = "std")]
+pub mod facts;
+#[cfg(feature = "std")]
+pub mod report;
 pub mod rom;
 pub mod spec;
 pub mod validate;
@@ -17,6 +21,8 @@ pub mod validate;
 mod wire;
 
 pub use consts::*;
+#[cfg(feature = "std")]
+pub use report::{ClockRow, FieldRow, IrqRow, PlanRow, RegionRow, Report};
 pub use rom::{PROGRAM, WORDS};
 pub use spec::{
     bus_bits, irq, region, register, Access, Crawdad, Field, Irq, KiB, Kind, Layout, MiB, Region,

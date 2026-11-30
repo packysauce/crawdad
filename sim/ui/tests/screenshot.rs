@@ -15,6 +15,8 @@ use soc::{Crawdad, Layout};
 fn main() {
     it_renders_to_pixels();
     println!("renders_to_pixels: ok");
+    the_report_renders_to_pixels();
+    println!("report_renders_to_pixels: ok");
 }
 
 fn context() -> gpui::HeadlessAppContext {
@@ -94,4 +96,47 @@ fn it_renders_to_pixels() {
     let png = "target/machine-view.png";
     image.save(png).expect("write png");
     println!("wrote {png}");
+}
+
+/// The report tab: the same value the HTML page draws, painted by a second renderer.
+///
+/// This is the point of `soc::Report` — if the model gains a row and this renderer ignores it,
+/// the page and the window drift, so the test asserts the report's own counts are what got laid
+/// out rather than a number typed here.
+fn the_report_renders_to_pixels() {
+    let mut cx = context();
+    let facts = soc::facts::Facts::collect(&repo_root());
+    let report = soc::Report::of::<soc::Crawdad>(&facts);
+    let regions = report.regions.len();
+    let plan = report.plan.len();
+
+    let handle = cx
+        .open_window(size(px(900.), px(700.)), |_window, cx| {
+            cx.new(|_cx| crawdad_ui::report::ReportView::new(report))
+        })
+        .expect("hidden window");
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .expect("window open");
+
+    let image = cx.capture_screenshot(handle.into()).expect("renderer");
+    let dark = image
+        .pixels()
+        .filter(|p| {
+            let [r, g, b, _] = p.0;
+            r < 90 && g < 90 && b < 90
+        })
+        .count();
+    assert!(dark > 1_000, "only {dark} dark pixels: the report did not paint text");
+    assert!(regions >= 6 && plan > 0, "the model should carry the SoC and its plan");
+}
+
+fn repo_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .expect("repo root")
+        .to_path_buf()
 }

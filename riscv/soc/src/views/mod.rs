@@ -7,7 +7,7 @@
 
 use soc::Layout;
 
-use crate::facts::Facts;
+use soc::facts::Facts;
 
 pub mod bench;
 pub mod docs;

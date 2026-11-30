@@ -12,15 +12,15 @@
 
 use std::fmt::Write as _;
 
-use soc::{bus_bits, Kind, Layout, Region, DEVICE_OUT};
+use soc::{bus_bits, Kind, Layout, Region, Report, DEVICE_OUT};
 
-use crate::facts::{Commit, Facts, Site};
 use crate::html::{to_html, Element, Node, SafeHtml, Widget};
 use crate::views::hex32;
 use crate::views::widgets::{
     Bar, Bit, Fact, FactList, Grid, Ladder, Leg, Level, Levels, Metro, Quadrant, Section, Span,
     Split, Stop, StopTone, Table,
 };
+use soc::facts::{Commit, Facts, Site};
 
 /// The drawings are sized for the panes that hold them, not the page.
 const MAP_W: i32 = 440;
@@ -46,7 +46,7 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
         .child(topbar())
         .child(
             Grid(vec![
-                machine_quadrant::<M>(facts).into_node(),
+                soc_quadrant::<M>(facts).into_node(),
                 pocket_quadrant(facts).into_node(),
             ])
             .into_node(),
@@ -55,9 +55,15 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
         .child(reference::<M>().into_node())
         .into_node();
 
-    let mut out = String::from(STYLE);
+    // The stylesheet and the script are files, so a reader gets CSS and JavaScript rather than
+    // a string with the syntax highlighting of Rust. The fences are added here.
+    let mut out = String::from("<style>\n");
+    out.push_str(STYLE);
+    out.push_str("</style>\n");
     out.push_str(&to_html(body));
+    out.push_str("<script>\n");
     out.push_str(SCRIPT_BLOCK);
+    out.push_str("</script>");
     out
 }
 
@@ -91,26 +97,12 @@ fn raw(html: String) -> Node {
     Node::Text(SafeHtml::from_raw(html))
 }
 
-/// Slices with this prefix, split into what is built and what is still ahead.
-fn tally(facts: &Facts, prefix: &str) -> (usize, usize) {
-    let mut built = 0;
-    let mut ahead = 0;
-    for c in &facts.stack {
-        if c.title.starts_with(prefix) {
-            if c.empty {
-                ahead += 1;
-            } else {
-                built += 1;
-            }
-        }
-    }
-    (built, ahead)
-}
-
 /// The SoC: the map is the widget, and everything else about the bus lives in Reference.
-fn machine_quadrant<M: Layout>(facts: &Facts) -> Quadrant {
-    let spade = facts.count("riscv/src", &["spade"]);
-    let (built, ahead) = tally(facts, "soc:");
+fn soc_quadrant<M: Layout>(facts: &Facts) -> Quadrant {
+    // Everything countable comes from the model both renderers share.
+    let report = Report::of::<M>(facts);
+    let spade = report.spade_files;
+    let (built, ahead) = (report.built(), report.ahead());
 
     Quadrant {
         id: "architectures",
@@ -134,8 +126,8 @@ fn machine_quadrant<M: Layout>(facts: &Facts) -> Quadrant {
             } else {
                 "interrupts"
             },
-            spade.files,
-            spade.lines
+            spade,
+            report.spade_lines
         )),
     }
 }
@@ -858,258 +850,13 @@ fn esc(text: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
 }
-fn human_size(size: u32) -> String {
-    for (unit, div) in [("GiB", 1 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)] {
-        if size >= div && size.is_multiple_of(div) {
-            return format!("{} {unit}", size / div);
-        }
-    }
-    format!("{size} B")
-}
-const STYLE: &str = r#"<style>
-  #pg { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
-        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7);
-        --acc: var(--A); --tint: #f7e3d6; }
-  #pg { font-size: 13px; line-height: 1.5; color: var(--F); max-width: 1000px; }
-  #pg h2, #pg h3 { margin: 0; }
-  #pg .note { color: var(--M); font-size: 12px; }
-  #pg .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-
-  /* the header, stuck to the top of the scroller */
-  #pg .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center;
-                justify-content: space-between; gap: 16px; margin: 0 -4px 12px; padding: 9px 8px;
-                background: rgba(255, 255, 255, .94); backdrop-filter: blur(8px);
-                -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--B); }
-  #pg .brand { font-size: 14px; font-weight: 700; letter-spacing: -.01em;
-               white-space: nowrap; }
-  #pg .topbar nav { display: flex; gap: 3px; flex-wrap: wrap; justify-content: flex-end;
-                    margin-left: auto; }
-  #pg .topbar a { font-size: 12px; color: var(--M); text-decoration: none; white-space: nowrap;
-                  padding: 5px 10px; border-radius: 999px; border: 1px solid transparent;
-                  transition: color .12s, background .12s, border-color .12s; }
-  #pg .topbar a:hover { color: var(--F); background: #fff; border-color: var(--B); }
-  #pg .topbar nav a.m { --acc: #b4531f; }
-  #pg .topbar nav a.p { --acc: #3f6aa8; }
-  #pg .topbar nav a.r { --acc: #2f7d57; }
-  #pg .topbar nav a.on, #pg .topbar nav a.on:hover { color: #fff; background: var(--acc);
-                                                    border-color: var(--acc);
-                                                    box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
-  #pg .topbar .ref { flex: none; margin-left: 8px; padding-left: 14px; border-radius: 0;
-                     border-left: 1px solid var(--B); }
-  #pg .topbar .ref:hover { background: none; border-color: var(--B); border-left-color: var(--B); }
-  @media (max-width: 640px) { #pg .topbar .ref { display: none; } }
-  #pg section[id] { scroll-margin-top: 58px; }
-
-  /* cards */
-  #pg .grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
-              gap: 14px; margin: 0 0 14px; align-items: start; }
-  #pg .quad, #pg .sect { border: 1px solid var(--B); border-radius: 7px; background: var(--C);
-                         padding: 12px; min-width: 0; }
-  #pg .quad { display: flex; flex-direction: column; gap: 9px; }
-  #pg .quad.wide { grid-column: span 6; }
-  @media (max-width: 780px) {
-    #pg .grid { grid-template-columns: 1fr; }
-    #pg .quad.wide { grid-column: span 1; }
-    #pg .topbar { flex-wrap: wrap; }
-  }
-  #pg .quad.soc { --acc: #b4531f; --tint: #f7e3d6; }
-  #pg .quad.pocket { --acc: #3f6aa8; --tint: #e2ebf7; }
-  #pg .sect.roadmap { --acc: #2f7d57; --tint: #e0f0e8; }
-  #pg .sect.reference { --acc: #5b616e; --tint: #eceef2; }
-
-  /* the heading band, colour-coded per card */
-  #pg .qhead, #pg .shead { margin: -12px -12px 0; padding: 12px 12px 11px;
-                           background: linear-gradient(115deg, var(--tint), rgba(255, 255, 255, 0) 74%);
-                           border-bottom: 1px solid var(--B); border-radius: 7px 7px 0 0; }
-  #pg .qhead { display: flex; flex-direction: column; gap: 5px; }
-  #pg .shead { display: flex; align-items: baseline; gap: 12px; }
-  #pg .qeyebrow { font-size: 10px; font-weight: 600; text-transform: uppercase;
-                   letter-spacing: .09em; color: var(--acc); }
-  #pg .qtitle { display: flex; align-items: baseline; gap: 9px; min-width: 0; }
-  #pg .qname, #pg .sname { font-size: 19px; font-weight: 600; letter-spacing: -.01em;
-                           line-height: 1.25; }
-  #pg .qtag { font-family: ui-monospace, Menlo, monospace; font-size: 10px; color: var(--M);
-              border: 1px solid var(--B); border-radius: 3px; padding: 0 4px; white-space: nowrap; }
-  #pg .qblurb { margin: 0; color: var(--M); font-size: 12.5px; line-height: 1.45;
-                max-width: 74ch; }
-
-  /* widgets stacked in the right pane */
-  #pg .widget { display: flex; flex-direction: column; gap: 6px; }
-  #pg .widget + .widget { margin-top: 16px; }
-  #pg .wtitle { font-size: 12px; font-weight: 600; }
-  #pg .tree { margin: 2px 0 0 2px; }
-  #pg .node { position: relative; padding: 3px 0 3px 14px; }
-  #pg .node::before { content: ""; position: absolute; left: 0; top: 14px; width: 10px;
-                      height: 2px; background: var(--B); }
-  #pg .tree > .node { padding-left: 2px; }
-  #pg .tree > .node::before { display: none; }
-  #pg .node b { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
-  #pg .node .cv { font-family: ui-monospace, Menlo, monospace; font-size: 10.5px;
-                  color: var(--M); margin-left: 8px; }
-  #pg .node .cd { display: block; font-size: 10.5px; color: var(--M); }
-  #pg .lvl1 { margin-left: 6px; border-left: 2px solid var(--B); padding-left: 8px; }
-  #pg .lvl2 { margin-left: 6px; border-left: 2px solid var(--B); padding-left: 8px; }
-
-  /* the map and its reading pane */
-  #pg .qsplit { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr);
-                gap: 14px; align-items: start; }
-  @media (max-width: 780px) { #pg .qsplit { grid-template-columns: 1fr; } }
-  #pg .qdraw, #pg .qside { min-width: 0; }
-  #pg .plegend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 10.5px;
-                 color: var(--M); }
-  #pg .plegend .pk { display: inline-flex; align-items: center; gap: 5px; }
-  #pg .plegend .pk i { width: 9px; height: 9px; border-radius: 2px; display: inline-block; }
-
-  /* the map and its reading pane */
-  #pg .qsplit { display: grid; grid-template-columns: minmax(0, 560px) minmax(0, 1fr);
-                gap: 14px; align-items: start; }
-  @media (max-width: 780px) { #pg .qsplit { grid-template-columns: 1fr; } }
-  #pg .qdraw, #pg .qside { min-width: 0; }
-
-  #pg .qmeta { font-size: 10.5px; color: var(--M); }
-
-  /* one row per component, with how far its support has got */
-  #pg .levels { display: flex; flex-direction: column; }
-  #pg .level { display: grid; grid-template-columns: minmax(0, 1fr) 160px 46px; gap: 16px;
-               align-items: center; padding: 10px 0; border-bottom: 1px solid var(--B); }
-  #pg .level:first-child { padding-top: 2px; }
-  #pg .level:last-child { border-bottom: 0; padding-bottom: 2px; }
-  #pg .lvtext { min-width: 0; }
-  #pg .lvname { display: block; font-family: ui-monospace, Menlo, monospace; font-size: 13px;
-                font-weight: 600; }
-  #pg .lvnote { display: block; font-size: 11px; color: var(--M); overflow-wrap: anywhere; }
-  #pg .lvbar { height: 8px; border-radius: 999px; background: var(--B); overflow: hidden; }
-  #pg .lvbar i { display: block; height: 100%; border-radius: 999px; background: var(--acc); }
-  #pg .lvpct { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--M);
-               text-align: right; }
-  @media (max-width: 560px) {
-    #pg .level { grid-template-columns: minmax(0, 1fr) 90px 40px; gap: 10px; }
-  }
-
-  /* reference: two columns of facts */
-  #pg .refgrid { display: grid; grid-template-columns: 1fr 1fr; }
-  #pg .refcol { min-width: 0; padding-right: 26px; }
-  #pg .refcol + .refcol { border-left: 1px solid var(--B); padding-left: 26px; padding-right: 0; }
-  #pg .refname { font-size: 13.5px; font-weight: 600; margin: 2px 0 4px; }
-  #pg .refcol .note { margin-bottom: 6px; }
-  @media (max-width: 780px) {
-    #pg .refgrid { grid-template-columns: 1fr; }
-    #pg .refcol { padding: 0; }
-    #pg .refcol + .refcol { border-left: 0; margin-top: 18px; padding-top: 14px;
-                             border-top: 1px solid var(--B); }
-  }
-
-  /* the roadmap, one column per line */
-  #pg .metro { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 28px; margin-top: 10px; }
-  @media (max-width: 700px) { #pg .metro { grid-template-columns: 1fr; } }
-  #pg .line { min-width: 0; }
-  #pg .leg { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 4px;
-             padding-left: 24px; flex-wrap: wrap; }
-  #pg .leg .nm { font-size: 15px; font-weight: 600; }
-  #pg .leg .note { font-size: 11.5px; }
-  #pg .stop { position: relative; padding: 7px 0 7px 24px; }
-  #pg .stop::before { content: ""; position: absolute; left: 7px; top: 0; bottom: 0;
-                      width: 2px; background: var(--B); }
-  #pg .stop.built::before { background: var(--acc); opacity: .45; }
-  #pg .stop.planned::before { width: 0; border-left: 2px dashed var(--B); background: none; }
-  #pg .stop .dot { position: absolute; left: 1px; top: 50%; margin-top: -6px; width: 12px;
-                   height: 12px; border-radius: 50%; background: var(--acc); }
-  #pg .stop.planned .dot { background: var(--C); border: 1.5px dashed var(--M); }
-  #pg .stop.now .dot { background: var(--C); border: 3px solid var(--acc); border-radius: 2px;
-                       transform: rotate(45deg); }
-  #pg .stop .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  #pg .stop .nm { font-family: ui-monospace, Menlo, monospace; font-size: 12px;
-                  font-weight: 600; overflow-wrap: anywhere; }
-  #pg .stop.planned .nm { font-weight: 400; color: var(--M); }
-  #pg .stop .sub { display: block; font-size: 10.5px; color: var(--M); }
-
-  #pg .chip { font-family: ui-monospace, Menlo, monospace; font-size: 10px; border: 1px solid var(--B);
-              border-radius: 3px; padding: 0 4px; }
-  #pg .chip.dashed { border-style: dashed; }
-  #pg .chip.tag { font-size: 9px; text-transform: capitalize; letter-spacing: .04em;
-                  border-color: currentColor; opacity: .9; }
-  #pg .chip.t-docs { color: #3f6aa8; }
-  #pg .chip.t-repo { color: #7a5ea8; }
-  #pg .chip.t-soc { color: #b4531f; }
-  #pg .chip.t-kernel { color: #2f7d57; }
-  #pg .chip.t-bench { color: #a06a1f; }
-  #pg .legend { color: var(--M); font-size: 11px; margin: 4px 0 2px; }
-  #pg .legend .chip { margin-right: 3px; }
-  #pg .detail { font-size: 11.5px; color: var(--M); min-height: 2.8em;
-                border-left: 2px solid var(--acc); padding: 5px 9px; background: #fff;
-                border-radius: 0 3px 3px 0; }
-  #pg .detail b { color: var(--F); }
-  #pg .blk rect { transition: fill .12s, stroke-width .12s; }
-  #pg .blk:hover rect { fill: var(--tint); stroke-width: 2; cursor: pointer; }
-  #pg table { border-collapse: collapse; width: 100%; }
-  #pg th { text-align: left; font-weight: 600; font-size: 10px; text-transform: uppercase;
-           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B);
-           padding: 4px 10px 4px 0; }
-  #pg td { border-bottom: 1px solid var(--B); padding: 4px 10px 4px 0; vertical-align: top;
-           font-size: 11.5px; }
-  #pg td:first-child { font-family: ui-monospace, Menlo, monospace; }
-</style>"#;
-
-const SCRIPT_BLOCK: &str = r#"
-
-<script>
-(() => {
-  const pg = document.getElementById('pg');
-  if (!pg) return;
-
-  const detail = document.getElementById('pg-detail');
-  if (detail) {
-    pg.querySelectorAll('.blk').forEach((el) => {
-      el.addEventListener('mouseenter', () => {
-        const s = el.dataset;
-        detail.innerHTML = '<b>' + s.block + '</b> · ' + s.kind + '<br>' + s.what +
-                           '<br><span class="mono">' + s.file + '</span>';
-      });
-    });
-  }
-
-  const nav = Array.from(pg.querySelectorAll('.topbar nav a'));
-  const links = Array.from(pg.querySelectorAll('.topbar a'));
-  const target = (a) => document.getElementById(a.getAttribute('href').slice(1));
-
-  links.forEach((a) => {
-    a.addEventListener('click', (e) => {
-      const section = target(a);
-      if (!section) return;
-      e.preventDefault();
-      section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      history.replaceState(null, '', a.getAttribute('href'));
-      if (nav.includes(a)) nav.forEach((l) => l.classList.toggle('on', l === a));
-    });
-  });
-
-  // Spy on the heading bands: a section goes active when its band crosses the bar.
-  const sections = nav.map(target).filter(Boolean);
-  const bar = pg.querySelector('.topbar');
-  let queued = false;
-  const mark = () => {
-    queued = false;
-    const line = (bar ? bar.offsetHeight : 0) + 24;
-    let current = sections[0] || null;
-    sections.forEach((section) => {
-      if (section.getBoundingClientRect().top <= line) current = section;
-    });
-    if (!current) return;
-    const href = '#' + current.id;
-    nav.forEach((l) => l.classList.toggle('on', l.getAttribute('href') === href));
-  };
-  const onScroll = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(mark);
-  };
-  window.addEventListener('scroll', onScroll, { passive: true });
-  // Capture catches scrolls from any inner container, not only the window.
-  document.addEventListener('scroll', onScroll, { passive: true, capture: true });
-  window.addEventListener('resize', onScroll);
-  mark();
-})();
-</script>"#;
+/// Byte counts read the same in both renderers: one implementation, in `soc::report`.
+use soc::report::size as human_size;
+/// The page's stylesheet and script are real files: syntax highlighting, formatters and
+/// editors know what they are, and Rust does not carry 240 lines of somebody else's language
+/// inside a string literal.
+const STYLE: &str = include_str!("progress/style.css");
+const SCRIPT_BLOCK: &str = include_str!("progress/script.js");
 
 fn kind_of(r: &Region) -> &'static str {
     if r.device.is_none() {
