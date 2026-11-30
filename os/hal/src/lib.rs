@@ -1,4 +1,4 @@
-#![no_std]
+#![cfg_attr(all(not(test), not(feature = "clock-trace")), no_std)]
 //! The seam between a machine and the kernel.
 //!
 //! The kernel says what it needs; a machine says where it is. [`Hal`] is the half-built
@@ -21,6 +21,10 @@ pub enum Need {
 pub trait Driver {
     const NEED: Need;
 }
+
+pub mod clock;
+
+pub use clock::{Clock, Domain};
 
 pub struct Console;
 pub struct Timer;

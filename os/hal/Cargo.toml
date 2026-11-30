@@ -6,3 +6,7 @@ description = "The seam between a machine and the kernel: named slots the machin
 publish = false
 
 [dependencies]
+
+[features]
+# Host-side only: records every clock branch so a doc build can draw the tree that was used.
+clock-trace = []

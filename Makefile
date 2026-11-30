@@ -33,6 +33,7 @@ build: machine  ## Spade -> Verilog -> Quartus project sources
 # broken table a readable failure instead of the const evaluator's E0080.
 verify:     ## unit sims: HAL seam, machine table + wiring, video timing, SDRAM timing
 	$(HAL) test --quiet --manifest-path $(HAL_CRATE)
+	$(HAL) test --quiet --features clock-trace --manifest-path $(HAL_CRATE)
 	$(MACHINE) test --quiet --lib --manifest-path $(MACHINE_CRATE)
 	$(MACHINE) run --quiet --manifest-path $(MACHINE_CRATE) -- --check
 	$(MACHINE) build --quiet --lib --target $(KERNEL_TARGET) --manifest-path $(MACHINE_CRATE)
