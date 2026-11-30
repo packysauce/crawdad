@@ -13,6 +13,7 @@ pub mod bench;
 pub mod docs;
 pub mod kernel;
 pub mod ports;
+pub mod ram;
 pub mod progress;
 pub mod spade;
 pub mod widgets;
@@ -25,7 +26,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Machine>() -> [View; 6] {
+pub fn all<M: Machine>() -> [View; 7] {
     [
         View {
             path: "riscv/src/machine/main.spade",
@@ -45,6 +46,11 @@ pub fn all<M: Machine>() -> [View; 6] {
         View {
             path: "riscv/bench/device_io.vh",
             render: |_| bench::render(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/machine/bram.spade",
+            render: |_| ram::render(),
             stable: true,
         },
         View {
