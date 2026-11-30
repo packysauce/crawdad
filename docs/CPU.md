@@ -112,3 +112,37 @@ S-mode, MMU, caches, a floating-point unit.
 
 The milestone worth naming: **the kernel running on the ISS on a laptop**, unbounded by simulation
 speed. That is when kernel work stops being slow.
+
+## The instruction table
+
+`riscv/isa/src/lib.rs` is the whole ISA, grouped by opcode class:
+
+```rust
+Class::new(0b1100011, Format::B, &[
+    f3(Op::Beq, "beq", 0),
+    f3(Op::Bne, "bne", 1),
+    ...
+]),
+Class::new(0b0110111, Format::U, &[plain(Op::Lui, "lui")]),
+```
+
+- One line per class (opcode, format), one line per instruction.
+- Four row shapes, one per discriminator: `plain` (opcode alone), `f3`, `f7`, `imm`.
+  The "no such field here" case is `None`, not a sentinel.
+- The decoder is `decode_in(table, word)` — a search over whatever table it is given — and
+  `decode(word)` is that call against `RV32I`. Adding an extension never touches the decoder.
+- `Decoded` carries the row's mnemonic, so a trace disassembles without searching.
+
+Extending it, concretely:
+
+| extension | what it costs |
+|---|---|
+| **Zicsr** | six `f3` rows in the `0b1110011` class — the same opcode as `ecall` |
+| **privileged** (`mret`, `wfi`, `sret`) | one `imm` row each; they differ by funct7 **and** the immediate field |
+| **M** | ten `f7` rows in the existing `0b0110011` class |
+| **A** | a new class: its own opcode, its `funct5` discriminator |
+| **C** | a second decoder over 16-bit words; the 32-bit table is unaffected |
+| **S-mode CSRs** | not instructions at all — a separate CSR table |
+
+The last row is the point: S mode adds *one* instruction class and *one* data table, not a new
+decoder.

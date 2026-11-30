@@ -70,6 +70,8 @@ pub enum Op {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Decoded {
     pub op: Op,
+    /// The row's mnemonic, carried along so a trace never has to search the table.
+    pub mnemonic: &'static str,
     pub rd: u8,
     pub rs1: u8,
     pub rs2: u8,
@@ -87,64 +89,178 @@ pub enum Trap {
     Ebreak,
 }
 
-/// One row of the instruction table: the shape the docs and the decoder both read.
-pub struct Spec {
-    pub mnemonic: &'static str,
-    pub op: Op,
-    pub format: Format,
+/// One opcode: its format, and every instruction that shares it.
+///
+/// The format is a property of the opcode, not of the instruction, so it is written once per
+/// class instead of once per row. Adding an extension means adding a class, or a row to one.
+pub struct Class {
     pub opcode: u32,
-    /// `u32::MAX` where the format has no funct3 (U and J: those bits are the immediate).
-    pub funct3: u32,
-    /// `u32::MAX` where the format has no funct7.
-    pub funct7: u32,
-    /// `u32::MAX` unless the instruction is only itself for one exact immediate
-    /// (`ecall` and `ebreak` are identical except for it).
-    pub imm: u32,
+    pub format: Format,
+    pub rows: &'static [Row],
 }
 
-/// Every RV32I instruction, once. The decoder is a search over this table.
-pub const RV32I: &[Spec] = &[
-    Spec { mnemonic: "lui", op: Op::Lui, format: Format::U, opcode: 0b0110111, funct3: u32::MAX, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "auipc", op: Op::Auipc, format: Format::U, opcode: 0b0010111, funct3: u32::MAX, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "jal", op: Op::Jal, format: Format::J, opcode: 0b1101111, funct3: u32::MAX, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "jalr", op: Op::Jalr, format: Format::I, opcode: 0b1100111, funct3: 0, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "beq", op: Op::Beq, format: Format::B, opcode: 0b1100011, funct3: 0, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "bne", op: Op::Bne, format: Format::B, opcode: 0b1100011, funct3: 1, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "blt", op: Op::Blt, format: Format::B, opcode: 0b1100011, funct3: 4, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "bge", op: Op::Bge, format: Format::B, opcode: 0b1100011, funct3: 5, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "bltu", op: Op::Bltu, format: Format::B, opcode: 0b1100011, funct3: 6, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "bgeu", op: Op::Bgeu, format: Format::B, opcode: 0b1100011, funct3: 7, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "lb", op: Op::Lb, format: Format::I, opcode: 0b0000011, funct3: 0, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "lh", op: Op::Lh, format: Format::I, opcode: 0b0000011, funct3: 1, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "lw", op: Op::Lw, format: Format::I, opcode: 0b0000011, funct3: 2, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "lbu", op: Op::Lbu, format: Format::I, opcode: 0b0000011, funct3: 4, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "lhu", op: Op::Lhu, format: Format::I, opcode: 0b0000011, funct3: 5, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "sb", op: Op::Sb, format: Format::S, opcode: 0b0100011, funct3: 0, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "sh", op: Op::Sh, format: Format::S, opcode: 0b0100011, funct3: 1, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "sw", op: Op::Sw, format: Format::S, opcode: 0b0100011, funct3: 2, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "addi", op: Op::Addi, format: Format::I, opcode: 0b0010011, funct3: 0, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "slti", op: Op::Slti, format: Format::I, opcode: 0b0010011, funct3: 2, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "sltiu", op: Op::Sltiu, format: Format::I, opcode: 0b0010011, funct3: 3, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "xori", op: Op::Xori, format: Format::I, opcode: 0b0010011, funct3: 4, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "ori", op: Op::Ori, format: Format::I, opcode: 0b0010011, funct3: 6, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "andi", op: Op::Andi, format: Format::I, opcode: 0b0010011, funct3: 7, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "slli", op: Op::Slli, format: Format::I, opcode: 0b0010011, funct3: 1, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "srli", op: Op::Srli, format: Format::I, opcode: 0b0010011, funct3: 5, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "srai", op: Op::Srai, format: Format::I, opcode: 0b0010011, funct3: 5, funct7: 0b0100000, imm: u32::MAX },
-    Spec { mnemonic: "add", op: Op::Add, format: Format::R, opcode: 0b0110011, funct3: 0, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "sub", op: Op::Sub, format: Format::R, opcode: 0b0110011, funct3: 0, funct7: 0b0100000, imm: u32::MAX },
-    Spec { mnemonic: "sll", op: Op::Sll, format: Format::R, opcode: 0b0110011, funct3: 1, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "slt", op: Op::Slt, format: Format::R, opcode: 0b0110011, funct3: 2, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "sltu", op: Op::Sltu, format: Format::R, opcode: 0b0110011, funct3: 3, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "xor", op: Op::Xor, format: Format::R, opcode: 0b0110011, funct3: 4, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "srl", op: Op::Srl, format: Format::R, opcode: 0b0110011, funct3: 5, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "sra", op: Op::Sra, format: Format::R, opcode: 0b0110011, funct3: 5, funct7: 0b0100000, imm: u32::MAX },
-    Spec { mnemonic: "or", op: Op::Or, format: Format::R, opcode: 0b0110011, funct3: 6, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "and", op: Op::And, format: Format::R, opcode: 0b0110011, funct3: 7, funct7: 0b0000000, imm: u32::MAX },
-    Spec { mnemonic: "fence", op: Op::Fence, format: Format::I, opcode: 0b0001111, funct3: 0, funct7: u32::MAX, imm: u32::MAX },
-    Spec { mnemonic: "ecall", op: Op::Ecall, format: Format::I, opcode: 0b1110011, funct3: 0, funct7: u32::MAX, imm: 0 },
-    Spec { mnemonic: "ebreak", op: Op::Ebreak, format: Format::I, opcode: 0b1110011, funct3: 0, funct7: u32::MAX, imm: 1 },
+/// One instruction: what tells it apart inside its class, and what it does.
+///
+/// The `Option` fields are the discriminator: `None` where the format has no such field.
+/// That is what makes `lui` one word and `srai` two, without a sentinel in the data.
+pub struct Row {
+    pub op: Op,
+    pub mnemonic: &'static str,
+    pub funct3: Option<u32>,
+    pub funct7: Option<u32>,
+    /// The immediate field has to equal this. Only the privileged instructions need it,
+    /// and it is the field `csrrw` will spend on its CSR number.
+    pub imm: Option<u32>,
+}
+
+impl Class {
+    pub const fn new(opcode: u32, format: Format, rows: &'static [Row]) -> Class {
+        Class {
+            opcode,
+            format,
+            rows,
+        }
+    }
+}
+
+/// The opcode alone decides: U, J, and anything with a single encoding.
+pub const fn plain(op: Op, mnemonic: &'static str) -> Row {
+    Row {
+        op,
+        mnemonic,
+        funct3: None,
+        funct7: None,
+        imm: None,
+    }
+}
+
+/// `funct3` decides: loads, stores, branches, ALU-immediate.
+pub const fn f3(op: Op, mnemonic: &'static str, funct3: u32) -> Row {
+    Row {
+        op,
+        mnemonic,
+        funct3: Some(funct3),
+        funct7: None,
+        imm: None,
+    }
+}
+
+/// `funct3` and `funct7` decide: R-type, and the shifts.
+pub const fn f7(op: Op, mnemonic: &'static str, funct3: u32, funct7: u32) -> Row {
+    Row {
+        op,
+        mnemonic,
+        funct3: Some(funct3),
+        funct7: Some(funct7),
+        imm: None,
+    }
+}
+
+/// The immediate field decides too: `ecall`, `ebreak`, and the privileged instructions that
+/// share their opcode with the CSR instructions.
+pub const fn imm(op: Op, mnemonic: &'static str, funct3: u32, funct7: u32, imm: u32) -> Row {
+    Row {
+        op,
+        mnemonic,
+        funct3: Some(funct3),
+        funct7: Some(funct7),
+        imm: Some(imm),
+    }
+}
+
+/// Every RV32I instruction, once per opcode class.
+///
+/// Reading it: one line per class (opcode, format, rows), one line per instruction. Adding an
+/// extension is a row here — the decoder is a search over this data and never changes. M1's
+/// Zicsr and the privileged returns land in the `0b1110011` class beside `ecall`, because that
+/// is the opcode the ISA gives them.
+pub const RV32I: &[Class] = &[
+    Class::new(0b0110111, Format::U, &[plain(Op::Lui, "lui")]),
+    Class::new(0b0010111, Format::U, &[plain(Op::Auipc, "auipc")]),
+    Class::new(0b1101111, Format::J, &[plain(Op::Jal, "jal")]),
+    Class::new(0b1100111, Format::I, &[f3(Op::Jalr, "jalr", 0)]),
+    Class::new(
+        0b1100011,
+        Format::B,
+        &[
+            f3(Op::Beq, "beq", 0),
+            f3(Op::Bne, "bne", 1),
+            f3(Op::Blt, "blt", 4),
+            f3(Op::Bge, "bge", 5),
+            f3(Op::Bltu, "bltu", 6),
+            f3(Op::Bgeu, "bgeu", 7),
+        ],
+    ),
+    Class::new(
+        0b0000011,
+        Format::I,
+        &[
+            f3(Op::Lb, "lb", 0),
+            f3(Op::Lh, "lh", 1),
+            f3(Op::Lw, "lw", 2),
+            f3(Op::Lbu, "lbu", 4),
+            f3(Op::Lhu, "lhu", 5),
+        ],
+    ),
+    Class::new(
+        0b0100011,
+        Format::S,
+        &[
+            f3(Op::Sb, "sb", 0),
+            f3(Op::Sh, "sh", 1),
+            f3(Op::Sw, "sw", 2),
+        ],
+    ),
+    Class::new(
+        0b0010011,
+        Format::I,
+        &[
+            f3(Op::Addi, "addi", 0),
+            f3(Op::Slti, "slti", 2),
+            f3(Op::Sltiu, "sltiu", 3),
+            f3(Op::Xori, "xori", 4),
+            f3(Op::Ori, "ori", 6),
+            f3(Op::Andi, "andi", 7),
+            f7(Op::Slli, "slli", 1, 0b0000000),
+            f7(Op::Srli, "srli", 5, 0b0000000),
+            f7(Op::Srai, "srai", 5, 0b0100000),
+        ],
+    ),
+    Class::new(
+        0b0110011,
+        Format::R,
+        &[
+            f7(Op::Add, "add", 0, 0b0000000),
+            f7(Op::Sub, "sub", 0, 0b0100000),
+            f7(Op::Sll, "sll", 1, 0b0000000),
+            f7(Op::Slt, "slt", 2, 0b0000000),
+            f7(Op::Sltu, "sltu", 3, 0b0000000),
+            f7(Op::Xor, "xor", 4, 0b0000000),
+            f7(Op::Srl, "srl", 5, 0b0000000),
+            f7(Op::Sra, "sra", 5, 0b0100000),
+            f7(Op::Or, "or", 6, 0b0000000),
+            f7(Op::And, "and", 7, 0b0000000),
+        ],
+    ),
+    Class::new(0b0001111, Format::I, &[f3(Op::Fence, "fence", 0)]),
+    // The privileged opcode. Zicsr joins this class in M1:
+    //   f3(Op::Csrrw, "csrrw", 1), f3(Op::Csrrs, "csrrs", 2), f3(Op::Csrrc, "csrrc", 3),
+    //   f3(Op::Csrrwi, "csrrwi", 5), f3(Op::Csrrsi, "csrrsi", 6), f3(Op::Csrrci, "csrrci", 7),
+    //   imm(Op::Mret, "mret", 0, 0b0011000, 2), imm(Op::Wfi, "wfi", 0, 0b0001000, 5),
+    Class::new(
+        0b1110011,
+        Format::I,
+        &[
+            imm(Op::Ecall, "ecall", 0, 0b0000000, 0),
+            imm(Op::Ebreak, "ebreak", 0, 0b0000000, 1),
+        ],
+    ),
 ];
+
+/// How many instructions the table holds, without walking it by hand.
+pub fn count() -> usize {
+    RV32I.iter().map(|class| class.rows.len()).sum()
+}
 
 /// Sign-extend the low `bits` of `value`.
 const fn sext(value: u32, bits: u32) -> u32 {
@@ -180,48 +296,65 @@ fn imm_j(w: u32) -> u32 {
     sext(hi | ten | one | low, 21)
 }
 
-/// Decode one word. Unrecognised encodings are an illegal instruction trap.
-pub fn decode(word: u32) -> Result<Decoded, Trap> {
+/// Decode one word against a table. Unrecognised encodings are an illegal instruction trap.
+///
+/// The table is a parameter so an extension can be decoded — or a test can decode a smaller
+/// world — without the decoder knowing about either.
+pub fn decode_in(table: &[Class], word: u32) -> Result<Decoded, Trap> {
     let opcode = word & 0x7f;
-    let rd = ((word >> 7) & 0x1f) as u8;
     let funct3 = (word >> 12) & 0x7;
     let funct7 = word >> 25;
-    let rs1 = ((word >> 15) & 0x1f) as u8;
-    let rs2 = ((word >> 20) & 0x1f) as u8;
+    // The immediate field, for the instructions told apart by it.
+    let imm_field = (word >> 20) & 0x1f;
 
-    for spec in RV32I {
-        if spec.opcode != opcode {
+    for class in table {
+        if class.opcode != opcode {
             continue;
         }
-        // U and J carry the immediate where funct3 would be, so those rows must not match on it.
-        if spec.funct3 != u32::MAX && spec.funct3 != funct3 {
-            continue;
+        for row in class.rows {
+            if row.funct3.is_some_and(|want| want != funct3) {
+                continue;
+            }
+            if row.funct7.is_some_and(|want| want != funct7) {
+                continue;
+            }
+            if row.imm.is_some_and(|want| want != imm_field) {
+                continue;
+            }
+            return Ok(Decoded {
+                op: row.op,
+                mnemonic: row.mnemonic,
+                rd: ((word >> 7) & 0x1f) as u8,
+                rs1: ((word >> 15) & 0x1f) as u8,
+                rs2: ((word >> 20) & 0x1f) as u8,
+                imm: immediate(class.format, word),
+            });
         }
-        if spec.funct7 != u32::MAX && spec.funct7 != funct7 {
-            continue;
-        }
-        if spec.imm != u32::MAX && spec.imm != rs2 as u32 {
-            // ecall and ebreak: the immediate field is a constant in rs2's position.
-            continue;
-        }
-        let imm = match spec.format {
-            Format::R => 0,
-            Format::I => imm_i(word),
-            Format::S => imm_s(word),
-            Format::B => imm_b(word),
-            Format::U => imm_u(word),
-            Format::J => imm_j(word),
-        };
-        return Ok(Decoded { op: spec.op, rd, rs1, rs2, imm });
     }
     Err(Trap::Illegal(word))
 }
 
+/// Decode against the base integer set.
+pub fn decode(word: u32) -> Result<Decoded, Trap> {
+    decode_in(RV32I, word)
+}
+
+/// The immediate, sign-extended, laid out as the class's format says.
+fn immediate(format: Format, word: u32) -> u32 {
+    match format {
+        Format::R => 0,
+        Format::I => imm_i(word),
+        Format::S => imm_s(word),
+        Format::B => imm_b(word),
+        Format::U => imm_u(word),
+        Format::J => imm_j(word),
+    }
+}
 /// A disassembly, for traces and tests. Wrong is better than silent, so unknown words say so.
 pub fn disassemble(word: u32) -> String {
     match decode(word) {
         Ok(d) => {
-            let name = RV32I.iter().find(|s| s.op == d.op).map(|s| s.mnemonic).unwrap_or("?");
+            let name = d.mnemonic;
             match d.op {
                 Op::Lui | Op::Auipc => format!("{name} x{}, {:#x}", d.rd, d.imm >> 12),
                 Op::Jal => format!("{name} x{}, {}", d.rd, d.imm as i32),
@@ -241,8 +374,16 @@ pub fn disassemble(word: u32) -> String {
                 Op::Slli | Op::Srli | Op::Srai => {
                     format!("{name} x{}, x{}, {}", d.rd, d.rs1, d.imm & 0x1f)
                 }
-                Op::Add | Op::Sub | Op::Sll | Op::Slt | Op::Sltu | Op::Xor | Op::Srl | Op::Sra
-                | Op::Or | Op::And => format!("{name} x{}, x{}, x{}", d.rd, d.rs1, d.rs2),
+                Op::Add
+                | Op::Sub
+                | Op::Sll
+                | Op::Slt
+                | Op::Sltu
+                | Op::Xor
+                | Op::Srl
+                | Op::Sra
+                | Op::Or
+                | Op::And => format!("{name} x{}, x{}, x{}", d.rd, d.rs1, d.rs2),
                 Op::Fence | Op::Ecall | Op::Ebreak => name.to_string(),
             }
         }
@@ -277,7 +418,11 @@ impl Default for Cpu {
 
 impl Cpu {
     pub const fn new() -> Self {
-        Cpu { regs: [0; 32], pc: 0, retired: 0 }
+        Cpu {
+            regs: [0; 32],
+            pc: 0,
+            retired: 0,
+        }
     }
 
     fn reg(&self, index: u8) -> u32 {
@@ -417,7 +562,10 @@ mod tests {
 
     impl Ram {
         fn new(size: usize) -> Self {
-            Ram { bytes: vec![0; size], out: Vec::new() }
+            Ram {
+                bytes: vec![0; size],
+                out: Vec::new(),
+            }
         }
 
         fn load(&mut self, words: &[u32]) {
@@ -474,24 +622,77 @@ mod tests {
 
     #[test]
     fn the_table_has_every_rv32i_instruction() {
-        assert_eq!(RV32I.len(), 40, "RV32I is 40 instructions");
+        assert_eq!(count(), 40, "RV32I is 40 instructions");
     }
 
+    /// Every row decodes to itself, from a word built out of that row's own discriminators.
+    ///
+    /// This is the test that keeps the table honest: a wrong funct3, a missing funct7 or a
+    /// forgotten immediate shows up as a row that cannot find itself.
     #[test]
     fn every_row_decodes_to_itself() {
-        for spec in RV32I {
-            // A word with this row's opcode/funct fields, plus arbitrary register numbers.
-            let funct7 = if spec.funct7 == u32::MAX { 0 } else { spec.funct7 };
-            let funct3 = if spec.funct3 == u32::MAX { 0 } else { spec.funct3 };
-            // ecall/ebreak are told apart by the immediate field, which sits where rs2 does.
-            let rs2 = if spec.imm == u32::MAX { 3 } else { spec.imm } << 20;
-            let word = funct7 << 25 | rs2 | 2 << 15 | funct3 << 12 | 1 << 7 | spec.opcode;
-            match decode(word) {
-                Ok(d) => assert_eq!(d.op, spec.op, "{} decoded as {:?}", spec.mnemonic, d.op),
-                Err(e) => panic!("{} did not decode: {e:?}", spec.mnemonic),
+        for class in RV32I {
+            for row in class.rows {
+                let funct7 = row.funct7.unwrap_or(0);
+                let funct3 = row.funct3.unwrap_or(0);
+                let rs2 = row.imm.unwrap_or(3);
+                let word =
+                    funct7 << 25 | rs2 << 20 | 2 << 15 | funct3 << 12 | 1 << 7 | class.opcode;
+                let d = decode(word)
+                    .unwrap_or_else(|e| panic!("{} did not decode: {e:?}", row.mnemonic));
+                assert_eq!(d.op, row.op, "{} decoded as {:?}", row.mnemonic, d.op);
+                assert!(
+                    disassemble(word).starts_with(row.mnemonic),
+                    "{}",
+                    disassemble(word)
+                );
             }
-            assert!(disassemble(word).starts_with(spec.mnemonic), "{}", disassemble(word));
         }
+    }
+
+    /// Adding an extension is data, not code: a new class decodes with the decoder as it is.
+    ///
+    /// The rows here are the shape M1 will add — the CSR instructions live in the same opcode
+    /// class as `ecall`, which is exactly why they cannot be bolted on as a separate table.
+    #[test]
+    fn a_new_class_needs_no_decoder_change() {
+        static EXTENDED: &[Class] = &[
+            Class::new(
+                0b0010011,
+                Format::I,
+                &[f3(Op::Addi, "addi", 0), f3(Op::Xori, "xori", 4)],
+            ),
+            Class::new(
+                0b1110011,
+                Format::I,
+                &[
+                    imm(Op::Ecall, "ecall", 0, 0b0000000, 0),
+                    imm(Op::Ebreak, "ebreak", 0, 0b0000000, 1),
+                    // What Zicsr adds, in one line each, once Op grows the variants.
+                    f7(Op::Fence, "csrrw", 1, 0b0000000),
+                    imm(Op::Ecall, "mret", 0, 0b0011000, 2),
+                ],
+            ),
+        ];
+
+        // A word this table knows and the default one does not.
+        let mret = 0b0011000 << 25 | 2 << 20 | 0b1110011;
+        assert_eq!(
+            decode(mret),
+            Err(Trap::Illegal(mret)),
+            "base RV32I has no mret"
+        );
+        let d = decode_in(EXTENDED, mret).expect("the extended table knows it");
+        assert_eq!(d.mnemonic, "mret");
+
+        // And the class it lives in still decodes its neighbours.
+        let csrrw = 1 << 12 | 0b1110011;
+        assert_eq!(decode_in(EXTENDED, csrrw).unwrap().mnemonic, "csrrw");
+        assert_eq!(
+            decode(csrrw),
+            Err(Trap::Illegal(csrrw)),
+            "and neither does the base set"
+        );
     }
 
     #[test]
@@ -515,16 +716,16 @@ mod tests {
     #[test]
     fn the_first_program_prints_and_exits() {
         let program = [
-            lui(1, 0x00001),     // x1 = 0x1000, the console
+            lui(1, 0x00001), // x1 = 0x1000, the console
             addi(2, 0, 'H' as i32),
             sb(2, 1, 0),
             addi(2, 0, 'i' as i32),
             sb(2, 1, 0),
             addi(2, 0, '\n' as i32),
             sb(2, 1, 0),
-            lui(1, 0x00002),     // x1 = 0x2000, the exit device
+            lui(1, 0x00002), // x1 = 0x2000, the exit device
             sb(0, 1, 0),
-            beq(0, 0, 0),        // spin
+            beq(0, 0, 0), // spin
         ];
         let mut ram = Ram::new(0x4000);
         ram.load(&program);
@@ -542,9 +743,9 @@ mod tests {
         let program = [
             addi(1, 0, 10),
             addi(2, 1, -3),
-            addi(3, 2, 0),       // x3 = 7
-            beq(2, 3, 8),        // taken: skip the next instruction
-            addi(4, 0, 99),      // should not run
+            addi(3, 2, 0),  // x3 = 7
+            beq(2, 3, 8),   // taken: skip the next instruction
+            addi(4, 0, 99), // should not run
             addi(4, 0, 42),
         ];
         let mut ram = Ram::new(0x1000);
@@ -554,7 +755,10 @@ mod tests {
             cpu.step(&mut ram).unwrap();
         }
         assert_eq!(cpu.regs[3], 7);
-        assert_eq!(cpu.regs[4], 42, "the branch skipped the 99 and landed on the 42");
+        assert_eq!(
+            cpu.regs[4], 42,
+            "the branch skipped the 99 and landed on the 42"
+        );
     }
 
     #[test]
