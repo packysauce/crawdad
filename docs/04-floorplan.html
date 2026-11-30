@@ -1,0 +1,195 @@
+<style>
+  #fr { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7); }
+  #fr .hd { font-weight: 600; margin-bottom: 2px; }
+  #fr .note { color: var(--M); font-size: 12px; }
+  #fr .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #fr button { font: 12px ui-monospace, Menlo, monospace; padding: 5px 11px; border-radius: 4px;
+               border: 1px solid var(--B); background: var(--C); color: var(--F); cursor: pointer; }
+  #fr button:hover { border-color: var(--A); }
+  #fr button.on { border-color: var(--A); color: var(--A); }
+</style>
+
+<div id="fr" style="font-size:13px;line-height:1.5;color:var(--F)">
+  <div class="hd">your core, as placed on the Cyclone V</div>
+  <div class="note" style="margin-bottom:10px">
+    Real coordinates exported from Quartus' chip database
+    (<span class="mono">get_nodes</span> + <span class="mono">Location String</span>). Each column is one
+    placement site; height is how many logic cells landed there. Drag to orbit, scroll to zoom.
+  </div>
+
+  <canvas id="scene" width="900" height="420" style="width:100%;height:420px;cursor:grab"></canvas>
+
+  <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:10px">
+    <button id="only">show only the Spade module</button>
+    <button id="spin" class="on">auto-rotate</button>
+    <button id="reset">reset view</button>
+    <span class="mono note">
+      sites <b id="s1" style="color:var(--F)">0</b>
+      · cells <b id="s2" style="color:var(--F)">0</b>
+      · from src/main.spade <b id="s3" style="color:var(--A)">0</b>
+    </span>
+  </div>
+
+  <div class="note" style="margin-top:8px">
+    Orange columns contain cells generated from the Spade file — the video timing and the pattern
+    generator. Everything grey is Analogue's APF wrapper doing the boring, hard part: PLLs, the
+    cartridge bus, the data bridge.
+  </div>
+</div>
+
+<script>
+(() => {
+  const DATA = [[36,4,22,0],[36,5,31,0],[37,4,23,0],[37,5,27,0],[42,18,31,0],[42,19,19,0],[42,20,21,0],[42,22,7,0],[42,25,36,0],[43,15,26,0],[43,18,31,0],[43,20,32,0],[43,21,17,0],[43,22,40,0],[44,18,28,0],[44,19,33,0],[44,20,34,0],[44,21,26,0],[45,17,29,0],[45,18,7,0],[45,19,26,0],[45,20,31,0],[45,22,40,0],[45,23,45,0],[46,20,1,0],[47,17,2,0],[47,18,40,0],[47,19,31,0],[47,20,26,0],[47,22,8,0],[47,23,29,0],[47,26,37,0],[48,17,21,11],[48,18,21,0],[48,19,34,0],[48,20,9,0],[48,21,30,0],[48,22,29,0],[48,23,38,0],[48,24,29,0],[48,25,39,0],[49,15,4,0],[49,17,8,0],[49,18,25,0],[49,19,33,0],[49,20,30,0],[49,21,26,0],[50,17,30,12],[50,19,33,0],[50,20,33,0],[50,21,35,0],[50,22,26,0],[51,19,1,0],[52,14,2,0],[52,15,1,0],[52,17,24,8],[52,21,13,0],[52,22,30,0],[53,14,32,0],[53,17,27,10],[53,22,23,0],[54,1,1,0]];
+
+  const root = document.getElementById('fr');
+  const [FG, MUT, ACC, BOR] = ['--F', '--M', '--A', '--B'].map(v => {
+    const e = document.createElement('span');
+    e.style.color = 'var(' + v + ')';
+    root.appendChild(e);
+    return getComputedStyle(e).color;
+  });
+
+  const cv = document.getElementById('scene');
+  const c = cv.getContext('2d');
+
+  const xs = DATA.map(d => d[0]), ys = DATA.map(d => d[1]);
+  const minX = Math.min(...xs), maxX = Math.max(...xs);
+  const minY = Math.min(...ys), maxY = Math.max(...ys);
+  const w = maxX - minX + 1, h = maxY - minY + 1;
+
+  let yaw = 0.7, pitch = 0.55, zoom = 1, spin = true, onlySpade = false;
+  let dragging = false, lastX = 0, lastY = 0;
+
+  document.getElementById('s1').textContent = DATA.length;
+  document.getElementById('s2').textContent = DATA.reduce((a, d) => a + d[2], 0).toLocaleString();
+  document.getElementById('s3').textContent = DATA.reduce((a, d) => a + d[3], 0).toLocaleString();
+
+  function fit() {
+    const dpr = window.devicePixelRatio || 1;
+    cv.width = cv.clientWidth * dpr;
+    cv.height = 420 * dpr;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function project(px, py, pz, scale, ox, oy) {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const rx = px * cy - pz * sy;
+    const rz = px * sy + pz * cy;
+    const sp = Math.sin(pitch), cp = Math.cos(pitch);
+    const uy = py * cp - rz * sp;
+    const depth = py * sp + rz * cp;
+    return { x: ox + rx * scale, y: oy - uy * scale, d: depth };
+  }
+
+  function draw() {
+    const W = cv.clientWidth, H = 420;
+    c.clearRect(0, 0, W, H);
+
+    const maxN = Math.max(...DATA.map(d => d[2]));
+    const span = Math.max(w, h);
+    const scale = Math.min(W, H) / (span * 1.55) * zoom;
+    const ox = W / 2, oy = H * 0.72;
+
+    // floor grid
+    c.strokeStyle = BOR;
+    c.globalAlpha = 0.28;
+    for (let i = 0; i <= w; i += 5) {
+      const a = project(i, 0, 0, scale, ox, oy), b = project(i, 0, h, scale, ox, oy);
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+    }
+    for (let j = 0; j <= h; j += 5) {
+      const a = project(0, 0, j, scale, ox, oy), b = project(w, 0, j, scale, ox, oy);
+      c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+    }
+    c.globalAlpha = 1;
+
+    const tiles = DATA
+      .filter(d => !onlySpade || d[3] > 0)
+      .map(d => {
+        const height = 2 + (d[2] / maxN) * 22;
+        const p = project(d[0] - minX, height, d[1] - minY, scale, ox, oy);
+        return { d, height, p };
+      })
+      .sort((a, b) => a.p.d - b.p.d);
+
+    const half = 0.42;
+    tiles.forEach(t => {
+      const [x, y, n, spade] = t.d;
+      const wx = x - minX, wz = y - minY;
+      const colour = spade > 0 ? ACC : MUT;
+      const alpha = spade > 0 ? 0.85 : 0.30 + 0.45 * (n / maxN);
+
+      // four vertical faces, then the cap
+      const corners = [[-half, -half], [half, -half], [half, half], [-half, half]];
+      for (let i = 0; i < 4; i++) {
+        const [ax, az] = corners[i], [bx, bz] = corners[(i + 1) % 4];
+        const p1 = project(wx + ax, 0, wz + az, scale, ox, oy);
+        const p2 = project(wx + bx, 0, wz + bz, scale, ox, oy);
+        const p3 = project(wx + bx, t.height, wz + bz, scale, ox, oy);
+        const p4 = project(wx + ax, t.height, wz + az, scale, ox, oy);
+        c.beginPath();
+        c.moveTo(p1.x, p1.y); c.lineTo(p2.x, p2.y); c.lineTo(p3.x, p3.y); c.lineTo(p4.x, p4.y);
+        c.closePath();
+        c.fillStyle = colour;
+        c.globalAlpha = alpha * (0.45 + 0.12 * i);
+        c.fill();
+      }
+      const capPts = corners.map(([ax, az]) => project(wx + ax, t.height, wz + az, scale, ox, oy));
+      c.beginPath();
+      capPts.forEach((p, i) => i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y));
+      c.closePath();
+      c.fillStyle = colour;
+      c.globalAlpha = Math.min(1, alpha + 0.25);
+      c.fill();
+      if (spade > 0) {
+        c.strokeStyle = ACC;
+        c.globalAlpha = 1;
+        c.lineWidth = 1.2;
+        c.stroke();
+      }
+      c.globalAlpha = 1;
+    });
+
+    c.fillStyle = MUT;
+    c.font = '11px ui-monospace,Menlo,monospace';
+    c.fillText('X ' + minX + '..' + maxX + '   Y ' + minY + '..' + maxY + '   (Quartus chip coordinates)', 12, 20);
+    c.fillText(onlySpade ? 'showing only sites with cells from src/main.spade' : 'all placed logic', 12, 36);
+  }
+
+  function loop() {
+    const dpr = window.devicePixelRatio || 1;
+    if (Math.abs(cv.clientWidth * dpr - cv.width) > 2) fit();
+    if (spin && !dragging) yaw += 0.004;
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  cv.addEventListener('pointerdown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; cv.style.cursor = 'grabbing'; });
+  window.addEventListener('pointerup', () => { dragging = false; cv.style.cursor = 'grab'; });
+  window.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    yaw += (e.clientX - lastX) * 0.01;
+    pitch = Math.max(0.08, Math.min(1.35, pitch + (e.clientY - lastY) * 0.006));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    zoom = Math.max(0.4, Math.min(4, zoom * (e.deltaY > 0 ? 0.92 : 1.08)));
+  }, { passive: false });
+
+  document.getElementById('only').onclick = e => {
+    onlySpade = !onlySpade;
+    e.target.classList.toggle('on', onlySpade);
+  };
+  document.getElementById('spin').onclick = e => {
+    spin = !spin;
+    e.target.classList.toggle('on', spin);
+  };
+  document.getElementById('reset').onclick = () => { yaw = 0.7; pitch = 0.55; zoom = 1; };
+
+  window.addEventListener('resize', fit);
+  fit();
+  loop();
+})();
+</script>
