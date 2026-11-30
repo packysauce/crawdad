@@ -114,6 +114,8 @@ pub enum Trap {
 ///
 /// The format is a property of the opcode, not of the instruction, so it is written once per
 /// class instead of once per row. Adding an extension means adding a class, or a row to one.
+/// `Copy` so a const fn can read a row out of the table; the rows are plain data.
+#[derive(Clone, Copy)]
 pub struct Class {
     pub opcode: u32,
     pub format: Format,
@@ -124,6 +126,7 @@ pub struct Class {
 ///
 /// The `Option` fields are the discriminator: `None` where the format has no such field.
 /// That is what makes `lui` one word and `srai` two, without a sentinel in the data.
+#[derive(Clone, Copy)]
 pub struct Row {
     pub op: Op,
     pub funct3: Option<u32>,
@@ -280,15 +283,15 @@ const fn sext(value: u32, bits: u32) -> u32 {
     (((value << shift) as i32) >> shift) as u32
 }
 
-fn imm_i(w: u32) -> u32 {
+const fn imm_i(w: u32) -> u32 {
     sext(w >> 20, 12)
 }
 
-fn imm_s(w: u32) -> u32 {
+const fn imm_s(w: u32) -> u32 {
     sext(((w >> 25) << 5) | ((w >> 7) & 0x1f), 12)
 }
 
-fn imm_b(w: u32) -> u32 {
+const fn imm_b(w: u32) -> u32 {
     let hi = ((w >> 31) & 1) << 12;
     let mid = ((w >> 7) & 1) << 11;
     let lo = ((w >> 25) & 0x3f) << 5;
@@ -296,11 +299,11 @@ fn imm_b(w: u32) -> u32 {
     sext(hi | mid | lo | low, 13)
 }
 
-fn imm_u(w: u32) -> u32 {
+const fn imm_u(w: u32) -> u32 {
     w & 0xffff_f000
 }
 
-fn imm_j(w: u32) -> u32 {
+const fn imm_j(w: u32) -> u32 {
     let hi = ((w >> 31) & 1) << 20;
     let ten = ((w >> 12) & 0xff) << 12;
     let one = ((w >> 20) & 1) << 11;
@@ -312,46 +315,57 @@ fn imm_j(w: u32) -> u32 {
 ///
 /// The table is a parameter so an extension can be decoded — or a test can decode a smaller
 /// world — without the decoder knowing about either.
-pub fn decode_in(table: &[Class], word: u32) -> Result<Decoded, Trap> {
+pub const fn decode_in(table: &[Class], word: u32) -> Result<Decoded, Trap> {
     let opcode = word & 0x7f;
     let funct3 = (word >> 12) & 0x7;
     let funct7 = word >> 25;
     // The immediate field, for the instructions told apart by it.
     let imm_field = (word >> 20) & 0x1f;
 
-    for class in table {
-        if class.opcode != opcode {
-            continue;
+    // `for` is not const, so the search is a while over indices. Same algorithm.
+    let mut c = 0;
+    while c < table.len() {
+        let class = table[c];
+        if class.opcode == opcode {
+            let mut r = 0;
+            while r < class.rows.len() {
+                let row = class.rows[r];
+                if matches_opt(row.funct3, funct3)
+                    && matches_opt(row.funct7, funct7)
+                    && matches_opt(row.imm, imm_field)
+                {
+                    return Ok(Decoded {
+                        op: row.op,
+                        rd: ((word >> 7) & 0x1f) as u8,
+                        rs1: ((word >> 15) & 0x1f) as u8,
+                        rs2: ((word >> 20) & 0x1f) as u8,
+                        imm: immediate(class.format, word),
+                    });
+                }
+                r += 1;
+            }
         }
-        for row in class.rows {
-            if row.funct3.is_some_and(|want| want != funct3) {
-                continue;
-            }
-            if row.funct7.is_some_and(|want| want != funct7) {
-                continue;
-            }
-            if row.imm.is_some_and(|want| want != imm_field) {
-                continue;
-            }
-            return Ok(Decoded {
-                op: row.op,
-                rd: ((word >> 7) & 0x1f) as u8,
-                rs1: ((word >> 15) & 0x1f) as u8,
-                rs2: ((word >> 20) & 0x1f) as u8,
-                imm: immediate(class.format, word),
-            });
-        }
+        c += 1;
     }
     Err(Trap::Illegal(word))
 }
 
 /// Decode against the base integer set.
-pub fn decode(word: u32) -> Result<Decoded, Trap> {
+pub const fn decode(word: u32) -> Result<Decoded, Trap> {
     decode_in(RV32I, word)
 }
 
-/// The immediate, sign-extended, laid out as the class's format says.
-fn immediate(format: Format, word: u32) -> u32 {
+/// `None` matches anything; `Some(want)` matches only that value. `Option::is_some_and` is not
+/// const, and this is the whole of its job.
+const fn matches_opt(got: Option<u32>, want: u32) -> bool {
+    match got {
+        None => true,
+        Some(w) => w == want,
+    }
+}
+
+/// The immediate, sign-extended, laid out as the class\'s format says.
+const fn immediate(format: Format, word: u32) -> u32 {
     match format {
         Format::R => 0,
         Format::I => imm_i(word),
@@ -760,5 +774,29 @@ mod tests {
         let mut cpu = Cpu::new();
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.step(&mut ram), Err(Trap::LoadMisaligned(2)));
+    }
+}
+
+#[cfg(test)]
+mod compile_time {
+    use super::*;
+
+    /// The decoder runs at compile time, so a table can be checked where it is written and a
+    /// generated file can name its instructions without waiting for a run.
+    const BEQ_WORD: u32 = 0b1100011;
+    const DECODED: Decoded = match decode(BEQ_WORD) {
+        Ok(d) => d,
+        Err(_) => panic!("beq does not decode"),
+    };
+    const BEQ_NAME: &str = DECODED.op.name();
+
+    #[test]
+    fn the_decoder_is_const() {
+        assert_eq!(BEQ_NAME, "beq");
+        assert_eq!(DECODED.imm, 0);
+
+        // And a bad word is a compile-time answer too, not a runtime surprise.
+        const BAD: Result<Decoded, Trap> = decode(0);
+        assert!(BAD.is_err());
     }
 }
