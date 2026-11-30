@@ -1,0 +1,160 @@
+<style>
+  #sp { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7);
+        --E: #b3261e; }
+  #sp { font-size: 13px; line-height: 1.55; color: var(--F); }
+  #sp .hd { font-weight: 600; font-size: 15px; margin-bottom: 2px; }
+  #sp .sub { color: var(--M); font-size: 12px; margin-bottom: 16px; }
+  #sp h3 { font-size: 13px; font-weight: 600; margin: 22px 0 6px; }
+  #sp p { margin: 6px 0 10px; }
+  #sp .note { color: var(--M); font-size: 12px; }
+  #sp .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #sp pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+            line-height: 1.45; background: var(--C); border: 1px solid var(--B);
+            border-left: 2px solid var(--A); border-radius: 3px; padding: 8px 10px;
+            overflow-x: auto; margin: 8px 0 12px; }
+  #sp pre.err { border-left-color: var(--E); color: var(--E); }
+  #sp table { border-collapse: collapse; width: 100%; margin: 8px 0 14px; }
+  #sp th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase;
+           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B);
+           padding: 4px 12px 4px 0; }
+  #sp td { border-bottom: 1px solid var(--B); padding: 5px 12px 5px 0; vertical-align: top; }
+  #sp td.k { font-family: ui-monospace, Menlo, monospace; white-space: nowrap; color: var(--A); }
+  #sp .tag { display: inline-block; font-family: ui-monospace, Menlo, monospace; font-size: 10px;
+             border: 1px solid var(--B); border-radius: 3px; padding: 0 5px; margin-right: 6px;
+             color: var(--M); }
+</style>
+
+<div id="sp">
+  <div class="hd">Spade, and compiler-guided development</div>
+  <div class="sub">
+    The hardware language under <span class="mono">riscv/src/</span>, and the habit that makes
+    it worth using: declare what should be working, then let the compiler tell you what is
+    missing.
+  </div>
+
+  <h3>what Spade is</h3>
+  <p>
+    An HDL that looks like Rust because it borrows Rust's syntax and type system, and then
+    removes everything a chip cannot do. There is no heap, no loop that takes time, no
+    functions that run when you call them. What is left is a description: this wire is that
+    expression, this register holds last cycle's value.
+  </p>
+  <table>
+    <tr><th>Spade</th><th>Rust</th><th>hardware</th></tr>
+    <tr><td class="k">entity video(clk: clock) -&gt; Out</td><td>a module with a signature</td>
+        <td>a Verilog module; the returned struct becomes one packed output port</td></tr>
+    <tr><td class="k">let x: uint&lt;10&gt; = a + b;</td><td>let</td>
+        <td>a wire: combinational, no storage</td></tr>
+    <tr><td class="k">reg(clk) x = next;</td><td>nothing</td>
+        <td>a flip-flop. <span class="mono">x</span> is this cycle, the right-hand side is next</td></tr>
+    <tr><td class="k">fn pixel(x, y) -&gt; (u8, u8, u8)</td><td>const fn, roughly</td>
+        <td>inlined logic, no module boundary</td></tr>
+    <tr><td class="k">struct / enum</td><td>same</td>
+        <td>a bundle of wires / an encoding; <span class="mono">enum State</span> is a 3-bit signal</td></tr>
+    <tr><td class="k">match</td><td>same, exhaustive</td><td>a mux tree</td></tr>
+    <tr><td class="k">a +. b, a -. b</td><td>wrapping_add / sub</td><td>add without carry-out</td></tr>
+    <tr><td class="k">trunc(x)</td><td>x as u8</td><td>keep the low bits</td></tr>
+    <tr><td class="k">#[no_mangle]</td><td>same</td>
+        <td>keeps the module name; without it you get
+            <span class="mono">\pocket_spade::machine::region_bases</span> and Quartus truncates
+            at the <span class="mono">#</span></td></tr>
+  </table>
+  <p class="note">
+    That last row is why <span class="mono">platform/build.sh</span> runs
+    <span class="mono">tools/sanitize_verilog.py</span> over every generated file. Verilog
+    identifiers can contain anything after a backslash, and Quartus 22.1 cannot.
+  </p>
+
+  <h3>a state machine is a struct, a function, and a register</h3>
+  <p>
+    The SDRAM controller is 238 lines and this is its whole shape. All the state lives in one
+    value, one pure function says what the next value is, and one <span class="mono">reg</span>
+    holds it. There is nowhere else for state to hide.
+  </p>
+<pre>struct Ctrl { state: State, op: Op, timer: uint&lt;16&gt;, open_valid: bool, ... }
+
+fn step(c: Ctrl, bank: uint&lt;2&gt;, row: uint&lt;13&gt;, req_valid: bool) -&gt; Ctrl { ... }
+
+pub entity sdram(...) -&gt; SdramOut {
+    reg(clk) c: Ctrl reset(rst: Ctrl { state: State::Boot, ... }) = step(c, ...);
+}</pre>
+
+  <h3>what the compiler refuses</h3>
+  <p>
+    Four things were broken on purpose, and Spade named each one. This is the same lever Rust
+    gives us on the table, in three more places:
+  </p>
+  <table>
+    <tr><th>broken</th><th>Spade says</th></tr>
+    <tr><td><span class="mono">mod console;</span> with no file</td>
+        <td><span class="mono">Did not find src/console.spade or src/console/main.spade</span></td></tr>
+    <tr><td>a <span class="mono">match</span> with one arm deleted</td>
+        <td><span class="mono">Non-exhaustive match: pattern Op::Nop not covered</span>,
+            with a span over the whole match</td></tr>
+    <tr><td>a struct literal missing a field</td>
+        <td><span class="mono">Missing argument: hs</span></td></tr>
+    <tr><td>a wildcard arm <span class="mono">_ =&gt; 1</span> on a complete match</td>
+        <td>accepted, silently. There is no unreachable-pattern warning — exhaustiveness is only
+            as strong as the rule against <span class="mono">_</span></td></tr>
+  </table>
+
+  <h3>the practice</h3>
+  <p>
+    The habit is to declare the shape you want and let a red build become the to-do list. Not
+    "write a console", but "the table says the machine has a console, so say so in a place the
+    compiler can see" — and then follow the error.
+  </p>
+<pre>// riscv/src/machine.spade, generated from the table
+mod console;</pre>
+<pre class="err">error: Did not find src/console.spade or src/console/main.spade
+  1 │ mod console;
+    │     ^^^^^^^ Did not find file for console</pre>
+  <p>
+    The error names the next file. Writing it produces the next error — a missing port, an
+    unhandled region, an entity nothing instantiates — and each one is a decision, made at the
+    moment it becomes true rather than discovered on hardware three slices later.
+  </p>
+  <p>
+    A red build is a plan that cannot drift. The cost is real: between declaring and
+    satisfying, nothing runs. The rule that keeps it honest is that the red build's errors are
+    always <em>named things</em>, never mystery failures — the moment an error stops naming the
+    next step, the declaration was too big.
+  </p>
+
+  <h3>the three mechanisms</h3>
+  <table>
+    <tr>
+      <td class="k"><span class="tag">A</span>declared modules</td>
+      <td>The table emits <span class="mono">mod &lt;region&gt;;</span> for every region, so a
+          device with no file cannot exist. Proves <em>existence</em>. Weak against an empty
+          file.</td>
+    </tr>
+    <tr>
+      <td class="k"><span class="tag">B</span>exhaustive dispatch</td>
+      <td>The table also emits <span class="mono">enum Region { .. }</span>; the bus
+          <span class="mono">match</span>es on it with no wildcard. Adding a region breaks the
+          bus at the missing arm. Proves <em>every device is handled</em>.</td>
+    </tr>
+    <tr>
+      <td class="k"><span class="tag">C</span>generated instantiation</td>
+      <td>The table emits the device instances themselves, so a wrong port list cannot exist.
+          Proves <em>shape</em>, and puts the bus's anatomy in the generator. Kept on the shelf
+          unless the bus turns out to be pure glue.</td>
+    </tr>
+  </table>
+  <p class="note">
+    A is live. B lands with the bus: the generated header carries one rule, "no wildcard arms
+    on <span class="mono">Region</span>", because the compiler will not enforce it for you.
+  </p>
+
+  <h3>looking at it yourself</h3>
+  <table>
+    <tr><td class="k">cd riscv &amp;&amp; swim build</td>
+        <td>compiles to <span class="mono">build/spade.sv</span> — readable Verilog</td></tr>
+    <tr><td class="k">swim doc</td><td>renders the project's own API</td></tr>
+    <tr><td class="k">riscv/verify/*.v</td>
+        <td>testbenches that instantiate the <span class="mono">#[no_mangle]</span> modules by
+            name, the way Quartus does — which is why a single block can be tested alone</td></tr>
+  </table>
+</div>

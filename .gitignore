@@ -1,4 +1,6 @@
 riscv/build/
+riscv/machine/target/
+os/hal/target/
 pkg/
 *.zip
 platform/pocket/src/fpga/output_files/

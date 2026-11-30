@@ -1,0 +1,48 @@
+// Generated from riscv/machine/src/spec.rs by the `machine` crate — do not edit.
+//
+// A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, no
+// memory management: the kernel is trusted and so is everything it runs.
+
+// One bit per region, plus a fall-through. Exactly one is true for any
+// address; the bus ANDs them with the CPU's request.
+struct Decode {
+    bram: bool,
+    console: bool,
+    timer: bool,
+    sdram: bool,
+    unmapped: bool,
+}
+
+#[no_mangle]
+entity bus_decode(addr: uint<32>) -> Decode {
+    let bram: bool = addr < 0x00004000;
+    let console: bool = (addr >= 0x80000000) && (addr < 0x80001000);
+    let timer: bool = (addr >= 0x80040000) && (addr < 0x80041000);
+    let sdram: bool = (addr >= 0x90000000) && (addr < 0x94000000);
+    let mapped: bool = bram || console || timer || sdram;
+    Decode {
+        bram: bram,
+        console: console,
+        timer: timer,
+        sdram: sdram,
+        unmapped: !mapped,
+    }
+}
+
+// Region bases, so the bus turns an address into a device-local offset
+// with a subtraction instead of a second copy of the map.
+struct RegionBases {
+    bram: uint<32>,
+    console: uint<32>,
+    timer: uint<32>,
+    sdram: uint<32>,
+}
+
+fn region_bases() -> RegionBases {
+    RegionBases {
+        bram: 0x00000000,
+        console: 0x80000000,
+        timer: 0x80040000,
+        sdram: 0x90000000,
+    }
+}

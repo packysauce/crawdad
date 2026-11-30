@@ -1,0 +1,49 @@
+<style>
+  #mc { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); }
+  #mc { font-size: 13px; line-height: 1.5; color: var(--F); }
+  #mc .hd { font-weight: 600; margin-bottom: 2px; }
+  #mc .note { color: var(--M); font-size: 12px; }
+  #mc .mono, #mc .addr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #mc table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
+  #mc th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase;
+           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B);
+           padding: 4px 12px 4px 0; }
+  #mc td { border-bottom: 1px solid var(--B); padding: 5px 12px 5px 0; vertical-align: top; }
+  #mc td.addr { white-space: nowrap; }
+  #mc .kind { color: var(--A); font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
+  #mc .h2 { font-weight: 600; margin: 18px 0 2px; }
+</style>
+<div id="mc">
+  <div class="hd">the machine, in one table</div>
+  <div class="note" style="margin-bottom:12px">
+    pocket: A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, no memory management: the kernel is trusted and so is everything it runs.
+  </div>
+  <div class="note" style="margin-bottom:14px">
+    Generated from <span class="mono">riscv/machine/src/spec.rs</span> by the
+    <span class="mono">machine</span> crate. The same table produces the RTL bus
+    decode and the kernel's constants, so an address here is that address everywhere.
+  </div>
+
+  <table>
+    <tr><th>region</th><th>base</th><th>size</th><th>end</th><th>kind</th><th>what</th></tr>
+    <tr><td class="mono">bram</td><td class="addr">0x00000000</td><td class="addr">16 KiB</td><td class="addr">0x00003FFF</td><td class="kind">ram</td><td>16 KiB of block RAM. Reset vector, stacks, and the first programs.</td></tr>
+    <tr><td class="mono">console</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="addr">0x80000FFF</td><td class="kind">mmio</td><td>Write a byte, the testbench prints it. The only output device until the framebuffer console exists.</td></tr>
+    <tr><td class="mono">timer</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="addr">0x80040FFF</td><td class="kind">mmio</td><td>CLINT-shaped 64-bit counter and compare register.</td></tr>
+    <tr><td class="mono">sdram</td><td class="addr">0x90000000</td><td class="addr">64 MiB</td><td class="addr">0x93FFFFFF</td><td class="kind">ram</td><td>64 MiB behind the SDRAM controller: 4 banks x 8192 rows x 1024 columns x 16 bit.</td></tr>
+  </table>
+
+  <div class="h2">device registers</div>
+  <table>
+    <tr><th colspan="5" class="mono">timer <span class="note">at 0x80040000</span></th></tr>
+    <tr><th>offset</th><th>register</th><th>width</th><th>access</th><th>what</th></tr>
+    <tr><td class="addr">0x00000000</td><td class="mono">mtime</td><td class="mono">64</td><td class="mono">rw</td><td>Free-running counter, incremented every clock.</td></tr>
+    <tr><td class="addr">0x00000008</td><td class="mono">mtimecmp</td><td class="mono">64</td><td class="mono">rw</td><td>The timer interrupts when mtime &gt;= mtimecmp.</td></tr>
+  </table>
+
+  <div class="h2">interrupts</div>
+  <table>
+    <tr><th>source</th><th>code</th><th>what</th></tr>
+    <tr><td class="mono">timer</td><td class="addr">7</td><td>Machine timer interrupt; mcause reads 0x8000_0007.</td></tr>
+  </table>
+</div>

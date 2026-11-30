@@ -24,7 +24,7 @@ Three concepts at the root, plus the two directories that span all of them.
 |---|---|
 | `riscv/` | **the machine** — Spade RTL, the vendor core, unit testbenches |
 | `platform/` | **the Pocket** — APF seam, Quartus project, core JSONs, whole-core sim, bitstream scripts |
-| `os/` | **the kernel** — empty until the machine exists |
+| `os/` | **the kernel** — the HAL seam that the machine fills, and the kernel to come |
 | `docs/` | explainers, placement data, `PLAN.md`, `ROADMAP.md` |
 | `tools/` | scripts that serve all three |
 
@@ -33,6 +33,9 @@ Inside them:
 | path | what |
 |---|---|
 | `riscv/src/main.spade` | the actual hardware design |
+| `riscv/machine/` | the machine as a Rust type — memory map, registers, IRQs as associated consts — plus the wiring the kernel consumes and the views it generates |
+| `os/hal/` | the seam between kernel and machine: the slots a machine fills and the platform it seals |
+| `os/src/machine.rs` | generated: the same table as constants, for the linker script and boot code |
 | `riscv/swim.toml` | Spade build config |
 | `riscv/vendor/picorv32/` | the CPU, to be imported as a black box into the Spade top |
 | `riscv/verify/` | iverilog testbenches: video timing diff, SDRAM timing model |
@@ -57,6 +60,18 @@ Inside them:
 ```
 
 `make` prints the same list, plus the whole-core sim.
+
+The machine is a type in `riscv/machine/src/spec.rs` — `struct Pocket`, implementing a
+`Machine` trait of associated consts, each entry built by a `const fn`. It is all checked at
+compile time: a region that overlaps, a size that is not a power of two, or a base that is
+not aligned does not build. `make machine` regenerates its three views —
+`riscv/src/machine.spade`, `os/src/machine.rs`, `docs/09-machine.html` — and `make verify`
+fails if any of them is stale, so an address is written once.
+
+The same table is also a program. `Pocket::init` binds each region to the device that needs
+it — `hal.region::<Console>(self.base("console"))` — and `machine::PLATFORM` is that wiring
+sealed at compile time by `os/hal`. A machine that forgets the console does not build, and
+the kernel gets a typed platform instead of a pile of constants.
 
 Prereqs: `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools`
 (brings iverilog/verilator/yosys), and `pip install pf-dev-tools` (for `pf reverse`).

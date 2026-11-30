@@ -1,0 +1,327 @@
+//! What a machine has to satisfy before anything is generated from it.
+//!
+//! [`check`] is a `const fn`, so the table in `spec.rs` is verified by the compiler: a
+//! machine that cannot exist does not build. The same function backs `machine --check`,
+//! which can name the offending region — something the const evaluator cannot do, because
+//! it cannot format.
+
+use crate::spec::{Irq, Region, ADDR_SPACE};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Invalid {
+    pub what: &'static str,
+    pub region: Option<usize>,
+    pub irq: Option<usize>,
+}
+
+impl Invalid {
+    const fn at_region(what: &'static str, region: usize) -> Invalid {
+        Invalid {
+            what,
+            region: Some(region),
+            irq: None,
+        }
+    }
+
+    const fn at_irq(what: &'static str, irq: usize) -> Invalid {
+        Invalid {
+            what,
+            region: None,
+            irq: Some(irq),
+        }
+    }
+
+    const fn whole(what: &'static str) -> Invalid {
+        Invalid {
+            what,
+            region: None,
+            irq: None,
+        }
+    }
+}
+
+pub const fn check(regions: &[Region], irqs: &[Irq]) -> Result<(), Invalid> {
+    if regions.is_empty() {
+        return Err(Invalid::whole("no regions"));
+    }
+
+    let mut i = 0;
+    while i < regions.len() {
+        let r = regions[i];
+
+        if r.size == 0 || !r.size.is_power_of_two() {
+            return Err(Invalid::at_region("size is not a power of two", i));
+        }
+        if !r.base.is_multiple_of(r.size) {
+            return Err(Invalid::at_region("base is not aligned to its size", i));
+        }
+        // Unreachable while bases are aligned to sizes (the sum can only reach 2^32);
+        // kept as a guard for the day that rule is relaxed.
+        if r.base as u64 + r.size as u64 > ADDR_SPACE {
+            return Err(Invalid::at_region("ends past the 32-bit address space", i));
+        }
+        if !is_ident(r.name) {
+            return Err(Invalid::at_region("name is not a lowercase identifier", i));
+        }
+
+        let mut j = 0;
+        while j < r.registers.len() {
+            let reg = r.registers[j];
+            if !is_ident(reg.name) {
+                return Err(Invalid::at_region(
+                    "register name is not a lowercase identifier",
+                    i,
+                ));
+            }
+            if !is_width(reg.width) {
+                return Err(Invalid::at_region(
+                    "register width is not 8, 16, 32 or 64",
+                    i,
+                ));
+            }
+            let bytes = reg.width as u32 / 8;
+            if reg.offset + bytes > r.size {
+                return Err(Invalid::at_region("register falls outside the region", i));
+            }
+            if !reg.offset.is_multiple_of(bytes) {
+                return Err(Invalid::at_region(
+                    "register is not aligned to its width",
+                    i,
+                ));
+            }
+            let mut k = 0;
+            while k < j {
+                let other = r.registers[k];
+                if other.offset == reg.offset {
+                    return Err(Invalid::at_region("two registers share an offset", i));
+                }
+                if str_eq(other.name, reg.name) {
+                    return Err(Invalid::at_region("two registers share a name", i));
+                }
+                k += 1;
+            }
+            j += 1;
+        }
+
+        let mut k = 0;
+        while k < i {
+            let other = regions[k];
+            if str_eq(other.name, r.name) {
+                return Err(Invalid::at_region("two regions share a name", i));
+            }
+            let (a0, a1) = (other.base as u64, other.base as u64 + other.size as u64);
+            let (b0, b1) = (r.base as u64, r.base as u64 + r.size as u64);
+            if a0 < b1 && b0 < a1 {
+                return Err(Invalid::at_region("region overlaps another", i));
+            }
+            k += 1;
+        }
+
+        i += 1;
+    }
+
+    let mut i = 0;
+    while i < irqs.len() {
+        let a = irqs[i];
+        if !is_ident(a.name) {
+            return Err(Invalid::at_irq(
+                "interrupt name is not a lowercase identifier",
+                i,
+            ));
+        }
+        let mut j = 0;
+        while j < i {
+            let b = irqs[j];
+            if b.code == a.code {
+                return Err(Invalid::at_irq("two interrupts share a code", i));
+            }
+            if str_eq(b.name, a.name) {
+                return Err(Invalid::at_irq("two interrupts share a name", i));
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+
+    Ok(())
+}
+
+/// Names are generated as identifiers in Spade and Rust, so they have to be identifiers.
+const fn is_ident(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() {
+        return false;
+    }
+    if !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    let mut i = 1;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// `str::eq` is not a const fn; this is.
+pub(crate) const fn str_eq(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn is_width(width: u16) -> bool {
+    matches!(width, 8 | 16 | 32 | 64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spec::{irq, region, register, KiB, Machine, Pocket, Register};
+
+    /// The friendly spelling lives in the `machine` binary (the lib is `no_std`), so the
+    /// tests build their own here.
+    fn describe(bad: Invalid, regions: &[Region], irqs: &[Irq]) -> String {
+        let mut out = String::from(bad.what);
+        if let Some(i) = bad.region {
+            let r = regions[i];
+            out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base));
+        }
+        if let Some(i) = bad.irq {
+            out.push_str(&format!(" in interrupt {}", irqs[i].name));
+        }
+        out
+    }
+
+    fn why(regions: &[Region], irqs: &[Irq]) -> String {
+        describe(check(regions, irqs).unwrap_err(), regions, irqs)
+    }
+
+    #[test]
+    fn the_real_machine_is_valid() {
+        check(Pocket::REGIONS, Pocket::IRQS).unwrap_or_else(|bad| {
+            panic!(
+                "the shipped machine is invalid: {}",
+                describe(bad, Pocket::REGIONS, Pocket::IRQS)
+            )
+        });
+        let names: Vec<&str> = Pocket::REGIONS.iter().map(|r| r.name).collect();
+        assert_eq!(names, ["bram", "console", "timer", "sdram"]);
+        assert_eq!(Pocket::REGIONS[2].registers.len(), 2);
+    }
+
+    #[test]
+    fn rejects_overlapping_regions() {
+        let regions = [
+            region("a").at(0x0000_0000).size(0x2000),
+            region("b").at(0x0000_1000).size(0x1000),
+        ];
+        assert!(why(&regions, &[]).contains("overlaps"));
+    }
+
+    #[test]
+    fn accepts_adjacent_regions() {
+        let regions = [
+            region("a").at(0x0000_0000).size(0x1000),
+            region("b").at(0x0000_1000).size(0x1000),
+        ];
+        assert!(check(&regions, &[]).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_misaligned_base() {
+        let regions = [region("a").at(0x1000).size(0x4000)];
+        assert!(why(&regions, &[]).contains("not aligned"));
+    }
+
+    #[test]
+    fn rejects_a_size_that_is_not_a_power_of_two() {
+        let regions = [region("a").at(0x0000_0000).size(3 * KiB)];
+        assert!(why(&regions, &[]).contains("power of two"));
+    }
+
+    #[test]
+    fn accepts_a_region_that_ends_at_the_top() {
+        // base + size == 2^32: the last byte of the address space is inside the region.
+        let regions = [region("a").at(0xe000_0000).size(0x2000_0000)];
+        assert!(check(&regions, &[]).is_ok(), "{}", why(&regions, &[]));
+        assert_eq!(regions[0].end(), u32::MAX);
+    }
+
+    #[test]
+    fn rejects_a_register_outside_its_region() {
+        const REGS: &[Register] = &[register("r").at(0xffc).width(64)];
+        let regions = [region("a").at(0x0000_0000).size(0x1000).registers(REGS)];
+        assert!(why(&regions, &[]).contains("outside"));
+    }
+
+    #[test]
+    fn rejects_two_registers_on_one_offset() {
+        const REGS: &[Register] = &[
+            register("r").at(0x0).width(32),
+            register("s").at(0x0).width(32),
+        ];
+        let regions = [region("a").at(0x0000_0000).size(0x1000).registers(REGS)];
+        assert!(why(&regions, &[]).contains("share an offset"));
+    }
+
+    #[test]
+    fn accepts_regions_of_different_shapes() {
+        // Nothing caps the number of registers per region any more: this is the reason
+        // the table is a trait instead of a fixed-capacity builder.
+        const REGS: &[Register] = &[
+            register("r0").at(0x00).width(32),
+            register("r1").at(0x04).width(32),
+            register("r2").at(0x08).width(32),
+            register("r3").at(0x0c).width(32),
+            register("r4").at(0x10).width(32),
+            register("r5").at(0x14).width(32),
+            register("r6").at(0x18).width(32),
+            register("r7").at(0x1c).width(32),
+            register("r8").at(0x20).width(32),
+            register("r9").at(0x24).width(32),
+        ];
+        let regions = [region("a").at(0x0000_0000).size(0x1000).registers(REGS)];
+        assert!(check(&regions, &[]).is_ok(), "{}", why(&regions, &[]));
+    }
+
+    #[test]
+    fn rejects_two_regions_with_one_name() {
+        let regions = [
+            region("a").at(0x0000_0000).size(0x1000),
+            region("a").at(0x0000_2000).size(0x1000),
+        ];
+        assert!(why(&regions, &[]).contains("share a name"));
+    }
+
+    #[test]
+    fn rejects_a_name_that_is_not_an_identifier() {
+        let regions = [region("not-a-name").at(0x0000_0000).size(0x1000)];
+        assert!(why(&regions, &[]).contains("identifier"));
+    }
+
+    #[test]
+    fn rejects_two_interrupts_with_one_code() {
+        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let irqs = [irq("a").code(7), irq("b").code(7)];
+        assert!(why(&regions, &irqs).contains("share a code"));
+    }
+
+    #[test]
+    fn names_the_region_in_the_message() {
+        let regions = [region("bram").at(0x0000_1000).size(0x4000)];
+        assert!(why(&regions, &[]).contains("bram"));
+    }
+}
