@@ -106,6 +106,38 @@ What these views are not: the arcs are **logical nets** (cell to cell), drawn as
 The physical routing — which wire segments and muxes actually carry them — is not in the netlist,
 and there is no public routing model for this chip, so a true routing view needs Mistral to grow up.
 
+## Decoding the bitstream (Mistral)
+
+The `.rbf` is not opaque after all. [Mistral](https://github.com/Ravenslofty/mistral) documents the
+Cyclone V bitstream, and `5CEBA4F23C8` (the Pocket's part, `e50f` die / `e50b` variant) is in its
+model table.
+
+```sh
+git clone https://github.com/Ravenslofty/mistral
+# build in Linux: libmistral embeds generated blobs with `ld -r -b binary`, which macOS ld rejects
+docker run --rm -v "$PWD:/src" -w /src debian:bookworm-slim bash -lc \
+  "apt-get update -qq && apt-get install -y -qq build-essential cmake python3 liblzma-dev && \
+   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8"
+
+./build/mistral-cv/mistral-cv models                      # find your part
+./build/mistral-cv/mistral-cv decomp 5CEBA4F23C8 ap_core.rbf ap_core.bt
+python3 tools/parse_routes.py ap_core.bt routes.json      # chains -> paths
+```
+
+What comes back from this design (788,224 byte bitstream):
+
+| kind | count | meaning |
+|---|---|---|
+| `r` | 5,760 | configured routing resources |
+| `s` | 7,088 | block mux / clock-select settings |
+| `i` | 484 | programmable inverters |
+
+Chained, the `r` lines become **2,608 complete block-to-block paths totalling 6,381 hops** — the
+real wire resources, at real tile coordinates. `docs/06-routing.html` draws them.
+
+Mistral is honest about its gaps: LAB clock/enable/clear routing, MLAB ram/rom modes, and the DSP
+and M10K port mapping are still unknown, so this is a good map, not a complete one.
+
 ## Installing on the Pocket
 
 `./package.sh` produces `Packy.SpadeTest_0.1.0_<date>.zip`. Unzip it at the root of the
