@@ -1,0 +1,158 @@
+<style>
+  #mc { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7); }
+  #mc .hd { font-weight: 600; margin-bottom: 2px; }
+  #mc .note { color: var(--M); font-size: 12px; }
+  #mc .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #mc button { font: 12px ui-monospace, Menlo, monospace; padding: 4px 10px; border-radius: 4px;
+               border: 1px solid var(--B); background: var(--C); color: var(--F); cursor: pointer; }
+  #mc button:hover { border-color: var(--A); }
+  #mc button.on { border-color: var(--A); color: var(--A); }
+  #mc .bar { height: 10px; border-radius: 3px; background: var(--B); overflow: hidden; margin: 4px 0 2px; }
+  #mc .fill { height: 100%; background: var(--A); width: 0%; transition: width .15s; }
+  #mc .over { background: #b3261e; }
+  #mc input[type=range] { width: 100%; accent-color: var(--A); }
+  #mc table { border-collapse: collapse; width: 100%; font-size: 12px; }
+  #mc th, #mc td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--B); }
+  #mc th { color: var(--M); font-weight: 500; }
+</style>
+
+<div id="mc" style="font-size:13px;line-height:1.5;color:var(--F)">
+  <div class="hd">how many cores, and what they have to share</div>
+  <div class="note" style="margin-bottom:12px">
+    Fabric: 18,480 ALMs, 308 M10K, 66 DSP. Currently used: <b style="color:var(--F)">483 ALMs</b>
+    (APF framework + video 422, SDRAM controller 61). Per-core figures are VexRiscv's published
+    Cyclone V results; fabric, L2 and arbiter costs are estimates.
+  </div>
+
+  <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+    <div style="flex:1 1 320px;min-width:280px">
+      <div class="mono note">cores: <b id="n" style="color:var(--F)">4</b></div>
+      <input id="cores" type="range" min="1" max="16" value="4" step="1">
+      <div class="mono note" style="display:flex;justify-content:space-between"><span>1</span><span>16</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">
+        <button data-class="tiny">tiny RV32I</button>
+        <button data-class="full" class="on">full RV32IM + 8K caches</button>
+        <button data-class="linux">linux RV32IMA + MMU</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <button id="l2" class="on">shared 32K L2</button>
+        <button id="fbbram">framebuffer in BRAM</button>
+      </div>
+
+      <div class="mono" style="display:flex;justify-content:space-between;margin-top:8px">
+        <span>ALMs</span><span><b id="aTxt">0</b> / 18,480</span>
+      </div>
+      <div class="bar"><div class="fill" id="aBar"></div></div>
+
+      <div class="mono" style="display:flex;justify-content:space-between;margin-top:8px">
+        <span>M10K blocks</span><span><b id="mTxt">0</b> / 308</span>
+      </div>
+      <div class="bar"><div class="fill" id="mBar"></div></div>
+
+      <div class="mono" style="display:flex;justify-content:space-between;margin-top:8px">
+        <span>memory traffic</span><span><b id="bTxt">0</b> / 120 MB/s</span>
+      </div>
+      <div class="bar"><div class="fill" id="bBar"></div></div>
+      <div id="verdict" class="note" style="margin-top:12px;border-left:2px solid var(--B);padding-left:10px"></div>
+    </div>
+
+    <div style="flex:1 1 320px;min-width:280px">
+      <table>
+        <tr><th>piece</th><th>ALM</th><th>M10K</th><th>shared?</th></tr>
+        <tr><td>APF + video</td><td>422</td><td>2</td><td>fixed, measured</td></tr>
+        <tr><td>SDRAM + arbiter</td><td>~210</td><td>0</td><td>one, shared</td></tr>
+        <tr><td>L2 (32K)</td><td>~300</td><td>26</td><td id="l2row">one, shared</td></tr>
+        <tr><td>per core: CPU</td><td id="cpuAlm">1,166</td><td id="cpuMem">7</td><td>never</td></tr>
+        <tr><td>per core: bus port + IRQ</td><td>~60</td><td>0</td><td>never</td></tr>
+        <tr><td>framebuffer</td><td>~0</td><td id="fbMem">0</td><td>one, shared</td></tr>
+        <tr><td><b>total</b></td><td><b id="tAlm">0</b></td><td><b id="tMem">0</b></td><td id="tMult">for the whole SoC</td></tr>
+      </table>
+      <div class="note" style="margin-top:10px">
+        The crossbar itself is the interesting cost: an N-master fabric grows roughly
+        N log N, not N, and every extra master costs a port on whatever it shares.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const CLASSES = {
+    tiny:  { alm: 352,  mem: 0,  bw: 6,  label: 'RV32I, no caches' },
+    full:  { alm: 1166, mem: 7,  bw: 5,  label: 'RV32IM + 8K caches' },
+    linux: { alm: 1764, mem: 7,  bw: 8,  label: 'RV32IMA + MMU + S' },
+  };
+  const ALM_MAX = 18480, MEM_MAX = 308, BW_MAX = 120;
+  const FIXED_ALM = 422 + 210;      // APF+video, SDRAM+arbiter
+  const L2_ALM = 300, L2_MEM = 26;
+  const FB_MEM = 90;
+  const PORT_ALM = 60;
+
+  let n = 4, cls = 'full', useL2 = true, fbInBram = false;
+
+  const $ = id => document.getElementById(id);
+
+  function render() {
+    const c = CLASSES[cls];
+    let alm = FIXED_ALM + n * (c.alm + PORT_ALM);
+    let mem = 2 + n * c.mem;
+    if (useL2) { alm += L2_ALM; mem += L2_MEM; }
+    if (fbInBram) mem += FB_MEM;
+    if (cls === 'tiny') mem = 2 + (useL2 ? L2_MEM : 0) + (fbInBram ? FB_MEM : 0);
+    const bw = n * c.bw;
+
+    $('n').textContent = n;
+    $('cpuAlm').textContent = c.alm.toLocaleString();
+    $('cpuMem').textContent = c.mem;
+    $('l2row').textContent = useL2 ? 'one, shared' : '—';
+    $('fbMem').textContent = fbInBram ? FB_MEM : 0;
+
+    const set = (bar, txt, val, max, unit) => {
+      $(bar).style.width = Math.min(100, val / max * 100) + '%';
+      $(bar).classList.toggle('over', val > max);
+      $(txt).textContent = Math.round(val).toLocaleString() + (unit || '');
+    };
+    set('aBar', 'aTxt', alm, ALM_MAX);
+    set('mBar', 'mTxt', mem, MEM_MAX);
+    set('bBar', 'bTxt', bw, BW_MAX);
+
+    const pct = alm / ALM_MAX * 100;
+    let msg;
+    if (alm > ALM_MAX * 0.85) {
+      msg = '<b>Fit will hurt.</b> Above ~85% the fitter starts failing timing and taking hours; ' +
+            'treat ~15,700 ALMs as the real ceiling.';
+    } else if (mem > MEM_MAX) {
+      msg = '<b>Out of block RAM.</b> Caches and framebuffer are competing for the same 308 M10K — ' +
+            'move the framebuffer to SDRAM.';
+    } else if (bw > BW_MAX) {
+      msg = '<b>Memory-bound.</b> One 16-bit SDRAM channel delivers ~120 MB/s usable; extra cores ' +
+            'queue behind it rather than run. Add a second channel or bigger shared cache.';
+    } else {
+      msg = '<b>Fits.</b> ' + pct.toFixed(0) + '% of fabric, ' + Math.round(mem / MEM_MAX * 100) +
+            '% of block RAM, ' + Math.round(bw / BW_MAX * 100) + '% of memory bandwidth. ' +
+            'The binding constraint here is ' +
+            (pct > mem / MEM_MAX * 100 && pct > bw / BW_MAX * 100 ? 'logic'
+              : (mem / MEM_MAX * 100 > bw / BW_MAX * 100 ? 'block RAM' : 'memory bandwidth')) + '.';
+    }
+    $('tAlm').textContent = Math.round(alm).toLocaleString();
+    $('tMem').textContent = mem;
+    $('tMult').textContent = 'core CPU × ' + n;
+    $('verdict').innerHTML = msg;
+  }
+
+  $('cores').addEventListener('input', e => { n = +e.target.value; render(); });
+  document.querySelectorAll('button[data-class]').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('button[data-class]').forEach(x => x.classList.remove('on'));
+      b.classList.add('on');
+      cls = b.dataset.class;
+      render();
+    });
+  });
+  $('l2').onclick = e => { useL2 = !useL2; e.target.classList.toggle('on', useL2); render(); };
+  $('fbbram').onclick = e => { fbInBram = !fbInBram; e.target.classList.toggle('on', fbInBram); render(); };
+
+  render();
+})();
+</script>
