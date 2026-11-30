@@ -13,6 +13,8 @@ export interface Page {
   css: string;
   /** `out/app.js`, the renderer. */
   app: string;
+  /** The global the bootstrap calls. `crawdadRender` unless a page says otherwise. */
+  entry?: string;
 }
 
 /**
@@ -47,7 +49,7 @@ export function webviewDocument(page: Page, nonce: string): string {
 <script type="application/json" id="model">${model}</script>
 <script nonce="${nonce}">${app}</script>
 <script nonce="${nonce}">
-crawdadRender(JSON.parse(document.getElementById("model").textContent));
+${page.entry ?? "crawdadRender"}(JSON.parse(document.getElementById("model").textContent));
 </script>
 </body>
 </html>`;

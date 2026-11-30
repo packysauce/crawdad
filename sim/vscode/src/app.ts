@@ -114,10 +114,6 @@ function el(tag: string, className?: string, text?: string): HTMLElement {
   return node;
 }
 
-function region(name: string): Region | undefined {
-  return model.regions.find((r) => r.name === name);
-}
-
 /** Draw the whole page. Called once per load; `show` redraws only the panel below the tabs. */
 function render(next: Model): void {
   model = next;

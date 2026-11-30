@@ -1,0 +1,396 @@
+//! The machine, one instruction at a time, behind a line protocol.
+//!
+//! A debugger needs three things a waveform does not give it: the architectural state (the
+//! register file and the pc), the ability to stop and resume, and something to show. This crate
+//! is the engine of that: the ROM the SoC boots runs on the ISA simulator from `soc`, the devices
+//! are the same addresses the table declares, and every command answers with one JSON line.
+//!
+//! The protocol is deliberately a line protocol, not DAP: the adapter in `sim/vscode` speaks DAP
+//! to the editor and this to the engine, so the engine can be driven by hand with `echo`.
+
+use isa::{disassemble, Bus, Cpu, Trap};
+use soc::{EXIT_BASE, MAILBOX_BASE, PROGRAM, TIMER_BASE, TIMER_MTIMECMP, TIMER_MTIME, WORDS};
+
+/// How many instructions the trace keeps. A window, not a log: enough to see the shape of the
+/// last few hundred cycles and no reason to grow.
+pub const TRACE: usize = 256;
+
+/// One instruction as it was executed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub pc: u32,
+    pub word: u32,
+    pub cycle: u64,
+    /// The instruction was a store: the bus changed under the program.
+    pub wrote: bool,
+    /// The instruction changed the pc by something other than four.
+    pub jumped: bool,
+}
+
+pub struct Machine {
+    pub cpu: Cpu,
+    /// The block RAM, as bytes so a `sb` and a `sw` land in the same memory.
+    ram: [u8; WORDS * 4],
+    pub cycles: u64,
+    /// Console output, in order. The window shows the tail.
+    pub out: Vec<u8>,
+    pub halted: Option<u8>,
+    pub trap: Option<Trap>,
+    mtimecmp: u64,
+    mailbox: [u32; 16],
+    pub steps: Vec<Step>,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Machine::new()
+    }
+}
+
+impl Machine {
+    /// The machine at reset: the ROM in place, the registers zero, nothing halted.
+    pub fn new() -> Machine {
+        let mut ram = [0u8; WORDS * 4];
+        for (i, word) in PROGRAM.iter().enumerate() {
+            ram[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        Machine {
+            cpu: Cpu::new(),
+            ram,
+            cycles: 0,
+            out: Vec::new(),
+            halted: None,
+            trap: None,
+            mtimecmp: 0,
+            mailbox: [0; 16],
+            steps: Vec::with_capacity(TRACE),
+        }
+    }
+
+    /// Back to reset, keeping nothing but the ROM.
+    pub fn reset(&mut self) {
+        *self = Machine::new();
+    }
+
+    pub fn done(&self) -> bool {
+        self.halted.is_some() || self.trap.is_some()
+    }
+
+    /// One instruction. `Ok` when the machine can keep going.
+    pub fn step(&mut self) -> Result<(), Trap> {
+        if self.done() {
+            return Ok(());
+        }
+        let pc = self.cpu.pc;
+        let word = self.read32(pc);
+        let before = self.cycles;
+        self.cycles += 1;
+
+        // The bus is `self`, so the register file is lifted out for the call and put back.
+        let mut cpu = std::mem::replace(&mut self.cpu, Cpu::new());
+        let result = cpu.step(self);
+        self.cpu = cpu;
+        let jumped = self.cpu.pc != pc.wrapping_add(4);
+        self.record(Step {
+            pc,
+            word,
+            cycle: before,
+            wrote: false,
+            jumped,
+        });
+        if let Err(trap) = result {
+            self.trap = Some(trap);
+        }
+        result
+    }
+
+    /// Run until the machine stops, a breakpoint is reached, or `budget` instructions pass.
+    ///
+    /// Returns the number of instructions executed.
+    pub fn run(&mut self, budget: u64, breakpoints: &[u32]) -> u64 {
+        let mut done = 0;
+        while done < budget && !self.done() {
+            if breakpoints.contains(&self.cpu.pc) {
+                break;
+            }
+            let before = self.cpu.pc;
+            self.step().ok();
+            done += 1;
+            if self.cpu.pc == before && self.halted.is_none() && self.trap.is_none() {
+                // A branch to self: the program spins. One instruction is enough to know.
+                break;
+            }
+        }
+        done
+    }
+
+    fn record(&mut self, mut step: Step) {
+        // A store is `wrote` when the bus changed; the cheap test is the opcode family.
+        step.wrote = matches!(step.word & 0x7f, 0x23);
+        if self.steps.len() == TRACE {
+            self.steps.remove(0);
+        }
+        self.steps.push(step);
+    }
+
+    /// The word at `addr`, for the memory panel.
+    pub fn peek(&mut self, addr: u32) -> u32 {
+        self.read32(addr)
+    }
+
+    /// What the console has said, as text.
+    pub fn console(&self) -> String {
+        String::from_utf8_lossy(&self.out).into_owned()
+    }
+}
+
+impl Bus for Machine {
+    fn read8(&mut self, addr: u32) -> u32 {
+        self.read32(addr & !3) >> (8 * (addr & 3)) & 0xff
+    }
+
+    fn read16(&mut self, addr: u32) -> u32 {
+        let word = self.read32(addr & !3);
+        (word >> (8 * (addr & 2))) & 0xffff
+    }
+
+    fn read32(&mut self, addr: u32) -> u32 {
+        let in_ram = (addr as usize) < self.ram.len();
+        if in_ram {
+            let at = addr as usize;
+            return u32::from_le_bytes([self.ram[at], self.ram[at + 1], self.ram[at + 2], self.ram[at + 3]]);
+        }
+        if addr >= TIMER_BASE && addr < TIMER_BASE + 0x1000 {
+            // 64-bit mtime, read as two words like the device does.
+            let mtime = self.cycles;
+            return match addr - TIMER_BASE {
+                TIMER_MTIME => mtime as u32,
+                x if x == TIMER_MTIME + 4 => (mtime >> 32) as u32,
+                x if x == TIMER_MTIMECMP => self.mtimecmp as u32,
+                x if x == TIMER_MTIMECMP + 4 => (self.mtimecmp >> 32) as u32,
+                _ => 0,
+            };
+        }
+        if addr >= MAILBOX_BASE && addr < MAILBOX_BASE + 64 {
+            return self.mailbox[((addr - MAILBOX_BASE) / 4) as usize];
+        }
+        0
+    }
+
+    fn write8(&mut self, addr: u32, value: u32) {
+        let byte = (value & 0xff) as u8;
+        if (addr as usize) < self.ram.len() {
+            self.ram[addr as usize] = byte;
+        } else if addr >= EXIT_BASE && addr < EXIT_BASE + 0x1000 {
+            self.halted = Some(byte);
+        } else {
+            // The console: a write is output, and the only device whose write is visible.
+            self.out.push(byte);
+        }
+    }
+
+    fn write16(&mut self, addr: u32, value: u32) {
+        self.write8(addr, value);
+        self.write8(addr + 1, value >> 8);
+    }
+
+    fn write32(&mut self, addr: u32, value: u32) {
+        if (addr as usize) < self.ram.len() {
+            self.ram[addr as usize..addr as usize + 4].copy_from_slice(&value.to_le_bytes());
+        } else if addr >= MAILBOX_BASE && addr < MAILBOX_BASE + 64 {
+            self.mailbox[((addr - MAILBOX_BASE) / 4) as usize] = value;
+        } else if addr >= TIMER_BASE && addr < TIMER_BASE + 0x1000 {
+            if addr - TIMER_BASE == TIMER_MTIMECMP {
+                self.mtimecmp = (self.mtimecmp & !0xffff_ffff) | value as u64;
+            }
+        } else {
+            self.write8(addr, value);
+            self.write8(addr + 1, value >> 8);
+            self.write8(addr + 2, value >> 16);
+            self.write8(addr + 3, value >> 24);
+        }
+    }
+}
+
+// --- the protocol ---------------------------------------------------------------------------
+
+/// One command line in, one JSON line out.
+///
+/// `step 3`, `run 1000 0x8000_0010`, `state`, `reset`, `mem 0x8000_0000`, `trace`.
+pub fn command(machine: &mut Machine, line: &str) -> String {
+    let mut words = line.split_whitespace();
+    let verb = words.next().unwrap_or("");
+    match verb {
+        "reset" => {
+            machine.reset();
+            state(machine, None)
+        }
+        "step" => {
+            let n: u64 = words.next().and_then(|n| n.parse().ok()).unwrap_or(1);
+            for _ in 0..n {
+                if machine.done() {
+                    break;
+                }
+                machine.step().ok();
+            }
+            state(machine, None)
+        }
+        "run" => {
+            let budget: u64 = words.next().and_then(|n| n.parse().ok()).unwrap_or(10_000);
+            let breakpoints: Vec<u32> = words.filter_map(hex).collect();
+            let ran = machine.run(budget, &breakpoints);
+            state(machine, Some(ran))
+        }
+        "mem" => {
+            let addr = words.next().and_then(hex).unwrap_or(0);
+            let word = machine.peek(addr);
+            format!("{{\"addr\":{addr},\"word\":{word},\"hex\":\"0x{addr:08x}\",\"wordHex\":\"0x{word:08x}\"}}\n")
+        }
+        "trace" => trace(machine),
+        _ => state(machine, None),
+    }
+}
+
+fn state(machine: &mut Machine, ran: Option<u64>) -> String {
+    let mut out = String::with_capacity(1024);
+    out.push('{');
+    out.push_str(&format!("\"pc\":{},\"pcHex\":\"0x{:08x}\"", machine.cpu.pc, machine.cpu.pc));
+    out.push_str(",\"regs\":[");
+    for (i, value) in machine.cpu.regs.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&value.to_string());
+    }
+    out.push_str("],\"cycles\":");
+    out.push_str(&machine.cycles.to_string());
+    out.push_str(",\"retired\":");
+    out.push_str(&machine.cpu.retired.to_string());
+    out.push_str(",\"halted\":");
+    match machine.halted {
+        Some(code) => out.push_str(&format!("{code}")),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"trap\":");
+    match machine.trap {
+        Some(trap) => out.push_str(&quote(&format!("{trap:?}"))),
+        None => out.push_str("null"),
+    }
+    out.push_str(",\"console\":");
+    out.push_str(&quote(&machine.console()));
+    let instr = disassemble(machine.peek(machine.cpu.pc));
+    out.push_str(",\"instr\":");
+    out.push_str(&quote(&instr));
+    out.push_str(",\"breakpoint\":false");
+    if let Some(ran) = ran {
+        out.push_str(&format!(",\"ran\":{ran}"));
+    }
+    out.push_str("}\n");
+    out
+}
+
+fn trace(machine: &Machine) -> String {
+    let mut out = String::from("{\"steps\":[");
+    for (i, step) in machine.steps.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"pc\":{},\"pcHex\":\"0x{:08x}\",\"cycle\":{},\"instr\":{},\"wrote\":{},\"jumped\":{}}}",
+            step.pc,
+            step.pc,
+            step.cycle,
+            quote(&disassemble(step.word)),
+            step.wrote,
+            step.jumped
+        ));
+    }
+    out.push_str("]}\n");
+    out
+}
+
+fn hex(text: &str) -> Option<u32> {
+    let text = text.trim_start_matches("0x");
+    u32::from_str_radix(text, 16).ok()
+}
+
+fn quote(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rom_says_hi_and_halts() {
+        let mut machine = Machine::new();
+        machine.run(10_000, &[]);
+        assert_eq!(machine.console(), "Hi\n");
+        assert_eq!(machine.halted, Some(0), "the ROM halts with zero");
+        assert!(machine.trap.is_none());
+    }
+
+    #[test]
+    fn a_breakpoint_stops_before_the_instruction() {
+        let mut machine = Machine::new();
+        // The third instruction is the first store: `sb x2, 0(x1)`.
+        let target = 2 * 4;
+        let ran = machine.run(10_000, &[target]);
+        assert_eq!(machine.cpu.pc, target);
+        assert_eq!(ran, 2, "the two instructions before it");
+        assert!(machine.console().is_empty(), "nothing has been written yet");
+    }
+
+    #[test]
+    fn reset_clears_the_registers_and_the_console() {
+        let mut machine = Machine::new();
+        machine.run(10_000, &[]);
+        machine.reset();
+        assert_eq!(machine.cpu.pc, 0);
+        assert_eq!(machine.cpu.regs, [0; 32]);
+        assert_eq!(machine.console(), "");
+        assert_eq!(machine.halted, None);
+    }
+
+    #[test]
+    fn the_trace_keeps_the_tail() {
+        let mut machine = Machine::new();
+        machine.run(10_000, &[]);
+        assert!(machine.steps.len() <= TRACE);
+        let last = machine.steps.last().unwrap();
+        // The halt store is the last thing that runs: the spin below it never gets a turn.
+        assert_eq!(last.pc, 8 * 4, "the store to the exit device");
+    }
+
+    #[test]
+    fn a_mailbox_word_survives_a_round_trip() {
+        let mut machine = Machine::new();
+        machine.write32(MAILBOX_BASE + 8, 0xdead_beef);
+        assert_eq!(machine.read32(MAILBOX_BASE + 8), 0xdead_beef);
+    }
+
+    #[test]
+    fn every_command_answers_with_one_line_of_json() {
+        let mut machine = Machine::new();
+        for line in ["state", "step 3", "run 100", "mem 0x0", "trace", "reset"] {
+            let out = command(&mut machine, line);
+            assert_eq!(out.matches('\n').count(), 1, "{line} answered with {out:?}");
+            assert!(out.starts_with('{') && out.trim_end().ends_with('}'));
+        }
+    }
+}

@@ -1,7 +1,7 @@
 {
   "name": "crawdad",
   "displayName": "Crawdad",
-  "description": "The SoC's report, in the editor: rendered from the same model as the page and the RTL.",
+  "description": "The machine in the editor: the memory map, the report, the signal trace, and a debugger for the ROM.",
   "version": "0.0.1",
   "publisher": "packysauce",
   "private": true,
@@ -16,16 +16,135 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "crawdad",
+          "title": "Crawdad",
+          "icon": "media/crawdad.svg"
+        }
+      ]
+    },
+    "views": {
+      "crawdad": [
+        {
+          "id": "crawdad.layout",
+          "name": "Layout",
+          "type": "webview"
+        },
+        {
+          "id": "crawdad.signals",
+          "name": "Signal trace",
+          "type": "webview"
+        },
+        {
+          "id": "crawdad.regions",
+          "name": "Memory map"
+        },
+        {
+          "id": "crawdad.plan",
+          "name": "Roadmap"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "crawdad.report",
         "title": "Crawdad: Show SoC Report",
         "category": "Crawdad"
+      },
+      {
+        "command": "crawdad.refresh",
+        "title": "Crawdad: Regenerate the Model",
+        "category": "Crawdad",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "crawdad.debug.start",
+        "title": "Crawdad: Debug the ROM",
+        "category": "Crawdad",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "crawdad.region.copy",
+        "title": "Crawdad: Copy Address",
+        "category": "Crawdad"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "crawdad.refresh",
+          "when": "view == crawdad.regions || view == crawdad.plan || view == crawdad.layout",
+          "group": "navigation"
+        },
+        {
+          "command": "crawdad.debug.start",
+          "when": "view == crawdad.signals",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "crawdad.region.copy",
+          "when": "false"
+        }
+      ]
+    },
+    "debuggers": [
+      {
+        "type": "crawdad",
+        "label": "Crawdad",
+        "languages": [],
+        "configurationAttributes": {
+          "launch": {
+            "required": [],
+            "properties": {
+              "stopOnEntry": {
+                "type": "boolean",
+                "description": "Stop before the first instruction.",
+                "default": true
+              },
+              "budget": {
+                "type": "number",
+                "description": "Instructions a continue may run before it reports back.",
+                "default": 10000
+              },
+              "breakpoints": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "Addresses to stop at (0x-prefixed hex or decimal)."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "crawdad",
+            "request": "launch",
+            "name": "Crawdad: run the ROM",
+            "stopOnEntry": true
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Crawdad: run the ROM",
+            "description": "Run the baked-in program on the ISA simulator, one instruction at a time.",
+            "body": {
+              "type": "crawdad",
+              "request": "launch",
+              "name": "Crawdad: run the ROM",
+              "stopOnEntry": true
+            }
+          }
+        ]
       }
     ]
   },
   "scripts": {
-    "compile": "tsc -p tsconfig.json && tsc -p tsconfig.app.json",
+    "compile": "tsc -p tsconfig.json && tsc -p tsconfig.app.json && tsc -p tsconfig.trace.json",
     "watch": "tsc -p tsconfig.json --watch",
     "preview": "node scripts/preview.mjs",
     "check": "node scripts/check.mjs"
@@ -34,5 +153,9 @@
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
     "typescript": "^5.4.0"
+  },
+  "dependencies": {
+    "@vscode/debugadapter": "^1.68.0",
+    "@vscode/debugprotocol": "^1.68.0"
   }
 }

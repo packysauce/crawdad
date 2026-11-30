@@ -23,3 +23,4 @@ os/kernel/target/
 sim/vscode/node_modules/
 sim/vscode/out/
 sim/vscode/preview*.html
+riscv/isa/target/

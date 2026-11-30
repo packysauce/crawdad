@@ -1,19 +1,25 @@
-// The files a page is built from, read off disk.
+// The files a webview page is built from.
 //
-// The renderer and its stylesheet ship with the extension; the model comes from the generator,
-// which is the only thing that knows what a region is. One rule lives here rather than in both
-// callers: the role block the generator emits (`:root { --text: … }`) goes in front of the
-// stylesheet, so the page has the palette before it has a rule that uses it.
+// Two windows now read the model — the report and the signal trace — so the rule that was in
+// the extension lives here once: the role block the generator emits (`:root { --text: … }`) goes
+// in front of whichever stylesheet the window uses, so a page has its palette before it has a
+// rule that wants one.
 
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { Page } from "./webview";
 
-/** Assemble a page from the extension's own files and a freshly generated model. */
-export async function page(extensionPath: string, model: string): Promise<Page> {
+/** Assemble a page from the extension's own files and a model (or a payload shaped like one). */
+export async function pageFor(
+  extensionPath: string,
+  model: string,
+  cssFile: string,
+  appFile: string,
+  entry = "crawdadRender",
+): Promise<Page> {
   const roles = (JSON.parse(model) as { css?: string }).css ?? "";
-  const stylesheet = await readFile(join(extensionPath, "media", "report.css"), "utf8");
-  const app = await readFile(join(extensionPath, "out", "app.js"), "utf8");
-  return { model, css: `${roles}\n${stylesheet}`, app };
+  const stylesheet = await readFile(join(extensionPath, "media", cssFile), "utf8");
+  const app = await readFile(join(extensionPath, "out", appFile), "utf8");
+  return { model, css: `${roles}\n${stylesheet}`, app, entry };
 }

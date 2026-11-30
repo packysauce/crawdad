@@ -75,7 +75,7 @@ pub enum Store {
     W,
 }
 
-/// Register-immediate arithmetic, including the three shifts.
+/// Register-immediate arithmetic.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AluImm {
     Add,
@@ -84,6 +84,12 @@ pub enum AluImm {
     Xor,
     Or,
     And,
+}
+
+/// The three register-immediate shifts, whose immediate is a 5-bit amount rather than a
+/// sign-extended value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shift {
     Sll,
     Srl,
     Sra,
@@ -180,9 +186,17 @@ impl AluImm {
             AluImm::Xor => "xori",
             AluImm::Or => "ori",
             AluImm::And => "andi",
-            AluImm::Sll => "slli",
-            AluImm::Srl => "srli",
-            AluImm::Sra => "srai",
+        }
+    }
+}
+
+impl Shift {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Shift::Sll => "slli",
+            Shift::Srl => "srli",
+            Shift::Sra => "srai",
         }
     }
 }
@@ -228,6 +242,7 @@ pub enum Op {
     Load(Load),
     Store(Store),
     AluImm(AluImm),
+    Shift(Shift),
     Alu(Alu),
     Misc(Misc),
 }
@@ -243,6 +258,7 @@ impl Op {
             Op::Load(k) => k.name(),
             Op::Store(k) => k.name(),
             Op::AluImm(k) => k.name(),
+            Op::Shift(k) => k.name(),
             Op::Alu(k) => k.name(),
             Op::Misc(k) => k.name(),
         }
@@ -256,15 +272,347 @@ impl core::fmt::Display for Op {
 }
 // endregion: families
 
-/// A decoded instruction: the fields, and what to do with them.
+/// A general-purpose register.
+///
+/// A newtype so a register cannot be confused with a shift amount or an immediate, and so `x0`
+/// is named once: `Cpu::set` is where writes to it disappear.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Decoded {
-    pub op: Op,
-    pub rd: u8,
-    pub rs1: u8,
-    pub rs2: u8,
-    /// Already sign-extended, already shifted where the format says so.
-    pub imm: u32,
+pub struct Xreg(u8);
+
+impl Xreg {
+    pub const ZERO: Xreg = Xreg(0);
+
+    pub const fn new(index: u8) -> Xreg {
+        Xreg(index)
+    }
+
+    pub const fn number(self) -> u8 {
+        self.0
+    }
+
+    pub const fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// The U-format immediate, already in the top twenty bits of a word.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct UImm(pub u32);
+
+/// A sign-extended 12-bit immediate.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Simm(pub i32);
+
+/// A branch or jump displacement in bytes, relative to the instruction.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Offset(pub i32);
+
+/// A shift amount, 0 to 31.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Shamt(pub u8);
+
+/// One instruction, with the operands its family actually has.
+///
+/// This is the ISA's term language: `decode` produces it, `Cpu::step` evaluates it, `Display`
+/// prints it, and `encode` turns it back into a word. A field only exists on the nodes that have
+/// it, so there is no meaningless `imm` on an R-type instruction and no `rs2` on `lui`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Instr {
+    /// `lui`, `auipc`
+    Upper {
+        k: Upper,
+        rd: Xreg,
+        imm: UImm,
+    },
+    /// `jal`
+    Jump {
+        rd: Xreg,
+        target: Offset,
+    },
+    /// `jalr`
+    Jalr {
+        rd: Xreg,
+        base: Xreg,
+        offset: Simm,
+    },
+    Branch {
+        k: Branch,
+        rs1: Xreg,
+        rs2: Xreg,
+        target: Offset,
+    },
+    Load {
+        k: Load,
+        rd: Xreg,
+        base: Xreg,
+        offset: Simm,
+    },
+    Store {
+        k: Store,
+        base: Xreg,
+        src: Xreg,
+        offset: Simm,
+    },
+    AluImm {
+        k: AluImm,
+        rd: Xreg,
+        rs1: Xreg,
+        imm: Simm,
+    },
+    Shift {
+        k: Shift,
+        rd: Xreg,
+        rs1: Xreg,
+        shamt: Shamt,
+    },
+    Alu {
+        k: Alu,
+        rd: Xreg,
+        rs1: Xreg,
+        rs2: Xreg,
+    },
+    /// `fence`. The immediate encodes the predecessor and successor sets; nothing on this
+    /// machine reorders memory yet, so it is carried rather than interpreted.
+    Fence {
+        imm: u32,
+    },
+    Ecall,
+    Ebreak,
+}
+
+impl Instr {
+    /// The encoding identity: the family and member this node is. `encode` looks its opcode and
+    /// discriminator up from the table with it, so packing is not a second copy of the ISA.
+    pub const fn op(self) -> Op {
+        match self {
+            Instr::Upper { k, .. } => Op::Upper(k),
+            Instr::Jump { .. } => Op::Jump(Jump::Jal),
+            Instr::Jalr { .. } => Op::Jump(Jump::Jalr),
+            Instr::Branch { k, .. } => Op::Branch(k),
+            Instr::Load { k, .. } => Op::Load(k),
+            Instr::Store { k, .. } => Op::Store(k),
+            Instr::AluImm { k, .. } => Op::AluImm(k),
+            Instr::Shift { k, .. } => Op::Shift(k),
+            Instr::Alu { k, .. } => Op::Alu(k),
+            Instr::Fence { .. } => Op::Misc(Misc::Fence),
+            Instr::Ecall => Op::Misc(Misc::Ecall),
+            Instr::Ebreak => Op::Misc(Misc::Ebreak),
+        }
+    }
+
+    /// The word this instruction encodes to, looked up in the table and packed by its format.
+    ///
+    /// `const` so a program can be a `const` array of `Instr` and reach the hardware already
+    /// encoded — which is what the hand-assembled ROM used to be.
+    pub const fn encode(self) -> u32 {
+        let op = self.op();
+        let (opcode, format, funct3, funct7, discriminator) = match encoding(op) {
+            Some(found) => found,
+            None => panic!("instruction is not in the table"),
+        };
+        let (rd, rs1, rs2, imm) = match self {
+            Instr::Upper { rd, imm, .. } => (rd.number() as u32, 0, 0, imm.0),
+            Instr::Jump { rd, target } => (rd.number() as u32, 0, 0, target.0 as u32),
+            Instr::Jalr { rd, base, offset } => {
+                (rd.number() as u32, base.number() as u32, 0, offset.0 as u32)
+            }
+            Instr::Branch {
+                rs1, rs2, target, ..
+            } => (0, rs1.number() as u32, rs2.number() as u32, target.0 as u32),
+            Instr::Load {
+                rd, base, offset, ..
+            } => (rd.number() as u32, base.number() as u32, 0, offset.0 as u32),
+            Instr::Store {
+                base, src, offset, ..
+            } => (
+                0,
+                base.number() as u32,
+                src.number() as u32,
+                offset.0 as u32,
+            ),
+            Instr::AluImm { rd, rs1, imm, .. } => {
+                (rd.number() as u32, rs1.number() as u32, 0, imm.0 as u32)
+            }
+            Instr::Shift { rd, rs1, shamt, .. } => {
+                (rd.number() as u32, rs1.number() as u32, 0, shamt.0 as u32)
+            }
+            Instr::Alu { rd, rs1, rs2, .. } => (
+                rd.number() as u32,
+                rs1.number() as u32,
+                rs2.number() as u32,
+                0,
+            ),
+            Instr::Fence { imm } => (0, 0, 0, imm),
+            // `ecall` and `ebreak` are told apart by the immediate field, and the table is
+            // where that fact lives.
+            Instr::Ecall | Instr::Ebreak => (0, 0, 0, discriminator),
+        };
+        pack(opcode, format, funct3, funct7, rd, rs1, rs2, imm)
+    }
+}
+
+/// Where an instruction lives: its opcode, its format, and the discriminator bits to write.
+const fn encoding(op: Op) -> Option<(u32, Format, u32, u32, u32)> {
+    let mut c = 0;
+    while c < RV32I.len() {
+        let class = RV32I[c];
+        let mut r = 0;
+        while r < class.rows.len() {
+            let row = class.rows[r];
+            if same_op(op, row.op) {
+                let f3 = match row.funct3 {
+                    Some(v) => v,
+                    None => 0,
+                };
+                let f7 = match row.funct7 {
+                    Some(v) => v,
+                    None => 0,
+                };
+                let disc = match row.imm {
+                    Some(v) => v,
+                    None => 0,
+                };
+                return Some((class.opcode, class.format, f3, f7, disc));
+            }
+            r += 1;
+        }
+        c += 1;
+    }
+    None
+}
+
+/// `Op` has no `==` at const time, so the comparison is spelled out.
+const fn same_op(a: Op, b: Op) -> bool {
+    match (a, b) {
+        (Op::Upper(x), Op::Upper(y)) => same_upper(x, y),
+        (Op::Jump(Jump::Jal), Op::Jump(Jump::Jal)) => true,
+        (Op::Jump(Jump::Jalr), Op::Jump(Jump::Jalr)) => true,
+        (Op::Branch(x), Op::Branch(y)) => x as u8 == y as u8,
+        (Op::Load(x), Op::Load(y)) => x as u8 == y as u8,
+        (Op::Store(x), Op::Store(y)) => x as u8 == y as u8,
+        (Op::AluImm(x), Op::AluImm(y)) => x as u8 == y as u8,
+        (Op::Shift(x), Op::Shift(y)) => x as u8 == y as u8,
+        (Op::Alu(x), Op::Alu(y)) => x as u8 == y as u8,
+        (Op::Misc(x), Op::Misc(y)) => x as u8 == y as u8,
+        _ => false,
+    }
+}
+
+const fn same_upper(a: Upper, b: Upper) -> bool {
+    a as u8 == b as u8
+}
+
+/// Pack one word: the format decides where the immediate's bits go.
+#[allow(clippy::too_many_arguments)]
+const fn pack(
+    opcode: u32,
+    format: Format,
+    funct3: u32,
+    funct7: u32,
+    rd: u32,
+    rs1: u32,
+    rs2: u32,
+    imm: u32,
+) -> u32 {
+    match format {
+        Format::R => {
+            (funct7 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+        }
+        // In an I-format word the funct7 lives *inside* the immediate field — that is how
+        // `srai`'s 0b0100000 and its shift amount share bits 31:20. Adding the two is the
+        // encoding, not a hack.
+        Format::I => {
+            (((imm & 0xfff) | (funct7 << 5)) << 20)
+                | (rs1 << 15)
+                | (funct3 << 12)
+                | (rd << 7)
+                | opcode
+        }
+        Format::S => {
+            (((imm >> 5) & 0x7f) << 25)
+                | (rs2 << 20)
+                | (rs1 << 15)
+                | (funct3 << 12)
+                | ((imm & 0x1f) << 7)
+                | opcode
+        }
+        Format::B => {
+            (((imm >> 12) & 1) << 31)
+                | (((imm >> 5) & 0x3f) << 25)
+                | (rs2 << 20)
+                | (rs1 << 15)
+                | (funct3 << 12)
+                | (((imm >> 1) & 0xf) << 8)
+                | (((imm >> 11) & 1) << 7)
+                | opcode
+        }
+        Format::U => (imm & 0xffff_f000) | (rd << 7) | opcode,
+        Format::J => {
+            (((imm >> 20) & 1) << 31)
+                | (((imm >> 1) & 0x3ff) << 21)
+                | (((imm >> 11) & 1) << 20)
+                | (((imm >> 12) & 0xff) << 12)
+                | (rd << 7)
+                | opcode
+        }
+    }
+}
+
+impl core::fmt::Display for Xreg {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "x{}", self.0)
+    }
+}
+
+/// Assembly, for traces and tests.
+impl core::fmt::Display for Instr {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Instr::Upper { k, rd, imm } => {
+                write!(f, "{} {}, {:#x}", k.name(), rd, imm.0 >> 12)
+            }
+            Instr::Jump { rd, target } => write!(f, "jal {}, {}", rd, target.0),
+            Instr::Jalr { rd, base, offset } => {
+                write!(f, "jalr {}, {}({})", rd, offset.0, base)
+            }
+            Instr::Branch {
+                k,
+                rs1,
+                rs2,
+                target,
+            } => {
+                write!(f, "{} {}, {}, {}", k.name(), rs1, rs2, target.0)
+            }
+            Instr::Load {
+                k,
+                rd,
+                base,
+                offset,
+            } => {
+                write!(f, "{} {}, {}({})", k.name(), rd, offset.0, base)
+            }
+            Instr::Store {
+                k,
+                base,
+                src,
+                offset,
+            } => {
+                write!(f, "{} {}, {}({})", k.name(), src, offset.0, base)
+            }
+            Instr::AluImm { k, rd, rs1, imm } => {
+                write!(f, "{} {}, {}, {}", k.name(), rd, rs1, imm.0)
+            }
+            Instr::Shift { k, rd, rs1, shamt } => {
+                write!(f, "{} {}, {}, {}", k.name(), rd, rs1, shamt.0)
+            }
+            Instr::Alu { k, rd, rs1, rs2 } => {
+                write!(f, "{} {}, {}, {}", k.name(), rd, rs1, rs2)
+            }
+            Instr::Fence { .. } => f.write_str("fence"),
+            Instr::Ecall => f.write_str("ecall"),
+            Instr::Ebreak => f.write_str("ebreak"),
+        }
+    }
 }
 
 /// A trap the core can raise.
@@ -408,9 +756,9 @@ pub const RV32I: &[Class] = &[
             f3(Op::AluImm(AluImm::Xor), 4),
             f3(Op::AluImm(AluImm::Or), 6),
             f3(Op::AluImm(AluImm::And), 7),
-            f7(Op::AluImm(AluImm::Sll), 1, 0b0000000),
-            f7(Op::AluImm(AluImm::Srl), 5, 0b0000000),
-            f7(Op::AluImm(AluImm::Sra), 5, 0b0100000),
+            f7(Op::Shift(Shift::Sll), 1, 0b0000000),
+            f7(Op::Shift(Shift::Srl), 5, 0b0000000),
+            f7(Op::Shift(Shift::Sra), 5, 0b0100000),
         ],
     ),
     Class::new(
@@ -488,12 +836,15 @@ const fn imm_j(w: u32) -> u32 {
 ///
 /// The table is a parameter so an extension can be decoded — or a test can decode a smaller
 /// world — without the decoder knowing about either.
-pub const fn decode_in(table: &[Class], word: u32) -> Result<Decoded, Trap> {
+pub const fn decode_in(table: &[Class], word: u32) -> Result<Instr, Trap> {
     let opcode = word & 0x7f;
     let funct3 = (word >> 12) & 0x7;
     let funct7 = word >> 25;
     // The immediate field, for the instructions told apart by it.
     let imm_field = (word >> 20) & 0x1f;
+    let rd = Xreg::new(((word >> 7) & 0x1f) as u8);
+    let rs1 = Xreg::new(((word >> 15) & 0x1f) as u8);
+    let rs2 = Xreg::new(((word >> 20) & 0x1f) as u8);
 
     // `for` is not const, so the search is a while over indices. Same algorithm.
     let mut c = 0;
@@ -507,13 +858,7 @@ pub const fn decode_in(table: &[Class], word: u32) -> Result<Decoded, Trap> {
                     && matches_opt(row.funct7, funct7)
                     && matches_opt(row.imm, imm_field)
                 {
-                    return Ok(Decoded {
-                        op: row.op,
-                        rd: ((word >> 7) & 0x1f) as u8,
-                        rs1: ((word >> 15) & 0x1f) as u8,
-                        rs2: ((word >> 20) & 0x1f) as u8,
-                        imm: immediate(class.format, word),
-                    });
+                    return Ok(build(row.op, word, rd, rs1, rs2));
                 }
                 r += 1;
             }
@@ -524,12 +869,64 @@ pub const fn decode_in(table: &[Class], word: u32) -> Result<Decoded, Trap> {
 }
 
 /// Decode against the base integer set.
-pub const fn decode(word: u32) -> Result<Decoded, Trap> {
+pub const fn decode(word: u32) -> Result<Instr, Trap> {
     decode_in(RV32I, word)
 }
 
-/// `None` matches anything; `Some(want)` matches only that value. `Option::is_some_and` is not
-/// const, and this is the whole of its job.
+/// Turn a matched row into the node its family needs, with the operands that family has.
+const fn build(op: Op, word: u32, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Instr {
+    match op {
+        Op::Upper(k) => Instr::Upper {
+            k,
+            rd,
+            imm: UImm(imm_u(word)),
+        },
+        Op::Jump(Jump::Jal) => Instr::Jump {
+            rd,
+            target: Offset(imm_j(word) as i32),
+        },
+        Op::Jump(Jump::Jalr) => Instr::Jalr {
+            rd,
+            base: rs1,
+            offset: Simm(imm_i(word) as i32),
+        },
+        Op::Branch(k) => Instr::Branch {
+            k,
+            rs1,
+            rs2,
+            target: Offset(imm_b(word) as i32),
+        },
+        Op::Load(k) => Instr::Load {
+            k,
+            rd,
+            base: rs1,
+            offset: Simm(imm_i(word) as i32),
+        },
+        Op::Store(k) => Instr::Store {
+            k,
+            base: rs1,
+            src: rs2,
+            offset: Simm(imm_s(word) as i32),
+        },
+        Op::AluImm(k) => Instr::AluImm {
+            k,
+            rd,
+            rs1,
+            imm: Simm(imm_i(word) as i32),
+        },
+        Op::Shift(k) => Instr::Shift {
+            k,
+            rd,
+            rs1,
+            shamt: Shamt(((word >> 20) & 0x1f) as u8),
+        },
+        Op::Alu(k) => Instr::Alu { k, rd, rs1, rs2 },
+        Op::Misc(Misc::Fence) => Instr::Fence { imm: imm_i(word) },
+        Op::Misc(Misc::Ecall) => Instr::Ecall,
+        Op::Misc(Misc::Ebreak) => Instr::Ebreak,
+    }
+}
+
 const fn matches_opt(got: Option<u32>, want: u32) -> bool {
     match got {
         None => true,
@@ -537,77 +934,14 @@ const fn matches_opt(got: Option<u32>, want: u32) -> bool {
     }
 }
 
-/// The immediate, sign-extended, laid out as the class\'s format says.
-const fn immediate(format: Format, word: u32) -> u32 {
-    match format {
-        Format::R => 0,
-        Format::I => imm_i(word),
-        Format::S => imm_s(word),
-        Format::B => imm_b(word),
-        Format::U => imm_u(word),
-        Format::J => imm_j(word),
-    }
-}
 /// A disassembly, for traces and tests. Wrong is better than silent, so unknown words say so.
 pub fn disassemble(word: u32) -> String {
     match decode(word) {
-        Ok(d) => {
-            let name = d.op.name();
-            match d.op {
-                Op::Upper(Upper::Lui) | Op::Upper(Upper::Auipc) => {
-                    format!("{name} x{}, {:#x}", d.rd, d.imm >> 12)
-                }
-                Op::Jump(Jump::Jal) => format!("{name} x{}, {}", d.rd, d.imm as i32),
-                Op::Jump(Jump::Jalr) => format!("{name} x{}, {}(x{})", d.rd, d.imm as i32, d.rs1),
-                Op::Branch(Branch::Eq)
-                | Op::Branch(Branch::Ne)
-                | Op::Branch(Branch::Lt)
-                | Op::Branch(Branch::Ge)
-                | Op::Branch(Branch::Ltu)
-                | Op::Branch(Branch::Geu) => {
-                    format!("{name} x{}, x{}, {}", d.rs1, d.rs2, d.imm as i32)
-                }
-                Op::Load(Load::B)
-                | Op::Load(Load::H)
-                | Op::Load(Load::W)
-                | Op::Load(Load::Bu)
-                | Op::Load(Load::Hu) => {
-                    format!("{name} x{}, {}(x{})", d.rd, d.imm as i32, d.rs1)
-                }
-                Op::Store(Store::B) | Op::Store(Store::H) | Op::Store(Store::W) => {
-                    format!("{name} x{}, {}(x{})", d.rs2, d.imm as i32, d.rs1)
-                }
-                Op::AluImm(AluImm::Add)
-                | Op::AluImm(AluImm::Slt)
-                | Op::AluImm(AluImm::Sltu)
-                | Op::AluImm(AluImm::Xor)
-                | Op::AluImm(AluImm::Or)
-                | Op::AluImm(AluImm::And) => {
-                    format!("{name} x{}, x{}, {}", d.rd, d.rs1, d.imm as i32)
-                }
-                Op::AluImm(AluImm::Sll) | Op::AluImm(AluImm::Srl) | Op::AluImm(AluImm::Sra) => {
-                    format!("{name} x{}, x{}, {}", d.rd, d.rs1, d.imm & 0x1f)
-                }
-                Op::Alu(Alu::Add)
-                | Op::Alu(Alu::Sub)
-                | Op::Alu(Alu::Sll)
-                | Op::Alu(Alu::Slt)
-                | Op::Alu(Alu::Sltu)
-                | Op::Alu(Alu::Xor)
-                | Op::Alu(Alu::Srl)
-                | Op::Alu(Alu::Sra)
-                | Op::Alu(Alu::Or)
-                | Op::Alu(Alu::And) => format!("{name} x{}, x{}, x{}", d.rd, d.rs1, d.rs2),
-                Op::Misc(Misc::Fence) | Op::Misc(Misc::Ecall) | Op::Misc(Misc::Ebreak) => {
-                    name.to_string()
-                }
-            }
-        }
+        Ok(instr) => instr.to_string(),
         Err(_) => format!("{word:08x} .word"),
     }
 }
 
-/// Everything a program can observe: memory, and how it answers.
 pub trait Bus {
     fn read8(&mut self, addr: u32) -> u32;
     fn read16(&mut self, addr: u32) -> u32;
@@ -641,48 +975,51 @@ impl Cpu {
         }
     }
 
-    fn reg(&self, index: u8) -> u32 {
-        if index == 0 {
-            0
-        } else {
-            self.regs[index as usize]
-        }
+    /// Read a register. `x0` is always zero.
+    fn get(&self, reg: Xreg) -> u32 {
+        self.regs[reg.index()]
     }
 
-    fn set(&mut self, index: u8, value: u32) {
-        if index != 0 {
-            self.regs[index as usize] = value;
+    /// Write a register. A write to `x0` is dropped, here and only here.
+    fn set(&mut self, reg: Xreg, value: u32) {
+        if reg != Xreg::ZERO {
+            self.regs[reg.index()] = value;
         }
     }
 
     /// Execute one instruction. `Err` is a trap; the caller decides what a trap means.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
         let word = bus.read32(self.pc);
-        let d = decode(word)?;
+        let instr = decode(word)?;
 
-        let a = self.reg(d.rs1);
-        let b = self.reg(d.rs2);
         let mut next = self.pc.wrapping_add(4);
 
-        // One arm per family, then one per member. The initialiser arms read like the manual:
-        // the family says what kind of thing happens, the member says which.
-        match d.op {
-            Op::Upper(k) => {
+        // One arm per node, and the operands are already the ones the node has. No field is
+        // read that the instruction does not own.
+        match instr {
+            Instr::Upper { k, rd, imm } => {
                 let value = match k {
-                    Upper::Lui => d.imm,
-                    Upper::Auipc => self.pc.wrapping_add(d.imm),
+                    Upper::Lui => imm.0,
+                    Upper::Auipc => self.pc.wrapping_add(imm.0),
                 };
-                self.set(d.rd, value);
+                self.set(rd, value);
             }
-            Op::Jump(k) => {
-                let target = match k {
-                    Jump::Jal => self.pc.wrapping_add(d.imm),
-                    Jump::Jalr => a.wrapping_add(d.imm) & !1,
-                };
-                self.set(d.rd, next);
+            Instr::Jump { rd, target } => {
+                self.set(rd, next);
+                next = self.pc.wrapping_add(target.0 as u32);
+            }
+            Instr::Jalr { rd, base, offset } => {
+                let target = self.get(base).wrapping_add(offset.0 as u32) & !1;
+                self.set(rd, next);
                 next = target;
             }
-            Op::Branch(k) => {
+            Instr::Branch {
+                k,
+                rs1,
+                rs2,
+                target,
+            } => {
+                let (a, b) = (self.get(rs1), self.get(rs2));
                 let taken = match k {
                     Branch::Eq => a == b,
                     Branch::Ne => a != b,
@@ -692,11 +1029,16 @@ impl Cpu {
                     Branch::Geu => a >= b,
                 };
                 if taken {
-                    next = self.pc.wrapping_add(d.imm);
+                    next = self.pc.wrapping_add(target.0 as u32);
                 }
             }
-            Op::Load(k) => {
-                let addr = a.wrapping_add(d.imm);
+            Instr::Load {
+                k,
+                rd,
+                base,
+                offset,
+            } => {
+                let addr = self.get(base).wrapping_add(offset.0 as u32);
                 // Width and sign belong to the member, and so does the alignment it requires.
                 let value = match k {
                     Load::B => sext(bus.read8(addr), 8),
@@ -718,41 +1060,57 @@ impl Cpu {
                         bus.read32(addr)
                     }
                 };
-                self.set(d.rd, value);
+                self.set(rd, value);
             }
-            Op::Store(k) => {
-                let addr = a.wrapping_add(d.imm);
+            Instr::Store {
+                k,
+                base,
+                src,
+                offset,
+            } => {
+                let addr = self.get(base).wrapping_add(offset.0 as u32);
+                let value = self.get(src);
                 match k {
-                    Store::B => bus.write8(addr, b & 0xff),
+                    Store::B => bus.write8(addr, value & 0xff),
                     Store::H => {
                         if addr & 1 != 0 {
                             return Err(Trap::StoreMisaligned(addr));
                         }
-                        bus.write16(addr, b & 0xffff);
+                        bus.write16(addr, value & 0xffff);
                     }
                     Store::W => {
                         if addr & 3 != 0 {
                             return Err(Trap::StoreMisaligned(addr));
                         }
-                        bus.write32(addr, b);
+                        bus.write32(addr, value);
                     }
                 }
             }
-            Op::AluImm(k) => {
+            Instr::AluImm { k, rd, rs1, imm } => {
+                let a = self.get(rs1);
+                let i = imm.0 as u32;
                 let value = match k {
-                    AluImm::Add => a.wrapping_add(d.imm),
-                    AluImm::Slt => ((a as i32) < (d.imm as i32)) as u32,
-                    AluImm::Sltu => (a < d.imm) as u32,
-                    AluImm::Xor => a ^ d.imm,
-                    AluImm::Or => a | d.imm,
-                    AluImm::And => a & d.imm,
-                    AluImm::Sll => a << (d.imm & 0x1f),
-                    AluImm::Srl => a >> (d.imm & 0x1f),
-                    AluImm::Sra => ((a as i32) >> (d.imm & 0x1f)) as u32,
+                    AluImm::Add => a.wrapping_add(i),
+                    AluImm::Slt => ((a as i32) < (imm.0)) as u32,
+                    AluImm::Sltu => (a < i) as u32,
+                    AluImm::Xor => a ^ i,
+                    AluImm::Or => a | i,
+                    AluImm::And => a & i,
                 };
-                self.set(d.rd, value);
+                self.set(rd, value);
             }
-            Op::Alu(k) => {
+            Instr::Shift { k, rd, rs1, shamt } => {
+                let a = self.get(rs1);
+                let s = shamt.0 & 0x1f;
+                let value = match k {
+                    Shift::Sll => a << s,
+                    Shift::Srl => a >> s,
+                    Shift::Sra => ((a as i32) >> s) as u32,
+                };
+                self.set(rd, value);
+            }
+            Instr::Alu { k, rd, rs1, rs2 } => {
+                let (a, b) = (self.get(rs1), self.get(rs2));
                 let value = match k {
                     Alu::Add => a.wrapping_add(b),
                     Alu::Sub => a.wrapping_sub(b),
@@ -765,13 +1123,11 @@ impl Cpu {
                     Alu::Or => a | b,
                     Alu::And => a & b,
                 };
-                self.set(d.rd, value);
+                self.set(rd, value);
             }
-            Op::Misc(k) => match k {
-                Misc::Fence => {}
-                Misc::Ecall => return Err(Trap::Ecall),
-                Misc::Ebreak => return Err(Trap::Ebreak),
-            },
+            Instr::Fence { .. } => {}
+            Instr::Ecall => return Err(Trap::Ecall),
+            Instr::Ebreak => return Err(Trap::Ebreak),
         }
 
         self.pc = next;
@@ -785,20 +1141,20 @@ mod tests {
     use super::*;
 
     /// A flat memory: enough for a program, and an oracle for what was written.
-    struct Ram {
-        bytes: Vec<u8>,
+    pub struct Ram {
+        pub bytes: Vec<u8>,
         pub out: Vec<u8>,
     }
 
     impl Ram {
-        fn new(size: usize) -> Self {
+        pub fn new(size: usize) -> Self {
             Ram {
                 bytes: vec![0; size],
                 out: Vec::new(),
             }
         }
 
-        fn load(&mut self, words: &[u32]) {
+        pub fn load_words(&mut self, words: &[u32]) {
             for (i, w) in words.iter().enumerate() {
                 self.bytes[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
             }
@@ -870,7 +1226,7 @@ mod tests {
                     funct7 << 25 | rs2 << 20 | 2 << 15 | funct3 << 12 | 1 << 7 | class.opcode;
                 let d = decode(word)
                     .unwrap_or_else(|e| panic!("{} did not decode: {e:?}", row.op.name()));
-                assert_eq!(d.op, row.op, "{} decoded as {:?}", row.op.name(), d.op);
+                assert_eq!(d.op(), row.op, "{} decoded as {d:?}", row.op.name());
                 assert!(
                     disassemble(word).starts_with(row.op.name()),
                     "{}",
@@ -899,9 +1255,9 @@ mod tests {
         let w_beq = 0b1100011;
         let w_bne = 1 << 12 | 0b1100011;
 
-        assert_eq!(decode(w_beq).unwrap().op.name(), "beq");
-        assert_eq!(decode(w_bne).unwrap().op.name(), "bne");
-        assert_eq!(decode_in(ONE_BRANCH, w_beq).unwrap().op.name(), "beq");
+        assert_eq!(decode(w_beq).unwrap().op().name(), "beq");
+        assert_eq!(decode(w_bne).unwrap().op().name(), "bne");
+        assert_eq!(decode_in(ONE_BRANCH, w_beq).unwrap().op().name(), "beq");
         assert_eq!(
             decode_in(ONE_BRANCH, w_bne),
             Err(Trap::Illegal(w_bne)),
@@ -913,10 +1269,19 @@ mod tests {
     fn immediates_sign_extend() {
         // addi x1, x0, -1
         let d = decode(0xfff0_0093).unwrap();
-        assert_eq!(d.imm, 0xffff_ffff);
+        assert!(matches!(d, Instr::AluImm { imm: Simm(-1), .. }), "{d:?}");
         // lui x1, 0x80000
         let d = decode(0x8000_00b7).unwrap();
-        assert_eq!(d.imm, 0x8000_0000);
+        assert!(
+            matches!(
+                d,
+                Instr::Upper {
+                    imm: UImm(0x8000_0000),
+                    ..
+                }
+            ),
+            "{d:?}"
+        );
     }
 
     #[test]
@@ -942,7 +1307,7 @@ mod tests {
             beq(0, 0, 0), // spin
         ];
         let mut ram = Ram::new(0x4000);
-        ram.load(&program);
+        ram.load_words(&program);
         let mut cpu = Cpu::new();
         for _ in 0..100 {
             let _ = cpu.step(&mut ram);
@@ -963,7 +1328,7 @@ mod tests {
             addi(4, 0, 42),
         ];
         let mut ram = Ram::new(0x1000);
-        ram.load(&program);
+        ram.load_words(&program);
         let mut cpu = Cpu::new();
         for _ in 0..5 {
             cpu.step(&mut ram).unwrap();
@@ -979,7 +1344,7 @@ mod tests {
     fn misaligned_accesses_trap() {
         let program = [addi(1, 0, 2), 0x0000_a103 /* lw x2, 0(x1) */];
         let mut ram = Ram::new(0x1000);
-        ram.load(&program);
+        ram.load_words(&program);
         let mut cpu = Cpu::new();
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.step(&mut ram), Err(Trap::LoadMisaligned(2)));
@@ -993,19 +1358,157 @@ mod compile_time {
     /// The decoder runs at compile time, so a table can be checked where it is written and a
     /// generated file can name its instructions without waiting for a run.
     const BEQ_WORD: u32 = 0b1100011;
-    const DECODED: Decoded = match decode(BEQ_WORD) {
+    const DECODED: Instr = match decode(BEQ_WORD) {
         Ok(d) => d,
         Err(_) => panic!("beq does not decode"),
     };
-    const BEQ_NAME: &str = DECODED.op.name();
+    const BEQ_NAME: &str = DECODED.op().name();
 
     #[test]
     fn the_decoder_is_const() {
         assert_eq!(BEQ_NAME, "beq");
-        assert_eq!(DECODED.imm, 0);
+        assert!(matches!(
+            DECODED,
+            Instr::Branch {
+                target: Offset(0),
+                ..
+            }
+        ));
 
         // And a bad word is a compile-time answer too, not a runtime surprise.
-        const BAD: Result<Decoded, Trap> = decode(0);
+        const BAD: Result<Instr, Trap> = decode(0);
         assert!(BAD.is_err());
+    }
+}
+
+#[cfg(test)]
+mod ast {
+    use super::*;
+
+    /// The property that makes `encode` trustworthy: a word decodes, encodes back, and decodes
+    /// again to the same instruction. Built from the table's own discriminators, so a row that
+    /// cannot round-trip fails where it is written.
+    #[test]
+    fn every_row_round_trips() {
+        for class in RV32I {
+            for row in class.rows {
+                let funct7 = row.funct7.unwrap_or(0);
+                let funct3 = row.funct3.unwrap_or(0);
+                let rs2 = row.imm.unwrap_or(3);
+                let word =
+                    funct7 << 25 | rs2 << 20 | 2 << 15 | funct3 << 12 | 1 << 7 | class.opcode;
+                let instr = decode(word).unwrap_or_else(|e| panic!("{}: {e:?}", row.op.name()));
+                // The instruction must survive storage. The *word* need not: fields the ISA
+                // reserves (fence's rd and rs1) are dropped by the model and re-encoded as
+                // zero, which is why the comparison is on the instruction, not the bits.
+                let back = decode(instr.encode()).unwrap_or_else(|e| {
+                    panic!("{} re-encoded to an illegal word: {e:?}", row.op.name())
+                });
+                assert_eq!(
+                    back,
+                    instr,
+                    "{} did not survive encode/decode ({instr} -> {:#010x} -> {back})",
+                    row.op.name(),
+                    instr.encode()
+                );
+            }
+        }
+    }
+
+    /// A program is data: written as instructions, encoded at compile time, and it runs.
+    #[test]
+    fn a_program_is_instructions() {
+        let console = Xreg::new(1);
+        let scratch = Xreg::new(2);
+        let program = [
+            Instr::Upper {
+                k: Upper::Lui,
+                rd: console,
+                imm: UImm(0x0000_1000),
+            },
+            Instr::AluImm {
+                k: AluImm::Add,
+                rd: scratch,
+                rs1: Xreg::ZERO,
+                imm: Simm(b'H' as i32),
+            },
+            Instr::Store {
+                k: Store::B,
+                base: console,
+                src: scratch,
+                offset: Simm(0),
+            },
+            Instr::AluImm {
+                k: AluImm::Add,
+                rd: scratch,
+                rs1: Xreg::ZERO,
+                imm: Simm(b'i' as i32),
+            },
+            Instr::Store {
+                k: Store::B,
+                base: console,
+                src: scratch,
+                offset: Simm(0),
+            },
+            Instr::AluImm {
+                k: AluImm::Add,
+                rd: scratch,
+                rs1: Xreg::ZERO,
+                imm: Simm(b'\n' as i32),
+            },
+            Instr::Store {
+                k: Store::B,
+                base: console,
+                src: scratch,
+                offset: Simm(0),
+            },
+            Instr::Upper {
+                k: Upper::Lui,
+                rd: console,
+                imm: UImm(0x0000_2000),
+            },
+            Instr::Store {
+                k: Store::B,
+                base: console,
+                src: Xreg::ZERO,
+                offset: Simm(0),
+            },
+            Instr::Branch {
+                k: Branch::Eq,
+                rs1: Xreg::ZERO,
+                rs2: Xreg::ZERO,
+                target: Offset(0),
+            },
+        ];
+
+        let mut ram = crate::tests::Ram::new(0x4000);
+        ram.load_words(&program.iter().map(|i| i.encode()).collect::<Vec<_>>());
+        let mut cpu = Cpu::new();
+        for _ in 0..40 {
+            if cpu.step(&mut ram).is_err() {
+                break;
+            }
+        }
+        assert_eq!(ram.out, b"Hi\n");
+    }
+
+    /// The same program as text, so a trace reads like assembly.
+    #[test]
+    fn instructions_print_as_assembly() {
+        let i = Instr::AluImm {
+            k: AluImm::Add,
+            rd: Xreg::new(1),
+            rs1: Xreg::ZERO,
+            imm: Simm(42),
+        };
+        assert_eq!(i.to_string(), "addi x1, x0, 42");
+        let i = Instr::Load {
+            k: Load::W,
+            rd: Xreg::new(3),
+            base: Xreg::new(2),
+            offset: Simm(-4),
+        };
+        assert_eq!(i.to_string(), "lw x3, -4(x2)");
+        assert_eq!(disassemble(0xfff0_0093), "addi x1, x0, -1");
     }
 }

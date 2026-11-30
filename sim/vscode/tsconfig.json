@@ -2,7 +2,9 @@
   "compilerOptions": {
     "module": "commonjs",
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": [
+      "ES2022"
+    ],
     "outDir": "out",
     "rootDir": "src",
     "sourceMap": true,
@@ -12,6 +14,11 @@
     "noImplicitReturns": true,
     "skipLibCheck": true
   },
-  "include": ["src"],
-  "exclude": ["src/app.ts"]
+  "include": [
+    "src"
+  ],
+  "exclude": [
+    "src/app.ts",
+    "src/trace-app.ts"
+  ]
 }

@@ -1,0 +1,10 @@
+[package]
+name = "crawdad-dap"
+version = "0.1.0"
+edition = "2021"
+description = "The debugger's engine: the SoC's program running on the ISA simulator, behind a line protocol."
+publish = false
+
+[dependencies]
+isa = { path = "../../riscv/isa" }
+soc = { path = "../../riscv/soc" }

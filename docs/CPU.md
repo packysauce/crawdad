@@ -174,7 +174,7 @@ pub enum Store {
     W,
 }
 
-/// Register-immediate arithmetic, including the three shifts.
+/// Register-immediate arithmetic.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AluImm {
     Add,
@@ -183,6 +183,12 @@ pub enum AluImm {
     Xor,
     Or,
     And,
+}
+
+/// The three register-immediate shifts, whose immediate is a 5-bit amount rather than a
+/// sign-extended value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shift {
     Sll,
     Srl,
     Sra,
@@ -279,9 +285,17 @@ impl AluImm {
             AluImm::Xor => "xori",
             AluImm::Or => "ori",
             AluImm::And => "andi",
-            AluImm::Sll => "slli",
-            AluImm::Srl => "srli",
-            AluImm::Sra => "srai",
+        }
+    }
+}
+
+impl Shift {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Shift::Sll => "slli",
+            Shift::Srl => "srli",
+            Shift::Sra => "srai",
         }
     }
 }
@@ -327,6 +341,7 @@ pub enum Op {
     Load(Load),
     Store(Store),
     AluImm(AluImm),
+    Shift(Shift),
     Alu(Alu),
     Misc(Misc),
 }
@@ -342,6 +357,7 @@ impl Op {
             Op::Load(k) => k.name(),
             Op::Store(k) => k.name(),
             Op::AluImm(k) => k.name(),
+            Op::Shift(k) => k.name(),
             Op::Alu(k) => k.name(),
             Op::Misc(k) => k.name(),
         }
@@ -404,9 +420,9 @@ pub const RV32I: &[Class] = &[
             f3(Op::AluImm(AluImm::Xor), 4),
             f3(Op::AluImm(AluImm::Or), 6),
             f3(Op::AluImm(AluImm::And), 7),
-            f7(Op::AluImm(AluImm::Sll), 1, 0b0000000),
-            f7(Op::AluImm(AluImm::Srl), 5, 0b0000000),
-            f7(Op::AluImm(AluImm::Sra), 5, 0b0100000),
+            f7(Op::Shift(Shift::Sll), 1, 0b0000000),
+            f7(Op::Shift(Shift::Srl), 5, 0b0000000),
+            f7(Op::Shift(Shift::Sra), 5, 0b0100000),
         ],
     ),
     Class::new(
