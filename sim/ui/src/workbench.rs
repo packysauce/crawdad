@@ -63,7 +63,13 @@ impl Default for Workbench<Stub> {
 }
 
 impl<M: Machine + 'static> Render for Workbench<M> {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        // Step on every frame, and ask for another while the machine can still move. A window is
+        // a clock: the timer belongs to the platform, not to a loop of our own.
+        if !self.snapshot.halted && self.budget > 0 {
+            self.run(self.budget);
+            window.request_animation_frame();
+        }
         let snapshot = self.snapshot;
 
         let status = div()
