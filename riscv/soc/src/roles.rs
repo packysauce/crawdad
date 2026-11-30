@@ -205,11 +205,27 @@ mod tests {
         }
     }
 
+    /// Every source of the page except this module: a hex in any of them is a second palette.
+    const PAGE_SOURCES: [(&str, &str); 3] = [
+        ("style.css", include_str!("views/progress/style.css")),
+        ("script.js", include_str!("views/progress/script.js")),
+        ("progress.rs", include_str!("views/progress.rs")),
+    ];
+
     #[test]
-    fn the_stylesheet_names_no_palette_literal() {
-        // The page's CSS reads roles and categories; a hex there would be a second palette.
-        let css = include_str!("views/progress/style.css");
-        let offenders: Vec<&str> = css
+    fn the_page_names_no_palette_literal() {
+        for (name, source) in PAGE_SOURCES {
+            let offenders = palette_literals(source);
+            assert!(
+                offenders.is_empty(),
+                "palette literals in {name}:\n{}",
+                offenders.join("\n")
+            );
+        }
+    }
+
+    fn palette_literals(source: &str) -> Vec<&str> {
+        let offenders: Vec<&str> = source
             .lines()
             .filter(|line| !line.trim_start().starts_with("/*"))
             .filter(|line| {
@@ -224,7 +240,7 @@ mod tests {
                 false
             })
             .collect();
-        assert!(offenders.is_empty(), "palette literals in style.css:\n{}", offenders.join("\n"));
+        offenders
     }
 
     #[test]

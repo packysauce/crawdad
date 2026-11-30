@@ -278,11 +278,11 @@ impl Family {
 
     fn colour(self) -> &'static str {
         match self {
-            Family::Apf => "#8f96a3",
-            Family::Spade => "#b4531f",
-            Family::Audio => "#2f7d57",
-            Family::Pll => "#7a5ea8",
-            Family::Ram => "#3f6aa8",
+            Family::Apf => "var(--text-muted)",
+            Family::Spade => "var(--cat-1)",
+            Family::Audio => "var(--cat-3)",
+            Family::Pll => "var(--cat-4)",
+            Family::Ram => "var(--cat-2)",
         }
     }
 
@@ -336,7 +336,7 @@ fn physical_map(facts: &Facts) -> Node {
     );
     let _ = writeln!(
         svg,
-        "<rect width=\"{width:.0}\" height=\"{height:.0}\" rx=\"4\" fill=\"#f4f5f7\" stroke=\"#d3d6dd\"/>"
+        "<rect width=\"{width:.0}\" height=\"{height:.0}\" rx=\"4\" fill=\"var(--surface)\" stroke=\"var(--border)\"/>"
     );
 
     for site in &sites {
@@ -401,7 +401,7 @@ fn physical_map(facts: &Facts) -> Node {
             let _ = write!(
                 svg,
                 "<text x=\"{:.1}\" y=\"{ly:.1}\" text-anchor=\"middle\" font-size=\"9\" \
-                 fill=\"{colour}\" stroke=\"#ffffff\" stroke-width=\"2.5\" paint-order=\"stroke\" \
+                 fill=\"{colour}\" stroke=\"var(--raised)\" stroke-width=\"2.5\" paint-order=\"stroke\" \
                  style=\"font-family: ui-monospace, Menlo, monospace\">{label}</text>",
                 bx + bw / 2.0
             );
@@ -426,11 +426,11 @@ fn physical_map(facts: &Facts) -> Node {
         .child(
             Element::new("div")
                 .class("plegend")
-                .child(key("#8f96a3", "APF"))
-                .child(key("#b4531f", "Spade"))
-                .child(key("#2f7d57", "Audio"))
-                .child(key("#7a5ea8", "PLL"))
-                .child(key("#3f6aa8", "RAM")),
+                .child(key("var(--text-muted)", "APF"))
+                .child(key("var(--cat-1)", "Spade"))
+                .child(key("var(--cat-3)", "Audio"))
+                .child(key("var(--cat-4)", "PLL"))
+                .child(key("var(--cat-2)", "RAM")),
         )
         .child(Element::new("div").class("note").child(format!(
             "{} sites, {} cells. {spade} of them come from Spade.",
@@ -696,8 +696,8 @@ fn map<M: Layout>(width: i32) -> String {
          aria-label=\"schematic map of the SoC\" \
          style=\"font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: {width}px; display: block; margin: 8px 0 6px\">"
     );
-    let _ = writeln!(out, "    <defs><pattern id=\"pg-dots\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\"><circle cx=\"1\" cy=\"1\" r=\"1\" fill=\"#d3d6dd\"/></pattern></defs>");
-    let _ = writeln!(out, "    <rect width=\"{width}\" height=\"{height}\" rx=\"4\" fill=\"#f4f5f7\" stroke=\"#d3d6dd\"/>");
+    let _ = writeln!(out, "    <defs><pattern id=\"pg-dots\" width=\"10\" height=\"10\" patternUnits=\"userSpaceOnUse\"><circle cx=\"1\" cy=\"1\" r=\"1\" fill=\"var(--border)\"/></pattern></defs>");
+    let _ = writeln!(out, "    <rect width=\"{width}\" height=\"{height}\" rx=\"4\" fill=\"var(--surface)\" stroke=\"var(--border)\"/>");
     let _ = writeln!(
         out,
         "    <rect width=\"{width}\" height=\"{height}\" fill=\"url(#pg-dots)\" opacity=\".45\"/>"
@@ -713,22 +713,22 @@ fn map<M: Layout>(width: i32) -> String {
         master_y,
         MASTER_W,
         44,
-        "#5b616e",
+        "var(--text-muted)",
         "hand-written shim · hdl/picorv32_core.v + src/cpu.spade",
         "the only master on the bus",
     );
     let _ = writeln!(
         out,
-        "    <line x1=\"{}\" y1=\"{}\" x2=\"{SPINE_X}\" y2=\"{}\" stroke=\"#5b616e\"/>",
+        "    <line x1=\"{}\" y1=\"{}\" x2=\"{SPINE_X}\" y2=\"{}\" stroke=\"var(--text-muted)\"/>",
         MARGIN + MASTER_W,
         master_y + 22,
         master_y + 22
     );
-    let _ = writeln!(out, "    <line x1=\"{SPINE_X}\" y1=\"{first}\" x2=\"{SPINE_X}\" y2=\"{last}\" stroke=\"#b4531f\" stroke-opacity=\".5\" stroke-width=\"1.5\"/>");
-    let _ = writeln!(out, "    <text x=\"{SPINE_X}\" y=\"{}\" text-anchor=\"middle\" font-size=\"9\" fill=\"#5b616e\">bus</text>", TOP - 10);
+    let _ = writeln!(out, "    <line x1=\"{SPINE_X}\" y1=\"{first}\" x2=\"{SPINE_X}\" y2=\"{last}\" stroke=\"var(--accent)\" stroke-opacity=\".5\" stroke-width=\"1.5\"/>");
+    let _ = writeln!(out, "    <text x=\"{SPINE_X}\" y=\"{}\" text-anchor=\"middle\" font-size=\"9\" fill=\"var(--text-muted)\">bus</text>", TOP - 10);
     let _ = writeln!(
         out,
-        "    <circle cx=\"{SPINE_X}\" cy=\"{}\" r=\"2.5\" fill=\"#b4531f\"/>",
+        "    <circle cx=\"{SPINE_X}\" cy=\"{}\" r=\"2.5\" fill=\"var(--accent)\"/>",
         master_y + 22
     );
 
@@ -736,13 +736,13 @@ fn map<M: Layout>(width: i32) -> String {
         let y = TOP + i as i32 * PITCH;
         let mid = y + CHIP_H / 2;
         let live = r.device.is_some();
-        let stroke = if live { "#b4531f" } else { "#9aa2b1" };
+        let stroke = if live { "var(--accent)" } else { "var(--text-muted)" };
         let fact = facts_for(r);
         let _ = writeln!(out, "    <line x1=\"{SPINE_X}\" y1=\"{mid}\" x2=\"{CHIP_X}\" y2=\"{mid}\" stroke=\"{stroke}\" stroke-opacity=\".6\"/>");
         let _ = writeln!(
             out,
             "    <circle cx=\"{SPINE_X}\" cy=\"{mid}\" r=\"2.5\" fill=\"{}\" stroke=\"{stroke}\"/>",
-            if live { "#b4531f" } else { "#ffffff" }
+            if live { "var(--accent)" } else { "var(--raised)" }
         );
         chip(
             &mut out,
@@ -760,7 +760,7 @@ fn map<M: Layout>(width: i32) -> String {
         );
     }
 
-    let _ = writeln!(out, "    <text x=\"{SPINE_X}\" y=\"{}\" text-anchor=\"end\" font-size=\"8\" fill=\"#5b616e\">off-bus</text>", video_y + CHIP_H / 2 + 3);
+    let _ = writeln!(out, "    <text x=\"{SPINE_X}\" y=\"{}\" text-anchor=\"end\" font-size=\"8\" fill=\"var(--text-muted)\">off-bus</text>", video_y + CHIP_H / 2 + 3);
     chip(
         &mut out,
         "video",
@@ -771,7 +771,7 @@ fn map<M: Layout>(width: i32) -> String {
         video_y,
         card_w,
         CHIP_H,
-        "#5b616e",
+        "var(--text-muted)",
         "hand-written · src/main.spade",
         "its own clock domain; the CPU only writes the framebuffer",
     );
@@ -811,12 +811,12 @@ fn strip<M: Layout>(width: f64) -> String {
     let at = |base: u32| x0 + span * (base as f64 / 4_294_967_296.0);
     let _ = writeln!(
         out,
-        "    <line x1=\"{x0}\" y1=\"14\" x2=\"{x1}\" y2=\"14\" stroke=\"#d3d6dd\"/>"
+        "    <line x1=\"{x0}\" y1=\"14\" x2=\"{x1}\" y2=\"14\" stroke=\"var(--border)\"/>"
     );
     for r in M::REGIONS {
         let x = at(r.base);
         let w = (span * (r.size as f64 / 4_294_967_296.0)).max(2.0);
-        let _ = writeln!(out, "    <rect x=\"{x:.2}\" y=\"11\" width=\"{w:.2}\" height=\"6\" fill=\"#b4531f\" fill-opacity=\"{}\" />",
+        let _ = writeln!(out, "    <rect x=\"{x:.2}\" y=\"11\" width=\"{w:.2}\" height=\"6\" fill=\"var(--accent)\" fill-opacity=\"{}\" />",
             if r.device.is_some() { "0.85" } else { "0.3" });
     }
     let mut clusters: Vec<(f64, Vec<&str>)> = Vec::new();
@@ -828,7 +828,7 @@ fn strip<M: Layout>(width: f64) -> String {
         }
     }
     for (x, names) in &clusters {
-        let _ = writeln!(out, "    <line x1=\"{x:.2}\" y1=\"6\" x2=\"{x:.2}\" y2=\"22\" stroke=\"#b4531f\" stroke-opacity=\".55\"/>");
+        let _ = writeln!(out, "    <line x1=\"{x:.2}\" y1=\"6\" x2=\"{x:.2}\" y2=\"22\" stroke=\"var(--accent)\" stroke-opacity=\".55\"/>");
         let anchor = if *x > x1 - 90.0 {
             "end"
         } else if *x < x0 + 60.0 {
@@ -836,13 +836,13 @@ fn strip<M: Layout>(width: f64) -> String {
         } else {
             "middle"
         };
-        let _ = writeln!(out, "    <text x=\"{x:.2}\" y=\"34\" text-anchor=\"{anchor}\" font-size=\"8.5\" fill=\"#5b616e\">{}</text>", names.join(" / "));
+        let _ = writeln!(out, "    <text x=\"{x:.2}\" y=\"34\" text-anchor=\"{anchor}\" font-size=\"8.5\" fill=\"var(--text-muted)\">{}</text>", names.join(" / "));
     }
     let _ = writeln!(
         out,
-        "    <text x=\"{x0}\" y=\"50\" font-size=\"8\" fill=\"#9aa2b1\">0x00000000</text>"
+        "    <text x=\"{x0}\" y=\"50\" font-size=\"8\" fill=\"var(--text-muted)\">0x00000000</text>"
     );
-    let _ = writeln!(out, "    <text x=\"{x1}\" y=\"50\" text-anchor=\"end\" font-size=\"8\" fill=\"#9aa2b1\">0xFFFFFFFF</text>");
+    let _ = writeln!(out, "    <text x=\"{x1}\" y=\"50\" text-anchor=\"end\" font-size=\"8\" fill=\"var(--text-muted)\">0xFFFFFFFF</text>");
     let _ = writeln!(out, "  </svg>");
     out
 }
@@ -937,14 +937,14 @@ fn chip(
     };
     let sub_svg = if w < 100 {
         format!(
-            "<text x=\"{}\" y=\"{}\" font-size=\"8\" fill=\"#5b616e\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" font-size=\"8\" fill=\"var(--text-muted)\">{}</text>",
             x + 7,
             y + 32,
             esc(sub)
         )
     } else {
         format!(
-            "<text x=\"{}\" y=\"{}\" text-anchor=\"end\" font-size=\"8.5\" fill=\"#5b616e\">{}</text>",
+            "<text x=\"{}\" y=\"{}\" text-anchor=\"end\" font-size=\"8.5\" fill=\"var(--text-muted)\">{}</text>",
             x + w - 7,
             name_y,
             esc(sub)
@@ -953,7 +953,7 @@ fn chip(
     let addr = addr
         .map(|a| {
             format!(
-                "<text x=\"{}\" y=\"{}\" font-size=\"8\" fill=\"#5b616e\">{}</text>",
+                "<text x=\"{}\" y=\"{}\" font-size=\"8\" fill=\"var(--text-muted)\">{}</text>",
                 x + 7,
                 y + 27,
                 esc(&a)
@@ -963,8 +963,8 @@ fn chip(
     let _ = writeln!(
         out,
         "    <g class=\"blk\" data-block=\"{name}\" data-kind=\"{kind}\" data-file=\"{}\" data-what=\"{}\">\
-         <rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"3\" fill=\"#ffffff\" stroke=\"{stroke}\"{dash}/>\
-         <text x=\"{}\" y=\"{}\" font-size=\"10.5\" font-weight=\"600\" fill=\"#16181d\">{name}</text>\
+         <rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"3\" fill=\"var(--raised)\" stroke=\"{stroke}\"{dash}/>\
+         <text x=\"{}\" y=\"{}\" font-size=\"10.5\" font-weight=\"600\" fill=\"var(--text)\">{name}</text>\
          {sub_svg}\
          {addr}</g>",
         esc(file),
