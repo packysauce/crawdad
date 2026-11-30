@@ -2,7 +2,7 @@
 
 ## where we are (S0, done)
 
-- Spade video generator, cycle-identical to Analogue's timing, `./verify/run.sh` passes
+- Spade video generator, cycle-identical to Analogue's timing, `./riscv/verify/run.sh` passes
 - full pipeline works: Spade → Verilog → Quartus (container) → `.rbf` → `pf reverse` → SD zip
 - 422 / 18,480 ALMs, 749 registers, 0 errors, timing closed with 5.9 ns slack
 - the placed core, its nets, and its real routed wires are all viewable in `docs/`
@@ -22,9 +22,9 @@ The chip does not get tight until roughly S6, and even there it is 17%.
 
 ## done so far
 
-- **S2a** — SDRAM controller in `src/sdram.spade`: init (precharge / mode register / refresh),
+- **S2a** — SDRAM controller in `riscv/src/sdram.spade`: init (precharge / mode register / refresh),
   single open row, DQM byte masking, refresh every 500 clocks. Verified with
-  `./verify/run_sdram.sh` against a model that enforces tRCD/tRP/tRAS/tRC/tRFC/tMRD and the
+  `./riscv/verify/run_sdram.sh` against a model that enforces tRCD/tRP/tRAS/tRC/tRFC/tMRD and the
   refresh deadline: 276 accesses, 0 data errors, 0 timing violations.
 - integrated into the bitstream and driving the real pins: **+61 ALMs** (422 → 483), +36
   registers, timing closed (clk_74a setup 5.556 ns, hold 0.495 ns).
@@ -35,7 +35,7 @@ cache if bandwidth matters, and hardware bring-up — none of which the simulati
 ## how the pieces fit
 
 - **CPU**: don't write one. VexRiscv (SpinalHDL → Verilog) or Hazard3. Build it as a black box
-  and let `swim` import the Verilog (`[verilog]` in `swim.toml`), so the SoC glue stays in Spade.
+  and let `swim` import the Verilog (`[verilog]` in `riscv/swim.toml`), so the SoC glue stays in Spade.
 - **video**: our existing generator keeps scanning out; the CPU only writes a framebuffer. Two
   separate worlds, one clock domain boundary, no coupling.
 - **memory**: PSRAM first (16 MB, simpler), SDRAM later (64 MB, needs refresh + bank timing).

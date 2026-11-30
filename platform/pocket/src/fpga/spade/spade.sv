@@ -1502,7 +1502,7 @@ module video (
     assign _e_3310 = sp_x  == _e_2273;
     (* src = "src/main.spade:31,73" *)
     
-    sp_core_ops_impl_76_wrapping_add_1630  sp_wrapping_add_0 (.self_i(sp_x ), .rhs_i(_e_2280), .output__(_e_2278));
+    sp_core_ops_impl_76_wrapping_add_1629  sp_wrapping_add_0 (.self_i(sp_x ), .rhs_i(_e_2280), .output__(_e_2278));
     assign _e_2277 = _e_2278[9:0];
     assign _e_2270 = _e_3310 ? _e_2275 : _e_2277;
     always @(posedge sp_clk ) begin
@@ -1517,7 +1517,7 @@ module video (
     assign _e_3314 = sp_y  == _e_2293;
     (* src = "src/main.spade:33,40" *)
     
-    sp_core_ops_impl_76_wrapping_add_1630  sp_wrapping_add_1 (.self_i(sp_y ), .rhs_i(_e_2300), .output__(_e_2298));
+    sp_core_ops_impl_76_wrapping_add_1629  sp_wrapping_add_1 (.self_i(sp_y ), .rhs_i(_e_2300), .output__(_e_2298));
     assign _e_2297 = _e_2298[9:0];
     assign _e_2290 = _e_3314 ? _e_2295 : _e_2297;
     assign _e_2285 = _e_2286 ? _e_2290 : sp_y ;
@@ -1731,12 +1731,12 @@ module sp_core_ops_impl_76_wrapping_add_1627  (
 endmodule
 
 
-module sp_core_ops_impl_76_wrapping_add_1630  (
+module sp_core_ops_impl_76_wrapping_add_1629  (
         input[9:0] self_i,
         input[9:0] rhs_i,
         output[9:0] output__
     );
-    `COCOTB_CODE( core::ops::impl#76::wrapping_add[1630] )
+    `COCOTB_CODE( core::ops::impl#76::wrapping_add[1629] )
     logic[9:0] sp_self ;
     assign sp_self  = self_i;
     logic[9:0] sp_rhs ;

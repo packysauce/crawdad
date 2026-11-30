@@ -16,7 +16,7 @@ not require the layer above it. If a layer can only be tested on hardware, it is
 | L1 | toolchain | swim, Quartus, Mistral, openOCD | CI | working |
 | L0 | silicon | Cyclone V 5CEBA4F23C8 | — | fixed |
 
-Two of the three harnesses already exist: `verify/` (unit) and `sim/` (whole core). QEMU is the
+Two of the three harnesses already exist: `riscv/verify/` (unit) and `platform/sim/` (whole core). QEMU is the
 missing one, and it is the cheapest — which is the point of the ladder.
 
 ## what "first principles" buys us

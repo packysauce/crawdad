@@ -1,0 +1,29 @@
+# Working notes for agents
+
+## Communication
+
+- Match the user's vibe.
+- Short ask, short answer. No padding, no recap.
+- Short words but a big ask (a design question, a review, a plan)? A long answer is welcome.
+- One thought per line, emoji bullets for context.
+- Applies to chat, commit messages and doc prose. Source comments stay plain.
+
+## Project
+
+- Code generation is Rust: the machine lives in `riscv/machine/src/spec.rs` as const data and
+  the views emit Spade, Rust constants and docs. No Python for code generation.
+- Compiler-guided development: declare what should exist, then follow the errors. A red build
+  is a to-do list, and every error should name the next file or field.
+- One table, many views: an address is written once. `make machine` regenerates, and
+  `make verify` fails if a view is stale.
+- Every layer gets a harness that does not need the layer above it.
+- Prove claims with the smallest command: `make verify` for unit layers, `make sim` for the
+  whole core.
+
+## jj
+
+- `@` is the slice being worked; the empty changes above it are the plan, so amend descriptions
+  rather than inventing new ones. `jj describe -r <rev>` rebases descendants safely.
+- Move a stray file into an earlier commit with
+  `jj squash --from @ --into <rev> <paths>`; it keeps the current slice about one idea.
+- A red build is fine during a slice, but a committed slice should end green.

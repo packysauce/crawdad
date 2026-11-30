@@ -1,0 +1,95 @@
+---
+name: spade
+description: Writing, reading and debugging Spade HDL in this repo — Rust-to-Spade mapping, compiler behaviours verified by experiment, the block-RAM API, and iverilog testbench traps.
+---
+
+# Spade
+
+Spade is an HDL that borrows Rust's syntax and type system and removes everything a chip
+cannot do. Build it with `cd riscv && swim build`, which writes `riscv/build/spade.sv`
+(readable Verilog) that both Quartus and the iverilog benches consume.
+
+## Rust to Spade
+
+| Spade | Rust | hardware |
+|---|---|---|
+| `entity video(clk: clock) -> Out` | a module with a signature | a Verilog module; the returned struct is one packed output port |
+| `let x: uint<10> = a + b;` | `let` | a wire, combinational |
+| `reg(clk) x = next;` | nothing | a flip-flop: `x` is this cycle, the right-hand side is next |
+| `fn` | `const fn` roughly | inlined logic, no module boundary |
+| `struct` / `enum` | same | wires / an encoding; `enum State` is a few bits |
+| `match` | same, **exhaustive** | a mux tree |
+| `+.` `-.` | `wrapping_add` | add without carry |
+| `trunc(x)` | `x as u8` | keep low bits |
+| `inst` | — | required to instantiate an entity |
+
+A state machine is a `struct` of state + one pure `fn step(c) -> C` + one `reg(clk) c = step(c)`.
+`riscv/src/machine/sdram.spade` is the worked example.
+
+## Verified compiler behaviour (measured, not guessed)
+
+- **`mod foo;` resolution.** At the crate root: `src/foo.spade` or `src/foo/main.spade`.
+  Inside a non-root module: `src/<module>/foo.spade`. Creating `src/<module>/` makes Spade
+  demand `src/<module>/main.spade` as its entry point — a directory module needs one.
+- **Missing file:** `error: Did not find src/machine/bram.spade or src/machine/bram/main.spade`.
+- **`match` is exhaustive:** `error: Non-exhaustive match: pattern Op::Nop not covered`, with a
+  span over the whole match.
+- **A wildcard escapes that check silently.** `_ => x` on an already-complete match is accepted
+  with no warning; there is no unreachable-pattern lint. Exhaustiveness is only as strong as the
+  rule against `_`.
+- **Struct literals must name every field:** `error: Missing argument: hs`.
+- **`else` needs a block:** `if c { a } else { 0 }`, never `else 0`.
+- **`trunc` needs a type in scope:** annotate once — `let sel: uint<4> = trunc(addr);` — or
+  `error: Type of expression is not fully known`.
+- **`#[no_mangle]` matters.** Without it a module is named `\pocket_spade::machine::region_bases`
+  and Quartus 22.1 truncates at the `#`. `platform/build.sh` runs
+  `tools/sanitize_verilog.py` for the rest.
+- **Generic entities** use turbofish with `$`: `inst dp_bram::<13, uint<32>, 4096>$(clk, clk)`.
+
+## Block RAM
+
+`std::mem` is the only memory primitive; there is no `mem` keyword.
+
+```spade
+use std::mem::clocked_memory;
+use std::mem::read_memory;
+
+let words: Memory<uint<32>, 4096> = inst clocked_memory(clk, [(write, addr, data)]);
+reg(clk) rdata: uint<32> = inst read_memory(words, addr);   // read_memory is async; register it
+```
+
+- Whole values only — a write port cannot strobe bytes of `D`.
+- For byte-enabled RAM use one lane per byte (`Memory<uint<8>, N>` each) with its own write
+  enable. That is how `riscv/src/machine/bram.spade` avoids read-modify-write.
+- `dp_bram<W, D, C>` wraps this as `(WritePort, ReadPort)` with a registered read.
+- Memory contents start undefined — a testbench reading an unwritten word sees `x`.
+
+## iverilog testbench traps
+
+- `byte` is a SystemVerilog keyword — never name a task argument `byte`.
+- ANSI-style task ports want `task automatic name(input ...);`.
+- `32'd("H")` is not a literal; use `32'h48`.
+- Device outputs are one packed struct: first field is the **most significant** bits.
+  `DeviceOut { ready, rdata, irq, tx: Option<uint<8>>, halt: Option<uint<8>> }` is 52 bits —
+  ready `[51]`, rdata `[50:19]`, irq `[18]`, tx tag `[17]` payload `[16:9]`, halt `[8:0]`.
+- A combinational ack is only valid on the cycle the request is asserted; capture it in an
+  `always @(posedge clk)` block, not after the transaction task returns.
+- Registered devices (bram, mailbox) ack one cycle later: sample at `@(posedge clk); #1;`.
+
+## Modules, externs and vendor Verilog (learned wiring picorv32)
+
+- **Cross-module paths are absolute from the project name.** From `cpu.spade`, refer to a
+  sibling as `use pocket_spade::machine;` — `crate::`, `super::` are not accepted. The root is
+  whatever `name` says in `swim.toml`.
+- **Any directory under `src/` becomes a module** and then demands `src/<dir>/main.spade`.
+  Keep Verilog shims outside it: `riscv/hdl/*.v`, listed in `swim.toml` as
+  `verilog.sources = ["hdl/x.v", "vendor/.../x.v"]`.
+- **Extern port names get suffixed.** An `extern entity` port `mem_ready` instantiates as
+  `.mem_ready_i(...)`; an `inv` output `trap` as `.trap_o(...)`. Name the Verilog module's
+  ports that way or elaboration fails with `port 'mem_ready_i' is not a port of ...`.
+- **Extern outputs come back through mutable wires**, not a struct return:
+  `let trap = inst ports::new_mut_wire();` → pass it to the `inv` port → `inst
+  ports::read_mut_wire(trap)`. `decl x;` is only a *forward* declaration; it must still be
+  defined by a `let` or `reg`.
+- **`inst` takes positional arguments.** For named arguments the callee needs the `$` suffix
+  (`inst foo$(a: 1, b: 2)`).

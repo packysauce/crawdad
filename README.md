@@ -6,50 +6,65 @@ An Analogue Pocket openFPGA core in [Spade](https://spade-lang.org), built on An
 Today it is a video generator: the Spade code replaces the template's hardcoded gray test
 screen with a scrolling RGB gradient, 320x240 at 60 Hz, driven by a frame counter.
 
-Next it becomes a computer. See `ROADMAP.md`.
+Next it becomes a computer. See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ```
-Spade (src/main.spade)
-  -> swim build -> build/spade.sv
-    -> pocket/src/fpga/spade/spade.sv
+riscv/src/main.spade
+  -> swim build -> riscv/build/spade.sv
+    -> platform/pocket/src/fpga/spade/spade.sv
       -> Quartus (Cyclone V) -> ap_core.sof -> .rbf -> .rbf_r
-        -> pocket/output/bitstream.rbf_r -> SD card
+        -> platform/pocket/output/bitstream.rbf_r -> SD card
 ```
 
 ## Layout
 
+Three concepts at the root, plus the two directories that span all of them.
+
 | path | what |
 |---|---|
-| `src/main.spade` | the actual hardware design |
-| `swim.toml` | Spade build config |
-| `verify/` | iverilog testbench that diffs the Spade video against the template's original Verilog |
+| `riscv/` | **the machine** — Spade RTL, the vendor core, unit testbenches |
+| `platform/` | **the Pocket** — APF seam, Quartus project, core JSONs, whole-core sim, bitstream scripts |
+| `os/` | **the kernel** — empty until the machine exists |
+| `docs/` | explainers, placement data, `PLAN.md`, `ROADMAP.md` |
+| `tools/` | scripts that serve all three |
+
+Inside them:
+
+| path | what |
+|---|---|
+| `riscv/src/main.spade` | the actual hardware design |
+| `riscv/swim.toml` | Spade build config |
+| `riscv/vendor/picorv32/` | the CPU, to be imported as a black box into the Spade top |
+| `riscv/verify/` | iverilog testbenches: video timing diff, SDRAM timing model |
+| `platform/pocket/` | Analogue `open-fpga/core-template` @ `da3a021` (core JSONs, APF framework, Quartus project) |
+| `platform/sim/` | whole-core simulation: APF + `core_top` + the Spade blocks |
+| `platform/build.sh` | `swim build` + copy generated Verilog into the Quartus project |
+| `platform/quartus.sh` | Quartus in an amd64 container, then `.sof` -> `.rbf` -> `bitstream.rbf_r` |
+| `platform/package.sh` | assemble the SD card folder and zip it |
 | `tools/sanitize_verilog.py` | flattens Spade's escaped Verilog identifiers — Quartus 22.1 truncates them at the `#` |
-| `pocket/` | Analogue `open-fpga/core-template` @ `da3a021` (core JSONs, APF framework, Quartus project) |
-| `build.sh` | `swim build` + copy generated Verilog into the Quartus project |
-| `quartus.sh` | Quartus in an amd64 container, then `.sof` -> `.rbf` -> `bitstream.rbf_r` |
-| `package.sh` | assemble the SD card folder and zip it |
 | `tools/export_placement.tcl` | dump `name -> chip coordinates` from Quartus' chip database |
 | `tools/export_wires.py` | rebuild the net graph from the post-fit VQM |
 | `tools/parse_routes.py` | turn a Mistral `.bt` decompile into routable paths |
 | `tools/build_mistral.sh` | build `mistral-cv` in a Linux container (it does not build on macOS) |
-| `ROADMAP.md` | the ladder from video core to RISC-V SoC |
 
 ## Scripts
 
 ```sh
-./build.sh      # Spade -> Verilog -> Quartus project
-./verify/run.sh # simulate: cycle-diff vs the original timing + pattern checks
-./quartus.sh    # full bitstream (needs Docker; Quartus has no macOS build)
-./package.sh    # zip the core for the SD card
+./platform/build.sh    # Spade -> Verilog -> Quartus project
+./riscv/verify/run.sh  # simulate: cycle-diff vs the original timing + pattern checks
+./platform/quartus.sh  # full bitstream (needs Docker; Quartus has no macOS build)
+./platform/package.sh  # zip the core for the SD card
 ```
+
+`make` prints the same list, plus the whole-core sim.
 
 Prereqs: `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools`
 (brings iverilog/verilator/yosys), and `pip install pf-dev-tools` (for `pf reverse`).
-`quartus.sh` looks for `pf` on PATH, then at `~/.venvs/pf/bin/pf`, and tells you if neither exists.
+`platform/quartus.sh` looks for `pf` on PATH, then at `~/.venvs/pf/bin/pf`, and tells you if neither exists.
 
 ## What the seam looks like
 
-`pocket/src/fpga/core/core_top.v` no longer contains the timing block; it instantiates the
+`platform/pocket/src/fpga/core/core_top.v` no longer contains the timing block; it instantiates the
 generated module and unpacks it:
 
 ```verilog
@@ -62,8 +77,8 @@ video spade_video_inst (
 
 ## Simulation
 
-`./sim/run_pocket.sh` boots the whole thing in iverilog — APF framework, `core_top`, the Spade
-video generator and the SDRAM controller — captures a frame and writes `sim/frame.png`. About
+`./platform/sim/run_pocket.sh` boots the whole thing in iverilog — APF framework, `core_top`, the Spade
+video generator and the SDRAM controller — captures a frame and writes `platform/sim/frame.png`. About
 25 s for three frames.
 
 ```
@@ -75,10 +90,10 @@ RESULT: PASS - video frames captured, SDRAM initialised and refreshing
 
 Three things make this work without hardware:
 
-- `sim/quartus_stubs.v` — behavioural stand-ins for `altera_pll`, `altsyncram`,
+- `platform/sim/quartus_stubs.v` — behavioural stand-ins for `altera_pll`, `altsyncram`,
   `altddio_bidir` and `altddio_out`. Not vendor models, no timing meaning.
-- `sim/hoist_decls.py` — Quartus accepts signals used before they are declared, iverilog does
-  not, so patched copies are generated under `sim/build/` instead of editing vendor RTL.
+- `platform/sim/hoist_decls.py` — Quartus accepts signals used before they are declared, iverilog does
+  not, so patched copies are generated under `platform/sim/build/` instead of editing vendor RTL.
 - `force top.ic.reset_n` — the core's reset is released by a host command over the bridge, and
   there is no host in a testbench, so the harness asserts it directly.
 
@@ -89,7 +104,7 @@ test never looked at the whole picture.
 
 ## Verification
 
-`./verify/run.sh` runs 4 frames (614,401 cycles, 844,800 checks) against a replica of the
+`./riscv/verify/run.sh` runs 4 frames (614,401 cycles, 844,800 checks) against a replica of the
 template's original timing block:
 
 - `de` / `vs` / `hs` identical to the original Verilog on every cycle
@@ -102,7 +117,7 @@ real synthesizable RTL, not just simulatable.
 
 ## Quartus notes
 
-- Quartus doesn't run on macOS at all: `quartus.sh` uses
+- Quartus doesn't run on macOS at all: `platform/quartus.sh` uses
   `didiermalenfant/quartus:22.1-apple-silicon` under `--platform linux/amd64`.
   In Docker Desktop enable *Virtualization framework* and *Rosetta for x86/amd64 emulation*.
 - Device is `5CEBA4F23C8` (Cyclone V), taken from the template's `ap_core.qsf`.
@@ -112,7 +127,7 @@ real synthesizable RTL, not just simulatable.
   `\core::ops::impl#76::wrapping_add[1539]`, and Quartus truncates the name at the `#`,
   producing "instantiates undefined entity core" errors. `tools/sanitize_verilog.py`
   rewrites every escaped identifier to a plain `sp_*` name in both definitions and
-  references; `build.sh` always runs it. Simulation still passes after sanitising.
+  references; `platform/build.sh` always runs it. Simulation still passes after sanitising.
 - Spade emits `(* src = ... *)` attributes Quartus ignores (warning 10335, harmless).
 - The Pocket needs the bitstream bit-reversed — that's the `pf reverse` step producing
   `bitstream.rbf_r`.
@@ -121,16 +136,17 @@ real synthesizable RTL, not just simulatable.
 
 `docs/04-floorplan.html` and `docs/05-wires.html` render the real fit as a 3D skyline: one column
 per placement site, height = how many cells landed there, orange = cells generated from
-`src/main.spade`. `05-wires.html` adds the net graph as arcs.
+`riscv/src/main.spade`. `05-wires.html` adds the net graph as arcs.
 
 Data comes straight out of Quartus' chip database, no bitstream reverse engineering:
 
 ```sh
+cd platform/pocket/src/fpga && ROOT=../../../..   # the scripts live at the repo root
 # placement: name -> chip coordinates (read_netlist must run before get_nodes)
-quartus_cdb -t tools/export_placement.tcl      # -> nodes.csv
+quartus_cdb -t $ROOT/tools/export_placement.tcl      # -> nodes.csv
 # connectivity: post-fit netlist, cell -> net
 quartus_cdb ap_core --vqm=ap_core.vqm
-python3 tools/export_wires.py nodes.csv ap_core.vqm wires.json
+python3 $ROOT/tools/export_wires.py nodes.csv ap_core.vqm wires.json
 ```
 
 The VQM names cells with Quartus' suffixes (`~I`, `~feeder_I`, `~DUPLICATE_I`) plus a hierarchy
@@ -175,7 +191,7 @@ and M10K port mapping are still unknown, so this is a good map, not a complete o
 
 ## Installing on the Pocket
 
-`./package.sh` produces `Packy.SpadeTest_0.1.0_<date>.zip`. Unzip it at the root of the
+`./platform/package.sh` produces `Packy.SpadeTest_0.1.0_<date>.zip` at the repo root. Unzip it at the root of the
 Pocket's SD card; it lays out exactly what the Pocket expects:
 
 ```
@@ -185,6 +201,6 @@ Platforms/_images/ex_platform.bin
 ```
 
 The core shows up under the "Example Cores" platform. To rename it, change
-`metadata.author` / `metadata.shortname` in `pocket/core.json` **and** `NAME` in
-`package.sh` — the folder name has to match `<Author>.<Shortname>`.
+`metadata.author` / `metadata.shortname` in `platform/pocket/core.json` **and** `NAME` in
+`platform/package.sh` — the folder name has to match `<Author>.<Shortname>`.
 

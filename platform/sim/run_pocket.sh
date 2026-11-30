@@ -40,4 +40,4 @@ iverilog -g2005-sv -o sim/build/pocketsim \
   "$FPGA/core/mf_pllbase/mf_pllbase_0002.v" "$FPGA/spade/spade.sv" 2>&1 | \
   grep -vE "warning:|Pruning|coerced" || true
 
-cd sim && vvp build/pocketsim && python3 ../tools/ppm2png.py frame.ppm frame.png
+cd sim && vvp build/pocketsim && python3 ../../tools/ppm2png.py frame.ppm frame.png

@@ -36,7 +36,7 @@
   },
   "mounts": [
     "source=pocket-cargo-registry,target=/usr/local/cargo/registry,type=volume",
-    "source=pocket-target,target=/workspaces/pocket/target,type=volume"
+    "source=pocket-target,target=/workspaces/pocket/os/target,type=volume"
   ],
   "postCreateCommand": "bash .devcontainer/post-create.sh",
   "hostRequirements": {

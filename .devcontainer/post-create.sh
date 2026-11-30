@@ -34,6 +34,6 @@ rustc --target riscv32imac-unknown-none-elf --edition 2021 -O \
   || echo "rustc -> riscv32imac: FAILED"
 
 echo "== project =="
-swim build >/dev/null && echo "spade core builds"
-./verify/run.sh 2>&1 | tail -2 || true
+(cd riscv && swim build >/dev/null) && echo "spade core builds"
+./riscv/verify/run.sh 2>&1 | tail -2 || true
 rm -rf "$tmp"
