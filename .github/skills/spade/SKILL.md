@@ -93,3 +93,15 @@ reg(clk) rdata: uint<32> = inst read_memory(words, addr);   // read_memory is as
   defined by a `let` or `reg`.
 - **`inst` takes positional arguments.** For named arguments the callee needs the `$` suffix
   (`inst foo$(a: 1, b: 2)`).
+
+## Packed structs in a testbench
+
+- A Spade struct's Verilog port is **one packed vector, fields most significant first** — the
+  declaration order is the bit order, and an `Option<T>` is a tag bit plus `T`.
+- So `SocOut { tx: Option<uint<8>>, halt: Option<uint<8>>, trap: bool }` is 19 bits:
+  `tx` tag `[18]` payload `[17:10]`, `halt` tag `[9]` payload `[8:1]`, `trap` `[0]`.
+- Getting this off by one bit is silent: the bench reads a payload bit as a tag and sees
+  nothing at all. Two sessions lost time to it — write the offsets down in the bench and
+  prefer a generated header (`riscv/bench/device_io.vh`) over mental arithmetic.
+- Debugging recipe: add the signals you need to the entity's output struct, rebuild, and slice
+  them by the rule above. That is how the "CPU never ran" turned out to be a mis-sliced bench.
