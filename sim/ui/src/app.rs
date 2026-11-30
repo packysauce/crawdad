@@ -1,6 +1,8 @@
 //! The window: a debugger and a report, one tab each.
 
-use gpui::{div, prelude::*, rgb, Context, Render, SharedString, Window};
+use gpui::{div, prelude::*, Context, Render, SharedString, Window};
+
+use crate::theme::Tokens;
 
 use crate::report::ReportView;
 use crate::workbench::Workbench;
@@ -18,19 +20,21 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(
+    pub fn starting(
         bench: gpui::Entity<Workbench<crate::model::Stub>>,
         report: gpui::Entity<ReportView>,
+        tab: Tab,
         cx: &mut Context<Self>,
     ) -> App {
         // The debugger owns the clock; tell it to paint when a frame has moved it.
         cx.observe(&bench, |_this, _, cx| cx.notify()).detach();
-        App { tab: Tab::Debug, bench, report }
+        App { tab, bench, report }
     }
 }
 
 impl Render for App {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tokens::of(cx);
         let tab = |label: &'static str, which: Tab, current: Tab, cx: &mut Context<App>| {
             let lit = which == current;
             div()
@@ -39,7 +43,7 @@ impl Render for App {
                 .py_1()
                 .rounded_md()
                 .border_1()
-                .border_color(rgb(if lit { 0xb4531f } else { 0xd3d6dd }))
+                .border_color(if lit { t.accent } else { t.border })
                 .text_xs()
                 .cursor_pointer()
                 .on_click(cx.listener(move |this, _event, _window, cx| {
@@ -58,6 +62,9 @@ impl Render for App {
             .flex()
             .flex_col()
             .size_full()
+            // The platform default is light text; the app owns its own surface.
+            .bg(t.surface)
+            .text_color(t.text)
             .child(
                 div()
                     .flex()
@@ -66,7 +73,7 @@ impl Render for App {
                     .items_center()
                     .px_4()
                     .pt_3()
-                    .child(div().text_xs().text_color(rgb(0x5b616e)).child("crawdad"))
+                    .child(div().text_xs().text_color(t.text_muted).child("crawdad"))
                     .child(tab("debugger", Tab::Debug, self.tab, cx))
                     .child(tab("report", Tab::Report, self.tab, cx)),
             )

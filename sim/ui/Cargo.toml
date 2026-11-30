@@ -11,7 +11,7 @@ publish = false
 # `gpui-pre`, not Community Edition: the component crate pins `gpui-pre =0.3.14` exactly, and
 # two `gpui` crates cannot share a binary. Same spelling so both resolve to one gpui.
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
-gpui-component = { version = "0.11.0", default-features = false, features = ["test-support"] }
+gpui-component = { version = "0.11.0", features = ["test-support"] }
 # font-kit is not a default: without it the macOS platform installs NoopTextSystem and no
 # glyph is ever drawn. runtime_shaders keeps the Metal source in-tree so a build needs no
 # Xcode toolchain.

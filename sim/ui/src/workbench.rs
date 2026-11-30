@@ -4,10 +4,11 @@
 //! cycles, halt and trap; the map shows the table's regions with the one being addressed lit.
 //! Controls step and reset the machine — a debugger's first verbs, not a toy's.
 
-use gpui::{div, prelude::*, px, rgb, Context, Div, Render, SharedString, Window};
+use gpui::{div, prelude::*, px, Context, Div, Render, SharedString, Window};
 use soc::{Crawdad, Kind, Layout};
 
 use crate::model::{Snapshot, Stub, Target};
+use crate::theme::Tokens;
 
 pub struct Workbench<M: Target + 'static> {
     machine: M,
@@ -97,6 +98,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
             self.run(self.budget);
             window.request_animation_frame();
         }
+        let t = Tokens::of(cx);
         let snapshot = self.snapshot;
 
         let controls = div()
@@ -104,6 +106,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
             .gap_2()
             .items_center()
             .child(button(
+                &t,
                 "step",
                 cx.listener(|this, _event, _window, cx| {
                     this.step();
@@ -111,6 +114,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
                 }),
             ))
             .child(button(
+                &t,
                 if self.running { "pause" } else { "run" },
                 cx.listener(|this, _event, _window, cx| {
                     if this.running {
@@ -122,6 +126,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
                 }),
             ))
             .child(button(
+                &t,
                 "reset",
                 cx.listener(|this, _event, _window, cx| {
                     this.reset();
@@ -133,8 +138,9 @@ impl<M: Target + 'static> Render for Workbench<M> {
             .flex()
             .gap_2()
             .items_center()
-            .child(chip("cycle", snapshot.cycles.to_string(), true))
+            .child(chip(&t, "cycle", snapshot.cycles.to_string(), true))
             .child(chip(
+                &t,
                 "state",
                 if snapshot.halted {
                     format!("halted, code {}", snapshot.exit_code)
@@ -146,6 +152,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
                 snapshot.halted,
             ))
             .child(chip(
+                &t,
                 "trap",
                 if snapshot.trap { "yes" } else { "no" },
                 snapshot.trap,
@@ -160,10 +167,11 @@ impl<M: Target + 'static> Render for Workbench<M> {
                 Kind::Mmio => "mmio",
             };
             let name = match region.device {
-                Some(device) => format!("{device}"),
+                Some(device) => device.to_string(),
                 None => "no device yet".to_string(),
             };
             map = map.child(chip(
+                &t,
                 format!("{kind} · {}", region.name),
                 name,
                 region.device.is_some(),
@@ -178,8 +186,8 @@ impl<M: Target + 'static> Render for Workbench<M> {
             .gap_1()
             .p_2()
             .rounded_md()
-            .bg(rgb(0x1d1f23))
-            .text_color(rgb(0xd8dbe2))
+            .bg(t.well)
+            .text_color(t.well_text)
             .text_sm()
             .children(
                 self.console
@@ -194,14 +202,14 @@ impl<M: Target + 'static> Render for Workbench<M> {
             .gap_3()
             .p_4()
             .size_full()
-            .bg(rgb(0xf4f5f7))
-            .text_color(rgb(0x16181d))
+            .bg(t.surface)
+            .text_color(t.text)
             .child(
                 div()
                     .text_2xl()
                     .child(format!("{} · SoC workbench", Crawdad::NAME)),
             )
-            .child(panel("status", status))
+            .child(panel(&t, "status", status))
             .child(
                 div()
                     .flex()
@@ -212,7 +220,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
                             .flex()
                             .flex_col()
                             .w(px(260.0))
-                            .child(panel("SoC", map)),
+                            .child(panel(&t, "SoC", map)),
                     )
                     .child(
                         div()
@@ -220,14 +228,19 @@ impl<M: Target + 'static> Render for Workbench<M> {
                             .flex_col()
                             .flex_1()
                             .h_full()
-                            .child(panel_filling("console", screen)),
+                            .child(panel_filling(&t, "console", screen)),
                     ),
             )
     }
 }
 
-fn chip(label: impl Into<SharedString>, value: impl Into<SharedString>, lit: bool) -> Div {
-    let accent = if lit { 0xb4531f } else { 0x9aa2b1 };
+fn chip(
+    t: &Tokens,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    lit: bool,
+) -> Div {
+    let accent = if lit { t.accent } else { t.border };
     div()
         .flex()
         .flex_row()
@@ -238,24 +251,23 @@ fn chip(label: impl Into<SharedString>, value: impl Into<SharedString>, lit: boo
         .py_1()
         .rounded_md()
         .border_1()
-        .border_color(rgb(accent))
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(0x5b616e))
-                .child(label.into()),
-        )
+        .border_color(accent)
+        .child(div().text_xs().text_color(t.text_muted).child(label.into()))
         .child(div().text_xs().child(value.into()))
 }
 
 /// A panel that takes the height it is given: for a pane that should fill its column.
-fn panel_filling(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
-    panel(title, div().flex().flex_col().flex_1().h_full().child(body))
-        .flex_1()
-        .h_full()
+fn panel_filling(t: &Tokens, title: impl Into<SharedString>, body: impl IntoElement) -> Div {
+    panel(
+        t,
+        title,
+        div().flex().flex_col().flex_1().h_full().child(body),
+    )
+    .flex_1()
+    .h_full()
 }
 
-fn panel(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
+fn panel(t: &Tokens, title: impl Into<SharedString>, body: impl IntoElement) -> Div {
     div()
         .flex()
         .flex_col()
@@ -263,14 +275,29 @@ fn panel(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
         .p_3()
         .rounded_lg()
         .border_1()
-        .border_color(rgb(0xd3d6dd))
-        .child(
-            div()
-                .text_xs()
-                .text_color(rgb(0x5b616e))
-                .child(title.into()),
-        )
+        .border_color(t.border)
+        .child(div().text_xs().text_color(t.text_muted).child(title.into()))
         .child(body)
+}
+
+/// A control button: a label, a border, a click.
+fn button<H>(t: &Tokens, label: impl Into<SharedString>, on_click: H) -> impl IntoElement
+where
+    H: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+{
+    let label: SharedString = label.into();
+    let id = SharedString::from(format!("btn-{label}"));
+    div()
+        .id(id)
+        .px_3()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(t.border)
+        .text_xs()
+        .cursor_pointer()
+        .on_click(on_click)
+        .child(label)
 }
 
 #[cfg(test)]
@@ -307,24 +334,4 @@ mod tests {
         bench.run(10);
         assert_eq!(bench.snapshot(), halted);
     }
-}
-
-/// A control button: a label, a border, a click.
-fn button<H>(label: impl Into<SharedString>, on_click: H) -> impl IntoElement
-where
-    H: Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-{
-    let label: SharedString = label.into();
-    let id = SharedString::from(format!("btn-{label}"));
-    div()
-        .id(id)
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .border_1()
-        .border_color(rgb(0x5b616e))
-        .text_xs()
-        .cursor_pointer()
-        .on_click(on_click)
-        .child(label)
 }

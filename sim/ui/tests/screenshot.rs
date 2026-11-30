@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use crawdad_ui::workbench::Workbench;
-use gpui::{px, size, AppContext, Entity, IntoElement, ParentElement, Render, Styled, Window};
+use gpui::{px, size, AppContext};
 use soc::{Crawdad, Layout};
 
 fn main() {
@@ -17,14 +17,20 @@ fn main() {
     println!("renders_to_pixels: ok");
     the_report_renders_to_pixels();
     println!("report_renders_to_pixels: ok");
+    an_open_region_paints_more_than_a_closed_one();
+    println!("open_region_paints_more: ok");
 }
 
 fn context() -> gpui::HeadlessAppContext {
-    gpui::HeadlessAppContext::with_platform(
+    let mut cx = gpui::HeadlessAppContext::with_platform(
         gpui_platform::current_platform(true).text_system(),
         Arc::new(()),
         gpui_platform::current_headless_renderer,
-    )
+    );
+    // The widgets read their colours from the theme, so a headless context installs it too —
+    // otherwise every render panics with "no state of type Theme".
+    cx.update(gpui_component::init);
+    cx
 }
 
 /// Pixels that are neither the page background nor white: proof something was drawn.
@@ -129,8 +135,14 @@ fn the_report_renders_to_pixels() {
             r < 90 && g < 90 && b < 90
         })
         .count();
-    assert!(dark > 1_000, "only {dark} dark pixels: the report did not paint text");
-    assert!(regions >= 6 && plan > 0, "the model should carry the SoC and its plan");
+    assert!(
+        dark > 1_000,
+        "only {dark} dark pixels: the report did not paint text"
+    );
+    assert!(
+        regions >= 6 && plan > 0,
+        "the model should carry the SoC and its plan"
+    );
 }
 
 fn repo_root() -> std::path::PathBuf {
@@ -139,4 +151,47 @@ fn repo_root() -> std::path::PathBuf {
         .nth(2)
         .expect("repo root")
         .to_path_buf()
+}
+
+/// Hovering a region opens it: the detail folds out and the page paints more than it did.
+///
+/// This is the assertion that the split view is a view and not a list — the same rows, one of
+/// them expanded, and measurably more ink on the page.
+fn an_open_region_paints_more_than_a_closed_one() {
+    let facts = soc::facts::Facts::collect(&repo_root());
+    let report = soc::Report::of::<soc::Crawdad>(&facts);
+    let open = report
+        .regions
+        .iter()
+        .position(|r| !r.registers.is_empty())
+        .expect("the timer has registers");
+
+    let closed = ink(&report, None);
+    let expanded = ink(&report, Some(open));
+    assert!(
+        expanded > closed,
+        "an opened region should paint more: closed {closed}, open {expanded}"
+    );
+}
+
+/// Dark pixels of the report with one region open or none, at a fixed size.
+fn ink(report: &soc::Report, open: Option<usize>) -> usize {
+    let mut cx = context();
+    let view = crawdad_ui::report::ReportView::opening(report.clone(), open);
+    let handle = cx
+        .open_window(size(px(900.), px(760.)), |_window, cx| cx.new(|_cx| view))
+        .expect("hidden window");
+    cx.run_until_parked();
+    cx.update_window(handle.into(), |_, window, cx| {
+        let _ = window.draw(cx);
+    })
+    .expect("window open");
+    let image = cx.capture_screenshot(handle.into()).expect("renderer");
+    image
+        .pixels()
+        .filter(|p| {
+            let [r, g, b, _] = p.0;
+            r < 120 && g < 120 && b < 120
+        })
+        .count()
 }
