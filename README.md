@@ -1,10 +1,12 @@
-# pocket-spade
+# pocket
 
-A video generator for an Analogue Pocket openFPGA core, written in [Spade](https://spade-lang.org)
-and dropped into Analogue's `open-fpga/core-template` project.
+An Analogue Pocket openFPGA core in [Spade](https://spade-lang.org), built on Analogue's
+`open-fpga/core-template` — and the place where a RISC-V SoC on this fabric is being grown.
 
-The Spade code replaces the template's hardcoded gray test screen with a
-scrolling RGB gradient: 320x240, 60 Hz, driven by a frame counter.
+Today it is a video generator: the Spade code replaces the template's hardcoded gray test
+screen with a scrolling RGB gradient, 320x240 at 60 Hz, driven by a frame counter.
+
+Next it becomes a computer. See `ROADMAP.md`.
 
 ```
 Spade (src/main.spade)
@@ -26,6 +28,11 @@ Spade (src/main.spade)
 | `build.sh` | `swim build` + copy generated Verilog into the Quartus project |
 | `quartus.sh` | Quartus in an amd64 container, then `.sof` -> `.rbf` -> `bitstream.rbf_r` |
 | `package.sh` | assemble the SD card folder and zip it |
+| `tools/export_placement.tcl` | dump `name -> chip coordinates` from Quartus' chip database |
+| `tools/export_wires.py` | rebuild the net graph from the post-fit VQM |
+| `tools/parse_routes.py` | turn a Mistral `.bt` decompile into routable paths |
+| `tools/build_mistral.sh` | build `mistral-cv` in a Linux container (it does not build on macOS) |
+| `ROADMAP.md` | the ladder from video core to RISC-V SoC |
 
 ## Scripts
 
