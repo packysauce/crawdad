@@ -12,6 +12,7 @@ use soc::facts::Facts;
 pub mod bench;
 pub mod docs;
 pub mod kernel;
+pub mod manual;
 pub mod ports;
 pub mod progress;
 pub mod ram;
@@ -26,7 +27,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Layout>() -> [View; 7] {
+pub fn all<M: Layout>() -> [View; 8] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -56,6 +57,11 @@ pub fn all<M: Layout>() -> [View; 7] {
         View {
             path: "riscv/hdl/extern_ports.vh",
             render: |_| ports::render(),
+            stable: true,
+        },
+        View {
+            path: "docs/CPU.md",
+            render: |_| manual::render(),
             stable: true,
         },
         View {

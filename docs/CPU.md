@@ -117,17 +117,102 @@ speed. That is when kernel work stops being slow.
 
 `riscv/isa/src/lib.rs` is the whole ISA, and the identifier is the mnemonic — written once:
 
-```rust
-instructions! { lui, auipc, jal, jalr, beq, bne, blt, bge, bltu, bgeu, ... }
+Both of the things below are spliced in from `riscv/isa/src/lib.rs` at build time, so this
+chapter cannot describe an older version of the code than the one that exists.
 
+```rust
+instructions! {
+    lui, auipc, jal, jalr,
+    beq, bne, blt, bge, bltu, bgeu,
+    lb, lh, lw, lbu, lhu,
+    sb, sh, sw,
+    addi, slti, sltiu, xori, ori, andi, slli, srli, srai,
+    add, sub, sll, slt, sltu, xor, srl, sra, or, and,
+    fence, ecall, ebreak,
+}
+
+```
+
+```rust
 pub const RV32I: &[Class] = &[
-    Class::new(0b1100011, Format::B, &[
-        f3(Op::beq, 0),
-        f3(Op::bne, 1),
-        ...
-    ]),
     Class::new(0b0110111, Format::U, &[plain(Op::lui)]),
+    Class::new(0b0010111, Format::U, &[plain(Op::auipc)]),
+    Class::new(0b1101111, Format::J, &[plain(Op::jal)]),
+    Class::new(0b1100111, Format::I, &[f3(Op::jalr, 0)]),
+    Class::new(
+        0b1100011,
+        Format::B,
+        &[
+            f3(Op::beq, 0),
+            f3(Op::bne, 1),
+            f3(Op::blt, 4),
+            f3(Op::bge, 5),
+            f3(Op::bltu, 6),
+            f3(Op::bgeu, 7),
+        ],
+    ),
+    Class::new(
+        0b0000011,
+        Format::I,
+        &[
+            f3(Op::lb, 0),
+            f3(Op::lh, 1),
+            f3(Op::lw, 2),
+            f3(Op::lbu, 4),
+            f3(Op::lhu, 5),
+        ],
+    ),
+    Class::new(
+        0b0100011,
+        Format::S,
+        &[f3(Op::sb, 0), f3(Op::sh, 1), f3(Op::sw, 2)],
+    ),
+    Class::new(
+        0b0010011,
+        Format::I,
+        &[
+            f3(Op::addi, 0),
+            f3(Op::slti, 2),
+            f3(Op::sltiu, 3),
+            f3(Op::xori, 4),
+            f3(Op::ori, 6),
+            f3(Op::andi, 7),
+            f7(Op::slli, 1, 0b0000000),
+            f7(Op::srli, 5, 0b0000000),
+            f7(Op::srai, 5, 0b0100000),
+        ],
+    ),
+    Class::new(
+        0b0110011,
+        Format::R,
+        &[
+            f7(Op::add, 0, 0b0000000),
+            f7(Op::sub, 0, 0b0100000),
+            f7(Op::sll, 1, 0b0000000),
+            f7(Op::slt, 2, 0b0000000),
+            f7(Op::sltu, 3, 0b0000000),
+            f7(Op::xor, 4, 0b0000000),
+            f7(Op::srl, 5, 0b0000000),
+            f7(Op::sra, 5, 0b0100000),
+            f7(Op::or, 6, 0b0000000),
+            f7(Op::and, 7, 0b0000000),
+        ],
+    ),
+    Class::new(0b0001111, Format::I, &[f3(Op::fence, 0)]),
+    // The privileged opcode. Zicsr joins this class in M1:
+    //   f3(Op::csrrw, 1), f3(Op::csrrs, 2), f3(Op::csrrc, 3),
+    //   f3(Op::csrrwi, 5), f3(Op::csrrsi, 6), f3(Op::csrrci, 7),
+    //   imm(Op::mret, 0, 0b0011000, 2), imm(Op::wfi, 0, 0b0001000, 5),
+    Class::new(
+        0b1110011,
+        Format::I,
+        &[
+            imm(Op::ecall, 0, 0b0000000, 0),
+            imm(Op::ebreak, 0, 0b0000000, 1),
+        ],
+    ),
 ];
+
 ```
 
 - One line per opcode class (opcode, format), one line per instruction.

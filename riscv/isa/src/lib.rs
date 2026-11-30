@@ -80,6 +80,7 @@ macro_rules! instructions {
     };
 }
 
+// region: declared
 instructions! {
     lui, auipc, jal, jalr,
     beq, bne, blt, bge, bltu, bgeu,
@@ -89,6 +90,7 @@ instructions! {
     add, sub, sll, slt, sltu, xor, srl, sra, or, and,
     fence, ecall, ebreak,
 }
+// endregion: declared
 /// A decoded instruction: the fields, and what to do with them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Decoded {
@@ -193,6 +195,7 @@ pub const fn imm(op: Op, funct3: u32, funct7: u32, imm: u32) -> Row {
 /// extension is a row here — the decoder is a search over this data and never changes. M1's
 /// Zicsr and the privileged returns land in the `0b1110011` class beside `ecall`, because that
 /// is the opcode the ISA gives them.
+// region: table
 pub const RV32I: &[Class] = &[
     Class::new(0b0110111, Format::U, &[plain(Op::lui)]),
     Class::new(0b0010111, Format::U, &[plain(Op::auipc)]),
@@ -271,6 +274,7 @@ pub const RV32I: &[Class] = &[
         ],
     ),
 ];
+// endregion: table
 
 /// How many instructions the table holds, without walking it by hand.
 pub fn count() -> usize {
