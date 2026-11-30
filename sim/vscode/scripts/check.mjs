@@ -7,6 +7,7 @@
 //   node scripts/check.mjs
 
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -31,5 +32,12 @@ assert.equal(
 );
 assert.ok(html.includes('<div id="pg"></div>'), "the fragment survives the wrap");
 assert.notEqual(nonce(), token, "a nonce is per render");
+
+// The command a user types and the command the code registers drift apart silently otherwise.
+const pkg = JSON.parse(await readFile(join(here, "..", "package.json"), "utf8"));
+const source = await readFile(join(here, "..", "src", "extension.ts"), "utf8");
+const contributed = pkg.contributes.commands.map((command) => command.command);
+const registered = [...source.matchAll(/registerCommand\("([^"]+)"/g)].map((match) => match[1]);
+assert.deepEqual(registered.sort(), contributed.sort(), "contributed commands match registered ones");
 
 console.log("webview checks: ok");
