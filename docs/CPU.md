@@ -1,0 +1,114 @@
+# CPU — our own RISC-V, in Rust
+
+The SoC runs on picorv32 today. It is a black box we cannot see into, its parameters cost us
+twice already (no `M`, no `C`, no `A`; a 25-bit address on a 26-bit part), and every fault inside
+it looks like a fault in our logic. This is the plan to replace it with a core we describe
+ourselves.
+
+The shape is the one that has worked all session: **one table, several views**.
+
+## Why
+
+- ✋ **ISA control.** rv32i + Zicsr + M now; A when async needs it; C only if BRAM pressure is real.
+- 🧬 **One description.** The decoder is generated for the RTL and the emulator from the same table,
+  so they cannot disagree about what an instruction means.
+- ⚡ **A fast oracle.** The instruction-set simulator runs the kernel on the host in microseconds —
+  no Verilator, no bitstream — and doubles as the reference the hardware is diffed against.
+- 🐞 **Debug we design.** PC and retirement exposed on the SoC output; later the trace ring.
+- 🔌 **No shim.** No hand-matched port list, no `_i`/`_o` guessing, no vendor parameters.
+
+## Shape
+
+| layer | lives in | generated? |
+|---|---|---|
+| ISA table (encodings, formats, semantics) | `riscv/isa/src/lib.rs` | hand-written, const data |
+| Decoder | `riscv/isa` (Rust), `riscv/src/cpu/decode.spade` | yes, from the table |
+| ISS (register file, memory, one `step`) | `riscv/isa` | partly |
+| Assembler / disassembler | `riscv/isa` | yes |
+| Datapath (ALU, regfile, LSU, shifter) | `riscv/src/cpu/*.spade` | no |
+| Pipeline control | `riscv/src/cpu/*.spade` | no |
+| Docs page, test vectors | `docs/`, benches | yes |
+
+Generated decode, hand-written machines — the same split that worked for the bus.
+
+## Scope ladder
+
+### M0 — RV32I
+
+- 40 instructions, single issue, no traps beyond illegal/misaligned.
+- Acceptance: the ISS passes `riscv-tests rv32ui-p-*`; the RTL passes the same binaries; our kernel
+  prints `Hi` on both.
+
+### M1 — Zicsr and traps
+
+- `mtvec`, `mepc`, `mcause`, `mtval`, `mie`, `mstatus`; a timer interrupt from the existing device.
+- Acceptance: the timer-heartbeat slice runs on our core.
+
+### M2 — M
+
+- `mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu`. Three cycles through a multiplier,
+  or a DSP block if it earns its place.
+- Acceptance: arithmetic tests; nothing in the kernel falls back to software multiply.
+
+### M3 — A
+
+- `lr.w`, `sc.w`, `amo*.w` — what `AtomicBool`, `critical-section` and a real `Mutex` need.
+- Acceptance: the async executor's waker works on hardware.
+
+### M4 — C
+
+- Compressed encodings, 16-bit.
+- Deferred: it doubles the decode surface. Do it when 16 KiB of BRAM is the binding constraint.
+
+### Never (per the M-mode decision)
+
+S-mode, MMU, caches, a floating-point unit.
+
+## Microarchitecture
+
+| option | CPI | cost | verdict |
+|---|---|---|---|
+| multi-cycle | 3–5 | one ALU, no hazards | good for M0 only |
+| **two-stage** (fetch/decode ∥ execute/mem/wb) | 1, loads 2–3 | small hazard set | **the plan** |
+| five-stage | 1 | forwarding, hazard unit, branch penalty | a month of debugging for ~2× on a machine with no caches |
+
+- 74 MHz core clock; timing slack is ~5.9 ns today, so a two-stage core has room for the CSR/trap
+  mux that always grows.
+- Area is not the constraint: 18,480 ALMs, we use ~500, a two-stage RV32I+M is well under 3,000.
+
+## Interfaces
+
+- **Bus master.** The `valid/write/addr/wdata/strb → ready/rdata` handshake we already generate for.
+  A stalled bus must never wedge the core: a bus-error path exists from day one.
+- **Clock.** One domain, `core`, from the table. No CDC in the CPU.
+- **Debug.** PC and a retire counter on the SoC output struct, as the picorv32 bring-up already
+  proved useful.
+- **Halt.** The `exit` device stays the way a program says "done, with this code". No halt instruction.
+
+## Verification
+
+- 🔁 **Differential co-simulation** is the main event: random programs, ISS against RTL, architectural
+  state compared every N instructions.
+- 📚 **riscv-tests** `rv32ui-p-*`, one binary each, run in both models.
+- 🧱 **A harness per layer:** ALU in iverilog, decoder table in Rust, ISS unit tests per instruction,
+  memory model tests.
+- ⚡ **Verilator** for the sweep: ~100k cycles/ms means a million-cycle diff is a CI job, not a break.
+- ✅ "Done" is behavioural: the same program reaches the same final state in both models, over
+  millions of cycles.
+
+## Risks, in the order they will bite
+
+1. **Hazards, CSR side effects and trap timing** — where the bugs actually live. The decode is easy.
+2. **Two implementations drifting** — the ISS is built first and the diff harness runs from M0.
+3. **Compressed ISA** — scope creep with a decoder that doubles in size.
+4. **Timing** — the trap mux is the classic critical path; measure at M1, not M4.
+
+## Order of work
+
+1. `riscv/isa`: RV32I table, decoder, disassembler, ISS, unit tests. No hardware.
+2. Point the existing CPU benches at the ISS: same interface, same ROM, same assertions.
+3. Generate the Spade decoder; hand-write the datapath; `Hi` out of our own core.
+4. Differential harness, then riscv-tests, then M1 traps, then M2 multiply.
+
+The milestone worth naming: **the kernel running on the ISS on a laptop**, unbounded by simulation
+speed. That is when kernel work stops being slow.

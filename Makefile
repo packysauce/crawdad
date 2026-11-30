@@ -10,7 +10,7 @@ KERNEL_TARGET := riscv32i-unknown-none-elf
 KERNEL_CRATE := os/kernel/Cargo.toml
 OBJCOPY := $(shell ls $(HOME)/.rustup/toolchains/*/lib/rustlib/*/bin/llvm-objcopy 2>/dev/null | head -1)
 
-.PHONY: help machine kernel report build verify sim vsim ui bitstream pkg clean
+.PHONY: help machine kernel isa report build verify sim vsim ui bitstream pkg clean
 
 help:
 	@echo "  make machine    regenerate the SoC views from riscv/soc/src/spec.rs"
@@ -41,6 +41,9 @@ build: machine  ## Spade -> Verilog -> Quartus project sources
 
 # The lib holds the tests; the bin is formatting. Testing the lib alone is also what makes a
 # broken table a readable failure instead of the const evaluator's E0080.
+isa:        ## the ISA table, decoder and simulator: unit tests
+	$(MACHINE) test --quiet --manifest-path riscv/isa/Cargo.toml
+
 verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SDRAM timing
 	$(HAL) test --quiet --manifest-path $(HAL_CRATE)
 	$(HAL) test --quiet --features clock-trace --manifest-path $(HAL_CRATE)
