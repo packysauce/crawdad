@@ -18,3 +18,4 @@ platform/pocket/src/fpga/spade/
 docs/11-progress.html
 riscv/build/vsim/
 sim/ui/target/
+sim/ui/shots/*.png

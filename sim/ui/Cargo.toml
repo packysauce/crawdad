@@ -12,13 +12,16 @@ publish = false
 # two `gpui` crates cannot share a binary. Same spelling so both resolve to one gpui.
 gpui = { package = "gpui-pre", version = "=0.3.14", features = ["test-support"] }
 gpui-component = { version = "0.11.0", default-features = false, features = ["test-support"] }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["runtime_shaders"] }
+# font-kit is not a default: without it the macOS platform installs NoopTextSystem and no
+# glyph is ever drawn. runtime_shaders keeps the Metal source in-tree so a build needs no
+# Xcode toolchain.
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["runtime_shaders", "font-kit"] }
 
 # The machine, as data: every panel below is built from these, not from literals.
 machine = { path = "../../riscv/machine" }
 
 [dev-dependencies]
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["test-support", "runtime_shaders"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", features = ["test-support", "runtime_shaders", "font-kit"] }
 image = { version = "0.25.1", default-features = false, features = ["png"] }
 
 # The macOS platform may only be created on the main thread, so the screenshot test brings its

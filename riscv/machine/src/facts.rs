@@ -386,7 +386,7 @@ const SKIP: &[&str] = &[
     ".git",
     "target",
     "vendor",
-    "pocket",
+    "crawdad",
     "pkg",
     "node_modules",
     ".surfer",

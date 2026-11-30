@@ -242,7 +242,7 @@ fn pocket_quadrant(facts: &Facts) -> Quadrant {
         id: "platforms",
         eyebrow: "Platforms",
         name: "Analogue Pocket",
-        kind: "pocket",
+        kind: "crawdad",
         span: Span::Full,
         tag: "platform/",
         blurb: "A handheld FPGA console with a high-resolution 3.5-inch screen and a cartridge \

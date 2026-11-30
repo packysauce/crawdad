@@ -268,7 +268,7 @@ impl Access {
 pub struct Pocket;
 
 impl Machine for Pocket {
-    const NAME: &'static str = "pocket";
+    const NAME: &'static str = "crawdad";
 
     const DOC: &'static str =
         "A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, \

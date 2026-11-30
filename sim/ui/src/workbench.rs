@@ -100,6 +100,7 @@ impl<M: Machine + 'static> Render for Workbench<M> {
             .flex()
             .flex_col()
             .flex_1()
+            .h_full()
             .gap_1()
             .p_2()
             .rounded_md()
@@ -129,7 +130,14 @@ impl<M: Machine + 'static> Render for Workbench<M> {
                     .gap_3()
                     .flex_1()
                     .child(div().flex().flex_col().w(px(260.0)).child(panel("machine", map)))
-                    .child(div().flex().flex_col().flex_1().child(panel("console", screen))),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .h_full()
+                            .child(panel_filling("console", screen)),
+                    ),
             )
     }
 }
@@ -138,15 +146,22 @@ fn chip(label: impl Into<SharedString>, value: impl Into<SharedString>, lit: boo
     let accent = if lit { 0xb4531f } else { 0x9aa2b1 };
     div()
         .flex()
-        .flex_col()
-        .gap_1()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_2()
         .px_2()
         .py_1()
         .rounded_md()
         .border_1()
         .border_color(rgb(accent))
         .child(div().text_xs().text_color(rgb(0x5b616e)).child(label.into()))
-        .child(div().text_sm().child(value.into()))
+        .child(div().text_xs().child(value.into()))
+}
+
+/// A panel that takes the height it is given: for a pane that should fill its column.
+fn panel_filling(title: impl Into<SharedString>, body: impl IntoElement) -> Div {
+    panel(title, div().flex().flex_col().flex_1().h_full().child(body)).flex_1().h_full()
 }
 
 fn panel(title: impl Into<SharedString>, body: impl IntoElement) -> Div {

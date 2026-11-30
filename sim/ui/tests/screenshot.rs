@@ -56,6 +56,18 @@ fn it_renders_to_pixels() {
     let drawn = drawn_pixels(&image);
     assert!(drawn > 2_000, "only {drawn} drawn pixels: the panels did not paint");
 
+    // Glyphs, not just shapes. This is the regression test for a silent failure: without the
+    // `font-kit` feature the platform installs NoopTextSystem and the page renders with no text
+    // at all — every box drawn, nothing inside them, and no error anywhere.
+    let dark = image
+        .pixels()
+        .filter(|p| {
+            let [r, g, b, _] = p.0;
+            r < 90 && g < 90 && b < 90
+        })
+        .count();
+    assert!(dark > 500, "only {dark} dark pixels: the text did not render");
+
     // The page is generated from the table, so the table's own claims are the assertion.
     let regions = Pocket::REGIONS.len();
     assert!(regions >= 6, "expected the machine's regions, got {regions}");

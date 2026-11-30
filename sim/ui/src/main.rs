@@ -8,7 +8,7 @@ use gpui::{point, px, size, Application, AppContext, Bounds, WindowBounds, Windo
 use crawdad_ui::workbench::Workbench;
 
 fn main() {
-    let platform = gpui_platform::current_platform(true);
+    let platform = gpui_platform::current_platform(false);
     Application::with_platform(platform).run(|cx: &mut gpui::App| {
         let bounds = Bounds::new(point(px(80.), px(80.)), size(px(980.), px(680.)));
         cx.open_window(
