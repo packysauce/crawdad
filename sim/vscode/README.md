@@ -9,6 +9,7 @@ and the editor's palette. Everything visible comes from `riscv/soc`, so the page
 cannot drift.
 
 ```sh
+npm install     # once: typescript and the vscode types
 make vscode     # compile, check the wrapper, render both palettes
 ```
 

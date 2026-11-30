@@ -26,10 +26,13 @@ export function webviewDocument(fragment: string, nonce: string): string {
   const scripted = fragment.replace("<script>", `<script nonce="${nonce}">`);
 
   // Host-side behaviour, kept out of the page so the browser report has no notion of a host.
+  // `acquireVsCodeApi` is the only channel back to the extension and may be called once, so it
+  // happens here, guarded: in a plain browser the report still runs, just without the host.
   const host = `<script nonce="${nonce}">
+const host = typeof acquireVsCodeApi === "function" ? acquireVsCodeApi() : undefined;
 addEventListener("keydown", (event) => {
-  if (event.key === "r" && !event.metaKey && !event.ctrlKey) {
-    postMessage("refresh");
+  if (host && event.key === "r" && !event.metaKey && !event.ctrlKey) {
+    host.postMessage("refresh");
   }
 });
 </script>`;

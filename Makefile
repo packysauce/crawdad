@@ -3,6 +3,8 @@ SHELL := /bin/bash
 
 # Host-side crates keep their build out of the tree they write into.
 SOC := CARGO_TARGET_DIR=riscv/build/soc cargo
+ISA := CARGO_TARGET_DIR=riscv/build/isa cargo
+ISA_CRATE := riscv/isa/Cargo.toml
 SOC_CRATE := riscv/soc/Cargo.toml
 HAL := CARGO_TARGET_DIR=os/target cargo
 HAL_CRATE := os/hal/Cargo.toml
@@ -42,9 +44,10 @@ build: machine  ## Spade -> Verilog -> Quartus project sources
 # The lib holds the tests; the bin is formatting. Testing the lib alone is also what makes a
 # broken table a readable failure instead of the const evaluator's E0080.
 isa:        ## the ISA table, decoder and simulator: unit tests
-	$(MACHINE) test --quiet --manifest-path riscv/isa/Cargo.toml
+	$(ISA) test --quiet --manifest-path $(ISA_CRATE)
 
 verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SDRAM timing
+	$(ISA) test --quiet --manifest-path $(ISA_CRATE)
 	$(HAL) test --quiet --manifest-path $(HAL_CRATE)
 	$(HAL) test --quiet --features clock-trace --manifest-path $(HAL_CRATE)
 	$(SOC) test --quiet --lib --manifest-path $(SOC_CRATE)

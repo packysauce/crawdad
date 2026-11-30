@@ -31,6 +31,11 @@ assert.equal(
   "both the fragment's script and the host's carry the nonce",
 );
 assert.ok(html.includes('<div id="pg"></div>'), "the fragment survives the wrap");
+assert.equal(
+  (html.match(/acquireVsCodeApi/g) ?? []).length,
+  2,
+  "the host script acquires the API once, guarded by a typeof",
+);
 assert.notEqual(nonce(), token, "a nonce is per render");
 
 // The command a user types and the command the code registers drift apart silently otherwise.
