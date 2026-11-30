@@ -29,7 +29,7 @@ for p in sys.argv[1:]:
     open(p, 'w', newline='').write(t)
 PY
 
-iverilog -g2005-sv -o sim/pocketsim \
+iverilog -g2005-sv -o sim/build/pocketsim \
   -y "$FPGA/apf" -y "$FPGA/core" -y "$FPGA/core/mf_pllbase" \
   sim/tb_pocket.v sim/quartus_stubs.v \
   sim/build/apf_top.v "$FPGA/apf/common.v" \
@@ -40,4 +40,4 @@ iverilog -g2005-sv -o sim/pocketsim \
   "$FPGA/core/mf_pllbase/mf_pllbase_0002.v" "$FPGA/spade/spade.sv" 2>&1 | \
   grep -vE "warning:|Pruning|coerced" || true
 
-cd sim && vvp pocketsim && python3 ../tools/ppm2png.py frame.ppm frame.png
+cd sim && vvp build/pocketsim && python3 ../tools/ppm2png.py frame.ppm frame.png

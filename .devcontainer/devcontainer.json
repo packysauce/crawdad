@@ -1,0 +1,46 @@
+{
+  "name": "pocket",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {
+      "moby": false
+    }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "mshr-h.veriloghdl",
+        "tamasfe.even-better-toml",
+        "ms-python.python",
+        "vadimcn.vscode-lldb"
+      ],
+      "settings": {
+        "rust-analyzer.cargo.target": "riscv32imac-unknown-none-elf",
+        "rust-analyzer.check.allTargets": false,
+        "rust-analyzer.cargo.noDefaultFeatures": true,
+        "files.associations": {
+          "*.spade": "rust"
+        },
+        "[rust]": { "editor.defaultFormatter": "rust-lang.rust-analyzer" },
+        "[verilog]": { "editor.insertSpaces": true, "editor.tabSize": 4 },
+        "terminal.integrated.defaultProfile.linux": "bash"
+      }
+    }
+  },
+  "remoteEnv": {
+    "RUST_BACKTRACE": "1"
+  },
+  "mounts": [
+    "source=pocket-cargo-registry,target=/usr/local/cargo/registry,type=volume",
+    "source=pocket-target,target=/workspace/target,type=volume"
+  ],
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "8gb"
+  }
+}
