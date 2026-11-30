@@ -27,3 +27,11 @@
 - Move a stray file into an earlier commit with
   `jj squash --from @ --into <rev> <paths>`; it keeps the current slice about one idea.
 - A red build is fine during a slice, but a committed slice should end green.
+
+## Branches
+
+- `main` is real work only. `plans` is the stack of empty, described changes — the roadmap,
+  kept as commits.
+- When a slice is finished it is rebased onto `main` and the bookmark follows; `plans` is
+  rebased onto the new tip. Both push together: `jj git push -b main -b plans`.
+- `base` is the imported template, so `base..` is the whole journey the report draws.
