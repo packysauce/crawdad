@@ -33,5 +33,11 @@ pub const MAILBOX_SIZE: u32 = 0x0000_1000;
 pub const SDRAM_BASE: u32 = 0x9000_0000;
 pub const SDRAM_SIZE: u32 = 0x0400_0000;
 
+/// The CPU, the bus and every device on it run here.
+pub const CLK_CORE_HZ: u32 = 74250000;
+
+/// The video generator only. It talks to the CPU through the framebuffer.
+pub const CLK_PIXEL_HZ: u32 = 12288000;
+
 /// Machine timer interrupt; mcause reads 0x8000_0007.
 pub const IRQ_TIMER: u32 = 7;

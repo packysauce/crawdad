@@ -25,6 +25,46 @@ pub trait Machine {
     /// The units of bus decode, in the order the docs and the decode present them.
     const REGIONS: &'static [Region];
     const IRQS: &'static [Irq];
+    /// Every clock the machine runs on. A region names one; nothing runs on a clock that is
+    /// not here.
+    const CLOCKS: &'static [Clock];
+}
+
+/// A clock domain: where the edge comes from and how fast it is.
+#[derive(Clone, Copy)]
+pub struct Clock {
+    pub name: &'static str,
+    pub hz: u32,
+    pub source: Source,
+    pub doc: &'static str,
+}
+
+#[derive(Clone, Copy)]
+pub enum Source {
+    /// Straight from a pin.
+    Pin(&'static str),
+    /// From a PLL fed by another clock: out = in * mult / div.
+    Pll {
+        from: &'static str,
+        mult: u32,
+        div: u32,
+    },
+}
+
+pub const fn clock(name: &'static str, hz: u32, source: Source) -> Clock {
+    Clock {
+        name,
+        hz,
+        source,
+        doc: "",
+    }
+}
+
+impl Clock {
+    pub const fn doc(mut self, doc: &'static str) -> Self {
+        self.doc = doc;
+        self
+    }
 }
 
 /// A region is the unit of bus decode: one region, one chip select, one comparison.
@@ -42,6 +82,8 @@ pub struct Region {
     /// (`console::console`). `None` means the table declares the region but nothing
     /// answers for it yet.
     pub device: Option<&'static str>,
+    /// Which clock this region is synchronous to. `None` means the machine's first clock.
+    pub clock: Option<&'static str>,
 }
 
 impl Region {
@@ -53,6 +95,7 @@ impl Region {
         doc: "",
         registers: &[],
         device: None,
+        clock: None,
     };
 
     pub const fn at(mut self, base: u32) -> Self {
@@ -83,6 +126,12 @@ impl Region {
     /// Name the Spade entity that answers for this region.
     pub const fn device(mut self, device: &'static str) -> Self {
         self.device = Some(device);
+        self
+    }
+
+    /// Put this region in a clock domain other than the machine's first.
+    pub const fn clock(mut self, clock: &'static str) -> Self {
+        self.clock = Some(clock);
         self
     }
 
@@ -288,6 +337,13 @@ impl Machine for Pocket {
     const IRQS: &'static [Irq] = &[irq("timer")
         .code(7)
         .doc("Machine timer interrupt; mcause reads 0x8000_0007.")];
+
+    const CLOCKS: &'static [Clock] = &[
+        clock("core", 74_250_000, Source::Pin("clk_74a"))
+            .doc("The CPU, the bus and every device on it run here."),
+        clock("pixel", 12_288_000, Source::Pin("clk_74a"))
+            .doc("The video generator only. It talks to the CPU through the framebuffer."),
+    ];
 }
 
 // A machine that cannot exist does not compile. The const evaluator cannot format, so the
@@ -295,7 +351,7 @@ impl Machine for Pocket {
 // switched off and names the offending region instead.
 #[cfg(not(test))]
 const _: () = assert!(
-    crate::validate::check(Pocket::REGIONS, Pocket::IRQS).is_ok(),
+    crate::validate::check(Pocket::REGIONS, Pocket::IRQS, Pocket::CLOCKS).is_ok(),
     "riscv/machine/src/spec.rs: the machine table is invalid (cargo test --lib says why)"
 );
 

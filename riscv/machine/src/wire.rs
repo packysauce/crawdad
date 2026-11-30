@@ -66,7 +66,7 @@ pub const PLATFORM: Platform = {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{irq, region, Irq, Kind, Region};
+    use crate::spec::{irq, region, Clock, Irq, Kind, Region};
 
     #[test]
     fn the_platform_matches_the_table() {
@@ -91,6 +91,7 @@ mod tests {
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
+        const CLOCKS: &'static [Clock] = &[];
     }
 
     #[test]
@@ -123,6 +124,7 @@ mod tests {
                 .device("mailbox::mailbox"),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
+        const CLOCKS: &'static [Clock] = &[];
     }
 
     /// A machine may offer more than the kernel asks for: the bus still answers for the

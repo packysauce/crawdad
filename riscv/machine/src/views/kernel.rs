@@ -29,6 +29,13 @@ pub fn render<M: Machine>() -> String {
         out.push('\n');
     }
 
+    // Frequencies, for anyone who has to turn a cycle count into a duration.
+    for c in M::CLOCKS {
+        let _ = writeln!(out, "/// {}", c.doc);
+        let _ = writeln!(out, "pub const CLK_{}_HZ: u32 = {};", upper(c.name), c.hz);
+        out.push('\n');
+    }
+
     for irq in M::IRQS {
         let _ = writeln!(out, "/// {}", irq.doc);
         let _ = writeln!(

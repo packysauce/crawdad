@@ -22,7 +22,7 @@ fn main() -> ExitCode {
     // `--report` writes only the page that reads the world (the jj log, the tree).
     let report_only = args.iter().any(|a| a == "--report");
 
-    if let Err(invalid) = machine::check(Pocket::REGIONS, Pocket::IRQS) {
+    if let Err(invalid) = machine::check(Pocket::REGIONS, Pocket::IRQS, Pocket::CLOCKS) {
         eprintln!(
             "machine: {}",
             describe(invalid, Pocket::REGIONS, Pocket::IRQS)

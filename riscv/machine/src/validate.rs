@@ -5,7 +5,7 @@
 //! which can name the offending region — something the const evaluator cannot do, because
 //! it cannot format.
 
-use crate::spec::{Irq, Kind, Region, ADDR_SPACE};
+use crate::spec::{Clock, Irq, Kind, Region, Source, ADDR_SPACE};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Invalid {
@@ -40,7 +40,7 @@ impl Invalid {
     }
 }
 
-pub const fn check(regions: &[Region], irqs: &[Irq]) -> Result<(), Invalid> {
+pub const fn check(regions: &[Region], irqs: &[Irq], clocks: &[Clock]) -> Result<(), Invalid> {
     if regions.is_empty() {
         return Err(Invalid::whole("no regions"));
     }
@@ -151,6 +151,62 @@ pub const fn check(regions: &[Region], irqs: &[Irq]) -> Result<(), Invalid> {
         i += 1;
     }
 
+    if clocks.is_empty() {
+        return Err(Invalid::whole("no clocks"));
+    }
+    let mut i = 0;
+    while i < clocks.len() {
+        let c = clocks[i];
+        if !is_ident(c.name) || c.hz == 0 {
+            return Err(Invalid::whole("a clock has a bad name or no frequency"));
+        }
+        if let Source::Pll { from, .. } = c.source {
+            let mut found = false;
+            let mut k = 0;
+            while k < clocks.len() {
+                if str_eq(clocks[k].name, from) {
+                    found = true;
+                }
+                k += 1;
+            }
+            if !found {
+                return Err(Invalid::whole(
+                    "a PLL is fed by a clock that does not exist",
+                ));
+            }
+        }
+        let mut j = 0;
+        while j < i {
+            if str_eq(clocks[j].name, c.name) {
+                return Err(Invalid::whole("two clocks share a name"));
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+
+    // Every region runs on a clock that exists; silence means the first one.
+    let mut i = 0;
+    while i < regions.len() {
+        if let Some(name) = regions[i].clock {
+            let mut found = false;
+            let mut k = 0;
+            while k < clocks.len() {
+                if str_eq(clocks[k].name, name) {
+                    found = true;
+                }
+                k += 1;
+            }
+            if !found {
+                return Err(Invalid::at_region(
+                    "region names a clock that does not exist",
+                    i,
+                ));
+            }
+        }
+        i += 1;
+    }
+
     Ok(())
 }
 
@@ -219,7 +275,9 @@ const fn is_width(width: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{irq, region, register, KiB, Machine, Pocket, Register};
+    use crate::spec::{clock, irq, region, register, KiB, Machine, Pocket, Register};
+
+    const CLOCKS: &[Clock] = &[clock("core", 1, Source::Pin("pin"))];
 
     /// The friendly spelling lives in the `machine` binary (the lib is `no_std`), so the
     /// tests build their own here.
@@ -236,12 +294,12 @@ mod tests {
     }
 
     fn why(regions: &[Region], irqs: &[Irq]) -> String {
-        describe(check(regions, irqs).unwrap_err(), regions, irqs)
+        describe(check(regions, irqs, CLOCKS).unwrap_err(), regions, irqs)
     }
 
     #[test]
     fn the_real_machine_is_valid() {
-        check(Pocket::REGIONS, Pocket::IRQS).unwrap_or_else(|bad| {
+        check(Pocket::REGIONS, Pocket::IRQS, Pocket::CLOCKS).unwrap_or_else(|bad| {
             panic!(
                 "the shipped machine is invalid: {}",
                 describe(bad, Pocket::REGIONS, Pocket::IRQS)
@@ -276,7 +334,7 @@ mod tests {
             region("a").at(0x0000_0000).size(0x1000),
             region("b").at(0x0000_1000).size(0x1000),
         ];
-        assert!(check(&regions, &[]).is_ok());
+        assert!(check(&regions, &[], CLOCKS).is_ok());
     }
 
     #[test]
@@ -295,7 +353,11 @@ mod tests {
     fn accepts_a_region_that_ends_at_the_top() {
         // base + size == 2^32: the last byte of the address space is inside the region.
         let regions = [region("a").at(0xe000_0000).size(0x2000_0000)];
-        assert!(check(&regions, &[]).is_ok(), "{}", why(&regions, &[]));
+        assert!(
+            check(&regions, &[], CLOCKS).is_ok(),
+            "{}",
+            why(&regions, &[])
+        );
         assert_eq!(regions[0].end(), u32::MAX);
     }
 
@@ -333,7 +395,11 @@ mod tests {
             register("r9").at(0x24).width(32),
         ];
         let regions = [region("a").at(0x0000_0000).size(0x1000).registers(REGS)];
-        assert!(check(&regions, &[]).is_ok(), "{}", why(&regions, &[]));
+        assert!(
+            check(&regions, &[], CLOCKS).is_ok(),
+            "{}",
+            why(&regions, &[])
+        );
     }
 
     #[test]
@@ -367,7 +433,10 @@ mod tests {
             .size(0x1000)
             .kind(Kind::Mmio)
             .device("console")];
-        assert!(check(&regions, &[]).is_ok(), "a bare name is a path of one");
+        assert!(
+            check(&regions, &[], CLOCKS).is_ok(),
+            "a bare name is a path of one"
+        );
 
         let bad = [region("console")
             .at(0x0000_0000)
@@ -375,6 +444,39 @@ mod tests {
             .kind(Kind::Mmio)
             .device("Console::console")];
         assert!(why(&bad, &[]).contains("module path"));
+    }
+
+    #[test]
+    fn rejects_a_region_on_a_clock_that_does_not_exist() {
+        let regions = [region("a").at(0x0000_0000).size(0x1000).clock("bogus")];
+        assert!(why(&regions, &[]).contains("clock that does not exist"));
+    }
+
+    #[test]
+    fn accepts_a_region_on_a_declared_clock() {
+        let regions = [region("a").at(0x0000_0000).size(0x1000).clock("core")];
+        assert!(check(&regions, &[], CLOCKS).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_pll_fed_by_nothing() {
+        let clocks = [
+            clock("core", 1, Source::Pin("pin")),
+            clock(
+                "fast",
+                2,
+                Source::Pll {
+                    from: "nope",
+                    mult: 2,
+                    div: 1,
+                },
+            ),
+        ];
+        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        assert!(check(&regions, &[], &clocks)
+            .unwrap_err()
+            .what
+            .contains("PLL"));
     }
 
     #[test]
