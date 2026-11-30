@@ -1,4 +1,4 @@
-# pocket
+# flint
 
 An Analogue Pocket openFPGA core in [Spade](https://spade-lang.org), built on Analogue's
 `open-fpga/core-template` — and the place where a RISC-V SoC on this fabric is being grown.
@@ -68,10 +68,12 @@ not aligned does not build. `make machine` regenerates its three views —
 `riscv/src/machine.spade`, `os/src/machine.rs`, `docs/09-machine.html` — and `make verify`
 fails if any of them is stale, so an address is written once.
 
-The same table is also a program. `Pocket::init` binds each region to the device that needs
-it — `hal.region::<Console>(self.base("console"))` — and `machine::PLATFORM` is that wiring
-sealed at compile time by `os/hal`. A machine that forgets the console does not build, and
-the kernel gets a typed platform instead of a pile of constants.
+The same table is also a program, twice over. In Rust, `Pocket::init` binds each region to
+the device that needs it and `machine::PLATFORM` is that wiring sealed at compile time by
+`os/hal`; a machine that forgets the console does not build. In Spade, the table generates
+the bus itself — decode, one instance per device, and the mux — and requires a device file
+for every region, so a region can be neither unwired nor unanswered. `docs/09-machine.html`
+is the same table drawn as a block diagram.
 
 Prereqs: `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools`
 (brings iverilog/verilator/yosys), and `pip install pf-dev-tools` (for `pf reverse`).

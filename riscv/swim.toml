@@ -1,1 +1,6 @@
-name = "pocket_spade"
+name = "flint"
+
+verilog.sources = [
+  "hdl/picorv32_core.v",
+  "vendor/picorv32/picorv32.v",
+]

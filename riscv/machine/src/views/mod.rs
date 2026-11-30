@@ -1,35 +1,49 @@
-//! The three views of the machine: one table, three renderings, no hand-copied addresses.
+//! The views of the machine: one table, several renderings, no hand-copied addresses.
 //!
-//! A view is generic over the machine type, so adding a machine does not touch them, and
-//! [`all`] monomorphises them for the one being generated. Adding a view is one entry in
-//! [`all`]. Adding a field to the table is one line in each view that needs it — and the
-//! compiler points at every view that does not.
+//! A view is generic over the machine type, so adding a machine does not touch them. Adding a
+//! view is one entry in [`all`]. Views marked `stable` are byte-for-byte reproducible from the
+//! table alone, which is what `machine --check` compares; the progress page reads the jj log and
+//! the file tree, so it is regenerated rather than verified.
 
 use machine::Machine;
 
+use crate::facts::Facts;
+
 pub mod docs;
 pub mod kernel;
+pub mod progress;
 pub mod spade;
+pub mod widgets;
 
 pub struct View {
     /// Path relative to the repository root.
     pub path: &'static str,
-    pub render: fn() -> String,
+    pub render: fn(&Facts) -> String,
+    /// Reproducible from the table alone, so drift is a bug.
+    pub stable: bool,
 }
 
-pub fn all<M: Machine>() -> [View; 3] {
+pub fn all<M: Machine>() -> [View; 4] {
     [
         View {
-            path: "riscv/src/machine.spade",
-            render: spade::render::<M>,
+            path: "riscv/src/machine/main.spade",
+            render: |_| spade::render::<M>(),
+            stable: true,
         },
         View {
             path: "os/src/machine.rs",
-            render: kernel::render::<M>,
+            render: |_| kernel::render::<M>(),
+            stable: true,
         },
         View {
             path: "docs/09-machine.html",
-            render: docs::render::<M>,
+            render: |_| docs::render::<M>(),
+            stable: true,
+        },
+        View {
+            path: "docs/11-progress.html",
+            render: progress::render::<M>,
+            stable: false,
         },
     ]
 }

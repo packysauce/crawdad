@@ -1,0 +1,70 @@
+// The CPU, and the machine it talks to.
+//
+// picorv32 is vendor Verilog behind a shim (`hdl/picorv32_core.v`) that fixes its
+// parameters; here it is an extern entity whose outputs come back through mutable wires,
+// because an extern has no return value to carry them.
+
+use std::ports;
+
+use flint::machine;
+
+mod picorv32 {
+    #[no_mangle]
+    pub extern entity picorv32_core(
+        clk: clock,
+        resetn: bool,
+        trap: inv bool,
+        mem_valid: inv bool,
+        mem_instr: inv bool,
+        mem_ready: bool,
+        mem_addr: inv uint<32>,
+        mem_wdata: inv uint<32>,
+        mem_wstrb: inv uint<4>,
+        mem_rdata: uint<32>,
+        irq: bool,
+    );
+}
+
+pub struct SocOut {
+    tx: Option<uint<8>>,
+    halt: Option<uint<8>>,
+    trap: bool,
+}
+
+#[no_mangle]
+pub entity soc(clk: clock, rst: bool) -> SocOut {
+    let trap = inst ports::new_mut_wire();
+    let mem_valid = inst ports::new_mut_wire();
+    let mem_instr = inst ports::new_mut_wire();
+    let mem_addr = inst ports::new_mut_wire();
+    let mem_wdata = inst ports::new_mut_wire();
+    let mem_wstrb = inst ports::new_mut_wire();
+
+    let valid: bool = inst ports::read_mut_wire(mem_valid);
+    let addr: uint<32> = inst ports::read_mut_wire(mem_addr);
+    let wdata: uint<32> = inst ports::read_mut_wire(mem_wdata);
+    let wstrb: uint<4> = inst ports::read_mut_wire(mem_wstrb);
+    let writing: bool = wstrb != 0;
+
+    let bus = inst machine::bus(clk, rst, valid, writing, addr, wdata, wstrb);
+
+    let _ = inst picorv32::picorv32_core(
+        clk,
+        !rst,
+        trap,
+        mem_valid,
+        mem_instr,
+        bus.ready,
+        mem_addr,
+        mem_wdata,
+        mem_wstrb,
+        bus.rdata,
+        bus.irq,
+    );
+
+    SocOut {
+        tx: bus.tx,
+        halt: bus.halt,
+        trap: inst ports::read_mut_wire(trap),
+    }
+}

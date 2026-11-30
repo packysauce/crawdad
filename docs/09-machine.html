@@ -25,11 +25,77 @@
     decode and the kernel's constants, so an address here is that address everywhere.
   </div>
 
+  <svg viewBox="0 0 720 382" width="100%" role="img" aria-label="block diagram of the machine" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 720px; display: block">
+    <rect width="720" height="382" rx="4" fill="#f4f5f7" stroke="#d3d6dd"/>
+    <rect x="14" y="187" width="104" height="46" rx="3" fill="#ffffff" stroke="#5b616e"/>
+    <text x="66" y="206" text-anchor="middle" font-size="13" font-weight="600" fill="#16181d">CPU</text>
+    <text x="66" y="219" text-anchor="middle" font-size="9" fill="#5b616e">bus master</text>
+    <line x1="118" y1="210" x2="150" y2="210" stroke="#5b616e"/>
+    <rect x="150" y="62" width="8" height="274" rx="2" fill="#d3d6dd" stroke="#b4531f" stroke-opacity=".35"/>
+    <text x="154" y="56" font-size="9" fill="#5b616e" transform="rotate(-90 154 56)" text-anchor="middle">bus</text>
+    <line x1="158" y1="89" x2="196" y2="89" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="154" cy="89" r="3" fill="#b4531f" stroke="#b4531f"/>
+    <rect x="196" y="72" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
+    <text x="208" y="87" font-size="12" font-weight="600" fill="#16181d">bram</text>
+    <text x="208" y="99" font-size="10" fill="#5b616e">0x00000000 .. 0x00003FFF  ·  16 KiB</text>
+    <text x="692" y="99" text-anchor="end" font-size="10" fill="#b4531f">bram::bram</text>
+    <text x="692" y="87" text-anchor="end" font-size="10" fill="#5b616e">ram</text>
+    <line x1="158" y1="135" x2="196" y2="135" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="154" cy="135" r="3" fill="#b4531f" stroke="#b4531f"/>
+    <rect x="196" y="118" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
+    <text x="208" y="133" font-size="12" font-weight="600" fill="#16181d">console</text>
+    <text x="208" y="145" font-size="10" fill="#5b616e">0x80000000 .. 0x80000FFF  ·  4 KiB</text>
+    <text x="692" y="145" text-anchor="end" font-size="10" fill="#b4531f">console::console</text>
+    <text x="692" y="133" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
+    <line x1="158" y1="181" x2="196" y2="181" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="154" cy="181" r="3" fill="#b4531f" stroke="#b4531f"/>
+    <rect x="196" y="164" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
+    <text x="208" y="179" font-size="12" font-weight="600" fill="#16181d">timer</text>
+    <text x="208" y="191" font-size="10" fill="#5b616e">0x80040000 .. 0x80040FFF  ·  4 KiB</text>
+    <text x="692" y="191" text-anchor="end" font-size="10" fill="#b4531f">timer::timer</text>
+    <text x="692" y="179" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
+    <line x1="158" y1="227" x2="196" y2="227" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="154" cy="227" r="3" fill="#b4531f" stroke="#b4531f"/>
+    <rect x="196" y="210" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
+    <text x="208" y="225" font-size="12" font-weight="600" fill="#16181d">exit</text>
+    <text x="208" y="237" font-size="10" fill="#5b616e">0x80001000 .. 0x80001FFF  ·  4 KiB</text>
+    <text x="692" y="237" text-anchor="end" font-size="10" fill="#b4531f">exit::exit</text>
+    <text x="692" y="225" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
+    <line x1="158" y1="273" x2="196" y2="273" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="154" cy="273" r="3" fill="#b4531f" stroke="#b4531f"/>
+    <rect x="196" y="256" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
+    <text x="208" y="271" font-size="12" font-weight="600" fill="#16181d">mailbox</text>
+    <text x="208" y="283" font-size="10" fill="#5b616e">0x80080000 .. 0x80080FFF  ·  4 KiB</text>
+    <text x="692" y="283" text-anchor="end" font-size="10" fill="#b4531f">mailbox::mailbox</text>
+    <text x="692" y="271" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
+    <line x1="158" y1="319" x2="196" y2="319" stroke="#9aa2b1" stroke-opacity=".6"/>
+    <circle cx="154" cy="319" r="3" fill="#ffffff" stroke="#9aa2b1"/>
+    <rect x="196" y="302" width="508" height="34" rx="3" fill="#ffffff" stroke="#9aa2b1" stroke-dasharray="4 3"/>
+    <text x="208" y="317" font-size="12" font-weight="600" fill="#16181d">sdram</text>
+    <text x="208" y="329" font-size="10" fill="#5b616e">0x90000000 .. 0x93FFFFFF  ·  64 MiB</text>
+    <text x="692" y="329" text-anchor="end" font-size="10" fill="#5b616e">no device yet</text>
+    <text x="692" y="317" text-anchor="end" font-size="10" fill="#5b616e">ram</text>
+    <line x1="20" y1="358" x2="700" y2="358" stroke="#d3d6dd"/>
+    <rect x="20.00" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="360.00" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="360.04" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="360.00" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="360.08" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="402.50" y="356" width="10.62" height="5" fill="#b4531f" fill-opacity="0.3"/>
+    <line x1="20.00" y1="352" x2="20.00" y2="362" stroke="#b4531f" stroke-opacity=".55"/>
+    <text x="20.00" y="372" text-anchor="start" font-size="9" fill="#5b616e">bram</text>
+    <line x1="360.00" y1="352" x2="360.00" y2="362" stroke="#b4531f" stroke-opacity=".55"/>
+    <text x="360.00" y="372" text-anchor="middle" font-size="9" fill="#5b616e">console / timer / exit / mailbox / sdram</text>
+  </svg>
+  <div class="note" style="margin:6px 0 14px">Every box above is a region the decoder claims; the strip places them in the 32-bit address space. A dashed box is a region with no device yet — the address decodes, and the access waits.</div>
+
   <table>
     <tr><th>region</th><th>base</th><th>size</th><th>end</th><th>kind</th><th>what</th></tr>
     <tr><td class="mono">bram</td><td class="addr">0x00000000</td><td class="addr">16 KiB</td><td class="addr">0x00003FFF</td><td class="kind">ram</td><td>16 KiB of block RAM. Reset vector, stacks, and the first programs.</td></tr>
     <tr><td class="mono">console</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="addr">0x80000FFF</td><td class="kind">mmio</td><td>Write a byte, the testbench prints it. The only output device until the framebuffer console exists.</td></tr>
     <tr><td class="mono">timer</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="addr">0x80040FFF</td><td class="kind">mmio</td><td>CLINT-shaped 64-bit counter and compare register.</td></tr>
+    <tr><td class="mono">exit</td><td class="addr">0x80001000</td><td class="addr">4 KiB</td><td class="addr">0x80001FFF</td><td class="kind">mmio</td><td>Write a byte and the machine halts with it as its exit code. How a testbench learns that a program finished, and whether it liked the answer.</td></tr>
+    <tr><td class="mono">mailbox</td><td class="addr">0x80080000</td><td class="addr">4 KiB</td><td class="addr">0x80080FFF</td><td class="kind">mmio</td><td>Sixteen shared 32-bit words. The first thing two cores will need from each other.</td></tr>
     <tr><td class="mono">sdram</td><td class="addr">0x90000000</td><td class="addr">64 MiB</td><td class="addr">0x93FFFFFF</td><td class="kind">ram</td><td>64 MiB behind the SDRAM controller: 4 banks x 8192 rows x 1024 columns x 16 bit.</td></tr>
   </table>
 

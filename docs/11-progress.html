@@ -1,0 +1,102 @@
+<style>
+  #pg { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7); }
+  #pg { font-size: 13px; line-height: 1.5; color: var(--F); }
+  #pg .hd { font-weight: 600; font-size: 15px; margin-bottom: 2px; }
+  #pg .note { color: var(--M); font-size: 12px; }
+  #pg .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #pg .h2 { font-weight: 600; margin: 20px 0 6px; }
+  #pg .steps { margin: 0 0 8px; }
+  #pg .step { display: flex; gap: 10px; align-items: baseline; padding: 2px 0; }
+  #pg .step .mark { color: var(--B); }
+  #pg .step.done .mark { color: var(--A); }
+  #pg .step .nm { font-family: ui-monospace, Menlo, monospace; }
+  #pg .step.done .nm { font-weight: 600; }
+  #pg .step.todo .nm { color: var(--M); }
+  #pg .blk rect { transition: fill .12s, stroke-width .12s; }
+  #pg .blk:hover rect { fill: #fdf1ea; stroke-width: 2; cursor: pointer; }
+  #pg .chip { font-family: ui-monospace, Menlo, monospace; font-size: 10px; border: 1px solid var(--B);
+              border-radius: 3px; padding: 0 4px; margin-left: 8px; }
+  #pg .chip.dashed { border-style: dashed; }
+  #pg table { border-collapse: collapse; width: 100%; }
+  #pg th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase;
+           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B); padding: 4px 12px 4px 0; }
+  #pg td { border-bottom: 1px solid var(--B); padding: 5px 12px 5px 0; vertical-align: top; }
+</style><div><div class="hd">where this is</div><div style="margin-bottom:14px" class="note">Generated: the plan and the log from jj log, the map from riscv/machine/src/spec.rs, the counts by walking the tree. Hover a block for its facts.</div><section data-section="the plan"><div class="h2">the plan<span class="note"> · from jj log</span></div><div><div class="steps"><div class="step done"><span class="mark">●</span><span class="nm">repo: organize the root by concept</span><span class="note">srxsnktlmzzp</span></div><div class="step done"><span class="mark">●</span><span class="nm">soc: one table defines the machine</span><span class="note">lntvpmxplozu</span></div><div class="step done"><span class="mark">●</span><span class="nm">soc: the bus, five devices, a CPU — and a report built from widgets</span><span class="note">yukwlslzkyys</span></div><div class="step done"><span class="mark">●</span><span class="nm">docs: roadmap points at the jj stack, records the M-mode decision</span><span class="note">rpqsqytsrmrr</span></div><div class="step planned"><span class="mark">○</span><span class="nm">soc: second core and a mailbox</span><span class="note">planned · qspklpwtvrlm</span></div><div class="step planned"><span class="mark">○</span><span class="nm">kernel: ecall surface and a first program</span><span class="note">planned · zxxnusxyznyl</span></div><div class="step planned"><span class="mark">○</span><span class="nm">kernel: cooperative scheduler and yield</span><span class="note">planned · soqxzpqpsovo</span></div><div class="step planned"><span class="mark">○</span><span class="nm">kernel: trap entry and a timer heartbeat</span><span class="note">planned · lnqvyqstzuqy</span></div><div class="step planned"><span class="mark">○</span><span class="nm">kernel: rust skeleton, linker script, hello</span><span class="note">planned · rpyspmzvlmvp</span></div><div class="step planned"><span class="mark">○</span><span class="nm">soc: SDRAM window and a stack in DRAM</span><span class="note">planned · lwwowluuurno</span></div></div></div></section>  <svg id="pg-map" viewBox="0 0 720 340" width="100%" role="img" aria-label="schematic map of the machine" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 720px; display: block; margin: 10px 0 6px">
+    <defs><pattern id="pg-dots" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#d3d6dd"/></pattern></defs>
+    <rect width="720" height="340" rx="4" fill="#f4f5f7" stroke="#d3d6dd"/>
+    <rect width="720" height="340" fill="url(#pg-dots)" opacity=".45"/>
+    <g class="blk" data-block="cpu" data-kind="master" data-file="hand-written shim · hdl/picorv32_core.v + src/cpu.spade" data-what="the only master on the bus"><rect x="16" y="126" width="104" height="52" rx="3" fill="#ffffff" stroke="#5b616e"/><text x="26" y="146" font-size="11" font-weight="600" fill="#16181d">cpu</text><text x="110" y="146" text-anchor="end" font-size="9" fill="#5b616e">picorv32</text></g>
+    <line x1="120" y1="152" x2="176" y2="152" stroke="#5b616e"/>
+    <line x1="176" y1="42" x2="176" y2="262" stroke="#b4531f" stroke-opacity=".5" stroke-width="1.5"/>
+    <text x="176" y="14" text-anchor="middle" font-size="9" fill="#5b616e">bus</text>
+    <circle cx="176" cy="152" r="2.5" fill="#b4531f"/>
+    <line x1="176" y1="42" x2="236" y2="42" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="176" cy="42" r="2.5" fill="#b4531f" stroke="#b4531f"/>
+    <g class="blk" data-block="bram" data-kind="ram" data-file="src/machine/bram.spade · bus calls bram::bram · 58 lines" data-what="16 KiB of block RAM. Reset vector, stacks, and the first programs."><rect x="236" y="26" width="228" height="32" rx="3" fill="#ffffff" stroke="#b4531f"/><text x="246" y="46" font-size="11" font-weight="600" fill="#16181d">bram</text><text x="454" y="46" text-anchor="end" font-size="9" fill="#5b616e">16 KiB</text></g>
+    <text x="476" y="46" font-size="9" fill="#5b616e">0x00000000 .. 0x00003FFF</text>
+    <line x1="176" y1="86" x2="236" y2="86" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="176" cy="86" r="2.5" fill="#b4531f" stroke="#b4531f"/>
+    <g class="blk" data-block="console" data-kind="mmio" data-file="src/machine/console.spade · bus calls console::console · 28 lines" data-what="Write a byte, the testbench prints it. The only output device until the framebuffer console exists."><rect x="236" y="70" width="228" height="32" rx="3" fill="#ffffff" stroke="#b4531f"/><text x="246" y="90" font-size="11" font-weight="600" fill="#16181d">console</text><text x="454" y="90" text-anchor="end" font-size="9" fill="#5b616e">4 KiB</text></g>
+    <text x="476" y="90" font-size="9" fill="#5b616e">0x80000000 .. 0x80000FFF</text>
+    <line x1="176" y1="130" x2="236" y2="130" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="176" cy="130" r="2.5" fill="#b4531f" stroke="#b4531f"/>
+    <g class="blk" data-block="timer" data-kind="mmio" data-file="src/machine/timer.spade · bus calls timer::timer · 53 lines" data-what="CLINT-shaped 64-bit counter and compare register. · registers: mtime@0x0 64b rw, mtimecmp@0x8 64b rw"><rect x="236" y="114" width="228" height="32" rx="3" fill="#ffffff" stroke="#b4531f"/><text x="246" y="134" font-size="11" font-weight="600" fill="#16181d">timer</text><text x="454" y="134" text-anchor="end" font-size="9" fill="#5b616e">4 KiB</text></g>
+    <text x="476" y="134" font-size="9" fill="#5b616e">0x80040000 .. 0x80040FFF</text>
+    <line x1="176" y1="174" x2="236" y2="174" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="176" cy="174" r="2.5" fill="#b4531f" stroke="#b4531f"/>
+    <g class="blk" data-block="exit" data-kind="mmio" data-file="src/machine/exit.spade · bus calls exit::exit · 28 lines" data-what="Write a byte and the machine halts with it as its exit code. How a testbench learns that a program finished, and whether it liked the answer."><rect x="236" y="158" width="228" height="32" rx="3" fill="#ffffff" stroke="#b4531f"/><text x="246" y="178" font-size="11" font-weight="600" fill="#16181d">exit</text><text x="454" y="178" text-anchor="end" font-size="9" fill="#5b616e">4 KiB</text></g>
+    <text x="476" y="178" font-size="9" fill="#5b616e">0x80001000 .. 0x80001FFF</text>
+    <line x1="176" y1="218" x2="236" y2="218" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="176" cy="218" r="2.5" fill="#b4531f" stroke="#b4531f"/>
+    <g class="blk" data-block="mailbox" data-kind="mmio" data-file="src/machine/mailbox.spade · bus calls mailbox::mailbox · 37 lines" data-what="Sixteen shared 32-bit words. The first thing two cores will need from each other."><rect x="236" y="202" width="228" height="32" rx="3" fill="#ffffff" stroke="#b4531f"/><text x="246" y="222" font-size="11" font-weight="600" fill="#16181d">mailbox</text><text x="454" y="222" text-anchor="end" font-size="9" fill="#5b616e">4 KiB</text></g>
+    <text x="476" y="222" font-size="9" fill="#5b616e">0x80080000 .. 0x80080FFF</text>
+    <line x1="176" y1="262" x2="236" y2="262" stroke="#9aa2b1" stroke-opacity=".6"/>
+    <circle cx="176" cy="262" r="2.5" fill="#ffffff" stroke="#9aa2b1"/>
+    <g class="blk" data-block="sdram" data-kind="no device" data-file="declared, no device yet" data-what="64 MiB behind the SDRAM controller: 4 banks x 8192 rows x 1024 columns x 16 bit."><rect x="236" y="246" width="228" height="32" rx="3" fill="#ffffff" stroke="#9aa2b1" stroke-dasharray="4 3"/><text x="246" y="266" font-size="11" font-weight="600" fill="#16181d">sdram</text><text x="454" y="266" text-anchor="end" font-size="9" fill="#5b616e">64 MiB</text></g>
+    <text x="476" y="266" font-size="9" fill="#5b616e">0x90000000 .. 0x93FFFFFF</text>
+    <text x="176" y="310" text-anchor="end" font-size="9" fill="#5b616e">off-bus</text>
+    <g class="blk" data-block="video" data-kind="off-bus" data-file="hand-written · src/main.spade" data-what="its own clock domain; the CPU only writes the framebuffer"><rect x="236" y="290" width="228" height="32" rx="3" fill="#ffffff" stroke="#5b616e" stroke-dasharray="4 3"/><text x="246" y="310" font-size="11" font-weight="600" fill="#16181d">video</text><text x="454" y="310" text-anchor="end" font-size="9" fill="#5b616e">scans out</text></g>
+  </svg>
+  <div id="pg-detail" class="note" style="min-height:3.4em;border-left:2px solid #b4531f;padding:6px 10px;background:#f4f5f7;border-radius:3px;margin-bottom:14px">hover a block</div>
+  <div class="note" style="margin-bottom:14px"><span class="chip">ram</span> memory <span class="chip">mmio</span> registers <span class="chip dashed">off-bus</span> not on the memory bus <span class="chip dashed">no device</span> decodes, nothing answers</div>
+<section data-section="what a device answers"><div class="h2">what a device answers<span class="note"> · DeviceOut, from the table</span></div><svg viewBox="0 0 700 84" width="100%" role="img" aria-label="DeviceOut bit layout" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 700px; display: block"><g class="blk" data-block="ready" data-kind="1 bits" data-file="riscv/machine/src/spec.rs · DEVICE_OUT" data-what="one wire"><rect x="20.0" y="16" width="59.7" height="30" fill="#fdf1ea" stroke="#b4531f"/><text x="49.8" y="36" text-anchor="middle" font-size="10" fill="#16181d">ready</text><text x="49.8" y="60" text-anchor="middle" font-size="9" fill="#5b616e">1</text></g><g class="blk" data-block="rdata" data-kind="32 bits" data-file="riscv/machine/src/spec.rs · DEVICE_OUT" data-what="the data or the answer"><rect x="79.7" y="16" width="298.2" height="30" fill="#f6e6dc" stroke="#b4531f"/><text x="228.8" y="36" text-anchor="middle" font-size="10" fill="#16181d">rdata</text><text x="228.8" y="60" text-anchor="middle" font-size="9" fill="#5b616e">32</text></g><g class="blk" data-block="irq" data-kind="1 bits" data-file="riscv/machine/src/spec.rs · DEVICE_OUT" data-what="one wire"><rect x="377.8" y="16" width="59.7" height="30" fill="#fdf1ea" stroke="#b4531f"/><text x="407.7" y="36" text-anchor="middle" font-size="10" fill="#16181d">irq</text><text x="407.7" y="60" text-anchor="middle" font-size="9" fill="#5b616e">1</text></g><g class="blk" data-block="tx" data-kind="9 bits" data-file="riscv/machine/src/spec.rs · DEVICE_OUT" data-what="1 tag bit + 8 data"><rect x="437.5" y="16" width="121.2" height="30" fill="#ffffff" stroke="#b4531f"/><text x="498.2" y="36" text-anchor="middle" font-size="10" fill="#16181d">tx</text><text x="498.2" y="60" text-anchor="middle" font-size="9" fill="#5b616e">9</text></g><g class="blk" data-block="halt" data-kind="9 bits" data-file="riscv/machine/src/spec.rs · DEVICE_OUT" data-what="1 tag bit + 8 data"><rect x="558.8" y="16" width="121.2" height="30" fill="#ffffff" stroke="#b4531f"/><text x="619.4" y="36" text-anchor="middle" font-size="10" fill="#16181d">halt</text><text x="619.4" y="60" text-anchor="middle" font-size="9" fill="#5b616e">9</text></g><text x="20" y="78" font-size="9" fill="#5b616e">most significant</text><text x="680" y="78" text-anchor="end" font-size="9" fill="#5b616e">least significant</text></svg></section>  <div class="h2">the address space</div>
+  <svg viewBox="0 0 700 40" width="100%" role="img" aria-label="regions in the address space" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 700px; display: block">
+    <line x1="20" y1="14" x2="680" y2="14" stroke="#d3d6dd"/>
+    <rect x="20.00" y="11" width="2.00" height="6" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="350.00" y="11" width="2.00" height="6" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="350.04" y="11" width="2.00" height="6" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="350.00" y="11" width="2.00" height="6" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="350.08" y="11" width="2.00" height="6" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="391.25" y="11" width="10.31" height="6" fill="#b4531f" fill-opacity="0.3"/>
+    <line x1="20.00" y1="6" x2="20.00" y2="22" stroke="#b4531f" stroke-opacity=".55"/>
+    <text x="20.00" y="34" text-anchor="start" font-size="9" fill="#5b616e">bram</text>
+    <line x1="350.00" y1="6" x2="350.00" y2="22" stroke="#b4531f" stroke-opacity=".55"/>
+    <text x="350.00" y="34" text-anchor="middle" font-size="9" fill="#5b616e">console / timer / exit / mailbox / sdram</text>
+  </svg>
+<section data-section="the log"><div class="h2">the log<span class="note"> · newest first, from jj log</span></div><table><tr><th>when</th><th>change</th><th>what</th><th>churn</th></tr><tr><td>2026-11-30</td><td>rpqsqytsrmrr</td><td>docs: roadmap points at the jj stack, records the M-mode decision
+1 files · +43 −0</td><td><svg width="64" height="10"><rect x="0" y="2" width="0.9" height="6" rx="1" fill="#b4531f" fill-opacity=".7"/></svg></td></tr><tr><td>2026-11-30</td><td>yukwlslzkyys</td><td>soc: the bus, five devices, a CPU — and a report built from widgets
+41 files · +2656 −0</td><td><svg width="64" height="10"><rect x="0" y="2" width="54.5" height="6" rx="1" fill="#b4531f" fill-opacity=".7"/></svg></td></tr><tr><td>2026-11-30</td><td>lntvpmxplozu</td><td>soc: one table defines the machine
+26 files · +2923 −0</td><td><svg width="64" height="10"><rect x="0" y="2" width="60.0" height="6" rx="1" fill="#b4531f" fill-opacity=".7"/></svg></td></tr><tr><td>2026-11-30</td><td>srxsnktlmzzp</td><td>repo: organize the root by concept
+106 files · +306 −0</td><td><svg width="64" height="10"><rect x="0" y="2" width="6.3" height="6" rx="1" fill="#b4531f" fill-opacity=".7"/></svg></td></tr></table></section><section data-section="how much there is"><div class="h2">how much there is<span class="note"> · by walking the tree</span></div><table><tr><th>language</th><th>files</th><th>lines</th><th>what</th></tr><tr><td>Spade</td><td>9</td><td>697</td><td>the hardware</td></tr><tr><td>Rust</td><td>15</td><td>2897</td><td>the table, the generator, the seam</td></tr><tr><td>Verilog</td><td>11</td><td>1391</td><td>shims and testbenches</td></tr><tr><td>Tcl+Python</td><td>5</td><td>369</td><td>quartus and scripts</td></tr><tr><td>Docs</td><td>9</td><td>1695</td><td>explainers and generated pages</td></tr></table></section></div>
+
+<script>
+(() => {
+  const wire = () => {
+    const d = document.getElementById('pg-detail');
+    if (!d) return;
+    document.querySelectorAll('#pg .blk').forEach((el) => {
+      el.addEventListener('mouseenter', () => {
+        const s = el.dataset;
+        d.innerHTML = '<b>' + s.block + '</b> · ' + s.kind + '<br>' + s.what +
+                      '<br><span class="mono">' + s.file + '</span>';
+      });
+    });
+  };
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', wire);
+  } else {
+    wire();
+  }
+})();
+</script>

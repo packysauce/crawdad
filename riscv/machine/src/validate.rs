@@ -5,7 +5,7 @@
 //! which can name the offending region — something the const evaluator cannot do, because
 //! it cannot format.
 
-use crate::spec::{Irq, Region, ADDR_SPACE};
+use crate::spec::{Irq, Kind, Region, ADDR_SPACE};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Invalid {
@@ -62,6 +62,14 @@ pub const fn check(regions: &[Region], irqs: &[Irq]) -> Result<(), Invalid> {
         }
         if !is_ident(r.name) {
             return Err(Invalid::at_region("name is not a lowercase identifier", i));
+        }
+        if matches!(r.kind, Kind::Mmio) && r.device.is_none() {
+            return Err(Invalid::at_region("an mmio region has no device", i));
+        }
+        if let Some(path) = r.device {
+            if !is_device_path(path) {
+                return Err(Invalid::at_region("device is not a module path", i));
+            }
         }
 
         let mut j = 0;
@@ -148,15 +156,37 @@ pub const fn check(regions: &[Region], irqs: &[Irq]) -> Result<(), Invalid> {
 
 /// Names are generated as identifiers in Spade and Rust, so they have to be identifiers.
 const fn is_ident(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() {
-        return false;
-    }
-    if !bytes[0].is_ascii_lowercase() {
-        return false;
-    }
-    let mut i = 1;
+    ident_from(name.as_bytes(), 0, name.len())
+}
+
+/// `console::console` — the module path the generated bus calls.
+const fn is_device_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let mut start = 0;
+    let mut i = 0;
     while i < bytes.len() {
+        if bytes[i] == b':' {
+            if i + 1 >= bytes.len() || bytes[i + 1] != b':' {
+                return false;
+            }
+            if !ident_from(bytes, start, i) {
+                return false;
+            }
+            i += 2;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    ident_from(bytes, start, bytes.len())
+}
+
+const fn ident_from(bytes: &[u8], start: usize, end: usize) -> bool {
+    if start >= end || !bytes[start].is_ascii_lowercase() {
+        return false;
+    }
+    let mut i = start + 1;
+    while i < end {
         let b = bytes[i];
         if !(b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
             return false;
@@ -218,8 +248,17 @@ mod tests {
             )
         });
         let names: Vec<&str> = Pocket::REGIONS.iter().map(|r| r.name).collect();
-        assert_eq!(names, ["bram", "console", "timer", "sdram"]);
+        assert_eq!(
+            names,
+            ["bram", "console", "timer", "exit", "mailbox", "sdram"]
+        );
         assert_eq!(Pocket::REGIONS[2].registers.len(), 2);
+        // every mmio region names a device; the ram ones may not
+        for r in Pocket::REGIONS {
+            if matches!(r.kind, Kind::Mmio) {
+                assert!(r.device.is_some(), "{} has no device", r.name);
+            }
+        }
     }
 
     #[test]
@@ -310,6 +349,32 @@ mod tests {
     fn rejects_a_name_that_is_not_an_identifier() {
         let regions = [region("not-a-name").at(0x0000_0000).size(0x1000)];
         assert!(why(&regions, &[]).contains("identifier"));
+    }
+
+    #[test]
+    fn rejects_an_mmio_region_without_a_device() {
+        let regions = [region("console")
+            .at(0x0000_0000)
+            .size(0x1000)
+            .kind(Kind::Mmio)];
+        assert!(why(&regions, &[]).contains("no device"));
+    }
+
+    #[test]
+    fn rejects_a_device_that_is_not_a_path() {
+        let regions = [region("console")
+            .at(0x0000_0000)
+            .size(0x1000)
+            .kind(Kind::Mmio)
+            .device("console")];
+        assert!(check(&regions, &[]).is_ok(), "a bare name is a path of one");
+
+        let bad = [region("console")
+            .at(0x0000_0000)
+            .size(0x1000)
+            .kind(Kind::Mmio)
+            .device("Console::console")];
+        assert!(why(&bad, &[]).contains("module path"));
     }
 
     #[test]

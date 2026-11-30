@@ -38,6 +38,10 @@ pub struct Region {
     pub kind: Kind,
     pub doc: &'static str,
     pub registers: &'static [Register],
+    /// The Spade entity that serves this region on the bus, as a module path
+    /// (`console::console`). `None` means the table declares the region but nothing
+    /// answers for it yet.
+    pub device: Option<&'static str>,
 }
 
 impl Region {
@@ -48,6 +52,7 @@ impl Region {
         kind: Kind::Ram,
         doc: "",
         registers: &[],
+        device: None,
     };
 
     pub const fn at(mut self, base: u32) -> Self {
@@ -72,6 +77,12 @@ impl Region {
 
     pub const fn registers(mut self, registers: &'static [Register]) -> Self {
         self.registers = registers;
+        self
+    }
+
+    /// Name the Spade entity that answers for this region.
+    pub const fn device(mut self, device: &'static str) -> Self {
+        self.device = Some(device);
         self
     }
 
@@ -219,7 +230,8 @@ impl Machine for Pocket {
             .at(0x0000_0000)
             .size(16 * KiB)
             .kind(Kind::Ram)
-            .doc("16 KiB of block RAM. Reset vector, stacks, and the first programs."),
+            .doc("16 KiB of block RAM. Reset vector, stacks, and the first programs.")
+            .device("bram::bram"),
         region("console")
             .at(0x8000_0000)
             .size(4 * KiB)
@@ -227,7 +239,8 @@ impl Machine for Pocket {
             .doc(
                 "Write a byte, the testbench prints it. The only output device until the \
                  framebuffer console exists.",
-            ),
+            )
+            .device("console::console"),
         region("timer")
             .at(0x8004_0000)
             .size(4 * KiB)
@@ -244,7 +257,25 @@ impl Machine for Pocket {
                     .width(64)
                     .access(Access::Rw)
                     .doc("The timer interrupts when mtime >= mtimecmp."),
-            ]),
+            ])
+            .device("timer::timer"),
+        region("exit")
+            .at(0x8000_1000)
+            .size(4 * KiB)
+            .kind(Kind::Mmio)
+            .doc(
+                "Write a byte and the machine halts with it as its exit code. How a testbench \
+                 learns that a program finished, and whether it liked the answer.",
+            )
+            .device("exit::exit"),
+        region("mailbox")
+            .at(0x8008_0000)
+            .size(4 * KiB)
+            .kind(Kind::Mmio)
+            .doc(
+                "Sixteen shared 32-bit words. The first thing two cores will need from each other.",
+            )
+            .device("mailbox::mailbox"),
         region("sdram")
             .at(0x9000_0000)
             .size(64 * MiB)
@@ -267,3 +298,68 @@ const _: () = assert!(
     crate::validate::check(Pocket::REGIONS, Pocket::IRQS).is_ok(),
     "riscv/machine/src/spec.rs: the machine table is invalid (cargo test --lib says why)"
 );
+
+/// One field of the device bus interface. The Spade view emits `DeviceOut` from this list and
+/// the progress page draws its bit layout, so the two cannot disagree about what is on the wire.
+pub struct Field {
+    pub name: &'static str,
+    pub repr: Repr,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Repr {
+    Bool,
+    Word,
+    Byte,
+}
+
+impl Repr {
+    /// Bits in the packed struct. `Option<T>` is a tag plus a payload.
+    pub const fn bits(self) -> u32 {
+        match self {
+            Repr::Bool => 1,
+            Repr::Word => 32,
+            Repr::Byte => 9,
+        }
+    }
+
+    pub const fn spade(self) -> &'static str {
+        match self {
+            Repr::Bool => "bool",
+            Repr::Word => "uint<32>",
+            Repr::Byte => "Option<uint<8>>",
+        }
+    }
+
+    pub const fn note(self) -> &'static str {
+        match self {
+            Repr::Bool => "one wire",
+            Repr::Word => "the data or the answer",
+            Repr::Byte => "1 tag bit + 8 data",
+        }
+    }
+}
+
+pub const fn field(name: &'static str, repr: Repr) -> Field {
+    Field { name, repr }
+}
+
+/// What every device returns to the bus. Order is the packing order, most significant first.
+pub const DEVICE_OUT: &[Field] = &[
+    field("ready", Repr::Bool),
+    field("rdata", Repr::Word),
+    field("irq", Repr::Bool),
+    field("tx", Repr::Byte),
+    field("halt", Repr::Byte),
+];
+
+/// Total width of the packed `DeviceOut`.
+pub const fn bus_bits() -> u32 {
+    let mut i = 0;
+    let mut sum = 0;
+    while i < DEVICE_OUT.len() {
+        sum += DEVICE_OUT[i].repr.bits();
+        i += 1;
+    }
+    sum
+}

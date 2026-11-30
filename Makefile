@@ -13,7 +13,7 @@ KERNEL_TARGET := riscv32imac-unknown-none-elf
 help:
 	@echo "  make machine    regenerate the machine's views from riscv/machine/src/spec.rs"
 	@echo "  make build      Spade -> Verilog -> Quartus project sources"
-	@echo "  make verify     unit sims: HAL seam, machine table + wiring, video timing, SDRAM timing"
+	@echo "  make verify     unit sims: HAL seam, machine table, devices, generated bus, video, SDRAM"
 	@echo "  make sim        whole-core sim (APF + core_top), writes platform/sim/frame.png"
 	@echo "  make bitstream  Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r"
 	@echo "  make pkg        SD-card zip"
@@ -35,6 +35,9 @@ verify:     ## unit sims: HAL seam, machine table + wiring, video timing, SDRAM 
 	rustc --edition 2021 --crate-type lib --emit=metadata -o riscv/build/machine.rmeta os/src/machine.rs
 	./riscv/verify/run.sh
 	./riscv/verify/run_sdram.sh
+	./riscv/verify/run_soc.sh
+	./riscv/verify/run_bus.sh
+	./riscv/verify/run_devices.sh
 	./riscv/verify/run_machine.sh
 
 sim:        ## whole-core sim: APF + core_top, writes platform/sim/frame.png

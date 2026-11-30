@@ -20,7 +20,7 @@ module tb_sdram;
 
     reg         req_valid = 0;
     reg         req_write = 0;
-    reg  [24:0] req_addr = 0;
+    reg  [25:0] req_addr = 0;
     reg  [15:0] req_wdata = 0;
     reg  [1:0]  req_be = 2'b11;
 
@@ -53,7 +53,7 @@ module tb_sdram;
     integer data_errors = 0;
 
     task do_write;
-        input [24:0] a;
+        input [25:0] a;
         input [15:0] d;
         input [1:0]  be;
         begin
@@ -65,7 +65,7 @@ module tb_sdram;
     endtask
 
     task do_read;
-        input [24:0] a;
+        input [25:0] a;
         input [15:0] want;
         begin
             @(negedge clk);
@@ -82,7 +82,7 @@ module tb_sdram;
         end
     endtask
 
-    function [24:0] waddr;
+    function [25:0] waddr;
         input integer bank;
         input integer row;
         input integer col;
@@ -130,7 +130,17 @@ module tb_sdram;
         do_read (waddr(0, 0, 0), 16'h5A5A);
         do_read (waddr(1, 7, 7), 16'hBBAA);
 
-        $display("phase 6: random traffic");
+        $display("phase 6: the top of the chip");
+        // 64 MiB needs 26 address bits. A 25-bit port lost the top bit, so anything past
+        // 32 MiB aliased onto the bottom half and this phase is what catches it.
+        do_write(26'h01FF_FFFE, 16'h0F0F, 2'b11); // the aliasing target, if the bit is lost
+        do_write(26'h03FF_FFFE, 16'hA5A5, 2'b11);
+        do_write(26'h0200_0000, 16'hBEEF, 2'b11);
+        do_read (26'h01FF_FFFE, 16'h0F0F); // untouched => no aliasing
+        do_read (26'h03FF_FFFE, 16'hA5A5);
+        do_read (26'h0200_0000, 16'hBEEF);
+
+        $display("phase 7: random traffic");
         for (i = 0; i < 200; i = i + 1) begin
             bank = $urandom % 4;
             row  = $urandom % 8;

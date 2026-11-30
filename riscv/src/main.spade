@@ -1,5 +1,5 @@
+mod cpu;
 mod machine;
-mod sdram;
 
 // Video generator for an Analogue Pocket openFPGA core, written in Spade.
 //

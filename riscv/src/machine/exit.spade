@@ -1,0 +1,28 @@
+// Write a byte here and the machine halts with it as its exit code.
+//
+// This is how a testbench learns that a program finished, and whether it liked the answer.
+// The halt channel leaves the bus beside the console's tx; nothing on chip can clear it.
+
+use super::DeviceOut;
+
+#[no_mangle]
+pub entity exit(
+    clk: clock,
+    rst: bool,
+    valid: bool,
+    write: bool,
+    addr: uint<32>,
+    wdata: uint<32>,
+    strb: uint<4>,
+) -> DeviceOut {
+    let low_byte: uint<1> = trunc(strb);
+    let hit: bool = valid && write && (low_byte == 1);
+
+    DeviceOut {
+        ready: true,
+        rdata: 0,
+        irq: false,
+        tx: None,
+        halt: if hit { Some(trunc(wdata)) } else { None },
+    }
+}

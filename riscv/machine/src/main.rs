@@ -1,16 +1,20 @@
-//! Regenerate the machine's views, or check that they are current.
+//! Regenerate the machine's views, or check that the stable ones are current.
 //!
 //! ```text
-//! cargo run --manifest-path riscv/machine/Cargo.toml            # write the three files
-//! cargo run --manifest-path riscv/machine/Cargo.toml -- --check # fail if any is stale
+//! cargo run --manifest-path riscv/machine/Cargo.toml            # write the views
+//! cargo run --manifest-path riscv/machine/Cargo.toml -- --check # fail if a stable view is stale
 //! ```
 
+mod facts;
+mod html;
 mod views;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use machine::{Invalid, Irq, Machine, Pocket, Region};
+
+use crate::facts::Facts;
 
 fn main() -> ExitCode {
     let check = std::env::args().skip(1).any(|a| a == "--check");
@@ -24,14 +28,25 @@ fn main() -> ExitCode {
     }
 
     let root = repo_root();
+    let views = views::all::<Pocket>();
+
+    // The progress page reads the jj log, so it is regenerated but never compared.
+    let facts = if check && views.iter().all(|v| v.stable) {
+        Facts::empty()
+    } else {
+        Facts::collect(&root)
+    };
+
     let mut stale = Vec::new();
 
-    for view in views::all::<Pocket>() {
-        let rendered = (view.render)();
+    for view in &views {
+        let rendered = (view.render)(&facts);
         let path = root.join(view.path);
 
         if check {
-            if std::fs::read_to_string(&path).ok().as_deref() != Some(rendered.as_str()) {
+            if view.stable
+                && std::fs::read_to_string(&path).ok().as_deref() != Some(rendered.as_str())
+            {
                 stale.push(view.path);
             }
             continue;
@@ -55,7 +70,8 @@ fn main() -> ExitCode {
     }
 
     if stale.is_empty() {
-        println!("machine: {} views up to date", views::all::<Pocket>().len());
+        let stable = views.iter().filter(|v| v.stable).count();
+        println!("machine: {stable} stable views up to date");
         return ExitCode::SUCCESS;
     }
     for path in &stale {

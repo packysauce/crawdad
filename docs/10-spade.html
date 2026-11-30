@@ -105,11 +105,13 @@ pub entity sdram(...) -&gt; SdramOut {
     "write a console", but "the table says the machine has a console, so say so in a place the
     compiler can see" — and then follow the error.
   </p>
-<pre>// riscv/src/machine.spade, generated from the table
+<pre>// riscv/src/machine/main.spade, generated from the table
 mod console;</pre>
-<pre class="err">error: Did not find src/console.spade or src/console/main.spade
-  1 │ mod console;
-    │     ^^^^^^^ Did not find file for console</pre>
+<pre class="err">error: Did not find src/machine/console.spade or src/machine/console/main.spade
+  ┌─ src/machine/main.spade:8:5
+  │
+8 │ mod console;
+  │     ^^^^^^^ Did not find file for console</pre>
   <p>
     The error names the next file. Writing it produces the next error — a missing port, an
     unhandled region, an entity nothing instantiates — and each one is a decision, made at the
@@ -144,8 +146,10 @@ mod console;</pre>
     </tr>
   </table>
   <p class="note">
-    A is live. B lands with the bus: the generated header carries one rule, "no wildcard arms
-    on <span class="mono">Region</span>", because the compiler will not enforce it for you.
+    A and C are live, and B turned out not to be needed: the bus is pure glue, so the table
+    generates it — decode, one instance per device, and the mux — and there is no hand-written
+    dispatch left to drift. What stays hand-written is only the devices, and
+    <span class="mono">mod &lt;region&gt;;</span> makes sure every one of them exists.
   </p>
 
   <h3>looking at it yourself</h3>

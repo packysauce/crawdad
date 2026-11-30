@@ -1,0 +1,28 @@
+// The console: write a byte, it goes out on the bus's `tx` channel that cycle.
+//
+// The smallest device on the bus, and the one that makes bring-up possible: it is how a
+// program says anything at all before there is a framebuffer console.
+
+use super::DeviceOut;
+
+#[no_mangle]
+pub entity console(
+    clk: clock,
+    rst: bool,
+    valid: bool,
+    write: bool,
+    addr: uint<32>,
+    wdata: uint<32>,
+    strb: uint<4>,
+) -> DeviceOut {
+    let low_byte: uint<1> = trunc(strb);
+    let hit: bool = valid && write && (low_byte == 1);
+
+    DeviceOut {
+        ready: true,
+        rdata: 0,
+        irq: false,
+        tx: if hit { Some(trunc(wdata)) } else { None },
+        halt: None,
+    }
+}

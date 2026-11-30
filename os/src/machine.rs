@@ -21,6 +21,14 @@ pub const TIMER_MTIME: u32 = 0x0000_0000;
 /// The timer interrupts when mtime >= mtimecmp.
 pub const TIMER_MTIMECMP: u32 = 0x0000_0008;
 
+/// Write a byte and the machine halts with it as its exit code. How a testbench learns that a program finished, and whether it liked the answer.
+pub const EXIT_BASE: u32 = 0x8000_1000;
+pub const EXIT_SIZE: u32 = 0x0000_1000;
+
+/// Sixteen shared 32-bit words. The first thing two cores will need from each other.
+pub const MAILBOX_BASE: u32 = 0x8008_0000;
+pub const MAILBOX_SIZE: u32 = 0x0000_1000;
+
 /// 64 MiB behind the SDRAM controller: 4 banks x 8192 rows x 1024 columns x 16 bit.
 pub const SDRAM_BASE: u32 = 0x9000_0000;
 pub const SDRAM_SIZE: u32 = 0x0400_0000;

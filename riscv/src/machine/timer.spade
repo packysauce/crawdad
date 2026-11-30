@@ -1,0 +1,53 @@
+// CLINT-shaped timer: a free-running 64-bit counter and its compare register.
+//
+// mtime    at 0x0 / 0x4  (low, high word)
+// mtimecmp at 0x8 / 0xc  (low, high word)
+//
+// The interrupt is level: it stays high until the kernel moves mtimecmp forward.
+
+use super::DeviceOut;
+
+#[no_mangle]
+pub entity timer(
+    clk: clock,
+    rst: bool,
+    valid: bool,
+    write: bool,
+    addr: uint<32>,
+    wdata: uint<32>,
+    strb: uint<4>,
+) -> DeviceOut {
+    let written: bool = valid && write;
+    let any_strobe: bool = strb != 0;
+    let sel: uint<4> = trunc(addr);
+
+    reg(clk) mtime: uint<64> reset(rst: 0) = mtime +. 1;
+    reg(clk) mtimecmp: uint<64> reset(rst: 0xFFFF_FFFF_FFFF_FFFF) =
+        if written && any_strobe && (sel == 0x8) {
+            (mtimecmp & 0xFFFF_FFFF_0000_0000) | zext(wdata)
+        } else if written && any_strobe && (sel == 0xc) {
+            (mtimecmp & 0x0000_0000_FFFF_FFFF) | (zext(wdata) << 32)
+        } else {
+            mtimecmp
+        };
+
+    let rdata: uint<32> = if sel == 0x0 {
+        trunc(mtime)
+    } else if sel == 0x4 {
+        trunc(mtime >> 32)
+    } else if sel == 0x8 {
+        trunc(mtimecmp)
+    } else if sel == 0xc {
+        trunc(mtimecmp >> 32)
+    } else {
+        0
+    };
+
+    DeviceOut {
+        ready: true,
+        rdata: rdata,
+        irq: mtime >= mtimecmp,
+        tx: None,
+        halt: None,
+    }
+}

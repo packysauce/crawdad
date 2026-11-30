@@ -1,25 +1,27 @@
 `timescale 1ns/1ps
-// The generated bus decode, checked at every region boundary in riscv/machine.toml.
+// The generated bus decode, checked at every region boundary in riscv/machine/src/spec.rs.
 //
-// Bit order follows the struct in machine.spade: the first field, bram, is the most
-// significant bit and unmapped the least. Reordering the struct must fail here, because
-// the bus wrapper in step 2 will rely on the packing.
+// Bit order follows the Decode struct: the first field, bram, is the most significant bit
+// and unmapped the least. Adding a region shifts every constant here, which is the point —
+// the bench cannot silently pass against a decode it no longer describes.
 module tb_machine;
     reg  [31:0] addr = 32'h0;
-    wire [4:0]  sel;
+    wire [6:0]  sel;
 
     integer checks = 0;
     integer errors = 0;
 
     bus_decode dut (.addr_i(addr), .output__(sel));
 
-    localparam [4:0] BRAM     = 5'b10000;
-    localparam [4:0] CONSOLE  = 5'b01000;
-    localparam [4:0] TIMER    = 5'b00100;
-    localparam [4:0] SDRAM    = 5'b00010;
-    localparam [4:0] UNMAPPED = 5'b00001;
+    localparam [6:0] BRAM     = 7'b1000000;
+    localparam [6:0] CONSOLE  = 7'b0100000;
+    localparam [6:0] TIMER    = 7'b0010000;
+    localparam [6:0] EXIT     = 7'b0001000;
+    localparam [6:0] MAILBOX  = 7'b0000100;
+    localparam [6:0] SDRAM    = 7'b0000010;
+    localparam [6:0] UNMAPPED = 7'b0000001;
 
-    task check(input [31:0] a, input [4:0] want, input [8*32-1:0] what);
+    task automatic check(input [31:0] a, input [6:0] want, input [8*32-1:0] what);
         begin
             addr = a;
             #1;
@@ -37,15 +39,15 @@ module tb_machine;
         check(32'h0000_0004, BRAM,     "bram word 1");
         check(32'h0000_3ffc, BRAM,     "bram last word");
         check(32'h0000_4000, UNMAPPED, "first byte past bram");
-
-        // nothing between bram and the device pages
         check(32'h0000_8000, UNMAPPED, "gap above bram");
         check(32'h7fff_ffff, UNMAPPED, "top of the low half");
 
-        // console: 0x8000_0000 .. 0x8000_0fff
+        // console: 0x8000_0000 .. 0x8000_0fff, then exit
         check(32'h8000_0000, CONSOLE,  "console base");
         check(32'h8000_0fff, CONSOLE,  "console top");
-        check(32'h8000_1000, UNMAPPED, "past console");
+        check(32'h8000_1000, EXIT,     "exit base");
+        check(32'h8000_1fff, EXIT,     "exit top");
+        check(32'h8000_2000, UNMAPPED, "past exit");
 
         // timer: 0x8004_0000 .. 0x8004_0fff
         check(32'h8003_fffc, UNMAPPED, "below timer");
@@ -53,6 +55,12 @@ module tb_machine;
         check(32'h8004_0008, TIMER,    "mtimecmp");
         check(32'h8004_0fff, TIMER,    "timer top");
         check(32'h8004_1000, UNMAPPED, "past timer");
+
+        // mailbox: 0x8008_0000 .. 0x8008_0fff
+        check(32'h8007_fffc, UNMAPPED, "below mailbox");
+        check(32'h8008_0000, MAILBOX,  "mailbox base");
+        check(32'h8008_0fff, MAILBOX,  "mailbox top");
+        check(32'h8008_1000, UNMAPPED, "past mailbox");
 
         // sdram: 0x9000_0000 .. 0x93ff_ffff
         check(32'h8fff_ffff, UNMAPPED, "below sdram");

@@ -9,26 +9,26 @@
 
 use hal::{Console, Hal, Platform, Timer};
 
-use crate::spec::{Kind, Machine, Pocket};
+use crate::spec::{Machine, Pocket};
 use crate::validate::str_eq;
 
 /// Bind every region the kernel needs to the device that needs it.
 ///
 /// The table's name is the contract: `console` and `timer` are what the kernel's drivers ask
 /// for, and a machine that calls its console `uart0` fails to build rather than booting blind.
+/// The two bindings are different questions. `device` says who answers on the bus, and the
+/// table refuses an mmio region without one. `wire` says what the *kernel* asks for: a
+/// machine may offer a mailbox the kernel does not use yet, and that is not an error.
+/// `Hal::seal` is what catches a needed device going unbound.
 pub const fn wire<M: Machine>(hal: &mut Hal) {
     let mut i = 0;
     while i < M::REGIONS.len() {
         let region = M::REGIONS[i];
-        if matches!(region.kind, Kind::Mmio) {
-            if str_eq(region.name, "console") {
-                hal.region::<Console>(region.base);
-            } else if str_eq(region.name, "timer") {
-                hal.region::<Timer>(region.base);
-                hal.irq::<Timer>(irq_code::<M>("timer"));
-            } else {
-                panic!("an mmio region has no driver wired to it");
-            }
+        if str_eq(region.name, "console") {
+            hal.region::<Console>(region.base);
+        } else if str_eq(region.name, "timer") {
+            hal.region::<Timer>(region.base);
+            hal.irq::<Timer>(irq_code::<M>("timer"));
         }
         i += 1;
     }
@@ -66,7 +66,7 @@ pub const PLATFORM: Platform = {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{irq, region, Irq, Region};
+    use crate::spec::{irq, region, Irq, Kind, Region};
 
     #[test]
     fn the_platform_matches_the_table() {
@@ -116,17 +116,21 @@ mod tests {
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
-            region("mailbox").at(0x3000).size(0x1000).kind(Kind::Mmio),
+            region("mailbox")
+                .at(0x3000)
+                .size(0x1000)
+                .kind(Kind::Mmio)
+                .device("mailbox::mailbox"),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
     }
 
+    /// A machine may offer more than the kernel asks for: the bus still answers for the
+    /// mailbox, the HAL simply has no slot for it.
     #[test]
-    #[should_panic(expected = "no driver wired")]
-    fn an_mmio_region_without_a_driver_is_an_error() {
-        // At compile time for `Pocket` this is an E0080 on `PLATFORM`; the same const fn
-        // panics at run time, which is what this can check.
+    fn extra_devices_are_not_an_error() {
         let mut hal = Hal::new();
         wire::<Undriven>(&mut hal);
+        hal.seal();
     }
 }

@@ -158,7 +158,7 @@ pub entity sdram(
     rst: bool,
     req_valid: bool,
     req_write: bool,
-    req_addr: uint<25>,
+    req_addr: uint<26>,
     req_wdata: uint<16>,
     req_be: uint<2>,
     dq_in: uint<16>,

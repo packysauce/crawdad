@@ -1,0 +1,37 @@
+// Sixteen shared 32-bit words.
+//
+// The first thing two cores will need from each other, and the first device that is
+// memory rather than a register: writes are whole words, reads take a cycle.
+
+use std::mem::clocked_memory;
+use std::mem::read_memory;
+
+use super::DeviceOut;
+
+#[no_mangle]
+pub entity mailbox(
+    clk: clock,
+    rst: bool,
+    valid: bool,
+    write: bool,
+    addr: uint<32>,
+    wdata: uint<32>,
+    strb: uint<4>,
+) -> DeviceOut {
+    let index: uint<4> = trunc(addr >> 2);
+    let strobing: bool = strb != 0;
+
+    let words: Memory<uint<32>, 16> =
+        inst clocked_memory(clk, [(valid && write && strobing, index, wdata)]);
+
+    reg(clk) rdata: uint<32> = inst read_memory(words, index);
+    reg(clk) answered: bool reset(rst: false) = valid;
+
+    DeviceOut {
+        ready: answered,
+        rdata: rdata,
+        irq: false,
+        tx: None,
+        halt: None,
+    }
+}

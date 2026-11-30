@@ -15,8 +15,8 @@ pub mod validate;
 mod wire;
 
 pub use spec::{
-    irq, region, register, Access, Irq, KiB, Kind, Machine, MiB, Pocket, Region, Register,
-    ADDR_SPACE,
+    bus_bits, irq, region, register, Access, Field, Irq, KiB, Kind, Machine, MiB, Pocket, Region,
+    Register, Repr, ADDR_SPACE, DEVICE_OUT,
 };
 pub use validate::{check, Invalid};
 pub use wire::PLATFORM;
