@@ -46,7 +46,6 @@ verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SD
 	$(MACHINE) test --quiet --lib --manifest-path $(MACHINE_CRATE)
 	$(MACHINE) run --quiet --manifest-path $(MACHINE_CRATE) -- --check
 	$(MACHINE) build --quiet --lib --target $(KERNEL_TARGET) --manifest-path $(MACHINE_CRATE)
-	rustc --edition 2021 --crate-type lib --emit=metadata -o riscv/build/machine.rmeta os/src/machine.rs
 	./riscv/verify/run.sh
 	./riscv/verify/run_sdram.sh
 	./riscv/verify/run_cpu.sh

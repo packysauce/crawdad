@@ -9,9 +9,10 @@
 
 use core::panic::PanicInfo;
 
-/// Write a device-local byte. The table's addresses, spelled once.
-const CONSOLE: *mut u8 = 0x8000_0000 as *mut u8;
-const EXIT: *mut u8 = 0x8000_1000 as *mut u8;
+/// Both addresses come from the machine table — the same one the RTL is generated from, so
+/// the kernel cannot disagree with the bus about where anything lives.
+const CONSOLE: *mut u8 = machine::CONSOLE_BASE as *mut u8;
+const EXIT: *mut u8 = machine::EXIT_BASE as *mut u8;
 
 fn put(byte: u8) {
     unsafe { core::ptr::write_volatile(CONSOLE, byte) }

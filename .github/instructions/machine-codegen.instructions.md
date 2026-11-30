@@ -7,7 +7,7 @@ applyTo: 'riscv/machine/**'
 
 `riscv/machine/src/spec.rs` is the single source: regions, registers, interrupts, and which
 device answers for each. Views in `riscv/machine/src/views/` turn it into
-`riscv/src/machine/main.spade`, `os/src/machine.rs` and `docs/09-machine.html`.
+`riscv/src/machine/main.spade`, `riscv/machine/src/consts.rs` and `docs/09-machine.html`.
 `make machine` regenerates; `make verify` fails if a view is stale.
 
 ## const fn limits (stable Rust, measured)

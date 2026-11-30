@@ -10,6 +10,7 @@
 //! binary: `make machine` writes them, `make verify` fails if they are stale.
 
 pub mod rom;
+pub mod consts;
 pub mod spec;
 pub mod validate;
 
@@ -19,6 +20,7 @@ pub use spec::{
     bus_bits, irq, region, register, Access, Field, Irq, KiB, Kind, Machine, MiB, Pocket, Region,
     Register, Repr, ADDR_SPACE, DEVICE_OUT,
 };
+pub use consts::*;
 pub use rom::{PROGRAM, WORDS};
 pub use validate::{check, Invalid};
 pub use wire::PLATFORM;

@@ -34,7 +34,7 @@ pub fn all<M: Machine>() -> [View; 7] {
             stable: true,
         },
         View {
-            path: "os/src/machine.rs",
+            path: "riscv/machine/src/consts.rs",
             render: |_| kernel::render::<M>(),
             stable: true,
         },
