@@ -56,8 +56,11 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
         .into_node();
 
     // The stylesheet and the script are files, so a reader gets CSS and JavaScript rather than
-    // a string with the syntax highlighting of Rust. The fences are added here.
+    // a string with the syntax highlighting of Rust. The fences are added here, and the palette
+    // is bound first: every role and category comes from `soc::roles`, so this page inherits an
+    // editor's theme inside a webview and keeps its own defaults in a browser.
     let mut out = String::from("<style>\n");
+    out.push_str(&soc::roles::variables("#pg"));
     out.push_str(STYLE);
     out.push_str("</style>\n");
     out.push_str(&to_html(body));

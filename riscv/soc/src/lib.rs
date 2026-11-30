@@ -14,6 +14,8 @@ pub mod consts;
 pub mod facts;
 #[cfg(feature = "std")]
 pub mod report;
+#[cfg(feature = "std")]
+pub mod roles;
 pub mod rom;
 pub mod spec;
 pub mod validate;
@@ -23,6 +25,8 @@ mod wire;
 pub use consts::*;
 #[cfg(feature = "std")]
 pub use report::{ClockRow, FieldRow, IrqRow, PlanRow, RegionRow, Report};
+#[cfg(feature = "std")]
+pub use roles::{Category, Role};
 pub use rom::{PROGRAM, WORDS};
 pub use spec::{
     bus_bits, irq, region, register, Access, Crawdad, Field, Irq, KiB, Kind, Layout, MiB, Region,

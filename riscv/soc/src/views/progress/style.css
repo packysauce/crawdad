@@ -1,6 +1,8 @@
-  #pg { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
-        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7);
-        --acc: var(--A); --tint: #f7e3d6; }
+  /* --surface, --raised, --text, --text-muted, --border, --accent, --well, --well-text and
+     --cat-1..5 are bound per document from soc::roles, which is where the palette lives. */
+  #pg { --F: var(--text); --M: var(--text-muted); --A: var(--accent); --B: var(--border);
+        --C: var(--raised); --acc: var(--accent);
+        --tint: color-mix(in srgb, var(--acc) 12%, var(--surface)); }
   #pg { font-size: 13px; line-height: 1.5; color: var(--F); max-width: 1000px; }
   #pg h2, #pg h3 { margin: 0; }
   #pg .note { color: var(--M); font-size: 12px; }
@@ -18,11 +20,11 @@
   #pg .topbar a { font-size: 12px; color: var(--M); text-decoration: none; white-space: nowrap;
                   padding: 5px 10px; border-radius: 999px; border: 1px solid transparent;
                   transition: color .12s, background .12s, border-color .12s; }
-  #pg .topbar a:hover { color: var(--F); background: #fff; border-color: var(--B); }
-  #pg .topbar nav a.m { --acc: #b4531f; }
-  #pg .topbar nav a.p { --acc: #3f6aa8; }
-  #pg .topbar nav a.r { --acc: #2f7d57; }
-  #pg .topbar nav a.on, #pg .topbar nav a.on:hover { color: #fff; background: var(--acc);
+  #pg .topbar a:hover { color: var(--F); background: var(--C); border-color: var(--B); }
+  #pg .topbar nav a.m { --acc: var(--cat-1); }
+  #pg .topbar nav a.p { --acc: var(--cat-2); }
+  #pg .topbar nav a.r { --acc: var(--cat-3); }
+  #pg .topbar nav a.on, #pg .topbar nav a.on:hover { color: var(--C); background: var(--acc);
                                                     border-color: var(--acc);
                                                     box-shadow: 0 1px 4px rgba(0, 0, 0, .12); }
   #pg .topbar .ref { flex: none; margin-left: 8px; padding-left: 14px; border-radius: 0;
@@ -43,10 +45,10 @@
     #pg .quad.wide { grid-column: span 1; }
     #pg .topbar { flex-wrap: wrap; }
   }
-  #pg .quad.soc { --acc: #b4531f; --tint: #f7e3d6; }
-  #pg .quad.pocket { --acc: #3f6aa8; --tint: #e2ebf7; }
-  #pg .sect.roadmap { --acc: #2f7d57; --tint: #e0f0e8; }
-  #pg .sect.reference { --acc: #5b616e; --tint: #eceef2; }
+  #pg .quad.soc { --acc: var(--cat-1); --tint: color-mix(in srgb, var(--acc) 12%, var(--surface)); }
+  #pg .quad.pocket { --acc: var(--cat-2); --tint: color-mix(in srgb, var(--acc) 10%, var(--surface)); }
+  #pg .sect.roadmap { --acc: var(--cat-3); --tint: color-mix(in srgb, var(--acc) 10%, var(--surface)); }
+  #pg .sect.reference { --acc: var(--text-muted); --tint: color-mix(in srgb, var(--acc) 8%, var(--surface)); }
 
   /* the heading band, colour-coded per card */
   #pg .qhead, #pg .shead { margin: -12px -12px 0; padding: 12px 12px 11px;
@@ -159,15 +161,15 @@
   #pg .chip.dashed { border-style: dashed; }
   #pg .chip.tag { font-size: 9px; text-transform: capitalize; letter-spacing: .04em;
                   border-color: currentColor; opacity: .9; }
-  #pg .chip.t-docs { color: #3f6aa8; }
-  #pg .chip.t-repo { color: #7a5ea8; }
-  #pg .chip.t-soc { color: #b4531f; }
-  #pg .chip.t-kernel { color: #2f7d57; }
-  #pg .chip.t-bench { color: #a06a1f; }
+  #pg .chip.t-docs { color: var(--cat-2); }
+  #pg .chip.t-repo { color: var(--cat-4); }
+  #pg .chip.t-soc { color: var(--cat-1); }
+  #pg .chip.t-kernel { color: var(--cat-3); }
+  #pg .chip.t-bench { color: var(--cat-5); }
   #pg .legend { color: var(--M); font-size: 11px; margin: 4px 0 2px; }
   #pg .legend .chip { margin-right: 3px; }
   #pg .detail { font-size: 11.5px; color: var(--M); min-height: 2.8em;
-                border-left: 2px solid var(--acc); padding: 5px 9px; background: #fff;
+                border-left: 2px solid var(--acc); padding: 5px 9px; background: var(--C);
                 border-radius: 0 3px 3px 0; }
   #pg .detail b { color: var(--F); }
   #pg .blk rect { transition: fill .12s, stroke-width .12s; }
