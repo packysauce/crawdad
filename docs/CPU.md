@@ -143,13 +143,13 @@ impl Half {
         ((self.0 >> 2) & 0b1_1111) as u8
     }
 
-    const fn bit(self, n: u32) -> u32 {
-        ((self.0 as u32) >> n) & 1
+    const fn bit(self, n: Word) -> Word {
+        ((self.0 as Word) >> n) & 1
     }
 
     /// CI's six-bit immediate: `inst[12]` and `inst[6:2]`, sign-extended.
     const fn imm6(self) -> i32 {
-        let v = (self.bit(12) << 5) | ((self.0 as u32 >> 2) & 0b1_1111);
+        let v = (self.bit(12) << 5) | ((self.0 as Word >> 2) & 0b1_1111);
         sign_shift_extend(v, 5)
     }
 
@@ -157,16 +157,16 @@ impl Half {
     const fn lw_offset(self) -> i32 {
         let word = (self.bit(5) << 4)
             | (self.bit(12) << 3)
-            | (((self.0 as u32 >> 10) & 0b11) << 1)
+            | (((self.0 as Word >> 10) & 0b11) << 1)
             | self.bit(6);
         (word << 2) as i32
     }
 
     /// C.ADDI4SPN's immediate: `inst[10:7], inst[12:11], inst[5], inst[6], 00`. The two low zeros
     /// are part of the field, so this is already a byte offset and 1020 is the top of its range.
-    const fn addi4spn(self) -> u32 {
-        (((self.0 as u32 >> 7) & 0b1111) << 6)
-            | (((self.0 as u32 >> 11) & 0b11) << 4)
+    const fn addi4spn(self) -> Word {
+        (((self.0 as Word >> 7) & 0b1111) << 6)
+            | (((self.0 as Word >> 11) & 0b11) << 4)
             | (self.bit(5) << 3)
             | (self.bit(6) << 2)
     }
@@ -176,11 +176,11 @@ impl Half {
     const fn cj_offset(self) -> i32 {
         let v = (self.bit(12) << 11)
             | (self.bit(11) << 4)
-            | (((self.0 as u32 >> 9) & 0b11) << 8)
+            | (((self.0 as Word >> 9) & 0b11) << 8)
             | (self.bit(8) << 10)
             | (self.bit(7) << 6)
             | (self.bit(6) << 7)
-            | (((self.0 as u32 >> 3) & 0b111) << 1)
+            | (((self.0 as Word >> 3) & 0b111) << 1)
             | (self.bit(2) << 5);
         sign_shift_extend(v, 11)
     }
@@ -188,17 +188,17 @@ impl Half {
     /// The CB displacement: `inst[12], inst[6:5], inst[2], inst[11:10], inst[4:3], 0`.
     const fn cb_offset(self) -> i32 {
         let v = (self.bit(12) << 8)
-            | (((self.0 as u32 >> 10) & 0b11) << 3)
-            | (((self.0 as u32 >> 5) & 0b11) << 6)
-            | (((self.0 as u32 >> 3) & 0b11) << 1)
+            | (((self.0 as Word >> 10) & 0b11) << 3)
+            | (((self.0 as Word >> 5) & 0b11) << 6)
+            | (((self.0 as Word >> 3) & 0b11) << 1)
             | (self.bit(2) << 5);
         sign_shift_extend(v, 8)
     }
 
     /// The stack-relative LWSP offset: `inst[3:2], inst[12], inst[6:4], 00`.
     const fn lwsp_offset(self) -> i32 {
-        (((((self.0 as u32 >> 2) & 0b11) << 4) | (self.bit(12) << 3)
-            | ((self.0 as u32 >> 4) & 0b111))
+        (((((self.0 as Word >> 2) & 0b11) << 4) | (self.bit(12) << 3)
+            | ((self.0 as Word >> 4) & 0b111))
             << 2) as i32
     }
 
@@ -206,7 +206,7 @@ impl Half {
     const fn swsp_offset(self) -> i32 {
         let word = (self.bit(8) << 5)
             | (self.bit(7) << 4)
-            | ((self.0 as u32 >> 9) & 0b1111);
+            | ((self.0 as Word >> 9) & 0b1111);
         (word << 2) as i32
     }
 }
@@ -576,7 +576,7 @@ pub enum Csr {
 }
 
 impl Csr {
-    pub const fn address(self) -> u32 {
+    pub const fn address(self) -> Word {
         match self {
             Csr::Mstatus => 0x300,
             Csr::Mie => 0x304,
@@ -589,7 +589,7 @@ impl Csr {
         }
     }
 
-    pub const fn from_address(address: u32) -> Option<Csr> {
+    pub const fn from_address(address: Word) -> Option<Csr> {
         match address {
             0x300 => Some(Csr::Mstatus),
             0x304 => Some(Csr::Mie),
@@ -638,7 +638,7 @@ impl Interrupt {
     ];
 
     /// The bit of `mie` and `mip`.
-    pub const fn bit(self) -> u32 {
+    pub const fn bit(self) -> Word {
         match self {
             Interrupt::MachineSoftware => 1 << 3,
             Interrupt::MachineTimer => 1 << 7,
@@ -647,7 +647,7 @@ impl Interrupt {
     }
 
     /// `mcause` with the interrupt bit set — the only place bit 31 is written.
-    pub const fn cause(self) -> u32 {
+    pub const fn cause(self) -> Word {
         1 << 31
             | match self {
                 Interrupt::MachineSoftware => 3,
@@ -667,23 +667,23 @@ impl Interrupt {
 
 /// The bits of `mstatus` this core implements.
 ///
-/// A raw `u32` with `1 << 3` spelled at each call site is how a core ends up handling one
+/// A raw `Word` with `1 << 3` spelled at each call site is how a core ends up handling one
 /// interrupt and then ignoring every later one: `mret` has to put back exactly what trap entry
 /// took away, and the two transitions are the only code that touches these bits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Mstatus(pub u32);
+pub struct Mstatus(pub Word);
 
 impl Mstatus {
     /// Global interrupt enable.
-    const MIE: u32 = 1 << 3;
+    const MIE: Word = 1 << 3;
     /// The enable `mret` restores.
-    const MPIE: u32 = 1 << 7;
+    const MPIE: Word = 1 << 7;
     /// The mode `mret` returns to. Machine, because there is no other mode yet.
-    const MPP: u32 = 0b11 << 11;
+    const MPP: Word = 0b11 << 11;
 
     /// Every bit software may write. The rest read as zero rather than as a claim this core
     /// cannot honour.
-    pub const IMPLEMENTED: u32 = Self::MIE | Self::MPIE | Self::MPP;
+    pub const IMPLEMENTED: Word = Self::MIE | Self::MPIE | Self::MPP;
 
     /// The state a boot program reaches just before it takes its first interrupt: everything
     /// implemented turned off except the global enable.
@@ -713,17 +713,17 @@ impl Mstatus {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Csrs {
     pub mstatus: Mstatus,
-    pub mie: u32,
-    pub mtvec: u32,
-    pub mscratch: u32,
-    pub mepc: u32,
-    pub mcause: u32,
-    pub mtval: u32,
-    pub mip: u32,
+    pub mie: Word,
+    pub mtvec: Word,
+    pub mscratch: Word,
+    pub mepc: Word,
+    pub mcause: Word,
+    pub mtval: Word,
+    pub mip: Word,
 }
 
 impl Csrs {
-    pub const fn read(&self, csr: Csr) -> u32 {
+    pub const fn read(&self, csr: Csr) -> Word {
         match csr {
             Csr::Mstatus => self.mstatus.0,
             Csr::Mie => self.mie,
@@ -736,7 +736,7 @@ impl Csrs {
         }
     }
 
-    pub const fn write(&mut self, csr: Csr, value: u32) {
+    pub const fn write(&mut self, csr: Csr, value: Word) {
         match csr {
             Csr::Mstatus => self.mstatus = Mstatus(value & Mstatus::IMPLEMENTED),
             Csr::Mie => self.mie = value,
@@ -789,7 +789,7 @@ impl Amo {
     }
 
     /// The five-bit operation code, which is what the encoding splits on.
-    pub const fn funct5(self) -> u32 {
+    pub const fn funct5(self) -> Word {
         match self {
             Amo::Add => 0b00000,
             Amo::Swap => 0b00001,

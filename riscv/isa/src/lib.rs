@@ -19,6 +19,13 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::{String, ToString};
 
+/// The width the crate is instantiated at.
+///
+/// One line, and it is the only place a width is written down: `Xlen`, the shift mask, the
+/// register file and the bus are all this type. An instruction encoding is one word here, so
+/// the decoder reads and writes it too.
+pub type Word = u32;
+
 /// The instruction formats: how the immediate is spread through the word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Format {
@@ -329,7 +336,7 @@ pub enum Csr {
 }
 
 impl Csr {
-    pub const fn address(self) -> u32 {
+    pub const fn address(self) -> Word {
         match self {
             Csr::Mstatus => 0x300,
             Csr::Mie => 0x304,
@@ -342,7 +349,7 @@ impl Csr {
         }
     }
 
-    pub const fn from_address(address: u32) -> Option<Csr> {
+    pub const fn from_address(address: Word) -> Option<Csr> {
         match address {
             0x300 => Some(Csr::Mstatus),
             0x304 => Some(Csr::Mie),
@@ -391,7 +398,7 @@ impl Interrupt {
     ];
 
     /// The bit of `mie` and `mip`.
-    pub const fn bit(self) -> u32 {
+    pub const fn bit(self) -> Word {
         match self {
             Interrupt::MachineSoftware => 1 << 3,
             Interrupt::MachineTimer => 1 << 7,
@@ -400,7 +407,7 @@ impl Interrupt {
     }
 
     /// `mcause` with the interrupt bit set — the only place bit 31 is written.
-    pub const fn cause(self) -> u32 {
+    pub const fn cause(self) -> Word {
         1 << 31
             | match self {
                 Interrupt::MachineSoftware => 3,
@@ -420,23 +427,23 @@ impl Interrupt {
 
 /// The bits of `mstatus` this core implements.
 ///
-/// A raw `u32` with `1 << 3` spelled at each call site is how a core ends up handling one
+/// A raw `Word` with `1 << 3` spelled at each call site is how a core ends up handling one
 /// interrupt and then ignoring every later one: `mret` has to put back exactly what trap entry
 /// took away, and the two transitions are the only code that touches these bits.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Mstatus(pub u32);
+pub struct Mstatus(pub Word);
 
 impl Mstatus {
     /// Global interrupt enable.
-    const MIE: u32 = 1 << 3;
+    const MIE: Word = 1 << 3;
     /// The enable `mret` restores.
-    const MPIE: u32 = 1 << 7;
+    const MPIE: Word = 1 << 7;
     /// The mode `mret` returns to. Machine, because there is no other mode yet.
-    const MPP: u32 = 0b11 << 11;
+    const MPP: Word = 0b11 << 11;
 
     /// Every bit software may write. The rest read as zero rather than as a claim this core
     /// cannot honour.
-    pub const IMPLEMENTED: u32 = Self::MIE | Self::MPIE | Self::MPP;
+    pub const IMPLEMENTED: Word = Self::MIE | Self::MPIE | Self::MPP;
 
     /// The state a boot program reaches just before it takes its first interrupt: everything
     /// implemented turned off except the global enable.
@@ -466,17 +473,17 @@ impl Mstatus {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Csrs {
     pub mstatus: Mstatus,
-    pub mie: u32,
-    pub mtvec: u32,
-    pub mscratch: u32,
-    pub mepc: u32,
-    pub mcause: u32,
-    pub mtval: u32,
-    pub mip: u32,
+    pub mie: Word,
+    pub mtvec: Word,
+    pub mscratch: Word,
+    pub mepc: Word,
+    pub mcause: Word,
+    pub mtval: Word,
+    pub mip: Word,
 }
 
 impl Csrs {
-    pub const fn read(&self, csr: Csr) -> u32 {
+    pub const fn read(&self, csr: Csr) -> Word {
         match csr {
             Csr::Mstatus => self.mstatus.0,
             Csr::Mie => self.mie,
@@ -489,7 +496,7 @@ impl Csrs {
         }
     }
 
-    pub const fn write(&mut self, csr: Csr, value: u32) {
+    pub const fn write(&mut self, csr: Csr, value: Word) {
         match csr {
             Csr::Mstatus => self.mstatus = Mstatus(value & Mstatus::IMPLEMENTED),
             Csr::Mie => self.mie = value,
@@ -542,7 +549,7 @@ impl Amo {
     }
 
     /// The five-bit operation code, which is what the encoding splits on.
-    pub const fn funct5(self) -> u32 {
+    pub const fn funct5(self) -> Word {
         match self {
             Amo::Add => 0b00000,
             Amo::Swap => 0b00001,
@@ -644,7 +651,7 @@ impl Xreg {
 
 /// The U-format immediate, already in the top twenty bits of a word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct UImm(pub u32);
+pub struct UImm(pub Word);
 
 /// A sign-extended 12-bit immediate.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -657,6 +664,14 @@ pub struct Offset(pub i32);
 /// A shift amount, 0 to 31.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Shamt(pub u8);
+
+impl Shamt {
+    /// The bits a shift amount can reach: however many bits it takes to index a word.
+    ///
+    /// `0x1f` on this machine, and the one place the width of the word used to be written down
+    /// beside the type that names it.
+    pub const MASK: Word = (1 << Word::BITS.trailing_zeros()) - 1;
+}
 
 /// One instruction, with the operands its family actually has.
 ///
@@ -748,7 +763,7 @@ pub enum Instr {
         zimm: u8,
     },
     Fence {
-        imm: u32,
+        imm: Word,
     },
     Ecall,
     Ebreak,
@@ -759,16 +774,16 @@ pub enum Instr {
 ///
 /// The simulator calls these, and the hardware's generated ALU is checked against them — so an
 /// operator has exactly one meaning and the two implementations are diffed rather than trusted.
-pub const fn alu(k: Alu, a: u32, b: u32) -> u32 {
+pub const fn alu(k: Alu, a: Word, b: Word) -> Word {
     match k {
         Alu::Add => a.wrapping_add(b),
         Alu::Sub => a.wrapping_sub(b),
-        Alu::Sll => a << (b & 0x1f),
-        Alu::Slt => ((a as i32) < (b as i32)) as u32,
-        Alu::Sltu => (a < b) as u32,
+        Alu::Sll => a << (b & Shamt::MASK),
+        Alu::Slt => ((a as i32) < (b as i32)) as Word,
+        Alu::Sltu => (a < b) as Word,
         Alu::Xor => a ^ b,
-        Alu::Srl => a >> (b & 0x1f),
-        Alu::Sra => ((a as i32) >> (b & 0x1f)) as u32,
+        Alu::Srl => a >> (b & Shamt::MASK),
+        Alu::Sra => ((a as i32) >> (b & Shamt::MASK)) as Word,
         Alu::Or => a | b,
         Alu::And => a & b,
     }
@@ -792,7 +807,7 @@ pub const fn alu(k: Alu, a: u32, b: u32) -> u32 {
 /// The cases are the ones an implementation gets wrong: the sign boundary, the shift amount being
 /// masked rather than saturating, and the two operators whose names differ by one letter and whose
 /// meaning differs by signedness.
-pub const ALU_SPEC: &[(Alu, u32, u32, u32)] = &[
+pub const ALU_SPEC: &[(Alu, Word, Word, Word)] = &[
     // add: wraps, and crosses the sign boundary without caring
     (Alu::Add, 0, 0, 0),
     (Alu::Add, 0xffff_ffff, 1, 0),
@@ -822,7 +837,7 @@ pub const ALU_SPEC: &[(Alu, u32, u32, u32)] = &[
 
 /// The register-immediate arithmetic, where the trap is that `sltiu` compares the *bit pattern*
 /// and `slti` compares the number. Same name, one letter apart.
-pub const ALU_IMM_SPEC: &[(AluImm, u32, i32, u32)] = &[
+pub const ALU_IMM_SPEC: &[(AluImm, Word, i32, Word)] = &[
     (AluImm::Add, 0xffff_ffff, 1, 0),
     (AluImm::Slt, 1, -1, 0),
     (AluImm::Sltu, 1, -1, 1),
@@ -855,23 +870,23 @@ const _: () = {
 
 /// The register-immediate forms. `slti` compares against the signed immediate and `sltiu` against
 /// its bit pattern, which is the ISA's own inconsistency and not a typo here.
-pub const fn alu_imm(k: AluImm, a: u32, imm: i32) -> u32 {
+pub const fn alu_imm(k: AluImm, a: Word, imm: i32) -> Word {
     match k {
-        AluImm::Add => a.wrapping_add(imm as u32),
-        AluImm::Slt => ((a as i32) < imm) as u32,
-        AluImm::Sltu => (a < imm as u32) as u32,
-        AluImm::Xor => a ^ (imm as u32),
-        AluImm::Or => a | (imm as u32),
-        AluImm::And => a & (imm as u32),
+        AluImm::Add => a.wrapping_add(imm as Word),
+        AluImm::Slt => ((a as i32) < imm) as Word,
+        AluImm::Sltu => (a < imm as Word) as Word,
+        AluImm::Xor => a ^ (imm as Word),
+        AluImm::Or => a | (imm as Word),
+        AluImm::And => a & (imm as Word),
     }
 }
 
 /// The three shifts, whose amount is a field rather than a register.
-pub const fn shift(k: Shift, a: u32, shamt: u32) -> u32 {
+pub const fn shift(k: Shift, a: Word, shamt: Word) -> Word {
     match k {
-        Shift::Sll => a << (shamt & 0x1f),
-        Shift::Srl => a >> (shamt & 0x1f),
-        Shift::Sra => ((a as i32) >> (shamt & 0x1f)) as u32,
+        Shift::Sll => a << (shamt & Shamt::MASK),
+        Shift::Srl => a >> (shamt & Shamt::MASK),
+        Shift::Sra => ((a as i32) >> (shamt & Shamt::MASK)) as Word,
     }
 }
 
@@ -967,62 +982,62 @@ impl Instr {
     ///
     /// `const` so a program can be a `const` array of `Instr` and reach the hardware already
     /// encoded — which is what the hand-assembled ROM used to be.
-    pub const fn encode(self) -> u32 {
+    pub const fn encode(self) -> Word {
         let op = self.op();
         let (opcode, format, funct3, funct7, discriminator) = match encoding(op) {
             Some(found) => found,
             None => panic!("instruction is not in the table"),
         };
         let (rd, rs1, rs2, imm) = match self {
-            Instr::Upper { rd, imm, .. } => (rd.number() as u32, 0, 0, imm.0),
-            Instr::Jump { rd, target } => (rd.number() as u32, 0, 0, target.0 as u32),
+            Instr::Upper { rd, imm, .. } => (rd.number() as Word, 0, 0, imm.0),
+            Instr::Jump { rd, target } => (rd.number() as Word, 0, 0, target.0 as Word),
             Instr::Jalr { rd, base, offset } => {
-                (rd.number() as u32, base.number() as u32, 0, offset.0 as u32)
+                (rd.number() as Word, base.number() as Word, 0, offset.0 as Word)
             }
             Instr::Branch {
                 rs1, rs2, target, ..
-            } => (0, rs1.number() as u32, rs2.number() as u32, target.0 as u32),
+            } => (0, rs1.number() as Word, rs2.number() as Word, target.0 as Word),
             Instr::Load {
                 rd, base, offset, ..
-            } => (rd.number() as u32, base.number() as u32, 0, offset.0 as u32),
+            } => (rd.number() as Word, base.number() as Word, 0, offset.0 as Word),
             Instr::Store {
                 base, src, offset, ..
             } => (
                 0,
-                base.number() as u32,
-                src.number() as u32,
-                offset.0 as u32,
+                base.number() as Word,
+                src.number() as Word,
+                offset.0 as Word,
             ),
             Instr::AluImm { rd, rs1, imm, .. } => {
-                (rd.number() as u32, rs1.number() as u32, 0, imm.0 as u32)
+                (rd.number() as Word, rs1.number() as Word, 0, imm.0 as Word)
             }
             Instr::Shift { rd, rs1, shamt, .. } => {
-                (rd.number() as u32, rs1.number() as u32, 0, shamt.0 as u32)
+                (rd.number() as Word, rs1.number() as Word, 0, shamt.0 as Word)
             }
             Instr::Amo { rd, rs1, rs2, .. } => (
-                rd.number() as u32,
-                rs1.number() as u32,
-                rs2.number() as u32,
+                rd.number() as Word,
+                rs1.number() as Word,
+                rs2.number() as Word,
                 0,
             ),
             Instr::Mul { rd, rs1, rs2, .. } => (
-                rd.number() as u32,
-                rs1.number() as u32,
-                rs2.number() as u32,
+                rd.number() as Word,
+                rs1.number() as Word,
+                rs2.number() as Word,
                 0,
             ),
             Instr::Alu { rd, rs1, rs2, .. } => (
-                rd.number() as u32,
-                rs1.number() as u32,
-                rs2.number() as u32,
+                rd.number() as Word,
+                rs1.number() as Word,
+                rs2.number() as Word,
                 0,
             ),
             // The CSR address rides in the immediate field, which is where the encoding puts it.
             Instr::Csr { rd, csr, src, .. } => {
-                (rd.number() as u32, src.number() as u32, 0, csr.address())
+                (rd.number() as Word, src.number() as Word, 0, csr.address())
             }
             Instr::CsrImm { rd, csr, zimm, .. } => {
-                (rd.number() as u32, zimm as u32, 0, csr.address())
+                (rd.number() as Word, zimm as Word, 0, csr.address())
             }
             Instr::Fence { imm } => (0, 0, 0, imm),
             // `ecall` and `ebreak` are told apart by the immediate field, and the table is
@@ -1034,7 +1049,7 @@ impl Instr {
 }
 
 /// Where an instruction lives: its opcode, its format, and the discriminator bits to write.
-const fn encoding(op: Op) -> Option<(u32, Format, u32, u32, u32)> {
+const fn encoding(op: Op) -> Option<(Word, Format, Word, Word, Word)> {
     let mut c = 0;
     while c < RV32IM.len() {
         let class = RV32IM[c];
@@ -1070,7 +1085,7 @@ const fn encoding(op: Op) -> Option<(u32, Format, u32, u32, u32)> {
 
 /// What a CSR instruction writes: `csrrw` replaces, `csrrs` sets the given bits, `csrrc` clears
 /// them. The immediate forms are the same three rules with an immediate instead of a register.
-const fn csr_write(k: CsrOp, old: u32, value: u32) -> u32 {
+const fn csr_write(k: CsrOp, old: Word, value: Word) -> Word {
     match k {
         CsrOp::Rw | CsrOp::Rwi => value,
         CsrOp::Rs | CsrOp::Rsi => old | value,
@@ -1096,9 +1111,9 @@ const fn div(a: i32, b: i32) -> i32 {
 }
 
 #[allow(clippy::manual_checked_ops)]
-const fn divu(a: u32, b: u32) -> u32 {
+const fn divu(a: Word, b: Word) -> Word {
     if b == 0 {
-        u32::MAX
+        Word::MAX
     } else {
         a / b
     }
@@ -1116,7 +1131,7 @@ const fn rem(a: i32, b: i32) -> i32 {
 }
 
 #[allow(clippy::manual_checked_ops)]
-const fn remu(a: u32, b: u32) -> u32 {
+const fn remu(a: Word, b: Word) -> Word {
     if b == 0 {
         a
     } else {
@@ -1126,7 +1141,7 @@ const fn remu(a: u32, b: u32) -> u32 {
 
 /// The wildcard arm in an `Amo` match that the table says cannot happen. A panic is the honest
 /// answer: a row reached here that the table does not describe.
-const fn unreachable_is_a_table_bug() -> u32 {
+const fn unreachable_is_a_table_bug() -> Word {
     panic!("lr/sc handled above")
 }
 
@@ -1157,15 +1172,15 @@ const fn same_upper(a: Upper, b: Upper) -> bool {
 /// Pack one word: the format decides where the immediate's bits go.
 #[allow(clippy::too_many_arguments)]
 const fn pack(
-    opcode: u32,
+    opcode: Word,
     format: Format,
-    funct3: u32,
-    funct7: u32,
-    rd: u32,
-    rs1: u32,
-    rs2: u32,
-    imm: u32,
-) -> u32 {
+    funct3: Word,
+    funct7: Word,
+    rd: Word,
+    rs1: Word,
+    rs2: Word,
+    imm: Word,
+) -> Word {
     match format {
         Format::R => {
             (funct7 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
@@ -1291,20 +1306,20 @@ impl core::fmt::Display for Instr {
 /// The numbers are the ISA's (`mcause` values), written once here rather than at each raise site.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trap {
-    Illegal(u32),
-    LoadMisaligned(u32),
-    StoreMisaligned(u32),
+    Illegal(Word),
+    LoadMisaligned(Word),
+    StoreMisaligned(Word),
     Ecall,
     Ebreak,
     Interrupt(Interrupt),
     /// A jump to an odd address. With sixteen-bit instructions, two is the alignment that
     /// matters, and the bus no longer catches this for us.
-    InstructionMisaligned(u32),
+    InstructionMisaligned(Word),
 }
 
 impl Trap {
     /// What `mcause` says.
-    pub const fn cause(self) -> u32 {
+    pub const fn cause(self) -> Word {
         match self {
             Trap::InstructionMisaligned(_) => 0,
             Trap::Illegal(_) => 2,
@@ -1317,7 +1332,7 @@ impl Trap {
     }
 
     /// What `mtval` says: the offending word or address where there is one.
-    pub const fn value(self) -> u32 {
+    pub const fn value(self) -> Word {
         match self {
             Trap::Illegal(word) => word,
             Trap::LoadMisaligned(addr)
@@ -1335,7 +1350,7 @@ impl Trap {
 /// `Copy` so a const fn can read a row out of the table; the rows are plain data.
 #[derive(Clone, Copy)]
 pub struct Class {
-    pub opcode: u32,
+    pub opcode: Word,
     pub format: Format,
     pub rows: &'static [Row],
 }
@@ -1347,19 +1362,19 @@ pub struct Class {
 #[derive(Clone, Copy)]
 pub struct Row {
     pub op: Op,
-    pub funct3: Option<u32>,
+    pub funct3: Option<Word>,
     /// `Some` where the opcode splits on the top five bits (the A extension). `funct7` cannot
     /// stand in: its low two bits are the aq/rl ordering flags, which this machine does not use
     /// but a program may set.
-    pub funct5: Option<u32>,
-    pub funct7: Option<u32>,
+    pub funct5: Option<Word>,
+    pub funct7: Option<Word>,
     /// The immediate field has to equal this. Only the privileged instructions need it,
     /// and it is the field `csrrw` will spend on its CSR number.
-    pub imm: Option<u32>,
+    pub imm: Option<Word>,
 }
 
 impl Class {
-    pub const fn new(opcode: u32, format: Format, rows: &'static [Row]) -> Class {
+    pub const fn new(opcode: Word, format: Format, rows: &'static [Row]) -> Class {
         Class {
             opcode,
             format,
@@ -1371,7 +1386,7 @@ impl Class {
 impl Row {
     /// The twelve bits above the register fields: funct7, or funct5 with its two ordering bits,
     /// plus the immediate that separates the privileged instructions.
-    pub const fn high(&self) -> u32 {
+    pub const fn high(&self) -> Word {
         let low = match self.imm {
             Some(imm) => imm,
             None => 0,
@@ -1396,7 +1411,7 @@ pub const fn plain(op: Op) -> Row {
 }
 
 /// `funct3` decides: loads, stores, branches, ALU-immediate.
-pub const fn f3(op: Op, funct3: u32) -> Row {
+pub const fn f3(op: Op, funct3: Word) -> Row {
     Row {
         op,
         funct3: Some(funct3),
@@ -1407,7 +1422,7 @@ pub const fn f3(op: Op, funct3: u32) -> Row {
 }
 
 /// `funct3` and `funct7` decide: R-type, and the shifts.
-pub const fn f7(op: Op, funct3: u32, funct7: u32) -> Row {
+pub const fn f7(op: Op, funct3: Word, funct7: Word) -> Row {
     Row {
         op,
         funct3: Some(funct3),
@@ -1419,7 +1434,7 @@ pub const fn f7(op: Op, funct3: u32, funct7: u32) -> Row {
 
 /// `funct5` decides: the atomic extensions, whose top five bits name the operation and whose next
 /// two are the aq/rl flags.
-pub const fn f5(op: Op, funct3: u32, funct5: u32) -> Row {
+pub const fn f5(op: Op, funct3: Word, funct5: Word) -> Row {
     Row {
         op,
         funct3: Some(funct3),
@@ -1431,7 +1446,7 @@ pub const fn f5(op: Op, funct3: u32, funct5: u32) -> Row {
 
 /// The immediate field decides too: `ecall`, `ebreak`, and the privileged instructions that
 /// share their opcode with the CSR instructions.
-pub const fn imm(op: Op, funct3: u32, funct7: u32, imm: u32) -> Row {
+pub const fn imm(op: Op, funct3: Word, funct7: Word, imm: Word) -> Row {
     Row {
         op,
         funct3: Some(funct3),
@@ -1575,20 +1590,20 @@ pub fn count() -> usize {
 }
 
 /// Sign-extend the low `bits` of `value`.
-const fn sext(value: u32, bits: u32) -> u32 {
+const fn sext(value: Word, bits: Word) -> Word {
     let shift = 32 - bits;
-    (((value << shift) as i32) >> shift) as u32
+    (((value << shift) as i32) >> shift) as Word
 }
 
-const fn imm_i(w: u32) -> u32 {
+const fn imm_i(w: Word) -> Word {
     sext(w >> 20, 12)
 }
 
-const fn imm_s(w: u32) -> u32 {
+const fn imm_s(w: Word) -> Word {
     sext(((w >> 25) << 5) | ((w >> 7) & 0x1f), 12)
 }
 
-const fn imm_b(w: u32) -> u32 {
+const fn imm_b(w: Word) -> Word {
     let hi = ((w >> 31) & 1) << 12;
     let mid = ((w >> 7) & 1) << 11;
     let lo = ((w >> 25) & 0x3f) << 5;
@@ -1600,7 +1615,7 @@ const fn imm_b(w: u32) -> u32 {
 ///
 /// The helpers below are the per-format shuffles; this is the one place the format column of the
 /// table is consulted for them, so a rendered extraction has a single thing to agree with.
-pub const fn immediate(word: u32, format: Format) -> i32 {
+pub const fn immediate(word: Word, format: Format) -> i32 {
     match format {
         Format::R => 0,
         Format::I => imm_i(word) as i32,
@@ -1611,11 +1626,11 @@ pub const fn immediate(word: u32, format: Format) -> i32 {
     }
 }
 
-const fn imm_u(w: u32) -> u32 {
+const fn imm_u(w: Word) -> Word {
     w & 0xffff_f000
 }
 
-const fn imm_j(w: u32) -> u32 {
+const fn imm_j(w: Word) -> Word {
     let hi = ((w >> 31) & 1) << 20;
     let ten = ((w >> 12) & 0xff) << 12;
     let one = ((w >> 20) & 1) << 11;
@@ -1627,12 +1642,14 @@ const fn imm_j(w: u32) -> u32 {
 ///
 /// The table is a parameter so an extension can be decoded — or a test can decode a smaller
 /// world — without the decoder knowing about either.
-pub const fn decode_in(table: &[Class], word: u32) -> Result<Instr, Trap> {
+pub const fn decode_in(table: &[Class], word: Word) -> Result<Instr, Trap> {
     let opcode = word & 0x7f;
     let funct3 = (word >> 12) & 0x7;
     let funct7 = word >> 25;
     let funct5 = word >> 27;
     // The immediate field, for the instructions told apart by it.
+    // Register fields are five bits on every RISC-V machine: widening the word does not widen
+    // the register file, so `0x1f` here is the register file's number and not the word's.
     let imm_field = (word >> 20) & 0x1f;
     let rd = Xreg::new(((word >> 7) & 0x1f) as u8);
     let rs1 = Xreg::new(((word >> 15) & 0x1f) as u8);
@@ -1665,7 +1682,7 @@ pub const fn decode_in(table: &[Class], word: u32) -> Result<Instr, Trap> {
 }
 
 /// Decode against the set this machine implements.
-pub const fn decode(word: u32) -> Result<Instr, Trap> {
+pub const fn decode(word: Word) -> Result<Instr, Trap> {
     decode_in(RV32IM, word)
 }
 
@@ -1710,13 +1727,13 @@ impl Half {
         ((self.0 >> 2) & 0b1_1111) as u8
     }
 
-    const fn bit(self, n: u32) -> u32 {
-        ((self.0 as u32) >> n) & 1
+    const fn bit(self, n: Word) -> Word {
+        ((self.0 as Word) >> n) & 1
     }
 
     /// CI's six-bit immediate: `inst[12]` and `inst[6:2]`, sign-extended.
     const fn imm6(self) -> i32 {
-        let v = (self.bit(12) << 5) | ((self.0 as u32 >> 2) & 0b1_1111);
+        let v = (self.bit(12) << 5) | ((self.0 as Word >> 2) & 0b1_1111);
         sign_shift_extend(v, 5)
     }
 
@@ -1724,16 +1741,16 @@ impl Half {
     const fn lw_offset(self) -> i32 {
         let word = (self.bit(5) << 4)
             | (self.bit(12) << 3)
-            | (((self.0 as u32 >> 10) & 0b11) << 1)
+            | (((self.0 as Word >> 10) & 0b11) << 1)
             | self.bit(6);
         (word << 2) as i32
     }
 
     /// C.ADDI4SPN's immediate: `inst[10:7], inst[12:11], inst[5], inst[6], 00`. The two low zeros
     /// are part of the field, so this is already a byte offset and 1020 is the top of its range.
-    const fn addi4spn(self) -> u32 {
-        (((self.0 as u32 >> 7) & 0b1111) << 6)
-            | (((self.0 as u32 >> 11) & 0b11) << 4)
+    const fn addi4spn(self) -> Word {
+        (((self.0 as Word >> 7) & 0b1111) << 6)
+            | (((self.0 as Word >> 11) & 0b11) << 4)
             | (self.bit(5) << 3)
             | (self.bit(6) << 2)
     }
@@ -1743,11 +1760,11 @@ impl Half {
     const fn cj_offset(self) -> i32 {
         let v = (self.bit(12) << 11)
             | (self.bit(11) << 4)
-            | (((self.0 as u32 >> 9) & 0b11) << 8)
+            | (((self.0 as Word >> 9) & 0b11) << 8)
             | (self.bit(8) << 10)
             | (self.bit(7) << 6)
             | (self.bit(6) << 7)
-            | (((self.0 as u32 >> 3) & 0b111) << 1)
+            | (((self.0 as Word >> 3) & 0b111) << 1)
             | (self.bit(2) << 5);
         sign_shift_extend(v, 11)
     }
@@ -1755,17 +1772,17 @@ impl Half {
     /// The CB displacement: `inst[12], inst[6:5], inst[2], inst[11:10], inst[4:3], 0`.
     const fn cb_offset(self) -> i32 {
         let v = (self.bit(12) << 8)
-            | (((self.0 as u32 >> 10) & 0b11) << 3)
-            | (((self.0 as u32 >> 5) & 0b11) << 6)
-            | (((self.0 as u32 >> 3) & 0b11) << 1)
+            | (((self.0 as Word >> 10) & 0b11) << 3)
+            | (((self.0 as Word >> 5) & 0b11) << 6)
+            | (((self.0 as Word >> 3) & 0b11) << 1)
             | (self.bit(2) << 5);
         sign_shift_extend(v, 8)
     }
 
     /// The stack-relative LWSP offset: `inst[3:2], inst[12], inst[6:4], 00`.
     const fn lwsp_offset(self) -> i32 {
-        (((((self.0 as u32 >> 2) & 0b11) << 4) | (self.bit(12) << 3)
-            | ((self.0 as u32 >> 4) & 0b111))
+        (((((self.0 as Word >> 2) & 0b11) << 4) | (self.bit(12) << 3)
+            | ((self.0 as Word >> 4) & 0b111))
             << 2) as i32
     }
 
@@ -1773,7 +1790,7 @@ impl Half {
     const fn swsp_offset(self) -> i32 {
         let word = (self.bit(8) << 5)
             | (self.bit(7) << 4)
-            | ((self.0 as u32 >> 9) & 0b1111);
+            | ((self.0 as Word >> 9) & 0b1111);
         (word << 2) as i32
     }
 }
@@ -1781,7 +1798,7 @@ impl Half {
 // endregion: rvc-fields
 
 /// Sign-extend a value whose sign bit is at `top`, as a displacement.
-const fn sign_shift_extend(value: u32, top: u32) -> i32 {
+const fn sign_shift_extend(value: Word, top: Word) -> i32 {
     let sign = (value >> top) & 1;
     if sign == 1 {
         (value as i32) - (1 << (top + 1))
@@ -1860,7 +1877,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                     // sign-extended to thirty-two by the encoding's own definition — so the
                     // range is -512..496 and not the ±8 KiB the ten documented bits suggest.
                     let v = (h.bit(12) << 5)
-                        | (((h.0 as u32 >> 3) & 0b11) << 3)
+                        | (((h.0 as Word >> 3) & 0b11) << 3)
                         | (h.bit(5) << 2)
                         | (h.bit(2) << 1)
                         | h.bit(6);
@@ -1876,7 +1893,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                         })
                     }
                 } else {
-                    let v = (h.bit(12) << 5) | ((h.0 as u32 >> 2) & 0b1_1111);
+                    let v = (h.bit(12) << 5) | ((h.0 as Word >> 2) & 0b1_1111);
                     let imm = sign_shift_extend(v, 5);
                     if imm == 0 || h.reg() == 0 {
                         None
@@ -1884,7 +1901,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                         Some(Instr::Upper {
                             k: Upper::Lui,
                             rd: Xreg::new(h.reg()),
-                            imm: UImm((imm as u32) << 12),
+                            imm: UImm((imm as Word) << 12),
                         })
                     }
                 }
@@ -1892,7 +1909,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
             // C.SRLI, C.SRAI, C.ANDI, and the register-register group sharing bit 12.
             0b100 => match (h.0 >> 10) & 0b11 {
                 0b00 => {
-                    let shamt = (h.bit(12) << 5) | ((h.0 as u32 >> 2) & 0b1_1111);
+                    let shamt = (h.bit(12) << 5) | ((h.0 as Word >> 2) & 0b1_1111);
                     // Bit 5 of the count is a sixty-four-bit shift, which this core does not
                     // have: the same halfword is legal on RV64C and reserved on RV32C.
                     if shamt >= 32 {
@@ -1907,7 +1924,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                     }
                 }
                 0b01 => {
-                    let shamt = (h.bit(12) << 5) | ((h.0 as u32 >> 2) & 0b1_1111);
+                    let shamt = (h.bit(12) << 5) | ((h.0 as Word >> 2) & 0b1_1111);
                     // Bit 5 of the count is a sixty-four-bit shift, which this core does not
                     // have: the same halfword is legal on RV64C and reserved on RV32C.
                     if shamt >= 32 {
@@ -1971,7 +1988,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
         0b10 => match f3 {
             // C.SLLI
             0b000 => {
-                let shamt = (h.bit(12) << 5) | ((h.0 as u32 >> 2) & 0b1_1111);
+                let shamt = (h.bit(12) << 5) | ((h.0 as Word >> 2) & 0b1_1111);
                 if shamt >= 32 {
                     None
                 } else {
@@ -2055,7 +2072,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
 /// Turn a matched row into the node its family needs, with the operands that family has.
 /// `None` is an encoding the table's row cannot turn into an instruction: a CSR address this
 /// machine does not have.
-const fn build(op: Op, word: u32, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Option<Instr> {
+const fn build(op: Op, word: Word, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Option<Instr> {
     match op {
         Op::Upper(k) => Some(Instr::Upper {
             k,
@@ -2099,7 +2116,7 @@ const fn build(op: Op, word: u32, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Option<Inst
             k,
             rd,
             rs1,
-            shamt: Shamt(((word >> 20) & 0x1f) as u8),
+            shamt: Shamt(((word >> 20) & Shamt::MASK) as u8),
         }),
         Op::Alu(k) => Some(Instr::Alu { k, rd, rs1, rs2 }),
         Op::Mul(k) => Some(Instr::Mul { k, rd, rs1, rs2 }),
@@ -2134,7 +2151,7 @@ const fn build(op: Op, word: u32, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Option<Inst
     }
 }
 
-const fn matches_opt(got: Option<u32>, want: u32) -> bool {
+const fn matches_opt(got: Option<Word>, want: Word) -> bool {
     match got {
         None => true,
         Some(w) => w == want,
@@ -2142,7 +2159,7 @@ const fn matches_opt(got: Option<u32>, want: u32) -> bool {
 }
 
 /// A disassembly, for traces and tests. Wrong is better than silent, so unknown words say so.
-pub fn disassemble(word: u32) -> String {
+pub fn disassemble(word: Word) -> String {
     match decode(word) {
         Ok(instr) => instr.to_string(),
         Err(_) => format!("{word:08x} .word"),
@@ -2150,21 +2167,21 @@ pub fn disassemble(word: u32) -> String {
 }
 
 pub trait Bus {
-    fn read8(&mut self, addr: u32) -> u32;
-    fn read16(&mut self, addr: u32) -> u32;
-    fn read32(&mut self, addr: u32) -> u32;
-    fn write8(&mut self, addr: u32, value: u32);
-    fn write16(&mut self, addr: u32, value: u32);
-    fn write32(&mut self, addr: u32, value: u32);
+    fn read8(&mut self, addr: Word) -> Word;
+    fn read16(&mut self, addr: Word) -> Word;
+    fn read32(&mut self, addr: Word) -> Word;
+    fn write8(&mut self, addr: Word, value: Word);
+    fn write16(&mut self, addr: Word, value: Word);
+    fn write32(&mut self, addr: Word, value: Word);
 }
 
 /// The architectural state: the register file and the program counter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cpu {
-    pub regs: [u32; 32],
-    pub pc: u32,
+    pub regs: [Word; 32],
+    pub pc: Word,
     /// The address `lr.w` reserved, if any. `sc.w` succeeds only for this address.
-    pub reservation: Option<u32>,
+    pub reservation: Option<Word>,
     /// The machine-mode CSRs. Trap entry writes them; the CSR instructions are the only other
     /// way in.
     pub csrs: Csrs,
@@ -2199,12 +2216,12 @@ impl Cpu {
     }
 
     /// Read a register. `x0` is always zero.
-    fn get(&self, reg: Xreg) -> u32 {
+    fn get(&self, reg: Xreg) -> Word {
         self.regs[reg.index()]
     }
 
     /// Write a register. A write to `x0` is dropped, here and only here.
-    fn set(&mut self, reg: Xreg, value: u32) {
+    fn set(&mut self, reg: Xreg, value: Word) {
         if reg != Xreg::ZERO {
             self.regs[reg.index()] = value;
         }
@@ -2225,7 +2242,7 @@ impl Cpu {
     ///
     /// The two decoders are told apart by two bits, and that is the only place in the core that
     /// knows a compressed instruction is shorter: everything downstream sees an `Instr`.
-    pub fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, u32), Trap> {
+    pub fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, Word), Trap> {
         if self.pc & 1 != 0 {
             return Err(Trap::InstructionMisaligned(self.pc));
         }
@@ -2233,7 +2250,7 @@ impl Cpu {
         if half & 0b11 != 0b11 {
             return match expand(half) {
                 Some(instr) => Ok((instr, 2)),
-                None => Err(Trap::Illegal(half as u32)),
+                None => Err(Trap::Illegal(half as Word)),
             };
         }
         match decode(bus.read32(self.pc)) {
@@ -2284,10 +2301,10 @@ impl Cpu {
             }
             Instr::Jump { rd, target } => {
                 self.set(rd, next);
-                next = self.pc.wrapping_add(target.0 as u32);
+                next = self.pc.wrapping_add(target.0 as Word);
             }
             Instr::Jalr { rd, base, offset } => {
-                let target = self.get(base).wrapping_add(offset.0 as u32) & !1;
+                let target = self.get(base).wrapping_add(offset.0 as Word) & !1;
                 self.set(rd, next);
                 next = target;
             }
@@ -2307,7 +2324,7 @@ impl Cpu {
                     Branch::Geu => a >= b,
                 };
                 if taken {
-                    next = self.pc.wrapping_add(target.0 as u32);
+                    next = self.pc.wrapping_add(target.0 as Word);
                 }
             }
             Instr::Load {
@@ -2316,7 +2333,7 @@ impl Cpu {
                 base,
                 offset,
             } => {
-                let addr = self.get(base).wrapping_add(offset.0 as u32);
+                let addr = self.get(base).wrapping_add(offset.0 as Word);
                 // Width and sign belong to the member, and so does the alignment it requires.
                 let value = match k {
                     Load::B => sext(bus.read8(addr), 8),
@@ -2346,7 +2363,7 @@ impl Cpu {
                 src,
                 offset,
             } => {
-                let addr = self.get(base).wrapping_add(offset.0 as u32);
+                let addr = self.get(base).wrapping_add(offset.0 as Word);
                 let value = self.get(src);
                 match k {
                     Store::B => bus.write8(addr, value & 0xff),
@@ -2368,7 +2385,7 @@ impl Cpu {
                 self.set(rd, alu_imm(k, self.get(rs1), imm.0));
             }
             Instr::Shift { k, rd, rs1, shamt } => {
-                self.set(rd, shift(k, self.get(rs1), shamt.0 as u32));
+                self.set(rd, shift(k, self.get(rs1), shamt.0 as Word));
             }
             Instr::Alu { k, rd, rs1, rs2 } => {
                 self.set(rd, alu(k, self.get(rs1), self.get(rs2)));
@@ -2377,12 +2394,12 @@ impl Cpu {
                 let (a, b) = (self.get(rs1), self.get(rs2));
                 let value = match k {
                     Mul::Mul => a.wrapping_mul(b),
-                    Mul::Mulh => ((a as i32 as i64 * b as i32 as i64) >> 32) as u32,
-                    Mul::Mulhsu => ((a as i32 as i64 * b as i64) >> 32) as u32,
-                    Mul::Mulhu => ((a as u64 * b as u64) >> 32) as u32,
-                    Mul::Div => div(a as i32, b as i32) as u32,
+                    Mul::Mulh => ((a as i32 as i64 * b as i32 as i64) >> 32) as Word,
+                    Mul::Mulhsu => ((a as i32 as i64 * b as i64) >> 32) as Word,
+                    Mul::Mulhu => ((a as u64 * b as u64) >> 32) as Word,
+                    Mul::Div => div(a as i32, b as i32) as Word,
                     Mul::Divu => divu(a, b),
-                    Mul::Rem => rem(a as i32, b as i32) as u32,
+                    Mul::Rem => rem(a as i32, b as i32) as Word,
                     Mul::Remu => remu(a, b),
                 };
                 self.set(rd, value);
@@ -2404,7 +2421,7 @@ impl Cpu {
                             bus.write32(addr, self.get(rs2));
                             self.reservation = None;
                         }
-                        ok as u32
+                        ok as Word
                     }
                     _ => {
                         // Read, combine, write — the read-modify-write the A extension exists for.
@@ -2416,8 +2433,8 @@ impl Cpu {
                             Amo::Xor => old ^ other,
                             Amo::And => old & other,
                             Amo::Or => old | other,
-                            Amo::Min => (old as i32).min(other as i32) as u32,
-                            Amo::Max => (old as i32).max(other as i32) as u32,
+                            Amo::Min => (old as i32).min(other as i32) as Word,
+                            Amo::Max => (old as i32).max(other as i32) as Word,
                             Amo::Minu => old.min(other),
                             Amo::Maxu => old.max(other),
                             Amo::Lr | Amo::Sc => unreachable_is_a_table_bug(),
@@ -2442,7 +2459,7 @@ impl Cpu {
                 let old = self.csrs.read(csr);
                 // The immediate forms zero-extend the five-bit field, and csrrwi treats a zero
                 // zimm as "do not write", exactly as rs1 = x0 does for csrrw.
-                self.csrs.write(csr, csr_write(k, old, zimm as u32));
+                self.csrs.write(csr, csr_write(k, old, zimm as Word));
                 if k != CsrOp::Rwi || rd != Xreg::ZERO {
                     self.set(rd, old);
                 }
@@ -2473,7 +2490,7 @@ mod tests {
     ///
     /// The exception is the CSR family: its "immediate" is a CSR address, and only the addresses
     /// the machine has will decode, so the sample uses `mscratch`.
-    pub fn sample_word(class: &Class, row: &Row) -> u32 {
+    pub fn sample_word(class: &Class, row: &Row) -> Word {
         let funct3 = row.funct3.unwrap_or(0);
         let high = match row.op {
             Op::Csr(_) => Csr::Mscratch.address(),
@@ -2496,14 +2513,14 @@ mod tests {
         }
 
         /// Load words starting at a word index, for placing a handler away from the entry.
-        pub fn load_words_at(&mut self, index: usize, words: &[u32]) {
+        pub fn load_words_at(&mut self, index: usize, words: &[Word]) {
             for (i, w) in words.iter().enumerate() {
                 let at = (index + i) * 4;
                 self.bytes[at..at + 4].copy_from_slice(&w.to_le_bytes());
             }
         }
 
-        pub fn load_words(&mut self, words: &[u32]) {
+        pub fn load_words(&mut self, words: &[Word]) {
             for (i, w) in words.iter().enumerate() {
                 self.bytes[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
             }
@@ -2511,41 +2528,41 @@ mod tests {
     }
 
     impl Bus for Ram {
-        fn read8(&mut self, a: u32) -> u32 {
-            self.bytes[a as usize] as u32
+        fn read8(&mut self, a: Word) -> Word {
+            self.bytes[a as usize] as Word
         }
-        fn read16(&mut self, a: u32) -> u32 {
-            u16::from_le_bytes([self.bytes[a as usize], self.bytes[a as usize + 1]]) as u32
+        fn read16(&mut self, a: Word) -> Word {
+            u16::from_le_bytes([self.bytes[a as usize], self.bytes[a as usize + 1]]) as Word
         }
-        fn read32(&mut self, a: u32) -> u32 {
-            u32::from_le_bytes(self.bytes[a as usize..a as usize + 4].try_into().unwrap())
+        fn read32(&mut self, a: Word) -> Word {
+            Word::from_le_bytes(self.bytes[a as usize..a as usize + 4].try_into().unwrap())
         }
-        fn write8(&mut self, a: u32, v: u32) {
+        fn write8(&mut self, a: Word, v: Word) {
             self.bytes[a as usize] = v as u8;
             if (0x1000..0x2000).contains(&a) {
                 self.out.push(v as u8);
             }
         }
-        fn write16(&mut self, a: u32, v: u32) {
+        fn write16(&mut self, a: Word, v: Word) {
             self.bytes[a as usize..a as usize + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
-        fn write32(&mut self, a: u32, v: u32) {
+        fn write32(&mut self, a: Word, v: Word) {
             self.bytes[a as usize..a as usize + 4].copy_from_slice(&v.to_le_bytes());
         }
     }
 
-    const fn lui(rd: u32, imm20: u32) -> u32 {
+    const fn lui(rd: Word, imm20: Word) -> Word {
         (imm20 << 12) | (rd << 7) | 0x37
     }
-    const fn addi(rd: u32, rs1: u32, imm: i32) -> u32 {
-        ((imm as u32 & 0xfff) << 20) | (rs1 << 15) | (rd << 7) | 0x13
+    const fn addi(rd: Word, rs1: Word, imm: i32) -> Word {
+        ((imm as Word & 0xfff) << 20) | (rs1 << 15) | (rd << 7) | 0x13
     }
-    const fn sb(rs2: u32, rs1: u32, imm: i32) -> u32 {
-        let imm = imm as u32 & 0xfff;
+    const fn sb(rs2: Word, rs1: Word, imm: i32) -> Word {
+        let imm = imm as Word & 0xfff;
         ((imm >> 5) << 25) | (rs2 << 20) | (rs1 << 15) | ((imm & 0x1f) << 7) | 0x23
     }
-    const fn beq(rs1: u32, rs2: u32, imm: i32) -> u32 {
-        let imm = imm as u32;
+    const fn beq(rs1: Word, rs2: Word, imm: i32) -> Word {
+        let imm = imm as Word;
         (((imm >> 12) & 1) << 31)
             | (((imm >> 5) & 0x3f) << 25)
             | (rs2 << 20)
@@ -2560,7 +2577,7 @@ mod tests {
     #[test]
     fn every_row_has_a_unique_encoding() {
         // Everything that tells one row from another.
-        type Encoding = (u32, Option<u32>, Option<u32>, Option<u32>);
+        type Encoding = (Word, Option<Word>, Option<Word>, Option<Word>);
         let mut seen: Vec<Encoding> = Vec::new();
         for class in RV32IM {
             for row in class.rows {
@@ -2718,7 +2735,7 @@ mod compile_time {
 
     /// The decoder runs at compile time, so a table can be checked where it is written and a
     /// generated file can name its instructions without waiting for a run.
-    const BEQ_WORD: u32 = 0b1100011;
+    const BEQ_WORD: Word = 0b1100011;
     const DECODED: Instr = match decode(BEQ_WORD) {
         Ok(d) => d,
         Err(_) => panic!("beq does not decode"),
@@ -2739,6 +2756,32 @@ mod compile_time {
         // And a bad word is a compile-time answer too, not a runtime surprise.
         const BAD: Result<Instr, Trap> = decode(0);
         assert!(BAD.is_err());
+    }
+}
+
+#[cfg(test)]
+mod width {
+    use super::*;
+
+    /// The crate is instantiated at one width, and every number that follows from it says so.
+    #[test]
+    fn the_width_is_written_once() {
+        assert_eq!(Word::BITS, 32);
+        assert_eq!(Shamt::MASK, 0x1f);
+        assert_eq!(Shamt::MASK, (1 << Word::BITS.trailing_zeros()) - 1);
+    }
+
+    /// The specification's answers are numbers a reader can check, whatever the operands are
+    /// called: every stated case, and not one of them moved when the type did.
+    #[test]
+    fn the_answers_are_the_stated_ones() {
+        assert!(!ALU_SPEC.is_empty() && !ALU_IMM_SPEC.is_empty());
+        for (k, a, b, want) in ALU_SPEC {
+            assert_eq!(alu(*k, *a, *b), *want, "{k:?} {a:#x} {b:#x}");
+        }
+        for (k, a, imm, want) in ALU_IMM_SPEC {
+            assert_eq!(alu_imm(*k, *a, *imm), *want, "{k:?} {a:#x} {imm}");
+        }
     }
 }
 
@@ -2875,7 +2918,7 @@ mod extension_m {
     use super::*;
 
     /// Run one M instruction and return what it wrote to `rd`.
-    fn run(instr: Instr, a: u32, b: u32) -> u32 {
+    fn run(instr: Instr, a: Word, b: Word) -> Word {
         let mut ram = crate::tests::Ram::new(0x100);
         // Put the encoded instruction at the reset vector.
         ram.load_words(&[instr.encode()]);
@@ -2909,16 +2952,16 @@ mod extension_m {
     fn multiply_is_the_low_and_high_halves() {
         assert_eq!(run(mul(Mul::Mul), 6, 7), 42);
         // -6 * 7 = -42, and the high word is the sign extension.
-        assert_eq!(run(mul(Mul::Mul), (-6i32) as u32, 7), (-42i32) as u32);
+        assert_eq!(run(mul(Mul::Mul), (-6i32) as Word, 7), (-42i32) as Word);
         assert_eq!(
-            run(mul(Mul::Mulh), (-6i32) as u32, 7),
-            u32::MAX,
+            run(mul(Mul::Mulh), (-6i32) as Word, 7),
+            Word::MAX,
             "high word of -42 is -1"
         );
-        assert_eq!(run(mul(Mul::Mulhu), u32::MAX, u32::MAX), u32::MAX - 1);
+        assert_eq!(run(mul(Mul::Mulhu), Word::MAX, Word::MAX), Word::MAX - 1);
         assert_eq!(
-            run(mul(Mul::Mulhsu), (-1i32) as u32, 2),
-            u32::MAX,
+            run(mul(Mul::Mulhsu), (-1i32) as Word, 2),
+            Word::MAX,
             "-1 * 2 as unsigned"
         );
     }
@@ -2926,24 +2969,24 @@ mod extension_m {
     /// The two rules a hand-written simulator gets wrong: division by zero, and `MIN / -1`.
     #[test]
     fn division_is_total() {
-        assert_eq!(run(mul(Mul::Div), 7, 0), u32::MAX, "x / 0 is -1");
-        assert_eq!(run(mul(Mul::Divu), 7, 0), u32::MAX, "x / 0 is all ones");
+        assert_eq!(run(mul(Mul::Div), 7, 0), Word::MAX, "x / 0 is -1");
+        assert_eq!(run(mul(Mul::Divu), 7, 0), Word::MAX, "x / 0 is all ones");
         assert_eq!(run(mul(Mul::Rem), 7, 0), 7, "x % 0 is x");
         assert_eq!(run(mul(Mul::Remu), 7, 0), 7, "x % 0 is x");
         assert_eq!(
-            run(mul(Mul::Div), i32::MIN as u32, (-1i32) as u32),
-            i32::MIN as u32,
+            run(mul(Mul::Div), i32::MIN as Word, (-1i32) as Word),
+            i32::MIN as Word,
             "MIN / -1 wraps to MIN rather than trapping"
         );
-        assert_eq!(run(mul(Mul::Rem), i32::MIN as u32, (-1i32) as u32), 0);
+        assert_eq!(run(mul(Mul::Rem), i32::MIN as Word, (-1i32) as Word), 0);
         assert_eq!(
-            run(mul(Mul::Div), (-7i32) as u32, 2),
-            (-3i32) as u32,
+            run(mul(Mul::Div), (-7i32) as Word, 2),
+            (-3i32) as Word,
             "truncates to zero"
         );
         assert_eq!(
-            run(mul(Mul::Rem), (-7i32) as u32, 2),
-            (-1i32) as u32,
+            run(mul(Mul::Rem), (-7i32) as Word, 2),
+            (-1i32) as Word,
             "sign follows the dividend"
         );
     }
@@ -2953,7 +2996,7 @@ mod extension_m {
     fn the_rules_stand_alone() {
         assert_eq!(div(i32::MIN, -1), i32::MIN);
         assert_eq!(rem(i32::MIN, -1), 0);
-        assert_eq!(divu(1, 0), u32::MAX);
+        assert_eq!(divu(1, 0), Word::MAX);
         assert_eq!(remu(1, 0), 1);
     }
 }
@@ -3170,19 +3213,19 @@ mod system {
                 }
 
                 if rd {
-                    assert_eq!(o.rd as u32, (word >> 7) & 0x1f, "{name} rd");
+                    assert_eq!(o.rd as Word, (word >> 7) & 0x1f, "{name} rd");
                 }
                 if rs1 {
-                    assert_eq!(o.rs1 as u32, (word >> 15) & 0x1f, "{name} rs1");
+                    assert_eq!(o.rs1 as Word, (word >> 15) & 0x1f, "{name} rs1");
                 }
                 if rs2 {
-                    assert_eq!(o.rs2 as u32, (word >> 20) & 0x1f, "{name} rs2");
+                    assert_eq!(o.rs2 as Word, (word >> 20) & 0x1f, "{name} rs2");
                 }
                 match instr {
                     // The I field carries funct7 above the amount, so only its low five bits are
                     // the operand.
                     Instr::Shift { .. } => {
-                        assert_eq!(o.imm, immediate(word, f) & 0x1f, "{name} shamt")
+                        assert_eq!(o.imm, immediate(word, f) & Shamt::MASK as i32, "{name} shamt")
                     }
                     _ => assert_eq!(o.imm, immediate(word, f), "{name} immediate"),
                 }
@@ -3199,7 +3242,7 @@ mod system {
         rd: bool,
         rs1: bool,
         rs2: bool,
-    ) -> u32 {
+    ) -> Word {
         let f3 = row.funct3.unwrap_or(0);
         let high = match row.op {
             Op::Csr(_) => 0x340,
@@ -3481,14 +3524,14 @@ mod extension_a {
     #[test]
     fn min_and_max_are_signed_or_not() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Min, 1, 2, 4)]);
-        ram.write32(0x200, (-1i32) as u32);
+        ram.write32(0x200, (-1i32) as Word);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(ram.read32(0x200), (-1i32) as u32, "signed min: -1 < 1");
+        assert_eq!(ram.read32(0x200), (-1i32) as Word, "signed min: -1 < 1");
 
         let (mut ram, mut cpu) = machine(&[amo(Amo::Minu, 1, 2, 4)]);
-        ram.write32(0x200, (-1i32) as u32);
+        ram.write32(0x200, (-1i32) as Word);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
         cpu.step(&mut ram).unwrap();
