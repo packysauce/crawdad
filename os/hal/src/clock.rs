@@ -384,6 +384,7 @@ mod tests {
     /// beside the future.
     #[test]
     fn a_pending_future_costs_edges() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(domain.block_on(Yields(3)), (7, 4));
@@ -394,6 +395,7 @@ mod tests {
     /// waited.
     #[test]
     fn a_watchdog_turns_a_hang_into_an_error() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(
@@ -440,6 +442,7 @@ mod tests {
 
     #[test]
     fn a_woken_future_is_polled_on_its_edges() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(domain.block_on_woken(Wakes(3), 20), Ok((9, 4)));
