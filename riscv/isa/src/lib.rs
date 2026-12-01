@@ -324,6 +324,7 @@ pub enum Csr {
     Mepc,
     Mcause,
     Mtval,
+    Mip,
 }
 
 impl Csr {
@@ -336,6 +337,7 @@ impl Csr {
             Csr::Mepc => 0x341,
             Csr::Mcause => 0x342,
             Csr::Mtval => 0x343,
+            Csr::Mip => 0x344,
         }
     }
 
@@ -348,6 +350,7 @@ impl Csr {
             0x341 => Some(Csr::Mepc),
             0x342 => Some(Csr::Mcause),
             0x343 => Some(Csr::Mtval),
+            0x344 => Some(Csr::Mip),
             _ => None,
         }
     }
@@ -361,51 +364,161 @@ impl Csr {
             Csr::Mepc => "mepc",
             Csr::Mcause => "mcause",
             Csr::Mtval => "mtval",
+            Csr::Mip => "mip",
         }
+    }
+}
+
+/// An interrupt cause, and the bit of `mie`/`mip` a device drives to ask for it.
+///
+/// The cause codes and the bit positions are both written here, once, so a device model and a
+/// handler cannot disagree about which bit is the timer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Interrupt {
+    MachineExternal,
+    MachineSoftware,
+    MachineTimer,
+}
+
+impl Interrupt {
+    /// Highest priority first, the order the spec ranks them. The first enabled one is taken, so
+    /// the list order *is* the arbitration rule.
+    pub const ALL: [Interrupt; 3] = [
+        Interrupt::MachineExternal,
+        Interrupt::MachineSoftware,
+        Interrupt::MachineTimer,
+    ];
+
+    /// The bit of `mie` and `mip`.
+    pub const fn bit(self) -> u32 {
+        match self {
+            Interrupt::MachineSoftware => 1 << 3,
+            Interrupt::MachineTimer => 1 << 7,
+            Interrupt::MachineExternal => 1 << 11,
+        }
+    }
+
+    /// `mcause` with the interrupt bit set — the only place bit 31 is written.
+    pub const fn cause(self) -> u32 {
+        1 << 31
+            | match self {
+                Interrupt::MachineSoftware => 3,
+                Interrupt::MachineTimer => 7,
+                Interrupt::MachineExternal => 11,
+            }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Interrupt::MachineSoftware => "machine software",
+            Interrupt::MachineTimer => "machine timer",
+            Interrupt::MachineExternal => "machine external",
+        }
+    }
+}
+
+/// The bits of `mstatus` this core implements.
+///
+/// A raw `u32` with `1 << 3` spelled at each call site is how a core ends up handling one
+/// interrupt and then ignoring every later one: `mret` has to put back exactly what trap entry
+/// took away, and the two transitions are the only code that touches these bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Mstatus(pub u32);
+
+impl Mstatus {
+    /// Global interrupt enable.
+    const MIE: u32 = 1 << 3;
+    /// The enable `mret` restores.
+    const MPIE: u32 = 1 << 7;
+    /// The mode `mret` returns to. Machine, because there is no other mode yet.
+    const MPP: u32 = 0b11 << 11;
+
+    /// Every bit software may write. The rest read as zero rather than as a claim this core
+    /// cannot honour.
+    pub const IMPLEMENTED: u32 = Self::MIE | Self::MPIE | Self::MPP;
+
+    /// The state a boot program reaches just before it takes its first interrupt: everything
+    /// implemented turned off except the global enable.
+    pub const fn enabled() -> Self {
+        Mstatus(Self::MIE)
+    }
+
+    pub const fn interrupts_enabled(self) -> bool {
+        self.0 & Self::MIE != 0
+    }
+
+    /// Trap entry: remember the enable, close the door, and leave a mode for `mret` to read.
+    pub const fn enter_trap(self) -> Self {
+        let saved = if self.0 & Self::MIE != 0 { Self::MPIE } else { 0 };
+        Mstatus((self.0 & !Self::IMPLEMENTED) | saved | Self::MPP)
+    }
+
+    /// `mret`: the exact inverse of `enter_trap`, except that the saved enable is left set, which
+    /// is what makes the second interrupt behave like the first.
+    pub const fn leave_trap(self) -> Self {
+        let restored = if self.0 & Self::MPIE != 0 { Self::MIE } else { 0 };
+        Mstatus((self.0 & !Self::IMPLEMENTED) | restored | Self::MPIE | Self::MPP)
     }
 }
 
 /// The M-mode CSRs, as one value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Csrs {
-    pub mstatus: u32,
+    pub mstatus: Mstatus,
     pub mie: u32,
     pub mtvec: u32,
     pub mscratch: u32,
     pub mepc: u32,
     pub mcause: u32,
     pub mtval: u32,
+    pub mip: u32,
 }
 
 impl Csrs {
     pub const fn read(&self, csr: Csr) -> u32 {
         match csr {
-            Csr::Mstatus => self.mstatus,
+            Csr::Mstatus => self.mstatus.0,
             Csr::Mie => self.mie,
             Csr::Mtvec => self.mtvec,
             Csr::Mscratch => self.mscratch,
             Csr::Mepc => self.mepc,
             Csr::Mcause => self.mcause,
             Csr::Mtval => self.mtval,
+            Csr::Mip => self.mip,
         }
     }
 
     pub const fn write(&mut self, csr: Csr, value: u32) {
         match csr {
-            Csr::Mstatus => self.mstatus = value,
+            Csr::Mstatus => self.mstatus = Mstatus(value & Mstatus::IMPLEMENTED),
             Csr::Mie => self.mie = value,
             Csr::Mtvec => self.mtvec = value,
             Csr::Mscratch => self.mscratch = value,
             Csr::Mepc => self.mepc = value,
             Csr::Mcause => self.mcause = value,
             Csr::Mtval => self.mtval = value,
+            Csr::Mip => self.mip = value,
         }
     }
 
-    /// Is anything ready to interrupt, given the enables?
-    pub const fn pending(&self) -> bool {
-        // Only the machine timer exists so far: bit 7 of `mie` and of the pending set.
-        (self.mie & 0x80) != 0 && (self.mstatus & 0x8) != 0
+    /// The highest-priority interrupt that is both pending and enabled, if any.
+    ///
+    /// `mip` is what a device asserts and `mie` is what software allows; the global enable in
+    /// `mstatus` gates the pair. Three conditions, three sources, no bit maths outside this fn.
+    pub const fn taken(&self) -> Option<Interrupt> {
+        if !self.mstatus.interrupts_enabled() {
+            return None;
+        }
+        let ready = self.mip & self.mie;
+        let mut i = 0;
+        while i < Interrupt::ALL.len() {
+            let irq = Interrupt::ALL[i];
+            if ready & irq.bit() != 0 {
+                return Some(irq);
+            }
+            i += 1;
+        }
+        None
     }
 }
 
@@ -998,6 +1111,7 @@ pub enum Trap {
     StoreMisaligned(u32),
     Ecall,
     Ebreak,
+    Interrupt(Interrupt),
 }
 
 impl Trap {
@@ -1009,6 +1123,7 @@ impl Trap {
             Trap::LoadMisaligned(_) => 4,
             Trap::StoreMisaligned(_) => 6,
             Trap::Ecall => 11, // from machine mode, which is the only mode there is
+            Trap::Interrupt(irq) => irq.cause(),
         }
     }
 
@@ -1017,7 +1132,7 @@ impl Trap {
         match self {
             Trap::Illegal(word) => word,
             Trap::LoadMisaligned(addr) | Trap::StoreMisaligned(addr) => addr,
-            Trap::Ebreak | Trap::Ecall => 0,
+            Trap::Ebreak | Trap::Ecall | Trap::Interrupt(_) => 0,
         }
     }
 }
@@ -1481,13 +1596,14 @@ impl Cpu {
             pc: 0,
             reservation: None,
             csrs: Csrs {
-                mstatus: 0,
+                mstatus: Mstatus(0),
                 mie: 0,
                 mtvec: 0,
                 mscratch: 0,
                 mepc: 0,
                 mcause: 0,
                 mtval: 0,
+                mip: 0,
             },
             retired: 0,
         }
@@ -1505,6 +1621,17 @@ impl Cpu {
         }
     }
 
+    /// A device asks for an interrupt. The bit stays set until the handler deals with the device,
+    /// which is why this is separate from the enable in `mie`.
+    pub fn raise(&mut self, irq: Interrupt) {
+        self.csrs.mip |= irq.bit();
+    }
+
+    /// A device stops asking.
+    pub fn clear(&mut self, irq: Interrupt) {
+        self.csrs.mip &= !irq.bit();
+    }
+
     /// Take a trap: record where we were, then jump to `mtvec`.
     ///
     /// With `mtvec` unset there is no handler, and a trap is reported to the caller instead — which
@@ -1516,12 +1643,18 @@ impl Cpu {
         self.csrs.mepc = self.pc;
         self.csrs.mcause = trap.cause();
         self.csrs.mtval = trap.value();
+        self.csrs.mstatus = self.csrs.mstatus.enter_trap();
         self.pc = self.csrs.mtvec & !3;
         Ok(())
     }
 
     /// Execute one instruction. `Err` is a trap with no handler installed.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
+        // An interrupt lands between instructions, so `mepc` names the instruction that has not
+        // run yet and a resume re-runs it.
+        if let Some(irq) = self.csrs.taken() {
+            return self.enter(Trap::Interrupt(irq));
+        }
         let word = bus.read32(self.pc);
         let instr = match decode(word) {
             Ok(instr) => instr,
@@ -1736,8 +1869,9 @@ impl Cpu {
                 }
             }
             Instr::Mret => {
-                // Enough of mret to return from a trap. mstatus's MPP/MPIE restoration and
-                // privilege levels arrive with the privilege model.
+                // Privilege levels arrive with the privilege model; until then `mret` returns to
+                // the machine mode it never left, and only the enable bits move.
+                self.csrs.mstatus = self.csrs.mstatus.leave_trap();
                 next = self.csrs.mepc;
             }
             Instr::Fence { .. } => {}
@@ -2321,6 +2455,113 @@ mod system {
         assert_eq!(cpu.csrs.mepc, 0x100, "recorded where we were");
         assert_eq!(cpu.csrs.mcause, 2, "illegal instruction");
         assert_eq!(cpu.csrs.mtval, 0, "the offending word");
+    }
+
+    /// A core with a handler at 0x40, the timer enabled, and an instruction waiting at 0.
+    fn interruptible() -> (Cpu, crate::tests::Ram) {
+        let mut ram = crate::tests::Ram::new(0x1000);
+        ram.load_words_at(0x40 / 4, &[Instr::Mret.encode()]);
+        ram.load_words(&[Instr::Upper {
+            k: Upper::Lui,
+            rd: Xreg::new(1),
+            imm: UImm(0x1_0000),
+        }
+        .encode()]);
+        let mut cpu = Cpu::new();
+        cpu.csrs.mtvec = 0x40;
+        cpu.csrs.mie = Interrupt::MachineTimer.bit();
+        cpu.csrs.mstatus = Mstatus::enabled();
+        (cpu, ram)
+    }
+
+    /// An interrupt lands between instructions, so the instruction it interrupted has not run and
+    /// `mepc` names it.
+    #[test]
+    fn an_interrupt_is_taken_before_the_next_instruction() {
+        let (mut cpu, mut ram) = interruptible();
+        cpu.raise(Interrupt::MachineTimer);
+
+        cpu.step(&mut ram).expect("handled");
+        assert_eq!(cpu.pc, 0x40, "jumped to the handler");
+        assert_eq!(cpu.csrs.mepc, 0, "at the instruction that did not run");
+        assert_eq!(cpu.csrs.mcause, 0x8000_0007, "timer, flagged as an interrupt");
+        assert_eq!(cpu.regs[1], 0, "and that instruction did not run");
+
+        cpu.step(&mut ram).expect("mret");
+        assert_eq!(cpu.pc, 0, "back to the instruction that was interrupted");
+    }
+
+    /// `mret` has to put the enable back, or the core handles exactly one interrupt and then
+    /// ignores every later one — a failure that looks like a dead device.
+    #[test]
+    fn a_second_interrupt_behaves_like_the_first() {
+        let (mut cpu, mut ram) = interruptible();
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.step(&mut ram).expect("handled");
+        cpu.step(&mut ram).expect("mret");
+
+        assert!(
+            cpu.csrs.mstatus.interrupts_enabled(),
+            "mret restored the global enable"
+        );
+
+        // The handler would have dealt with the device; then it asks again.
+        cpu.clear(Interrupt::MachineTimer);
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.step(&mut ram).expect("handled");
+        assert_eq!(cpu.pc, 0x40, "the second interrupt is taken too");
+    }
+
+    /// Pending is not enough: the enable and the global enable are both gates.
+    #[test]
+    fn an_interrupt_nobody_enabled_is_not_taken() {
+        let (mut cpu, mut ram) = interruptible();
+        cpu.csrs.mie = 0;
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.step(&mut ram).expect("no trap");
+        assert_eq!(cpu.pc, 4, "the instruction ran");
+        assert_eq!(cpu.regs[1], 0x1_0000, "and did its work");
+
+        let (mut cpu, mut ram) = interruptible();
+        cpu.csrs.mstatus = Mstatus(0);
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.step(&mut ram).expect("no trap");
+        assert_eq!(cpu.pc, 4, "the global enable gates it on its own");
+    }
+
+    /// With several ready, the spec's ranking decides, and the table says what that ranking is.
+    #[test]
+    fn the_external_interrupt_wins() {
+        let (mut cpu, mut ram) = interruptible();
+        cpu.csrs.mie = Interrupt::MachineTimer.bit() | Interrupt::MachineExternal.bit();
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.raise(Interrupt::MachineExternal);
+        cpu.step(&mut ram).expect("handled");
+        assert_eq!(cpu.csrs.mcause, 0x8000_000b, "external outranks timer");
+    }
+
+    /// Trap entry closes the door and remembers it was open; `mret` opens it again. Only
+    /// implemented bits survive a write.
+    #[test]
+    fn mstatus_round_trips_through_a_trap() {
+        let entered = Mstatus::enabled().enter_trap();
+        assert!(!entered.interrupts_enabled(), "nesting is closed");
+        assert!(
+            entered.leave_trap().interrupts_enabled(),
+            "and the return reopens it"
+        );
+
+        // One privilege level means one MPP and one MPIE, so a trap taken *inside* a handler
+        // clobbers the outer handler's saved enable. Software saves `mstatus`; the hardware does
+        // not, here or on any core with a single mode.
+        assert!(
+            !entered.enter_trap().leave_trap().interrupts_enabled(),
+            "a second trap in M-mode loses the first one's save"
+        );
+
+        let mut csrs = Csrs::default();
+        csrs.write(Csr::Mstatus, 0xffff_ffff);
+        assert_eq!(csrs.read(Csr::Mstatus), Mstatus::IMPLEMENTED);
     }
 
     #[test]

@@ -47,9 +47,13 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M1 — Zicsr and traps
 
-- **ISS: mostly done.** CSR instructions, `mret`, and trap entry into `mtvec`. Missing:
-  `mstatus` MPP/MPIE restore, privilege levels, and interrupts — the timer is a bus device and
-  the simulator has no interrupt line yet.
+- **ISS: done, with one known limit.** CSR instructions, `mret`, trap entry into `mtvec`, and
+  interrupts: a device calls `raise`, and a pending bit that is both enabled in `mie` and in
+  `mstatus.MIE` is taken between instructions, highest priority first. `mret` restores the saved
+  enable, so the second interrupt behaves like the first.
+- **The limit:** one privilege mode means one `MPP` and one `MPIE`, so a trap taken inside a
+  handler clobbers the outer handler's saved state. That is true of any M-only core, and it is
+  why software saves `mstatus` on entry.
 - `mtvec`, `mepc`, `mcause`, `mtval`, `mie`, `mstatus`; a timer interrupt from the existing device.
 - Acceptance: the timer-heartbeat slice runs on our core.
 

@@ -47,9 +47,13 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M1 — Zicsr and traps
 
-- **ISS: mostly done.** CSR instructions, `mret`, and trap entry into `mtvec`. Missing:
-  `mstatus` MPP/MPIE restore, privilege levels, and interrupts — the timer is a bus device and
-  the simulator has no interrupt line yet.
+- **ISS: done, with one known limit.** CSR instructions, `mret`, trap entry into `mtvec`, and
+  interrupts: a device calls `raise`, and a pending bit that is both enabled in `mie` and in
+  `mstatus.MIE` is taken between instructions, highest priority first. `mret` restores the saved
+  enable, so the second interrupt behaves like the first.
+- **The limit:** one privilege mode means one `MPP` and one `MPIE`, so a trap taken inside a
+  handler clobbers the outer handler's saved state. That is true of any M-only core, and it is
+  why software saves `mstatus` on entry.
 - `mtvec`, `mepc`, `mcause`, `mtval`, `mie`, `mstatus`; a timer interrupt from the existing device.
 - Acceptance: the timer-heartbeat slice runs on our core.
 
@@ -427,6 +431,7 @@ pub enum Csr {
     Mepc,
     Mcause,
     Mtval,
+    Mip,
 }
 
 impl Csr {
@@ -439,6 +444,7 @@ impl Csr {
             Csr::Mepc => 0x341,
             Csr::Mcause => 0x342,
             Csr::Mtval => 0x343,
+            Csr::Mip => 0x344,
         }
     }
 
@@ -451,6 +457,7 @@ impl Csr {
             0x341 => Some(Csr::Mepc),
             0x342 => Some(Csr::Mcause),
             0x343 => Some(Csr::Mtval),
+            0x344 => Some(Csr::Mip),
             _ => None,
         }
     }
@@ -464,51 +471,161 @@ impl Csr {
             Csr::Mepc => "mepc",
             Csr::Mcause => "mcause",
             Csr::Mtval => "mtval",
+            Csr::Mip => "mip",
         }
+    }
+}
+
+/// An interrupt cause, and the bit of `mie`/`mip` a device drives to ask for it.
+///
+/// The cause codes and the bit positions are both written here, once, so a device model and a
+/// handler cannot disagree about which bit is the timer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Interrupt {
+    MachineExternal,
+    MachineSoftware,
+    MachineTimer,
+}
+
+impl Interrupt {
+    /// Highest priority first, the order the spec ranks them. The first enabled one is taken, so
+    /// the list order *is* the arbitration rule.
+    pub const ALL: [Interrupt; 3] = [
+        Interrupt::MachineExternal,
+        Interrupt::MachineSoftware,
+        Interrupt::MachineTimer,
+    ];
+
+    /// The bit of `mie` and `mip`.
+    pub const fn bit(self) -> u32 {
+        match self {
+            Interrupt::MachineSoftware => 1 << 3,
+            Interrupt::MachineTimer => 1 << 7,
+            Interrupt::MachineExternal => 1 << 11,
+        }
+    }
+
+    /// `mcause` with the interrupt bit set — the only place bit 31 is written.
+    pub const fn cause(self) -> u32 {
+        1 << 31
+            | match self {
+                Interrupt::MachineSoftware => 3,
+                Interrupt::MachineTimer => 7,
+                Interrupt::MachineExternal => 11,
+            }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Interrupt::MachineSoftware => "machine software",
+            Interrupt::MachineTimer => "machine timer",
+            Interrupt::MachineExternal => "machine external",
+        }
+    }
+}
+
+/// The bits of `mstatus` this core implements.
+///
+/// A raw `u32` with `1 << 3` spelled at each call site is how a core ends up handling one
+/// interrupt and then ignoring every later one: `mret` has to put back exactly what trap entry
+/// took away, and the two transitions are the only code that touches these bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Mstatus(pub u32);
+
+impl Mstatus {
+    /// Global interrupt enable.
+    const MIE: u32 = 1 << 3;
+    /// The enable `mret` restores.
+    const MPIE: u32 = 1 << 7;
+    /// The mode `mret` returns to. Machine, because there is no other mode yet.
+    const MPP: u32 = 0b11 << 11;
+
+    /// Every bit software may write. The rest read as zero rather than as a claim this core
+    /// cannot honour.
+    pub const IMPLEMENTED: u32 = Self::MIE | Self::MPIE | Self::MPP;
+
+    /// The state a boot program reaches just before it takes its first interrupt: everything
+    /// implemented turned off except the global enable.
+    pub const fn enabled() -> Self {
+        Mstatus(Self::MIE)
+    }
+
+    pub const fn interrupts_enabled(self) -> bool {
+        self.0 & Self::MIE != 0
+    }
+
+    /// Trap entry: remember the enable, close the door, and leave a mode for `mret` to read.
+    pub const fn enter_trap(self) -> Self {
+        let saved = if self.0 & Self::MIE != 0 { Self::MPIE } else { 0 };
+        Mstatus((self.0 & !Self::IMPLEMENTED) | saved | Self::MPP)
+    }
+
+    /// `mret`: the exact inverse of `enter_trap`, except that the saved enable is left set, which
+    /// is what makes the second interrupt behave like the first.
+    pub const fn leave_trap(self) -> Self {
+        let restored = if self.0 & Self::MPIE != 0 { Self::MIE } else { 0 };
+        Mstatus((self.0 & !Self::IMPLEMENTED) | restored | Self::MPIE | Self::MPP)
     }
 }
 
 /// The M-mode CSRs, as one value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Csrs {
-    pub mstatus: u32,
+    pub mstatus: Mstatus,
     pub mie: u32,
     pub mtvec: u32,
     pub mscratch: u32,
     pub mepc: u32,
     pub mcause: u32,
     pub mtval: u32,
+    pub mip: u32,
 }
 
 impl Csrs {
     pub const fn read(&self, csr: Csr) -> u32 {
         match csr {
-            Csr::Mstatus => self.mstatus,
+            Csr::Mstatus => self.mstatus.0,
             Csr::Mie => self.mie,
             Csr::Mtvec => self.mtvec,
             Csr::Mscratch => self.mscratch,
             Csr::Mepc => self.mepc,
             Csr::Mcause => self.mcause,
             Csr::Mtval => self.mtval,
+            Csr::Mip => self.mip,
         }
     }
 
     pub const fn write(&mut self, csr: Csr, value: u32) {
         match csr {
-            Csr::Mstatus => self.mstatus = value,
+            Csr::Mstatus => self.mstatus = Mstatus(value & Mstatus::IMPLEMENTED),
             Csr::Mie => self.mie = value,
             Csr::Mtvec => self.mtvec = value,
             Csr::Mscratch => self.mscratch = value,
             Csr::Mepc => self.mepc = value,
             Csr::Mcause => self.mcause = value,
             Csr::Mtval => self.mtval = value,
+            Csr::Mip => self.mip = value,
         }
     }
 
-    /// Is anything ready to interrupt, given the enables?
-    pub const fn pending(&self) -> bool {
-        // Only the machine timer exists so far: bit 7 of `mie` and of the pending set.
-        (self.mie & 0x80) != 0 && (self.mstatus & 0x8) != 0
+    /// The highest-priority interrupt that is both pending and enabled, if any.
+    ///
+    /// `mip` is what a device asserts and `mie` is what software allows; the global enable in
+    /// `mstatus` gates the pair. Three conditions, three sources, no bit maths outside this fn.
+    pub const fn taken(&self) -> Option<Interrupt> {
+        if !self.mstatus.interrupts_enabled() {
+            return None;
+        }
+        let ready = self.mip & self.mie;
+        let mut i = 0;
+        while i < Interrupt::ALL.len() {
+            let irq = Interrupt::ALL[i];
+            if ready & irq.bit() != 0 {
+                return Some(irq);
+            }
+            i += 1;
+        }
+        None
     }
 }
 
