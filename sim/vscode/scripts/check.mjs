@@ -184,7 +184,10 @@ for (const walkthrough of walkthroughs) {
 
   for (const step of walkthrough.steps) {
     assert.ok(step.title && step.description, `${step.id} has a title and a description`);
-    assert.ok((step.media?.svg ?? step.media?.image) !== undefined, `${step.id} has media`);
+    const media = step.media?.svg ?? step.media?.image;
+    assert.ok(media !== undefined, `${step.id} has media`);
+    // A path that does not exist renders as a broken image, which is worse than no image.
+    await access(join(extension, media));
     assert.ok(step.completionEvents?.length > 0, `${step.id} can be finished`);
 
     const named = [

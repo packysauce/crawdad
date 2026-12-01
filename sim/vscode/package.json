@@ -107,7 +107,7 @@
             "title": "Load the program",
             "description": "What is running, and where it lives",
             "media": {
-              "svg": "media/crawdad.svg",
+              "svg": "media/tutorial.svg",
               "alt": "Crawdad"
             },
             "completionEvents": [
@@ -120,7 +120,7 @@
             "title": "Debug it",
             "description": "Press F5 and open the machine's insides",
             "media": {
-              "svg": "media/crawdad.svg",
+              "svg": "media/tutorial.svg",
               "alt": "Crawdad"
             },
             "completionEvents": [
@@ -133,7 +133,7 @@
             "title": "Break it",
             "description": "A breakpoint is an address",
             "media": {
-              "svg": "media/crawdad.svg",
+              "svg": "media/tutorial.svg",
               "alt": "Crawdad"
             },
             "completionEvents": [
@@ -146,7 +146,7 @@
             "title": "Look at the wiggles",
             "description": "The trace, and the page",
             "media": {
-              "svg": "media/crawdad.svg",
+              "svg": "media/tutorial.svg",
               "alt": "Crawdad"
             },
             "completionEvents": [
