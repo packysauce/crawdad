@@ -52,5 +52,14 @@ that also generates the RTL and the docs.
 2. **The seam with vendor Verilog** — picorv32's memory protocol is ready/valid, our bus is not;
    match one to the other before adding a second master.
 3. **SDRAM under real traffic** — refresh plus bank timing under a CPU's access pattern.
-4. **APF boot** — the framework decides when the core starts; there is no reset vector we own.
-5. **Video must never stall** — a CPU spending 200 ms in a memcpy still owes the scaler 60 fps.
+4. **The core's traps are not the ISA's traps** — `riscv/hdl/picorv32_core.v` fixes
+   `PROGADDR_IRQ` at `0x10` and returns with `retirq` and the Q-register masks
+   (`getq`/`setq`/`maskirq`), which are picorv32's own extension rather than Zicsr. There is no
+   `mtvec`, no `mstatus`, no `mret` in the core, and `COMPRESSED_ISA(0)` means it does not decode
+   `C` either. The table and the ISA simulator model the standard side, so the two disagree below
+   the kernel: the trap rung cannot be written as "mtvec and mie in assembly" against the machine
+   as built. Either the kernel is written to the vendor's model (and the simulator grows that
+   extension as rows), or the core gains a standard trap path, or the translation becomes a few
+   lines of our own Spade between the two. Decide before writing the handler, not during.
+5. **APF boot** — the framework decides when the core starts; there is no reset vector we own.
+6. **Video must never stall** — a CPU spending 200 ms in a memcpy still owes the scaler 60 fps.

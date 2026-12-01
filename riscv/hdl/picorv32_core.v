@@ -3,6 +3,13 @@
 // The parameterisation is the point: PROGADDR_RESET and STACKADDR come from the machine
 // table's idea of where BRAM is, and the optional look-ahead/IRQ plumbing is tied off so
 // Spade sees one small entity instead of forty ports.
+//
+// What this core's trap model is, because it is not the ISA's: a trap lands on the fixed
+// PROGADDR_IRQ vector, returns with `retirq`, and masks with the Q registers
+// (`getq`/`setq`/`maskirq`) — picorv32's extension, not Zicsr. There is no `mtvec`, no
+// `mstatus.MIE`, no `mret` here, and COMPRESSED_ISA is off, so `C` decodes in the ISA table
+// and not on this silicon. `docs/ROADMAP.md` records the choice that has to be made before a
+// kernel takes its first interrupt.
 `include "../hdl/extern_ports.vh"
 
 module picorv32_core (
