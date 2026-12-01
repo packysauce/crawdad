@@ -77,6 +77,10 @@
   #pg .tree > .node { padding-left: 2px; }
   #pg .tree > .node::before { display: none; }
   #pg .node b { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+  /* the clock tree: the pin the clock arrives on, the PLL, and what it fans out to */
+  #pg .node.pin::before { background: var(--accent); }
+  #pg .node.pll::before { background: var(--text); }
+  #pg .node.out::before { background: var(--border); }
   #pg .node .cv { font-family: ui-monospace, Menlo, monospace; font-size: 10.5px;
                   color: var(--M); margin-left: 8px; }
   #pg .node .cd { display: block; font-size: 10.5px; color: var(--M); }
@@ -100,6 +104,14 @@
   #pg .qdraw, #pg .qside { min-width: 0; }
 
   #pg .qmeta { font-size: 10.5px; color: var(--M); }
+
+  /* label/value pairs, in the small print under a quadrant */
+  #pg .qfacts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+                gap: 2px 14px; margin-top: 6px; }
+  #pg .fact { display: flex; gap: 6px; font-size: 10.5px; min-width: 0; }
+  #pg .fact .k { color: var(--M); flex: 0 0 auto; }
+  #pg .fact .v { color: var(--F); font-family: ui-monospace, Menlo, monospace;
+                 overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   /* one row per component, with how far its support has got */
   #pg .levels { display: flex; flex-direction: column; }

@@ -2,6 +2,24 @@
 //!
 //! A widget owns its structure and its classes; a view never formats a tag or escapes text.
 //! Adding a fact to a chip means adding a field to a widget, not another `writeln!`.
+//!
+//! # The contract, for the next person adding a widget
+//!
+//! - **One method.** `Widget::into_node(self) -> Node`, plus `From<T> for Node`, so a widget
+//!   drops straight into `Element::children`. Nothing else is expected of it.
+//! - **Take data, not markup.** Fields are typed and named after what they mean (`Fraction`,
+//!   `StopTone`, `Span`); a `String` field is prose, never a tag.
+//! - **Never escape, never format a tag.** `SafeHtml::from_text` runs at every string boundary in
+//!   the kernel, and `Element::new(&'static str)` keeps tags to a fixed vocabulary. Reaching for
+//!   `SafeHtml::from_raw` means the value is markup this crate rendered, and nothing else.
+//! - **One class per `class()` call.** The kernel joins them, so `class("a b")` would work and
+//!   would be invisible to the stylesheet check below.
+//! - **Every class you emit must exist in `views/progress/style.css`.** `every_class_is_styled`
+//!   scans the `class("…")` literals in this file *and* in `progress.rs` against the sheet, so a
+//!   typo is a test failure and not a silently unstyled box. (`progress.rs` still composes some
+//!   markup of its own; until that moves in here, its classes are checked the same way.)
+//! - **Say what it is for in the type's own doc.** These are debug surfaces: the reader is
+//!   whoever is looking at the machine at 2am, not a designer.
 
 use crate::html::{Element, Node, SafeHtml, Widget};
 
@@ -401,5 +419,79 @@ impl Widget for Ladder {
             r##"<text x="{pad}" y="78" font-size="9" fill="#5b616e">most significant</text><text x="{end}" y="78" text-anchor="end" font-size="9" fill="#5b616e">least significant</text></svg>"##
         ));
         Node::Text(SafeHtml::from_raw(svg))
+    }
+}
+
+#[cfg(test)]
+mod seam {
+    //! The two rules a widget cannot break silently.
+
+    /// The `class("…")` literals in this file, skipping comments — the contract above spells one
+    /// out in prose, and a prose example is not a widget.
+    fn class_literals(source: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for line in source.lines() {
+            let code = match line.find("//") {
+                Some(at) => &line[..at],
+                None => line,
+            };
+            let mut rest = code;
+            while let Some(i) = rest.find("class(\"") {
+                let after = &rest[i + "class(\"".len()..];
+                match after.find('"') {
+                    Some(end) => {
+                        out.push(after[..end].to_string());
+                        rest = &after[end + 1..];
+                    }
+                    None => break,
+                }
+            }
+        }
+        out
+    }
+
+    /// Every class a widget can emit has a rule in the stylesheet it is rendered against.
+    ///
+    /// This is the seam's weakest link: `class()` takes a string, the sheet matches it by string,
+    /// and nothing used to connect the two. A second person writing widgets would find out by
+    /// looking at an unstyled box.
+    #[test]
+    fn every_class_is_styled() {
+        const SOURCES: [&str; 2] = [include_str!("widgets.rs"), include_str!("progress.rs")];
+        const SHEET: &str = include_str!("progress/style.css");
+
+        let mut classes = Vec::new();
+        for source in SOURCES {
+            for class in class_literals(source) {
+                classes.push(class);
+            }
+        }
+        assert!(!classes.is_empty(), "no classes found to check");
+
+        let mut unstyled = Vec::new();
+        for class in &classes {
+            // The sheet scopes every rule to `#pg`. A class with no rule at all there is a bug.
+            if !SHEET.contains(&format!(".{class}")) {
+                unstyled.push(class.clone());
+            }
+        }
+        unstyled.sort();
+        unstyled.dedup();
+        assert!(unstyled.is_empty(), "no rule for: {unstyled:?}");
+    }
+
+    /// A class is one token. `class("a b")` would pass the check above by accident of substring
+    /// matching and then never match a rule.
+    #[test]
+    fn a_class_is_one_token() {
+        for SOURCE in [include_str!("widgets.rs"), include_str!("progress.rs")] {
+            let mut offenders = Vec::new();
+            for class in class_literals(SOURCE) {
+                if class.contains(' ') || class.is_empty() {
+                    offenders.push(class);
+                }
+            }
+            assert!(offenders.is_empty(), "not one class: {offenders:?}");
+        }
     }
 }

@@ -456,7 +456,8 @@ fn clock_tree(facts: &Facts) -> Node {
     };
 
     let root = Element::new("div")
-        .class("node pin")
+        .class("node")
+        .class("pin")
         .child(Element::new("b").child(clocks.reference.clone()))
         .child(" ")
         .child(
@@ -466,7 +467,8 @@ fn clock_tree(facts: &Facts) -> Node {
         )
         .child(Element::new("span").class("cd").child("APF main clock"));
     let pll = Element::new("div")
-        .class("node pll")
+        .class("node")
+        .class("pll")
         .child(Element::new("b").child("mf_pllbase"))
         .child(" ")
         .child(
@@ -479,7 +481,8 @@ fn clock_tree(facts: &Facts) -> Node {
     let mut leaves = Element::new("div").class("lvl2");
     for out in &clocks.outputs {
         let mut row = Element::new("div")
-            .class("node out")
+            .class("node")
+            .class("out")
             .child(Element::new("b").child(out.net.clone()))
             .child(" ")
             .child(
