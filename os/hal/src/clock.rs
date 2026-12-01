@@ -115,13 +115,18 @@ pub trait ClockDomain {
     const HZ: u32;
 }
 
-/// A domain carried as a type rather than as a value.
+/// The executor for one clock domain, named by its type.
+///
+/// `Domain<'a>` is a domain carried as a *borrow* of the clock; this is the same domain carried as
+/// a *type parameter*, which is what lets two domains be two types even at the same rate. Its work
+/// is driving futures — every method below ends in `block_on` — so it is named for the job rather
+/// than for the mechanism that makes the job possible.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Typed<C: ClockDomain>(core::marker::PhantomData<C>);
+pub struct Executor<C: ClockDomain>(core::marker::PhantomData<C>);
 
-impl<C: ClockDomain> Typed<C> {
+impl<C: ClockDomain> Executor<C> {
     pub const fn new() -> Self {
-        Typed(core::marker::PhantomData)
+        Executor(core::marker::PhantomData)
     }
 
     pub const fn hz(&self) -> u32 {
@@ -450,8 +455,8 @@ mod tests {
         assert_eq!(domain.block_on_woken(Silent, 20), Err(Overrun { edges: 20 }));
     }
 
-    /// A domain carried as a type and one carried as a value are the same executor with the same
-    /// clock — the difference is only what a caller can *say* about it.
+    /// A domain carried as a type and one carried as a borrow are the same executor with the same
+    /// clock: the difference is only what a caller can *say* about it.
     struct Core;
     impl ClockDomain for Core {
         const NAME: &'static str = "core";
@@ -459,8 +464,8 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_domain_drives_like_a_valued_one() {
-        let typed = Typed::<Core>::new();
+    fn a_named_domain_drives_like_a_borrowed_one() {
+        let typed = Executor::<Core>::new();
         assert_eq!(typed.name(), "core");
         assert_eq!(typed.hz(), 74_250_000);
         let clock = Clock::new("core", 74_250_000);
