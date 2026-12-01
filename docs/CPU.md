@@ -209,6 +209,26 @@ pub enum Alu {
     And,
 }
 
+/// The A extension: load-reserved, store-conditional, and the atomics.
+///
+/// A family because these are the only instructions that read *and* write memory, and because
+/// `lr`/`sc` are a pair: a reservation is state, and `sc` succeeds only on the address it was
+/// taken for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Amo {
+    Lr,
+    Sc,
+    Swap,
+    Add,
+    Xor,
+    And,
+    Or,
+    Min,
+    Max,
+    Minu,
+    Maxu,
+}
+
 /// The M extension: multiply and divide.
 ///
 /// A family of its own because the operands are the point — every member reads two registers and
@@ -480,6 +500,42 @@ impl Csrs {
     }
 }
 
+impl Amo {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Amo::Lr => "lr.w",
+            Amo::Sc => "sc.w",
+            Amo::Swap => "amoswap.w",
+            Amo::Add => "amoadd.w",
+            Amo::Xor => "amoxor.w",
+            Amo::And => "amoand.w",
+            Amo::Or => "amoor.w",
+            Amo::Min => "amomin.w",
+            Amo::Max => "amomax.w",
+            Amo::Minu => "amominu.w",
+            Amo::Maxu => "amomaxu.w",
+        }
+    }
+
+    /// The five-bit operation code, which is what the encoding splits on.
+    pub const fn funct5(self) -> u32 {
+        match self {
+            Amo::Add => 0b00000,
+            Amo::Swap => 0b00001,
+            Amo::Lr => 0b00010,
+            Amo::Sc => 0b00011,
+            Amo::Xor => 0b00100,
+            Amo::Or => 0b01000,
+            Amo::And => 0b01100,
+            Amo::Min => 0b10000,
+            Amo::Max => 0b10100,
+            Amo::Minu => 0b11000,
+            Amo::Maxu => 0b11100,
+        }
+    }
+}
+
 impl Misc {
     /// The mnemonic the ISA gives this member.
     pub const fn name(self) -> &'static str {
@@ -507,6 +563,7 @@ pub enum Op {
     Shift(Shift),
     Alu(Alu),
     Mul(Mul),
+    Amo(Amo),
     Csr(CsrOp),
     Misc(Misc),
 }
@@ -525,6 +582,7 @@ impl Op {
             Op::Shift(k) => k.name(),
             Op::Alu(k) => k.name(),
             Op::Mul(k) => k.name(),
+            Op::Amo(k) => k.name(),
             Op::Csr(k) => k.name(),
             Op::Misc(k) => k.name(),
         }
@@ -615,6 +673,24 @@ pub const RV32IM: &[Class] = &[
             f7(Op::Mul(Mul::Divu), 5, 0b0000001),
             f7(Op::Mul(Mul::Rem), 6, 0b0000001),
             f7(Op::Mul(Mul::Remu), 7, 0b0000001),
+        ],
+    ),
+    // The A extension: funct3 010 selects word-sized atomics; funct5 names the operation.
+    Class::new(
+        0b0101111,
+        Format::R,
+        &[
+            f5(Op::Amo(Amo::Lr), 2, 0b00010),
+            f5(Op::Amo(Amo::Sc), 2, 0b00011),
+            f5(Op::Amo(Amo::Swap), 2, 0b00001),
+            f5(Op::Amo(Amo::Add), 2, 0b00000),
+            f5(Op::Amo(Amo::Xor), 2, 0b00100),
+            f5(Op::Amo(Amo::And), 2, 0b01100),
+            f5(Op::Amo(Amo::Or), 2, 0b01000),
+            f5(Op::Amo(Amo::Min), 2, 0b10000),
+            f5(Op::Amo(Amo::Max), 2, 0b10100),
+            f5(Op::Amo(Amo::Minu), 2, 0b11000),
+            f5(Op::Amo(Amo::Maxu), 2, 0b11100),
         ],
     ),
     Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]),

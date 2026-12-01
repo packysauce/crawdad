@@ -50,6 +50,17 @@ pub enum Op {
     Divu, // divu
     Rem, // rem
     Remu, // remu
+    LrW, // lr.w
+    ScW, // sc.w
+    AmoswapW, // amoswap.w
+    AmoaddW, // amoadd.w
+    AmoxorW, // amoxor.w
+    AmoandW, // amoand.w
+    AmoorW, // amoor.w
+    AmominW, // amomin.w
+    AmomaxW, // amomax.w
+    AmominuW, // amominu.w
+    AmomaxuW, // amomaxu.w
     Fence, // fence
     Ecall, // ecall
     Ebreak, // ebreak
@@ -69,6 +80,7 @@ pub fn decode(word: uint<32>) -> Op {
     let opcode: uint<7> = trunc(word);
     let funct3: uint<3> = trunc(word >> 12);
     let funct7: uint<7> = trunc(word >> 25);
+    let funct5: uint<5> = trunc(word >> 27);
     let imm5: uint<5> = trunc(word >> 20);
 
     if opcode == 0b110111 {
@@ -130,6 +142,19 @@ pub fn decode(word: uint<32>) -> Op {
         else if funct3 == 5 && funct7 == 0b1 { Op::Divu }
         else if funct3 == 6 && funct7 == 0b1 { Op::Rem }
         else if funct3 == 7 && funct7 == 0b1 { Op::Remu }
+        else { Op::Illegal }
+    } else if opcode == 0b101111 {
+        if funct3 == 2 && funct5 == 0b10 { Op::LrW }
+        else if funct3 == 2 && funct5 == 0b11 { Op::ScW }
+        else if funct3 == 2 && funct5 == 0b1 { Op::AmoswapW }
+        else if funct3 == 2 && funct5 == 0b0 { Op::AmoaddW }
+        else if funct3 == 2 && funct5 == 0b100 { Op::AmoxorW }
+        else if funct3 == 2 && funct5 == 0b1100 { Op::AmoandW }
+        else if funct3 == 2 && funct5 == 0b1000 { Op::AmoorW }
+        else if funct3 == 2 && funct5 == 0b10000 { Op::AmominW }
+        else if funct3 == 2 && funct5 == 0b10100 { Op::AmomaxW }
+        else if funct3 == 2 && funct5 == 0b11000 { Op::AmominuW }
+        else if funct3 == 2 && funct5 == 0b11100 { Op::AmomaxuW }
         else { Op::Illegal }
     } else if opcode == 0b1111 {
         if funct3 == 0 { Op::Fence }

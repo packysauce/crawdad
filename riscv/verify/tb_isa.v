@@ -8,7 +8,8 @@
 
 module tb_isa;
     reg  [31:0] word = 0;
-    wire [5:0]  tag; // 41 tags fit in six bits
+    // The tag width follows the table: Spade sizes the enum, and the vectors carry the count.
+    wire [7:0]  tag;
 
     decode dut (.word_i(word), .output__(tag));
 

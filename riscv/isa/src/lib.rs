@@ -118,6 +118,26 @@ pub enum Alu {
     And,
 }
 
+/// The A extension: load-reserved, store-conditional, and the atomics.
+///
+/// A family because these are the only instructions that read *and* write memory, and because
+/// `lr`/`sc` are a pair: a reservation is state, and `sc` succeeds only on the address it was
+/// taken for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Amo {
+    Lr,
+    Sc,
+    Swap,
+    Add,
+    Xor,
+    And,
+    Or,
+    Min,
+    Max,
+    Minu,
+    Maxu,
+}
+
 /// The M extension: multiply and divide.
 ///
 /// A family of its own because the operands are the point — every member reads two registers and
@@ -389,6 +409,42 @@ impl Csrs {
     }
 }
 
+impl Amo {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Amo::Lr => "lr.w",
+            Amo::Sc => "sc.w",
+            Amo::Swap => "amoswap.w",
+            Amo::Add => "amoadd.w",
+            Amo::Xor => "amoxor.w",
+            Amo::And => "amoand.w",
+            Amo::Or => "amoor.w",
+            Amo::Min => "amomin.w",
+            Amo::Max => "amomax.w",
+            Amo::Minu => "amominu.w",
+            Amo::Maxu => "amomaxu.w",
+        }
+    }
+
+    /// The five-bit operation code, which is what the encoding splits on.
+    pub const fn funct5(self) -> u32 {
+        match self {
+            Amo::Add => 0b00000,
+            Amo::Swap => 0b00001,
+            Amo::Lr => 0b00010,
+            Amo::Sc => 0b00011,
+            Amo::Xor => 0b00100,
+            Amo::Or => 0b01000,
+            Amo::And => 0b01100,
+            Amo::Min => 0b10000,
+            Amo::Max => 0b10100,
+            Amo::Minu => 0b11000,
+            Amo::Maxu => 0b11100,
+        }
+    }
+}
+
 impl Misc {
     /// The mnemonic the ISA gives this member.
     pub const fn name(self) -> &'static str {
@@ -416,6 +472,7 @@ pub enum Op {
     Shift(Shift),
     Alu(Alu),
     Mul(Mul),
+    Amo(Amo),
     Csr(CsrOp),
     Misc(Misc),
 }
@@ -434,6 +491,7 @@ impl Op {
             Op::Shift(k) => k.name(),
             Op::Alu(k) => k.name(),
             Op::Mul(k) => k.name(),
+            Op::Amo(k) => k.name(),
             Op::Csr(k) => k.name(),
             Op::Misc(k) => k.name(),
         }
@@ -554,6 +612,13 @@ pub enum Instr {
     },
     /// `fence`. The immediate encodes the predecessor and successor sets; nothing on this
     /// machine reorders memory yet, so it is carried rather than interpreted.
+    /// The A extension. `lr` has no source; `sc` and the atomics read `rs2` and write it back.
+    Amo {
+        k: Amo,
+        rd: Xreg,
+        rs1: Xreg,
+        rs2: Xreg,
+    },
     /// `csrrw` / `csrrs` / `csrrc`: read, modify, write, with the source in a register.
     Csr {
         k: CsrOp,
@@ -591,6 +656,7 @@ impl Instr {
             Instr::Shift { k, .. } => Op::Shift(k),
             Instr::Alu { k, .. } => Op::Alu(k),
             Instr::Mul { k, .. } => Op::Mul(k),
+            Instr::Amo { k, .. } => Op::Amo(k),
             Instr::Csr { k, .. } | Instr::CsrImm { k, .. } => Op::Csr(k),
             Instr::Fence { .. } => Op::Misc(Misc::Fence),
             Instr::Ecall => Op::Misc(Misc::Ecall),
@@ -635,6 +701,12 @@ impl Instr {
             Instr::Shift { rd, rs1, shamt, .. } => {
                 (rd.number() as u32, rs1.number() as u32, 0, shamt.0 as u32)
             }
+            Instr::Amo { rd, rs1, rs2, .. } => (
+                rd.number() as u32,
+                rs1.number() as u32,
+                rs2.number() as u32,
+                0,
+            ),
             Instr::Mul { rd, rs1, rs2, .. } => (
                 rd.number() as u32,
                 rs1.number() as u32,
@@ -678,7 +750,12 @@ const fn encoding(op: Op) -> Option<(u32, Format, u32, u32, u32)> {
                 };
                 let f7 = match row.funct7 {
                     Some(v) => v,
-                    None => 0,
+                    None => match row.funct5 {
+                        // The A extension's funct5 sits at the top; aq and rl are written as zero,
+                        // which is what this machine always uses.
+                        Some(v) => v << 2,
+                        None => 0,
+                    },
                 };
                 let disc = match row.imm {
                     Some(v) => v,
@@ -749,6 +826,12 @@ const fn remu(a: u32, b: u32) -> u32 {
     }
 }
 
+/// The wildcard arm in an `Amo` match that the table says cannot happen. A panic is the honest
+/// answer: a row reached here that the table does not describe.
+const fn unreachable_is_a_table_bug() -> u32 {
+    panic!("lr/sc handled above")
+}
+
 /// `Op` has no `==` at const time, so the comparison is spelled out.
 const fn same_op(a: Op, b: Op) -> bool {
     match (a, b) {
@@ -762,6 +845,7 @@ const fn same_op(a: Op, b: Op) -> bool {
         (Op::Shift(x), Op::Shift(y)) => x as u8 == y as u8,
         (Op::Alu(x), Op::Alu(y)) => x as u8 == y as u8,
         (Op::Mul(x), Op::Mul(y)) => x as u8 == y as u8,
+        (Op::Amo(x), Op::Amo(y)) => x as u8 == y as u8,
         (Op::Csr(x), Op::Csr(y)) => x as u8 == y as u8,
         (Op::Misc(x), Op::Misc(y)) => x as u8 == y as u8,
         _ => false,
@@ -881,6 +965,15 @@ impl core::fmt::Display for Instr {
             Instr::Mul { k, rd, rs1, rs2 } => {
                 write!(f, "{} {}, {}, {}", k.name(), rd, rs1, rs2)
             }
+            Instr::Amo {
+                k: Amo::Lr,
+                rd,
+                rs1,
+                ..
+            } => write!(f, "lr.w {}, ({})", rd, rs1),
+            Instr::Amo { k, rd, rs1, rs2 } => {
+                write!(f, "{} {}, {}, ({})", k.name(), rd, rs2, rs1)
+            }
             Instr::Csr { k, rd, csr, src } => {
                 write!(f, "{} {}, {}, {}", k.name(), rd, csr.name(), src)
             }
@@ -949,6 +1042,10 @@ pub struct Class {
 pub struct Row {
     pub op: Op,
     pub funct3: Option<u32>,
+    /// `Some` where the opcode splits on the top five bits (the A extension). `funct7` cannot
+    /// stand in: its low two bits are the aq/rl ordering flags, which this machine does not use
+    /// but a program may set.
+    pub funct5: Option<u32>,
     pub funct7: Option<u32>,
     /// The immediate field has to equal this. Only the privileged instructions need it,
     /// and it is the field `csrrw` will spend on its CSR number.
@@ -965,11 +1062,28 @@ impl Class {
     }
 }
 
+impl Row {
+    /// The twelve bits above the register fields: funct7, or funct5 with its two ordering bits,
+    /// plus the immediate that separates the privileged instructions.
+    pub const fn high(&self) -> u32 {
+        let low = match self.imm {
+            Some(imm) => imm,
+            None => 0,
+        };
+        match (self.funct5, self.funct7) {
+            (Some(f5), _) => f5 << 7,
+            (None, Some(f7)) => (f7 << 5) | low,
+            (None, None) => low,
+        }
+    }
+}
+
 /// The opcode alone decides: U, J, and anything with a single encoding.
 pub const fn plain(op: Op) -> Row {
     Row {
         op,
         funct3: None,
+        funct5: None,
         funct7: None,
         imm: None,
     }
@@ -980,6 +1094,7 @@ pub const fn f3(op: Op, funct3: u32) -> Row {
     Row {
         op,
         funct3: Some(funct3),
+        funct5: None,
         funct7: None,
         imm: None,
     }
@@ -990,7 +1105,20 @@ pub const fn f7(op: Op, funct3: u32, funct7: u32) -> Row {
     Row {
         op,
         funct3: Some(funct3),
+        funct5: None,
         funct7: Some(funct7),
+        imm: None,
+    }
+}
+
+/// `funct5` decides: the atomic extensions, whose top five bits name the operation and whose next
+/// two are the aq/rl flags.
+pub const fn f5(op: Op, funct3: u32, funct5: u32) -> Row {
+    Row {
+        op,
+        funct3: Some(funct3),
+        funct5: Some(funct5),
+        funct7: None,
         imm: None,
     }
 }
@@ -1001,6 +1129,7 @@ pub const fn imm(op: Op, funct3: u32, funct7: u32, imm: u32) -> Row {
     Row {
         op,
         funct3: Some(funct3),
+        funct5: None,
         funct7: Some(funct7),
         imm: Some(imm),
     }
@@ -1091,6 +1220,24 @@ pub const RV32IM: &[Class] = &[
             f7(Op::Mul(Mul::Remu), 7, 0b0000001),
         ],
     ),
+    // The A extension: funct3 010 selects word-sized atomics; funct5 names the operation.
+    Class::new(
+        0b0101111,
+        Format::R,
+        &[
+            f5(Op::Amo(Amo::Lr), 2, 0b00010),
+            f5(Op::Amo(Amo::Sc), 2, 0b00011),
+            f5(Op::Amo(Amo::Swap), 2, 0b00001),
+            f5(Op::Amo(Amo::Add), 2, 0b00000),
+            f5(Op::Amo(Amo::Xor), 2, 0b00100),
+            f5(Op::Amo(Amo::And), 2, 0b01100),
+            f5(Op::Amo(Amo::Or), 2, 0b01000),
+            f5(Op::Amo(Amo::Min), 2, 0b10000),
+            f5(Op::Amo(Amo::Max), 2, 0b10100),
+            f5(Op::Amo(Amo::Minu), 2, 0b11000),
+            f5(Op::Amo(Amo::Maxu), 2, 0b11100),
+        ],
+    ),
     Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]),
     // The privileged opcode. Zicsr joins this class in M1:
     //   f3(Op::csrrw, 1), f3(Op::csrrs, 2), f3(Op::csrrc, 3),
@@ -1163,6 +1310,7 @@ pub const fn decode_in(table: &[Class], word: u32) -> Result<Instr, Trap> {
     let opcode = word & 0x7f;
     let funct3 = (word >> 12) & 0x7;
     let funct7 = word >> 25;
+    let funct5 = word >> 27;
     // The immediate field, for the instructions told apart by it.
     let imm_field = (word >> 20) & 0x1f;
     let rd = Xreg::new(((word >> 7) & 0x1f) as u8);
@@ -1178,6 +1326,7 @@ pub const fn decode_in(table: &[Class], word: u32) -> Result<Instr, Trap> {
             while r < class.rows.len() {
                 let row = class.rows[r];
                 if matches_opt(row.funct3, funct3)
+                    && matches_opt(row.funct5, funct5)
                     && matches_opt(row.funct7, funct7)
                     && matches_opt(row.imm, imm_field)
                 {
@@ -1250,6 +1399,7 @@ const fn build(op: Op, word: u32, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Option<Inst
         }),
         Op::Alu(k) => Some(Instr::Alu { k, rd, rs1, rs2 }),
         Op::Mul(k) => Some(Instr::Mul { k, rd, rs1, rs2 }),
+        Op::Amo(k) => Some(Instr::Amo { k, rd, rs1, rs2 }),
         Op::Csr(k) => {
             // The row matched on funct3; the CSR address is the rest of the word, and this
             // machine only has the ones in `Csr`.
@@ -1309,6 +1459,8 @@ pub trait Bus {
 pub struct Cpu {
     pub regs: [u32; 32],
     pub pc: u32,
+    /// The address `lr.w` reserved, if any. `sc.w` succeeds only for this address.
+    pub reservation: Option<u32>,
     /// The machine-mode CSRs. Trap entry writes them; the CSR instructions are the only other
     /// way in.
     pub csrs: Csrs,
@@ -1327,6 +1479,7 @@ impl Cpu {
         Cpu {
             regs: [0; 32],
             pc: 0,
+            reservation: None,
             csrs: Csrs {
                 mstatus: 0,
                 mie: 0,
@@ -1522,6 +1675,47 @@ impl Cpu {
                 };
                 self.set(rd, value);
             }
+            Instr::Amo { k, rd, rs1, rs2 } => {
+                let addr = self.get(rs1);
+                // The reservation is the whole of lr/sc's machinery, and it is one word of state.
+                let reserved = self.reservation == Some(addr);
+                let value = match k {
+                    Amo::Lr => {
+                        self.reservation = Some(addr);
+                        bus.read32(addr)
+                    }
+                    Amo::Sc => {
+                        // Success writes and clears; failure leaves memory alone and says so in
+                        // `rd`, which is the only way a program finds out.
+                        let ok = reserved;
+                        if ok {
+                            bus.write32(addr, self.get(rs2));
+                            self.reservation = None;
+                        }
+                        ok as u32
+                    }
+                    _ => {
+                        // Read, combine, write — the read-modify-write the A extension exists for.
+                        let old = bus.read32(addr);
+                        let other = self.get(rs2);
+                        let new = match k {
+                            Amo::Swap => other,
+                            Amo::Add => old.wrapping_add(other),
+                            Amo::Xor => old ^ other,
+                            Amo::And => old & other,
+                            Amo::Or => old | other,
+                            Amo::Min => (old as i32).min(other as i32) as u32,
+                            Amo::Max => (old as i32).max(other as i32) as u32,
+                            Amo::Minu => old.min(other),
+                            Amo::Maxu => old.max(other),
+                            Amo::Lr | Amo::Sc => unreachable_is_a_table_bug(),
+                        };
+                        bus.write32(addr, new);
+                        old
+                    }
+                };
+                self.set(rd, value);
+            }
             Instr::Csr { k, rd, csr, src } => {
                 let old = self.csrs.read(csr);
                 let value = self.get(src);
@@ -1567,11 +1761,10 @@ mod tests {
     /// The exception is the CSR family: its "immediate" is a CSR address, and only the addresses
     /// the machine has will decode, so the sample uses `mscratch`.
     pub fn sample_word(class: &Class, row: &Row) -> u32 {
-        let funct7 = row.funct7.unwrap_or(0);
         let funct3 = row.funct3.unwrap_or(0);
         let high = match row.op {
             Op::Csr(_) => Csr::Mscratch.address(),
-            _ => (funct7 << 5) | row.imm.unwrap_or(3),
+            _ => row.high(),
         };
         (high << 20) | (2 << 15) | (funct3 << 12) | (1 << 7) | class.opcode
     }
@@ -1658,7 +1851,7 @@ mod tests {
         let mut seen: Vec<Encoding> = Vec::new();
         for class in RV32IM {
             for row in class.rows {
-                let key = (class.opcode, row.funct3, row.funct7, row.imm);
+                let key = (class.opcode, row.funct3, Some(row.high()), None);
                 assert!(
                     !seen.contains(&key),
                     "{} duplicates another row's encoding",
@@ -2200,5 +2393,130 @@ mod system {
         ram.load_words(&[word]);
         let mut cpu = Cpu::new();
         assert_eq!(cpu.step(&mut ram), Err(Trap::Illegal(word)));
+    }
+}
+
+#[cfg(test)]
+mod extension_a {
+    use super::*;
+
+    fn amo(k: Amo, rd: u8, rs1: u8, rs2: u8) -> Instr {
+        Instr::Amo {
+            k,
+            rd: Xreg::new(rd),
+            rs1: Xreg::new(rs1),
+            rs2: Xreg::new(rs2),
+        }
+    }
+
+    fn machine(words: &[Instr]) -> (crate::tests::Ram, Cpu) {
+        let mut ram = crate::tests::Ram::new(0x1000);
+        ram.load_words(&words.iter().map(|i| i.encode()).collect::<Vec<_>>());
+        (ram, Cpu::new())
+    }
+
+    #[test]
+    fn the_eleven_members_are_in_the_table() {
+        let rows = RV32IM
+            .iter()
+            .flat_map(|class| class.rows.iter())
+            .filter(|row| matches!(row.op, Op::Amo(_)))
+            .count();
+        assert_eq!(
+            rows, 11,
+            "lr, sc, swap, add, xor, and, or, min, max, minu, maxu"
+        );
+    }
+
+    /// The pair that makes atomics a pair: `sc` only succeeds on the address `lr` reserved.
+    #[test]
+    fn lr_and_sc_are_a_reservation() {
+        let (mut ram, mut cpu) = machine(&[amo(Amo::Lr, 1, 2, 0), amo(Amo::Sc, 3, 2, 4)]);
+        ram.write32(0x200, 0xabcd_ef01);
+        cpu.regs[2] = 0x200;
+        cpu.regs[4] = 0x1234;
+
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.regs[1], 0xabcd_ef01, "lr read the word");
+        assert_eq!(cpu.reservation, Some(0x200));
+
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.regs[3], 1, "sc succeeded");
+        assert_eq!(ram.read32(0x200), 0x1234, "and wrote");
+        assert_eq!(cpu.reservation, None, "and cleared the reservation");
+    }
+
+    #[test]
+    fn sc_fails_when_the_reservation_is_gone() {
+        let (mut ram, mut cpu) = machine(&[amo(Amo::Sc, 3, 2, 4)]);
+        ram.write32(0x200, 0xabcd_ef01);
+        cpu.regs[2] = 0x200;
+        cpu.regs[4] = 0x1234;
+
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.regs[3], 0, "no reservation, no store");
+        assert_eq!(ram.read32(0x200), 0xabcd_ef01, "memory untouched");
+    }
+
+    /// The atomics are read-modify-write: the old value comes back in `rd`.
+    #[test]
+    fn the_atomics_return_the_old_value() {
+        for (k, start, operand, want) in [
+            (Amo::Swap, 0x10u32, 0x20u32, 0x20u32),
+            (Amo::Add, 0x10, 0x05, 0x15),
+            (Amo::Xor, 0b1100, 0b1010, 0b0110),
+            (Amo::And, 0b1100, 0b1010, 0b1000),
+            (Amo::Or, 0b1100, 0b1010, 0b1110),
+            (Amo::Min, 7, 3, 3),
+            (Amo::Max, 7, 3, 7),
+            (Amo::Minu, 7, 3, 3),
+            (Amo::Maxu, 7, 3, 7),
+        ] {
+            let (mut ram, mut cpu) = machine(&[amo(k, 1, 2, 4)]);
+            ram.write32(0x200, start);
+            cpu.regs[2] = 0x200;
+            cpu.regs[4] = operand;
+            cpu.step(&mut ram).unwrap();
+            assert_eq!(cpu.regs[1], start, "{} returns the old value", k.name());
+            assert_eq!(ram.read32(0x200), want, "{} wrote the new one", k.name());
+        }
+    }
+
+    /// Signed and unsigned min/max disagree, which is why both exist.
+    #[test]
+    fn min_and_max_are_signed_or_not() {
+        let (mut ram, mut cpu) = machine(&[amo(Amo::Min, 1, 2, 4)]);
+        ram.write32(0x200, (-1i32) as u32);
+        cpu.regs[2] = 0x200;
+        cpu.regs[4] = 1;
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(ram.read32(0x200), (-1i32) as u32, "signed min: -1 < 1");
+
+        let (mut ram, mut cpu) = machine(&[amo(Amo::Minu, 1, 2, 4)]);
+        ram.write32(0x200, (-1i32) as u32);
+        cpu.regs[2] = 0x200;
+        cpu.regs[4] = 1;
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(ram.read32(0x200), 1, "unsigned min: 1 < 0xffff_ffff");
+    }
+
+    /// Aq/rl are set by the program, not by us: the row must not care.
+    #[test]
+    fn the_ordering_bits_are_ignored() {
+        let mut ram = crate::tests::Ram::new(0x1000);
+        // amoadd.w aqrl, encoded by hand with both bits set (bits 26 and 25).
+        let word = (0b11 << 25)
+            | (4 << 20)
+            | (2 << 15)
+            | (2 << 12)
+            | (1 << 7)
+            | 0b0101111;
+        ram.load_words(&[word]);
+        let mut cpu = Cpu::new();
+        cpu.regs[2] = 0x200;
+        ram.write32(0x200, 5);
+        cpu.regs[4] = 6;
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(ram.read32(0x200), 11, "amoadd with aq/rl set still adds");
     }
 }

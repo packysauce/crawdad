@@ -23,11 +23,16 @@ fn ops() -> Vec<&'static str> {
     out
 }
 
+/// `beq` -> `Beq`, `lr.w` -> `LrW`: the Spade enum is Rust-cased, and a mnemonic's dot is not
+/// an identifier character. The mnemonics themselves stay in the comments beside each tag.
 fn variant(name: &str) -> String {
-    // `beq` -> `Beq`. The Spade enum is Rust-cased; the mnemonics stay in the comments.
     let mut s = String::new();
     let mut up = true;
     for ch in name.chars() {
+        if ch == '.' {
+            up = true;
+            continue;
+        }
         if up {
             s.extend(ch.to_uppercase());
             up = false;
@@ -79,6 +84,7 @@ pub fn spade() -> String {
     let _ = writeln!(out, "    let opcode: uint<7> = trunc(word);");
     let _ = writeln!(out, "    let funct3: uint<3> = trunc(word >> 12);");
     let _ = writeln!(out, "    let funct7: uint<7> = trunc(word >> 25);");
+    let _ = writeln!(out, "    let funct5: uint<5> = trunc(word >> 27);");
     let _ = writeln!(out, "    let imm5: uint<5> = trunc(word >> 20);");
     out.push('\n');
 
@@ -93,7 +99,12 @@ pub fn spade() -> String {
         let conditional: Vec<_> = class
             .rows
             .iter()
-            .filter(|row| row.funct3.is_some() || row.funct7.is_some() || row.imm.is_some())
+            .filter(|row| {
+                row.funct3.is_some()
+                    || row.funct5.is_some()
+                    || row.funct7.is_some()
+                    || row.imm.is_some()
+            })
             .collect();
 
         if conditional.is_empty() {
@@ -106,6 +117,9 @@ pub fn spade() -> String {
                 let mut test = Vec::new();
                 if let Some(f3) = row.funct3 {
                     test.push(format!("funct3 == {f3}"));
+                }
+                if let Some(f5) = row.funct5 {
+                    test.push(format!("funct5 == {}", bits(f5)));
                 }
                 if let Some(f7) = row.funct7 {
                     test.push(format!("funct7 == {}", bits(f7)));
@@ -196,12 +210,12 @@ fn bits(v: u32) -> String {
 /// The canonical word for a row: its discriminators, one register, and a zero immediate.
 fn word_of(class: &Class, row: &Row) -> String {
     let f3 = row.funct3.unwrap_or(0);
-    let f7 = row.funct7.unwrap_or(0);
-    // A CSR row's "immediate" is a CSR address, and only the addresses the machine has will
-    // decode — so the sample uses `mscratch`, the same choice the Rust tests make.
+    // The row knows how its high bits are formed — funct5, funct7, or the discriminator — so
+    // ask it rather than reassembling them here. A CSR row is the one exception: its "immediate"
+    // is an address, and only addresses the machine has will decode.
     let high = match row.op {
         isa::Op::Csr(_) => 0x340,
-        _ => (f7 << 5) | row.imm.unwrap_or(1),
+        _ => row.high(),
     };
     let word = (high << 20) | (2 << 15) | (f3 << 12) | (1 << 7) | class.opcode;
     // The instruction the word decodes to, so the vector builder is checked by the table too.
