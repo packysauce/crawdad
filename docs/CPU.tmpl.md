@@ -24,6 +24,7 @@ The shape is the one that has worked all session: **one table, several views**.
 | ISA table (families, encodings, discriminators) | `riscv/isa/src/lib.rs` | hand-written, const data |
 | Decoder, encoder, disassembler | `riscv/isa` | read the table |
 | ISS (register file, CSRs, reservation, `step`) | `riscv/isa` | semantics hand-written per family |
+| Compressed decompressor | `riscv/isa` (`expand`) | hand-written shuffles, one arm per encoding |
 | Hardware decoder | `riscv/src/soc/decode.spade` | yes, from the table |
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
 | Datapath (ALU, regfile, LSU, shifter) | not written yet | no |
@@ -72,9 +73,26 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M4 — C
 
-- **Not started**, and deliberately last: it doubles the decode surface.
+- **ISS: done.** All thirty-two-bit encodings are reachable; the floating-point ones and the
+  reserved holes are rejected.
 - Compressed encodings, 16-bit.
-- Deferred: it doubles the decode surface. Do it when 16 KiB of BRAM is the binding constraint.
+- Acceptance: the kernel links smaller than the trap handler it replaces.
+
+RVC is not a second ISA, and the table says so: every halfword is a bit-shuffle of the arguments
+of a 32-bit instruction, so `expand` builds an `Instr` and the *existing* `encode` does the
+packing. Nothing in the decompressor knows an opcode. The consequence is that the simulator has
+one path through the semantics rather than two, and `decode`/`step`/`Display` never learn that
+sixteen-bit instructions exist.
+
+What is worth reading is the shuffles, because they are where the errors are — two of the fields
+below were wrong when first written, and the exhaustive test found them:
+
+{{include riscv/isa/src/lib.rs#rvc-fields}}
+
+The shared rule: an immediate whose low bits are part of the field is *already* scaled, and one
+whose encoding drops the high bits is narrower than its bit count suggests. C.ADDI4SPN is the
+first — 1020, byte-scaled in place. C.ADDI16SP is the second: ten bits, but the thirty-two-bit
+`addi` it expands to keeps only six, so its range is -512..496, not ±8 KiB.
 
 ### Never (per the M-mode decision)
 
@@ -186,6 +204,12 @@ The chapter, in the order that makes the compiler your to-do list.
    you add is behaviour: `mul 6 * 7 == 42`, and the sign cases.
 4. **The RTL.** Decode is generated; the multiplier and its timing are the one genuinely new thing.
 5. **The diff.** Simulator and hardware run the same program; neither is trusted alone.
+
+**A compressed instruction is step zero, not step five.** If the halfword does not exist, you add
+an arm to `expand` and stop: it produces an `Instr`, so the semantics, the disassembly and the
+encoder are already done. The only question the arm answers is which bits of the sixteen are which
+argument — and the exhaustive test over all 65536 halfwords answers it for you, because the
+expansion has to survive the round trip through the thirty-two-bit encoder.
 
 **Decode is generated, semantics are hand-written.** Decoding is field extraction and comparison —
 mechanical, and where typos hide. Execution is a decision about what the machine does. That line is

@@ -24,6 +24,7 @@ The shape is the one that has worked all session: **one table, several views**.
 | ISA table (families, encodings, discriminators) | `riscv/isa/src/lib.rs` | hand-written, const data |
 | Decoder, encoder, disassembler | `riscv/isa` | read the table |
 | ISS (register file, CSRs, reservation, `step`) | `riscv/isa` | semantics hand-written per family |
+| Compressed decompressor | `riscv/isa` (`expand`) | hand-written shuffles, one arm per encoding |
 | Hardware decoder | `riscv/src/soc/decode.spade` | yes, from the table |
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
 | Datapath (ALU, regfile, LSU, shifter) | not written yet | no |
@@ -72,9 +73,125 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M4 — C
 
-- **Not started**, and deliberately last: it doubles the decode surface.
+- **ISS: done.** All thirty-two-bit encodings are reachable; the floating-point ones and the
+  reserved holes are rejected.
 - Compressed encodings, 16-bit.
-- Deferred: it doubles the decode surface. Do it when 16 KiB of BRAM is the binding constraint.
+- Acceptance: the kernel links smaller than the trap handler it replaces.
+
+RVC is not a second ISA, and the table says so: every halfword is a bit-shuffle of the arguments
+of a 32-bit instruction, so `expand` builds an `Instr` and the *existing* `encode` does the
+packing. Nothing in the decompressor knows an opcode. The consequence is that the simulator has
+one path through the semantics rather than two, and `decode`/`step`/`Display` never learn that
+sixteen-bit instructions exist.
+
+What is worth reading is the shuffles, because they are where the errors are — two of the fields
+below were wrong when first written, and the exhaustive test found them:
+
+/// The sixteen bits, under the names the encoding's rows give them.
+#[derive(Clone, Copy)]
+pub struct Half(pub u16);
+
+impl Half {
+    const fn quadrant(self) -> u16 {
+        self.0 & 0b11
+    }
+
+    const fn funct3(self) -> u16 {
+        (self.0 >> 13) & 0b111
+    }
+
+    /// `rd` / `rs1`, the five-bit register.
+    const fn reg(self) -> u8 {
+        ((self.0 >> 7) & 0b1_1111) as u8
+    }
+
+    /// `rd'` / `rs1'` / `rs2'`: three bits naming x8 through x15.
+    const fn prime(self) -> u8 {
+        8 + ((self.0 >> 2) & 0b111) as u8
+    }
+
+    const fn prime_high(self) -> u8 {
+        8 + ((self.0 >> 7) & 0b111) as u8
+    }
+
+    /// `rs2`, the five-bit source.
+    const fn reg2(self) -> u8 {
+        ((self.0 >> 2) & 0b1_1111) as u8
+    }
+
+    const fn bit(self, n: u32) -> u32 {
+        ((self.0 as u32) >> n) & 1
+    }
+
+    /// CI's six-bit immediate: `inst[12]` and `inst[6:2]`, sign-extended.
+    const fn imm6(self) -> i32 {
+        let v = (self.bit(12) << 5) | ((self.0 as u32 >> 2) & 0b1_1111);
+        sign_shift_extend(v, 5)
+    }
+
+    /// The shared LW/SW offset in quadrant zero: `inst[5], inst[12:10], inst[6], 00`.
+    const fn lw_offset(self) -> i32 {
+        let word = (self.bit(5) << 4)
+            | (self.bit(12) << 3)
+            | (((self.0 as u32 >> 10) & 0b11) << 1)
+            | self.bit(6);
+        (word << 2) as i32
+    }
+
+    /// C.ADDI4SPN's immediate: `inst[10:7], inst[12:11], inst[5], inst[6], 00`. The two low zeros
+    /// are part of the field, so this is already a byte offset and 1020 is the top of its range.
+    const fn addi4spn(self) -> u32 {
+        (((self.0 as u32 >> 7) & 0b1111) << 6)
+            | (((self.0 as u32 >> 11) & 0b11) << 4)
+            | (self.bit(5) << 3)
+            | (self.bit(6) << 2)
+    }
+
+    /// The CJ displacement, whose bits are deliberately scrambled: `inst[12], inst[8],
+    /// inst[10:9], inst[6], inst[7], inst[2], inst[11], inst[5:3], 0`.
+    const fn cj_offset(self) -> i32 {
+        let v = (self.bit(12) << 11)
+            | (self.bit(11) << 4)
+            | (((self.0 as u32 >> 9) & 0b11) << 8)
+            | (self.bit(8) << 10)
+            | (self.bit(7) << 6)
+            | (self.bit(6) << 7)
+            | (((self.0 as u32 >> 3) & 0b111) << 1)
+            | (self.bit(2) << 5);
+        sign_shift_extend(v, 11)
+    }
+
+    /// The CB displacement: `inst[12], inst[6:5], inst[2], inst[11:10], inst[4:3], 0`.
+    const fn cb_offset(self) -> i32 {
+        let v = (self.bit(12) << 8)
+            | (((self.0 as u32 >> 10) & 0b11) << 3)
+            | (((self.0 as u32 >> 5) & 0b11) << 6)
+            | (((self.0 as u32 >> 3) & 0b11) << 1)
+            | (self.bit(2) << 5);
+        sign_shift_extend(v, 8)
+    }
+
+    /// The stack-relative LWSP offset: `inst[3:2], inst[12], inst[6:4], 00`.
+    const fn lwsp_offset(self) -> i32 {
+        (((((self.0 as u32 >> 2) & 0b11) << 4) | (self.bit(12) << 3)
+            | ((self.0 as u32 >> 4) & 0b111))
+            << 2) as i32
+    }
+
+    /// The stack-relative SWSP offset: `inst[8:7], inst[12:9], 00`.
+    const fn swsp_offset(self) -> i32 {
+        let word = (self.bit(8) << 5)
+            | (self.bit(7) << 4)
+            | ((self.0 as u32 >> 9) & 0b1111);
+        (word << 2) as i32
+    }
+}
+
+
+The shared rule: an immediate whose low bits are part of the field is *already* scaled, and one
+whose encoding drops the high bits is narrower than its bit count suggests. C.ADDI4SPN is the
+first — 1020, byte-scaled in place. C.ADDI16SP is the second: ten bits, but the thirty-two-bit
+`addi` it expands to keeps only six, so its range is -512..496, not ±8 KiB.
 
 ### Never (per the M-mode decision)
 
@@ -890,6 +1007,12 @@ The chapter, in the order that makes the compiler your to-do list.
    you add is behaviour: `mul 6 * 7 == 42`, and the sign cases.
 4. **The RTL.** Decode is generated; the multiplier and its timing are the one genuinely new thing.
 5. **The diff.** Simulator and hardware run the same program; neither is trusted alone.
+
+**A compressed instruction is step zero, not step five.** If the halfword does not exist, you add
+an arm to `expand` and stop: it produces an `Instr`, so the semantics, the disassembly and the
+encoder are already done. The only question the arm answers is which bits of the sixteen are which
+argument — and the exhaustive test over all 65536 halfwords answers it for you, because the
+expansion has to survive the round trip through the thirty-two-bit encoder.
 
 **Decode is generated, semantics are hand-written.** Decoding is field extraction and comparison —
 mechanical, and where typos hide. Execution is a decision about what the machine does. That line is
