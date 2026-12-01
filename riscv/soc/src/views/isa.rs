@@ -344,3 +344,74 @@ fn word_of(class: &Class, row: &Row) -> String {
         Err(_) => panic!("{} word does not decode", row.op.name()),
     }
 }
+
+#[cfg(test)]
+mod names {
+    //! The other half of a variant: its *name*.
+    //!
+    //! `variant` is a string transform over mnemonics, so the two ways it can go wrong are silent
+    //! until Spade refuses the file: two mnemonics collapsing to one name (`lr.w` and a
+    //! hypothetical `lr_w` both want `LrW`), or a name that is not an identifier. The parse check
+    //! would catch the syntax, at byte 4000 of a generated file; this names the collision.
+
+    use super::*;
+    use crate::views::alu;
+
+    /// `Op`'s variants: one per row, which is the decode's vocabulary.
+    fn op_names() -> Vec<(&'static str, String)> {
+        let mut out = Vec::new();
+        for class in RV32IM {
+            for row in class.rows {
+                out.push((row.op.name(), variant(row.op.name())));
+            }
+        }
+        out
+    }
+
+    /// `AluOp`'s variants: one per operator, which is a *different* vocabulary — `add` names a
+    /// variant in both, and that is correct, because they are two enums.
+    fn alu_names() -> Vec<(&'static str, String)> {
+        alu::members()
+            .into_iter()
+            .map(|k| (k.name(), variant(k.name())))
+            .collect()
+    }
+
+    fn assert_unique(what: &str, names: Vec<(&'static str, String)>) {
+        let mut seen: Vec<(String, &'static str)> = Vec::new();
+        for (mnemonic, name) in names {
+            if let Some((_, first)) = seen.iter().find(|(n, _)| *n == name) {
+                panic!("`{what}`: `{mnemonic}` and `{first}` both want the variant `{name}`");
+            }
+            seen.push((name, mnemonic));
+        }
+        assert!(!seen.is_empty(), "`{what}` named nothing");
+    }
+
+    #[test]
+    fn every_variant_name_is_unique_within_its_vocabulary() {
+        assert_unique("Op", op_names());
+        assert_unique("AluOp", alu_names());
+    }
+
+    /// A Spade variant is a plain identifier, and it is PascalCase because `variant` raises the
+    /// first letter — so no keyword can collide with one. Both halves are asserted rather than
+    /// assumed, since the transform is the only thing keeping them true.
+    #[test]
+    fn every_variant_name_is_an_identifier() {
+        for (mnemonic, name) in op_names().into_iter().chain(alu_names()) {
+            assert!(
+                !name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit()),
+                "`{mnemonic}` became `{name}`, which does not start an identifier"
+            );
+            assert!(
+                name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'),
+                "`{mnemonic}` became `{name}`, which is not an identifier"
+            );
+            assert!(
+                name.starts_with(|c: char| c.is_ascii_uppercase()),
+                "`{mnemonic}` became `{name}`, which is not a variant"
+            );
+        }
+    }
+}
