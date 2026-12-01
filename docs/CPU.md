@@ -24,14 +24,39 @@ The shape is the one that has worked all session: **one table, several views**.
 | ISA table (families, encodings, discriminators) | `riscv/isa/src/lib.rs` | hand-written, const data |
 | Decoder, encoder, disassembler | `riscv/isa` | read the table |
 | ISS (register file, CSRs, reservation, `step`) | `riscv/isa` | semantics hand-written per family |
-| Hardware decoder | `riscv/src/soc/decode.spade` | yes, from the table |
+| Compressed decompressor | `riscv/isa` (`expand`) | hand-written shuffles, one arm per encoding |
+| Hardware decoder (tag + immediate) | `riscv/src/soc/decode.spade` | yes, from the table |
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
-| Datapath (ALU, regfile, LSU, shifter) | not written yet | no |
+| ALU | `riscv/src/soc/alu.spade` | yes, from the table, and diffed against the simulator |
+| Execute (one instruction) | `riscv/src/soc/exec.spade` | yes, and diffed against the simulator |
+| Register file, LSU, control | not written yet | no |
 | Pipeline control | not written yet | no |
 
-**Status.** The ISS has M0, M1 (minus interrupts), M2 and M3. The hardware has the decoder and
-nothing else: the machine still runs on picorv32, and the decode is checked against the table for
-all 66 encodings without being wired to a datapath.
+**Status.** The ISS has M0, M1, M2, M3 and M4. The hardware has the decoder and nothing else: the
+machine still runs on picorv32, and the decode is checked against the table for all 66 encodings
+without being wired to a datapath.
+
+The ALU is the first piece of the datapath, and it is the shape the rest will take: ten
+operators whose meaning lives once, in `isa::alu`, which the simulator executes; the Spade is
+generated from the same table and checked against it on eighty corner cases. Signedness never
+crosses into the hardware — `slt` flips the sign bit, `sra` builds a mask of ones — because the
+compiler would have to synthesise that anyway and this way the vectors can see it.
+
+`exec` is one instruction, executed: the tag from the decode, the immediate from the format, the
+answer from the ALU, and where to go next. It is a pure function, so the register file is still
+the harness's — but a twelve-instruction program now runs through the generated core and through
+the simulator, and the two end with the same register file. That is the differential harness the
+plan promised, at its smallest size.
+
+Arms exist for every row, so adding an instruction to the table extends the match; what it does
+not do yet is say so. Loads, stores, branches and the CSR forms retire without effect, and the
+program the bench runs is checked to contain none of them.
+
+The decoder answers two questions today: which instruction a word is, and what its immediate
+field means once sign-extended — the second rendered from the table's format column, and checked
+for every format with the field full of ones, because that is where a sign copy goes wrong. The
+register fields are not extracted: the datapath slices those, and `Instr::operands` pins what it
+will find there.
 
 Generated decode, hand-written machines — the same split that worked for the bus.
 
@@ -47,9 +72,13 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M1 — Zicsr and traps
 
-- **ISS: mostly done.** CSR instructions, `mret`, and trap entry into `mtvec`. Missing:
-  `mstatus` MPP/MPIE restore, privilege levels, and interrupts — the timer is a bus device and
-  the simulator has no interrupt line yet.
+- **ISS: done, with one known limit.** CSR instructions, `mret`, trap entry into `mtvec`, and
+  interrupts: a device calls `raise`, and a pending bit that is both enabled in `mie` and in
+  `mstatus.MIE` is taken between instructions, highest priority first. `mret` restores the saved
+  enable, so the second interrupt behaves like the first.
+- **The limit:** one privilege mode means one `MPP` and one `MPIE`, so a trap taken inside a
+  handler clobbers the outer handler's saved state. That is true of any M-only core, and it is
+  why software saves `mstatus` on entry.
 - `mtvec`, `mepc`, `mcause`, `mtval`, `mie`, `mstatus`; a timer interrupt from the existing device.
 - Acceptance: the timer-heartbeat slice runs on our core.
 
@@ -68,9 +97,125 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M4 — C
 
-- **Not started**, and deliberately last: it doubles the decode surface.
+- **ISS: done.** All thirty-two-bit encodings are reachable; the floating-point ones and the
+  reserved holes are rejected.
 - Compressed encodings, 16-bit.
-- Deferred: it doubles the decode surface. Do it when 16 KiB of BRAM is the binding constraint.
+- Acceptance: the kernel links smaller than the trap handler it replaces.
+
+RVC is not a second ISA, and the table says so: every halfword is a bit-shuffle of the arguments
+of a 32-bit instruction, so `expand` builds an `Instr` and the *existing* `encode` does the
+packing. Nothing in the decompressor knows an opcode. The consequence is that the simulator has
+one path through the semantics rather than two, and `decode`/`step`/`Display` never learn that
+sixteen-bit instructions exist.
+
+What is worth reading is the shuffles, because they are where the errors are — two of the fields
+below were wrong when first written, and the exhaustive test found them:
+
+/// The sixteen bits, under the names the encoding's rows give them.
+#[derive(Clone, Copy)]
+pub struct Half(pub u16);
+
+impl Half {
+    const fn quadrant(self) -> u16 {
+        self.0 & 0b11
+    }
+
+    const fn funct3(self) -> u16 {
+        (self.0 >> 13) & 0b111
+    }
+
+    /// `rd` / `rs1`, the five-bit register.
+    const fn reg(self) -> u8 {
+        ((self.0 >> 7) & 0b1_1111) as u8
+    }
+
+    /// `rd'` / `rs1'` / `rs2'`: three bits naming x8 through x15.
+    const fn prime(self) -> u8 {
+        8 + ((self.0 >> 2) & 0b111) as u8
+    }
+
+    const fn prime_high(self) -> u8 {
+        8 + ((self.0 >> 7) & 0b111) as u8
+    }
+
+    /// `rs2`, the five-bit source.
+    const fn reg2(self) -> u8 {
+        ((self.0 >> 2) & 0b1_1111) as u8
+    }
+
+    const fn bit(self, n: u32) -> u32 {
+        ((self.0 as u32) >> n) & 1
+    }
+
+    /// CI's six-bit immediate: `inst[12]` and `inst[6:2]`, sign-extended.
+    const fn imm6(self) -> i32 {
+        let v = (self.bit(12) << 5) | ((self.0 as u32 >> 2) & 0b1_1111);
+        sign_shift_extend(v, 5)
+    }
+
+    /// The shared LW/SW offset in quadrant zero: `inst[5], inst[12:10], inst[6], 00`.
+    const fn lw_offset(self) -> i32 {
+        let word = (self.bit(5) << 4)
+            | (self.bit(12) << 3)
+            | (((self.0 as u32 >> 10) & 0b11) << 1)
+            | self.bit(6);
+        (word << 2) as i32
+    }
+
+    /// C.ADDI4SPN's immediate: `inst[10:7], inst[12:11], inst[5], inst[6], 00`. The two low zeros
+    /// are part of the field, so this is already a byte offset and 1020 is the top of its range.
+    const fn addi4spn(self) -> u32 {
+        (((self.0 as u32 >> 7) & 0b1111) << 6)
+            | (((self.0 as u32 >> 11) & 0b11) << 4)
+            | (self.bit(5) << 3)
+            | (self.bit(6) << 2)
+    }
+
+    /// The CJ displacement, whose bits are deliberately scrambled: `inst[12], inst[8],
+    /// inst[10:9], inst[6], inst[7], inst[2], inst[11], inst[5:3], 0`.
+    const fn cj_offset(self) -> i32 {
+        let v = (self.bit(12) << 11)
+            | (self.bit(11) << 4)
+            | (((self.0 as u32 >> 9) & 0b11) << 8)
+            | (self.bit(8) << 10)
+            | (self.bit(7) << 6)
+            | (self.bit(6) << 7)
+            | (((self.0 as u32 >> 3) & 0b111) << 1)
+            | (self.bit(2) << 5);
+        sign_shift_extend(v, 11)
+    }
+
+    /// The CB displacement: `inst[12], inst[6:5], inst[2], inst[11:10], inst[4:3], 0`.
+    const fn cb_offset(self) -> i32 {
+        let v = (self.bit(12) << 8)
+            | (((self.0 as u32 >> 10) & 0b11) << 3)
+            | (((self.0 as u32 >> 5) & 0b11) << 6)
+            | (((self.0 as u32 >> 3) & 0b11) << 1)
+            | (self.bit(2) << 5);
+        sign_shift_extend(v, 8)
+    }
+
+    /// The stack-relative LWSP offset: `inst[3:2], inst[12], inst[6:4], 00`.
+    const fn lwsp_offset(self) -> i32 {
+        (((((self.0 as u32 >> 2) & 0b11) << 4) | (self.bit(12) << 3)
+            | ((self.0 as u32 >> 4) & 0b111))
+            << 2) as i32
+    }
+
+    /// The stack-relative SWSP offset: `inst[8:7], inst[12:9], 00`.
+    const fn swsp_offset(self) -> i32 {
+        let word = (self.bit(8) << 5)
+            | (self.bit(7) << 4)
+            | ((self.0 as u32 >> 9) & 0b1111);
+        (word << 2) as i32
+    }
+}
+
+
+The shared rule: an immediate whose low bits are part of the field is *already* scaled, and one
+whose encoding drops the high bits is narrower than its bit count suggests. C.ADDI4SPN is the
+first — 1020, byte-scaled in place. C.ADDI16SP is the second: ten bits, but the thirty-two-bit
+`addi` it expands to keeps only six, so its range is -512..496, not ±8 KiB.
 
 ### Never (per the M-mode decision)
 
@@ -427,6 +572,7 @@ pub enum Csr {
     Mepc,
     Mcause,
     Mtval,
+    Mip,
 }
 
 impl Csr {
@@ -439,6 +585,7 @@ impl Csr {
             Csr::Mepc => 0x341,
             Csr::Mcause => 0x342,
             Csr::Mtval => 0x343,
+            Csr::Mip => 0x344,
         }
     }
 
@@ -451,6 +598,7 @@ impl Csr {
             0x341 => Some(Csr::Mepc),
             0x342 => Some(Csr::Mcause),
             0x343 => Some(Csr::Mtval),
+            0x344 => Some(Csr::Mip),
             _ => None,
         }
     }
@@ -464,51 +612,161 @@ impl Csr {
             Csr::Mepc => "mepc",
             Csr::Mcause => "mcause",
             Csr::Mtval => "mtval",
+            Csr::Mip => "mip",
         }
+    }
+}
+
+/// An interrupt cause, and the bit of `mie`/`mip` a device drives to ask for it.
+///
+/// The cause codes and the bit positions are both written here, once, so a device model and a
+/// handler cannot disagree about which bit is the timer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Interrupt {
+    MachineExternal,
+    MachineSoftware,
+    MachineTimer,
+}
+
+impl Interrupt {
+    /// Highest priority first, the order the spec ranks them. The first enabled one is taken, so
+    /// the list order *is* the arbitration rule.
+    pub const ALL: [Interrupt; 3] = [
+        Interrupt::MachineExternal,
+        Interrupt::MachineSoftware,
+        Interrupt::MachineTimer,
+    ];
+
+    /// The bit of `mie` and `mip`.
+    pub const fn bit(self) -> u32 {
+        match self {
+            Interrupt::MachineSoftware => 1 << 3,
+            Interrupt::MachineTimer => 1 << 7,
+            Interrupt::MachineExternal => 1 << 11,
+        }
+    }
+
+    /// `mcause` with the interrupt bit set — the only place bit 31 is written.
+    pub const fn cause(self) -> u32 {
+        1 << 31
+            | match self {
+                Interrupt::MachineSoftware => 3,
+                Interrupt::MachineTimer => 7,
+                Interrupt::MachineExternal => 11,
+            }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Interrupt::MachineSoftware => "machine software",
+            Interrupt::MachineTimer => "machine timer",
+            Interrupt::MachineExternal => "machine external",
+        }
+    }
+}
+
+/// The bits of `mstatus` this core implements.
+///
+/// A raw `u32` with `1 << 3` spelled at each call site is how a core ends up handling one
+/// interrupt and then ignoring every later one: `mret` has to put back exactly what trap entry
+/// took away, and the two transitions are the only code that touches these bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Mstatus(pub u32);
+
+impl Mstatus {
+    /// Global interrupt enable.
+    const MIE: u32 = 1 << 3;
+    /// The enable `mret` restores.
+    const MPIE: u32 = 1 << 7;
+    /// The mode `mret` returns to. Machine, because there is no other mode yet.
+    const MPP: u32 = 0b11 << 11;
+
+    /// Every bit software may write. The rest read as zero rather than as a claim this core
+    /// cannot honour.
+    pub const IMPLEMENTED: u32 = Self::MIE | Self::MPIE | Self::MPP;
+
+    /// The state a boot program reaches just before it takes its first interrupt: everything
+    /// implemented turned off except the global enable.
+    pub const fn enabled() -> Self {
+        Mstatus(Self::MIE)
+    }
+
+    pub const fn interrupts_enabled(self) -> bool {
+        self.0 & Self::MIE != 0
+    }
+
+    /// Trap entry: remember the enable, close the door, and leave a mode for `mret` to read.
+    pub const fn enter_trap(self) -> Self {
+        let saved = if self.0 & Self::MIE != 0 { Self::MPIE } else { 0 };
+        Mstatus((self.0 & !Self::IMPLEMENTED) | saved | Self::MPP)
+    }
+
+    /// `mret`: the exact inverse of `enter_trap`, except that the saved enable is left set, which
+    /// is what makes the second interrupt behave like the first.
+    pub const fn leave_trap(self) -> Self {
+        let restored = if self.0 & Self::MPIE != 0 { Self::MIE } else { 0 };
+        Mstatus((self.0 & !Self::IMPLEMENTED) | restored | Self::MPIE | Self::MPP)
     }
 }
 
 /// The M-mode CSRs, as one value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Csrs {
-    pub mstatus: u32,
+    pub mstatus: Mstatus,
     pub mie: u32,
     pub mtvec: u32,
     pub mscratch: u32,
     pub mepc: u32,
     pub mcause: u32,
     pub mtval: u32,
+    pub mip: u32,
 }
 
 impl Csrs {
     pub const fn read(&self, csr: Csr) -> u32 {
         match csr {
-            Csr::Mstatus => self.mstatus,
+            Csr::Mstatus => self.mstatus.0,
             Csr::Mie => self.mie,
             Csr::Mtvec => self.mtvec,
             Csr::Mscratch => self.mscratch,
             Csr::Mepc => self.mepc,
             Csr::Mcause => self.mcause,
             Csr::Mtval => self.mtval,
+            Csr::Mip => self.mip,
         }
     }
 
     pub const fn write(&mut self, csr: Csr, value: u32) {
         match csr {
-            Csr::Mstatus => self.mstatus = value,
+            Csr::Mstatus => self.mstatus = Mstatus(value & Mstatus::IMPLEMENTED),
             Csr::Mie => self.mie = value,
             Csr::Mtvec => self.mtvec = value,
             Csr::Mscratch => self.mscratch = value,
             Csr::Mepc => self.mepc = value,
             Csr::Mcause => self.mcause = value,
             Csr::Mtval => self.mtval = value,
+            Csr::Mip => self.mip = value,
         }
     }
 
-    /// Is anything ready to interrupt, given the enables?
-    pub const fn pending(&self) -> bool {
-        // Only the machine timer exists so far: bit 7 of `mie` and of the pending set.
-        (self.mie & 0x80) != 0 && (self.mstatus & 0x8) != 0
+    /// The highest-priority interrupt that is both pending and enabled, if any.
+    ///
+    /// `mip` is what a device asserts and `mie` is what software allows; the global enable in
+    /// `mstatus` gates the pair. Three conditions, three sources, no bit maths outside this fn.
+    pub const fn taken(&self) -> Option<Interrupt> {
+        if !self.mstatus.interrupts_enabled() {
+            return None;
+        }
+        let ready = self.mip & self.mie;
+        let mut i = 0;
+        while i < Interrupt::ALL.len() {
+            let irq = Interrupt::ALL[i];
+            if ready & irq.bit() != 0 {
+                return Some(irq);
+            }
+            i += 1;
+        }
+        None
     }
 }
 
@@ -773,6 +1031,12 @@ The chapter, in the order that makes the compiler your to-do list.
    you add is behaviour: `mul 6 * 7 == 42`, and the sign cases.
 4. **The RTL.** Decode is generated; the multiplier and its timing are the one genuinely new thing.
 5. **The diff.** Simulator and hardware run the same program; neither is trusted alone.
+
+**A compressed instruction is step zero, not step five.** If the halfword does not exist, you add
+an arm to `expand` and stop: it produces an `Instr`, so the semantics, the disassembly and the
+encoder are already done. The only question the arm answers is which bits of the sixteen are which
+argument — and the exhaustive test over all 65536 halfwords answers it for you, because the
+expansion has to survive the round trip through the thirty-two-bit encoder.
 
 **Decode is generated, semantics are hand-written.** Decoding is field extraction and comparison —
 mechanical, and where typos hide. Execution is a decision about what the machine does. That line is

@@ -1,35 +1,76 @@
-//! The page: the machine as one tree, for every target.
+//! The page: the machine as one tree, for the document targets.
 //!
-//! [`tree`] is the page, and it is the whole page — a header and three sections, each marked
-//! with the tab it belongs to. [`render`] wraps that tree in a stylesheet for the published
-//! document; `views/json.rs` hands the same tree to the webview, which draws it with the same
-//! stylesheet. Neither target knows a fact: addresses, sizes and frequencies were formatted in
-//! [`soc::report`], where the table is.
+//! [`tree`] is the page — a header and three sections, each marked with the tab it belongs to.
+//! [`render`] wraps it in the stylesheet for the published document; `views/json.rs` hands the
+//! same tree to the webview, which draws it with the same stylesheet. Neither target knows a
+//! fact: addresses, sizes and frequencies were formatted in [`soc::report`], where the table is.
 //!
-//! Adding a tab means adding a section here. Adding a text target means a walk over [`Node`].
+//! This is a *document* seam, and it is worth saying what it is not. The other two renderers do
+//! not walk this tree and should not: `sim/ui` reads [`soc::Report`] and draws gpui elements, and
+//! the Spade views render tables (`views/isa.rs`, `alu.rs`, `exec.rs`) straight to text. What all
+//! of them share is `spec.rs` / [`Facts`] and the [`crate::views::View`] registry — the tree is
+//! only what a document or a DOM can use.
+//!
+//! # The contract, for the next person writing a section
+//!
+//! - **Name things, never spell them.** `Element::new(Tag::Div)`, `.class(Class::RowHead)`,
+//!   `.attr(Attr::Name, …)`: the vocabulary is `html.rs`, so a typo is a missing variant and the
+//!   build says so. `format!` is only for values (a kind, a category), never for a name.
+//! - **Every class must exist in `style.css`.** `every_class_is_styled` walks `Class::ALL` — the
+//!   whole vocabulary, not just the classes today's data happens to emit — against the sheet.
+//! - **No tags, no escapes, no facts.** `to_html` is the only escape, and a number arrives here
+//!   already formatted.
 
 use soc::facts::Facts;
 use soc::report::{mhz, size, PlanRow, RegionRow, Report};
 use soc::{Kind, Layout};
 
-use crate::html::{to_html, Element, Node, Widget};
+use crate::html::{to_html, Attr, Class, Element, Node, Tag, Widget};
 use crate::views::hex32;
 
 /// The stylesheet, inlined into the published page and shipped with the model.
 pub const STYLE: &str = include_str!("style.css");
 
+/// The page's tabs. The webview builds its navigation from the tree, so the keys are the contract
+/// between this file and `sim/vscode/src/app.ts`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Layout,
+    Roadmap,
+    Reference,
+}
+
+impl Tab {
+    pub const ALL: &'static [Tab] = &[Tab::Layout, Tab::Roadmap, Tab::Reference];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Tab::Layout => "layout",
+            Tab::Roadmap => "roadmap",
+            Tab::Reference => "reference",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Tab::Layout => "Layout",
+            Tab::Roadmap => "Roadmap",
+            Tab::Reference => "Reference",
+        }
+    }
+}
+
 /// The page as data. The order is the reading order and the tab order.
 pub fn tree(report: &Report) -> Node {
-    Element::new("div")
-        .attr("id", "pg")
+    let panel = Tab::ALL.iter().fold(
+        Element::new(Tag::Main).class(Class::Panel),
+        |panel, tab| panel.child(section(*tab, body(*tab, report))),
+    );
+
+    Element::new(Tag::Div)
+        .attr(Attr::Id, "pg")
         .child(bar(report))
-        .child(
-            Element::new("main")
-                .class("panel")
-                .child(section("layout", "Layout", layout(report)))
-                .child(section("roadmap", "Roadmap", roadmap(report)))
-                .child(section("reference", "Reference", reference(report))),
-        )
+        .child(panel)
         .into_node()
 }
 
@@ -44,53 +85,93 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
     out
 }
 
+fn body(tab: Tab, report: &Report) -> Element {
+    match tab {
+        Tab::Layout => layout(report),
+        Tab::Roadmap => roadmap(report),
+        Tab::Reference => reference(report),
+    }
+}
+
 /// A tab's body. The webview reads `data-tab`/`data-label` and builds its own navigation, so the
 /// tree never carries a wall of buttons a document cannot use.
-fn section(tab: &'static str, label: &'static str, body: Element) -> Node {
-    body.attr("data-tab", tab).attr("data-label", label).into_node()
+fn section(tab: Tab, body: Element) -> Node {
+    body.attr(Attr::Tab, tab.key())
+        .attr(Attr::Label, tab.label())
+        .into_node()
 }
 
 fn bar(report: &Report) -> Node {
     let devices = report.regions.iter().filter(|r| r.device.is_some()).count();
-    let mut stats = Element::new("div").class("stats");
+    let mut stats = Element::new(Tag::Div).class(Class::Stats);
     for text in [
         format!("{} regions", report.regions.len()),
         format!("{devices} devices"),
         format!("{} clocks", report.clocks.len()),
         format!("{} spade files", report.spade_files),
     ] {
-        stats = stats.child(Element::new("span").class("stat").child(text));
+        stats = stats.child(Element::new(Tag::Span).class(Class::Stat).child(text));
     }
     stats = stats
-        .child(Element::new("span").class("live-fact"))
-        .child(Element::new("span").class("hint").child("r to regenerate"));
-
-    Element::new("header")
-        .class("bar")
+        .child(Element::new(Tag::Span).class(Class::LiveFact))
         .child(
-            Element::new("div")
-                .class("brand")
-                .child(Element::new("span").class("brand-name").child(report.name))
-                .child(Element::new("span").class("brand-tag").child(report.tagline.clone())),
+            Element::new(Tag::Span)
+                .class(Class::Hint)
+                .child("r to regenerate"),
+        );
+
+    Element::new(Tag::Header)
+        .class(Class::Bar)
+        .child(
+            Element::new(Tag::Div)
+                .class(Class::Brand)
+                .child(
+                    Element::new(Tag::Span)
+                        .class(Class::BrandName)
+                        .child(report.name),
+                )
+                .child(
+                    Element::new(Tag::Span)
+                        .class(Class::BrandTag)
+                        .child(report.tagline.clone()),
+                ),
         )
         .child(stats)
         .into_node()
 }
 
 fn layout(report: &Report) -> Element {
-    Element::new("section")
-        .child(
-            Element::new("section")
-                .class("split")
-                .child(map(report))
-                .child(rows(report))
-                .child(
-                    Element::new("aside")
-                        .class("side")
-                        .child(clocks(report))
-                        .child(interrupts(report)),
-                ),
-        )
+    Element::new(Tag::Section).child(
+        Element::new(Tag::Section)
+            .class(Class::Split)
+            .child(map(report))
+            .child(rows(report))
+            .child(
+                Element::new(Tag::Aside)
+                    .class(Class::Side)
+                    .child(clocks(report))
+                    .child(interrupts(report)),
+            ),
+    )
+}
+
+/// The `kind-ram`/`kind-mmio` family, from the table's own `Kind`.
+fn kind_class(kind: Kind) -> Class {
+    match kind {
+        Kind::Ram => Class::KindRam,
+        Kind::Mmio => Class::KindMmio,
+    }
+}
+
+/// The `cat-1`…`cat-5` cycle, without a `format!` in sight.
+fn cat_class(index: usize) -> Class {
+    match index % 5 {
+        0 => Class::Cat1,
+        1 => Class::Cat2,
+        2 => Class::Cat3,
+        3 => Class::Cat4,
+        _ => Class::Cat5,
+    }
 }
 
 /// A not-to-scale map: each block takes the row in proportion to log2 of its size, so 4 KiB and
@@ -103,25 +184,33 @@ fn map(report: &Report) -> Node {
         .collect();
     let total: f64 = weights.iter().sum();
 
-    let mut map = Element::new("div").class("map");
+    let mut map = Element::new(Tag::Div).class(Class::Map);
     for (region, weight) in report.regions.iter().zip(&weights) {
         map = map.child(
-            Element::new("div")
-                .class("block")
-                .class(format!("kind-{}", region.kind.as_str()))
-                .class_if(region.device.is_none(), "dark")
-                .attr("style", format!("flex-grow:{:.5}", weight / total))
-                .attr("data-name", region.name)
-                .attr("title", range(region))
-                .child(Element::new("span").class("block-name").child(region.name))
-                .child(Element::new("span").class("block-range").child(hex32(region.base))),
+            Element::new(Tag::Div)
+                .class(Class::Block)
+                .class(kind_class(region.kind))
+                .class_if(Class::Dark, region.device.is_none())
+                .attr(Attr::Style, format!("flex-grow:{:.5}", weight / total))
+                .attr(Attr::Name, region.name)
+                .attr(Attr::Title, range(region))
+                .child(
+                    Element::new(Tag::Span)
+                        .class(Class::BlockName)
+                        .child(region.name),
+                )
+                .child(
+                    Element::new(Tag::Span)
+                        .class(Class::BlockRange)
+                        .child(hex32(region.base)),
+                ),
         );
     }
     map.into_node()
 }
 
 fn rows(report: &Report) -> Node {
-    let mut rows = Element::new("div").class("rows");
+    let mut rows = Element::new(Tag::Div).class(Class::Rows);
     for region in &report.regions {
         rows = rows.child(row(region));
     }
@@ -129,37 +218,49 @@ fn rows(report: &Report) -> Node {
 }
 
 fn row(region: &RegionRow) -> Element {
-    let head = Element::new("div")
-        .class("row-head")
-        .child(Element::new("span").class("row-name").child(region.name))
+    let head = Element::new(Tag::Div)
+        .class(Class::RowHead)
         .child(
-            Element::new("span")
-                .class("pill")
-                .class(format!("kind-{}", region.kind.as_str()))
+            Element::new(Tag::Span)
+                .class(Class::RowName)
+                .child(region.name),
+        )
+        .child(
+            Element::new(Tag::Span)
+                .class(Class::Pill)
+                .class(kind_class(region.kind))
                 .child(region.kind.as_str()),
         )
         .child(
-            Element::new("span")
-                .class("row-range")
+            Element::new(Tag::Span)
+                .class(Class::RowRange)
                 .child(format!("{} .. {}", hex32(region.base), hex32(region.end()))),
         )
-        .child(Element::new("span").class("row-size").child(size(region.size)));
+        .child(
+            Element::new(Tag::Span)
+                .class(Class::RowSize)
+                .child(size(region.size)),
+        );
 
-    let mut body = Element::new("div")
-        .class("row-body")
-        .child(Element::new("p").class("doc").child(region.doc))
+    let mut body = Element::new(Tag::Div)
+        .class(Class::RowBody)
+        .child(
+            Element::new(Tag::Paragraph)
+                .class(Class::Doc)
+                .child(region.doc),
+        )
         .child(facts(region));
     if !region.registers.is_empty() {
         body = body.child(registers(region));
     }
 
-    Element::new("div")
-        .class("row")
-        .class_if(region.device.is_none(), "dark")
+    Element::new(Tag::Div)
+        .class(Class::RowItem)
+        .class_if(Class::Dark, region.device.is_none())
         // A closed row still says what it is; the app opens one at a time.
-        .class("shut")
-        .attr("data-name", region.name)
-        .attr("tabindex", "0")
+        .class(Class::Shut)
+        .attr(Attr::Name, region.name)
+        .attr(Attr::TabIndex, "0")
         .child(head)
         .child(body)
 }
@@ -170,8 +271,8 @@ fn facts(region: &RegionRow) -> Node {
     } else {
         "mmio — a window of registers"
     };
-    Element::new("div")
-        .class("facts")
+    Element::new(Tag::Div)
+        .class(Class::Facts)
         .child(fact("device", region.device.unwrap_or("nothing answers here")))
         .child(fact("kind", kind))
         .child(fact("size", size(region.size)))
@@ -179,40 +280,67 @@ fn facts(region: &RegionRow) -> Node {
 }
 
 fn fact(label: &'static str, value: impl Into<String>) -> Node {
-    Element::new("div")
-        .class("fact")
-        .child(Element::new("span").class("fact-label").child(label))
-        .child(Element::new("span").class("fact-value").child(value.into()))
+    Element::new(Tag::Div)
+        .class(Class::Fact)
+        .child(
+            Element::new(Tag::Span)
+                .class(Class::FactLabel)
+                .child(label),
+        )
+        .child(
+            Element::new(Tag::Span)
+                .class(Class::FactValue)
+                .child(value.into()),
+        )
         .into_node()
 }
 
 fn registers(region: &RegionRow) -> Node {
-    let head = Element::new("tr").children(
+    let head = Element::new(Tag::TableRow).children(
         ["register", "offset", "width"]
             .into_iter()
-            .map(|title| Element::new("th").child(title).into_node()),
+            .map(|title| Element::new(Tag::TableHeader).child(title).into_node()),
     );
-    let mut table = Element::new("table").class("registers").child(head);
+    let mut table = Element::new(Tag::Table)
+        .class(Class::Registers)
+        .child(head);
     for (name, offset, width) in &region.registers {
         table = table.child(
-            Element::new("tr")
-                .child(Element::new("td").class("mono").child(*name))
-                .child(Element::new("td").class("mono").child(hex32(*offset)))
-                .child(Element::new("td").child(format!("{width} bits"))),
+            Element::new(Tag::TableRow)
+                .child(
+                    Element::new(Tag::TableCell)
+                        .class(Class::Mono)
+                        .child(*name),
+                )
+                .child(
+                    Element::new(Tag::TableCell)
+                        .class(Class::Mono)
+                        .child(hex32(*offset)),
+                )
+                .child(Element::new(Tag::TableCell).child(format!("{width} bits"))),
         );
     }
     table.into_node()
 }
 
 fn clocks(report: &Report) -> Node {
-    let mut box_ = Element::new("section")
-        .class("clocks")
-        .child(Element::new("h2").child("Clocks"));
+    let mut box_ = Element::new(Tag::Section)
+        .class(Class::Clocks)
+        .child(Element::new(Tag::Heading).child("Clocks"));
     for clock in &report.clocks {
-        let head = Element::new("div")
-            .class("clock-head")
-            .child(Element::new("span").class("clock-name").class("mono").child(clock.name))
-            .child(Element::new("span").class("clock-mhz").child(mhz(clock.hz)));
+        let head = Element::new(Tag::Div)
+            .class(Class::ClockHead)
+            .child(
+                Element::new(Tag::Span)
+                    .class(Class::ClockName)
+                    .class(Class::Mono)
+                    .child(clock.name),
+            )
+            .child(
+                Element::new(Tag::Span)
+                    .class(Class::ClockMhz)
+                    .child(mhz(clock.hz)),
+            );
         // A PLL branch reads `clk_74a ×2 ÷1`; a pin is its own source.
         let source = if clock.source == clock.name {
             format!("pin {}", clock.source)
@@ -220,34 +348,47 @@ fn clocks(report: &Report) -> Node {
             format!("from {}", clock.source)
         };
         box_ = box_.child(
-            Element::new("div")
-                .class("clock")
+            Element::new(Tag::Div)
+                .class(Class::Clock)
                 .child(head)
-                .child(Element::new("div").class("source").child(source))
-                .child(Element::new("p").class("doc").child(clock.doc)),
+                .child(Element::new(Tag::Div).class(Class::Source).child(source))
+                .child(
+                    Element::new(Tag::Paragraph)
+                        .class(Class::Doc)
+                        .child(clock.doc),
+                ),
         );
     }
     box_.into_node()
 }
 
 fn interrupts(report: &Report) -> Node {
-    let mut box_ = Element::new("section")
-        .class("clocks")
-        .child(Element::new("h2").child("Interrupts"));
+    let mut box_ = Element::new(Tag::Section)
+        .class(Class::Clocks)
+        .child(Element::new(Tag::Heading).child("Interrupts"));
     if report.interrupts.is_empty() {
         box_ = box_.child(
-            Element::new("p")
-                .class("doc")
+            Element::new(Tag::Paragraph)
+                .class(Class::Doc)
                 .child("Nothing is wired to the interrupt line yet."),
         );
     }
     for irq in &report.interrupts {
         box_ = box_.child(
-            Element::new("div").class("clock").child(
-                Element::new("div")
-                    .class("clock-head")
-                    .child(Element::new("span").class("clock-name").class("mono").child(irq.name))
-                    .child(Element::new("span").class("clock-mhz").child(format!("code {}", irq.code))),
+            Element::new(Tag::Div).class(Class::Clock).child(
+                Element::new(Tag::Div)
+                    .class(Class::ClockHead)
+                    .child(
+                        Element::new(Tag::Span)
+                            .class(Class::ClockName)
+                            .class(Class::Mono)
+                            .child(irq.name),
+                    )
+                    .child(
+                        Element::new(Tag::Span)
+                            .class(Class::ClockMhz)
+                            .child(format!("code {}", irq.code)),
+                    ),
             ),
         );
     }
@@ -257,8 +398,8 @@ fn interrupts(report: &Report) -> Node {
 fn roadmap(report: &Report) -> Element {
     let built: Vec<&PlanRow> = report.plan.iter().filter(|p| p.built).collect();
     let ahead: Vec<&PlanRow> = report.plan.iter().filter(|p| !p.built).collect();
-    Element::new("section")
-        .class("plan")
+    Element::new(Tag::Section)
+        .class(Class::Plan)
         .child(column(
             "Recent",
             "Newest last; the older stops are in the log.",
@@ -272,33 +413,55 @@ fn roadmap(report: &Report) -> Element {
 }
 
 fn column(title: &'static str, note: &'static str, slices: &[&PlanRow]) -> Node {
-    let mut column = Element::new("section").class("column").child(
-        Element::new("div")
-            .class("column-head")
-            .child(Element::new("h2").child(title))
-            .child(Element::new("p").class("note").child(note)),
-    );
+    let mut column = Element::new(Tag::Section)
+        .class(Class::Column)
+        .child(
+            Element::new(Tag::Div)
+                .class(Class::ColumnHead)
+                .child(Element::new(Tag::Heading).child(title))
+                .child(Element::new(Tag::Paragraph).class(Class::Note).child(note)),
+        );
 
     for slice in slices {
         let kind = slice.title.split(':').next().unwrap_or(&slice.title);
-        let top = Element::new("div")
-            .class("slice-top")
-            .child(Element::new("span").class("slice-kind").child(kind))
-            .child(Element::new("span").class("slice-title").child(slice.title.clone()));
-        let mut facts = Element::new("div")
-            .class("slice-facts")
-            .child(Element::new("span").class("mono").child(slice.change.clone()));
+        let top = Element::new(Tag::Div)
+            .class(Class::SliceTop)
+            .child(
+                Element::new(Tag::Span)
+                    .class(Class::SliceKind)
+                    .child(kind),
+            )
+            .child(
+                Element::new(Tag::Span)
+                    .class(Class::SliceTitle)
+                    .child(slice.title.clone()),
+            );
+        let mut facts = Element::new(Tag::Div)
+            .class(Class::SliceFacts)
+            .child(
+                Element::new(Tag::Span)
+                    .class(Class::Mono)
+                    .child(slice.change.clone()),
+            );
         if slice.built {
             facts = facts
-                .child(Element::new("span").child(format!("{} files", slice.files)))
-                .child(Element::new("span").class("plus").child(format!("+{}", slice.added)))
-                .child(Element::new("span").class("minus").child(format!("−{}", slice.removed)));
+                .child(Element::new(Tag::Span).child(format!("{} files", slice.files)))
+                .child(
+                    Element::new(Tag::Span)
+                        .class(Class::Plus)
+                        .child(format!("+{}", slice.added)),
+                )
+                .child(
+                    Element::new(Tag::Span)
+                        .class(Class::Minus)
+                        .child(format!("−{}", slice.removed)),
+                );
         }
         column = column.child(
-            Element::new("div")
-                .class("slice")
-                .class_if(slice.built, "built")
-                .class_if(!slice.built, "ahead")
+            Element::new(Tag::Div)
+                .class(Class::Slice)
+                .class_if(Class::Built, slice.built)
+                .class_if(Class::Ahead, !slice.built)
                 .child(top)
                 .child(facts),
         );
@@ -307,43 +470,51 @@ fn column(title: &'static str, note: &'static str, slices: &[&PlanRow]) -> Node 
 }
 
 fn reference(report: &Report) -> Element {
-    Element::new("section")
-        .class("reference")
+    Element::new(Tag::Section)
+        .class(Class::Reference)
         .child(ladder(report))
         .child(address_space(report))
 }
 
 /// The packed device interface, one segment per field, widest first.
 fn ladder(report: &Report) -> Node {
-    let mut ladder = Element::new("div").class("ladder");
+    let mut ladder = Element::new(Tag::Div).class(Class::Ladder);
     for (i, field) in report.fields.iter().enumerate() {
         ladder = ladder.child(
-            Element::new("div")
-                .class("seg")
-                .class(format!("cat-{}", i % 5 + 1))
-                .attr("style", format!("flex-grow:{}", field.bits))
-                .attr("title", format!("{} — {} bits", field.name, field.bits))
-                .child(Element::new("span").class("seg-name").child(field.name))
+            Element::new(Tag::Div)
+                .class(Class::Seg)
+                .class(cat_class(i))
+                .attr(Attr::Style, format!("flex-grow:{}", field.bits))
+                .attr(
+                    Attr::Title,
+                    format!("{} — {} bits", field.name, field.bits),
+                )
                 .child(
-                    Element::new("span")
-                        .class("seg-bits")
+                    Element::new(Tag::Span)
+                        .class(Class::SegName)
+                        .child(field.name),
+                )
+                .child(
+                    Element::new(Tag::Span)
+                        .class(Class::SegBits)
                         .child(field.bits.to_string()),
                 ),
         );
     }
 
-    let mut keys = Element::new("div").class("keys");
+    let mut keys = Element::new(Tag::Div).class(Class::Keys);
     for field in &report.fields {
-        keys = keys.child(Element::new("span").class("key").child(format!(
-            "{} {} · {}",
-            field.name, field.bits, field.note
-        )));
+        keys = keys.child(
+            Element::new(Tag::Span)
+                .class(Class::Key)
+                .child(format!("{} {} · {}", field.name, field.bits, field.note)),
+        );
     }
 
-    Element::new("section")
-        .class("card")
-        .child(Element::new("h2").child("Device bus reply"))
-        .child(Element::new("p").class("note").child(format!(
+    Element::new(Tag::Section)
+        .class(Class::Card)
+        .child(Element::new(Tag::Heading).child("Device bus reply"))
+        .child(Element::new(Tag::Paragraph).class(Class::Note).child(format!(
             "{} bits, highest first. Every device hands back the same fields, packed into one word.",
             report.bus_bits
         )))
@@ -353,30 +524,42 @@ fn ladder(report: &Report) -> Node {
 }
 
 fn address_space(report: &Report) -> Node {
-    let head = Element::new("tr").children(
+    let head = Element::new(Tag::TableRow).children(
         ["region", "base", "end", "size", "kind", "device"]
             .into_iter()
-            .map(|title| Element::new("th").child(title).into_node()),
+            .map(|title| Element::new(Tag::TableHeader).child(title).into_node()),
     );
-    let mut table = Element::new("table").class("regions").child(head);
+    let mut table = Element::new(Tag::Table)
+        .class(Class::Regions)
+        .child(head);
     for region in &report.regions {
         table = table.child(
-            Element::new("tr")
-                .child(Element::new("td").child(region.name))
-                .child(Element::new("td").class("mono").child(hex32(region.base)))
-                .child(Element::new("td").class("mono").child(hex32(region.end())))
-                .child(Element::new("td").child(size(region.size)))
-                .child(Element::new("td").child(region.kind.as_str()))
+            Element::new(Tag::TableRow)
+                .child(Element::new(Tag::TableCell).child(region.name))
                 .child(
-                    Element::new("td")
-                        .class("mono")
+                    Element::new(Tag::TableCell)
+                        .class(Class::Mono)
+                        .child(hex32(region.base)),
+                )
+                .child(
+                    Element::new(Tag::TableCell)
+                        .class(Class::Mono)
+                        .child(hex32(region.end())),
+                )
+                .child(Element::new(Tag::TableCell).child(size(region.size)))
+                .child(
+                    Element::new(Tag::TableCell).child(region.kind.as_str()),
+                )
+                .child(
+                    Element::new(Tag::TableCell)
+                        .class(Class::Mono)
                         .child(region.device.unwrap_or("—")),
                 ),
         );
     }
-    Element::new("section")
-        .class("card")
-        .child(Element::new("h2").child("Address space"))
+    Element::new(Tag::Section)
+        .class(Class::Card)
+        .child(Element::new(Tag::Heading).child("Address space"))
         .child(table)
         .into_node()
 }
@@ -410,13 +593,25 @@ mod tests {
     fn every_tab_is_a_section_with_a_label() {
         let page = tree(&report());
         let html = to_html(page.clone());
-        for (tab, label) in [("layout", "Layout"), ("roadmap", "Roadmap"), ("reference", "Reference")] {
-            assert!(html.contains(&format!("data-tab=\"{tab}\"")), "{tab} is missing");
-            assert!(html.contains(&format!("data-label=\"{label}\"")), "{label} is missing");
+        for tab in Tab::ALL {
+            assert!(
+                html.contains(&format!("data-tab=\"{}\"", tab.key())),
+                "{} is missing",
+                tab.key()
+            );
+            assert!(
+                html.contains(&format!("data-label=\"{}\"", tab.label())),
+                "{} is missing",
+                tab.label()
+            );
         }
         // The webview derives its navigation from the tree, so the count is the contract.
         let json = to_json(&page);
-        assert_eq!(json.matches("\"data-tab\"").count(), 3, "{json}");
+        assert_eq!(
+            json.matches("\"data-tab\"").count(),
+            Tab::ALL.len(),
+            "{json}"
+        );
     }
 
     #[test]
@@ -434,4 +629,47 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_slice_is_a_slice_only_once_there_is_one() {
+        // The roadmap's classes (`slice`, `built`, `ahead`, …) are emitted only when the plan
+        // has entries, which is a jj checkout and not a git worktree. The vocabulary stays
+        // whole either way; this says so rather than pretending today's data is the contract.
+        let report = report();
+        let html = to_html(tree(&report));
+        if report.plan.is_empty() {
+            assert!(!html.contains("class=\"slice"), "a slice appeared from nowhere");
+        } else {
+            assert!(html.contains("class=\"slice"), "a plan with no slices on the page");
+        }
+    }
+}
+
+/// The join a reader cannot see: every class in the vocabulary must have a rule in the sheet.
+///
+/// This is the seam's weakest link, so it is a test rather than a convention — and because it
+/// walks `Class::ALL` it covers the classes no branch of today's data reaches.
+#[cfg(test)]
+mod seam {
+    use crate::html::Class;
+
+    #[test]
+    fn every_class_is_styled() {
+        let sheet = include_str!("style.css");
+        let mut unstyled: Vec<&str> = Class::ALL
+            .iter()
+            .map(|class| class.as_str())
+            .filter(|name| !sheet.contains(&format!(".{name}")))
+            .collect();
+        unstyled.sort();
+        assert!(unstyled.is_empty(), "no rule for: {unstyled:?}");
+    }
+
+    #[test]
+    fn the_tab_keys_are_distinct_and_lowercase() {
+        let keys: Vec<&str> = super::Tab::ALL.iter().map(|tab| tab.key()).collect();
+        for (i, key) in keys.iter().enumerate() {
+            assert_eq!(*key, key.to_ascii_lowercase(), "{key} is not a tab key");
+            assert!(!keys[i + 1..].contains(key), "{key} is used twice");
+        }
+    }
 }

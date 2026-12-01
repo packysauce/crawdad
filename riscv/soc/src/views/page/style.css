@@ -462,6 +462,10 @@ table.regions td {
   background: var(--raised);
 }
 
+.slice.built {
+  border-left-color: var(--cat-3);
+}
+
 .slice.ahead {
   border-left-style: dashed;
   border-left-color: var(--cat-4);

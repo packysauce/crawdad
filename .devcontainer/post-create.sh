@@ -6,7 +6,6 @@ set -u   # no -e: these are probes, and `iverilog -V | head -1` trips pipefail
 echo "== toolchain =="
 rustc --version
 cargo --version
-python3 --version
 iverilog -V 2>&1 | head -1 || true
 verilator --version 2>&1 | head -1 || true
 yosys -V 2>&1 | head -1 || true

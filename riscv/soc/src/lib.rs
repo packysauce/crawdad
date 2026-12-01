@@ -27,7 +27,9 @@ pub use consts::*;
 pub use report::{ClockRow, FieldRow, IrqRow, PlanRow, RegionRow, Report};
 #[cfg(feature = "std")]
 pub use roles::{Category, Role};
-pub use rom::{PROGRAM, WORDS};
+#[cfg(feature = "std")]
+pub use rom::PROGRAM;
+pub use rom::WORDS;
 pub use spec::{
     bus_bits, irq, region, register, Access, Crawdad, Field, Irq, KiB, Kind, Layout, MiB, Region,
     Register, Repr, ADDR_SPACE, DEVICE_OUT,

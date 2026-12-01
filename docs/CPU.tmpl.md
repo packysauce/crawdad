@@ -24,14 +24,39 @@ The shape is the one that has worked all session: **one table, several views**.
 | ISA table (families, encodings, discriminators) | `riscv/isa/src/lib.rs` | hand-written, const data |
 | Decoder, encoder, disassembler | `riscv/isa` | read the table |
 | ISS (register file, CSRs, reservation, `step`) | `riscv/isa` | semantics hand-written per family |
-| Hardware decoder | `riscv/src/soc/decode.spade` | yes, from the table |
+| Compressed decompressor | `riscv/isa` (`expand`) | hand-written shuffles, one arm per encoding |
+| Hardware decoder (tag + immediate) | `riscv/src/soc/decode.spade` | yes, from the table |
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
-| Datapath (ALU, regfile, LSU, shifter) | not written yet | no |
+| ALU | `riscv/src/soc/alu.spade` | yes, from the table, and diffed against the simulator |
+| Execute (one instruction) | `riscv/src/soc/exec.spade` | yes, and diffed against the simulator |
+| Register file, LSU, control | not written yet | no |
 | Pipeline control | not written yet | no |
 
-**Status.** The ISS has M0, M1 (minus interrupts), M2 and M3. The hardware has the decoder and
-nothing else: the machine still runs on picorv32, and the decode is checked against the table for
-all 66 encodings without being wired to a datapath.
+**Status.** The ISS has M0, M1, M2, M3 and M4. The hardware has the decoder and nothing else: the
+machine still runs on picorv32, and the decode is checked against the table for all 66 encodings
+without being wired to a datapath.
+
+The ALU is the first piece of the datapath, and it is the shape the rest will take: ten
+operators whose meaning lives once, in `isa::alu`, which the simulator executes; the Spade is
+generated from the same table and checked against it on eighty corner cases. Signedness never
+crosses into the hardware — `slt` flips the sign bit, `sra` builds a mask of ones — because the
+compiler would have to synthesise that anyway and this way the vectors can see it.
+
+`exec` is one instruction, executed: the tag from the decode, the immediate from the format, the
+answer from the ALU, and where to go next. It is a pure function, so the register file is still
+the harness's — but a twelve-instruction program now runs through the generated core and through
+the simulator, and the two end with the same register file. That is the differential harness the
+plan promised, at its smallest size.
+
+Arms exist for every row, so adding an instruction to the table extends the match; what it does
+not do yet is say so. Loads, stores, branches and the CSR forms retire without effect, and the
+program the bench runs is checked to contain none of them.
+
+The decoder answers two questions today: which instruction a word is, and what its immediate
+field means once sign-extended — the second rendered from the table's format column, and checked
+for every format with the field full of ones, because that is where a sign copy goes wrong. The
+register fields are not extracted: the datapath slices those, and `Instr::operands` pins what it
+will find there.
 
 Generated decode, hand-written machines — the same split that worked for the bus.
 
@@ -47,9 +72,13 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M1 — Zicsr and traps
 
-- **ISS: mostly done.** CSR instructions, `mret`, and trap entry into `mtvec`. Missing:
-  `mstatus` MPP/MPIE restore, privilege levels, and interrupts — the timer is a bus device and
-  the simulator has no interrupt line yet.
+- **ISS: done, with one known limit.** CSR instructions, `mret`, trap entry into `mtvec`, and
+  interrupts: a device calls `raise`, and a pending bit that is both enabled in `mie` and in
+  `mstatus.MIE` is taken between instructions, highest priority first. `mret` restores the saved
+  enable, so the second interrupt behaves like the first.
+- **The limit:** one privilege mode means one `MPP` and one `MPIE`, so a trap taken inside a
+  handler clobbers the outer handler's saved state. That is true of any M-only core, and it is
+  why software saves `mstatus` on entry.
 - `mtvec`, `mepc`, `mcause`, `mtval`, `mie`, `mstatus`; a timer interrupt from the existing device.
 - Acceptance: the timer-heartbeat slice runs on our core.
 
@@ -68,9 +97,26 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M4 — C
 
-- **Not started**, and deliberately last: it doubles the decode surface.
+- **ISS: done.** All thirty-two-bit encodings are reachable; the floating-point ones and the
+  reserved holes are rejected.
 - Compressed encodings, 16-bit.
-- Deferred: it doubles the decode surface. Do it when 16 KiB of BRAM is the binding constraint.
+- Acceptance: the kernel links smaller than the trap handler it replaces.
+
+RVC is not a second ISA, and the table says so: every halfword is a bit-shuffle of the arguments
+of a 32-bit instruction, so `expand` builds an `Instr` and the *existing* `encode` does the
+packing. Nothing in the decompressor knows an opcode. The consequence is that the simulator has
+one path through the semantics rather than two, and `decode`/`step`/`Display` never learn that
+sixteen-bit instructions exist.
+
+What is worth reading is the shuffles, because they are where the errors are — two of the fields
+below were wrong when first written, and the exhaustive test found them:
+
+{{include riscv/isa/src/lib.rs#rvc-fields}}
+
+The shared rule: an immediate whose low bits are part of the field is *already* scaled, and one
+whose encoding drops the high bits is narrower than its bit count suggests. C.ADDI4SPN is the
+first — 1020, byte-scaled in place. C.ADDI16SP is the second: ten bits, but the thirty-two-bit
+`addi` it expands to keeps only six, so its range is -512..496, not ±8 KiB.
 
 ### Never (per the M-mode decision)
 
@@ -182,6 +228,12 @@ The chapter, in the order that makes the compiler your to-do list.
    you add is behaviour: `mul 6 * 7 == 42`, and the sign cases.
 4. **The RTL.** Decode is generated; the multiplier and its timing are the one genuinely new thing.
 5. **The diff.** Simulator and hardware run the same program; neither is trusted alone.
+
+**A compressed instruction is step zero, not step five.** If the halfword does not exist, you add
+an arm to `expand` and stop: it produces an `Instr`, so the semantics, the disassembly and the
+encoder are already done. The only question the arm answers is which bits of the sixteen are which
+argument — and the exhaustive test over all 65536 halfwords answers it for you, because the
+expansion has to survive the round trip through the thirty-two-bit encoder.
 
 **Decode is generated, semantics are hand-written.** Decoding is field extraction and comparison —
 mechanical, and where typos hide. Execution is a decision about what the machine does. That line is

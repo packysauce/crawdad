@@ -39,7 +39,7 @@ page in a tab, and the container's refresh icon to regenerate the model.
 | a real DAP conversation | [scripts/dap-check.mjs](scripts/dap-check.mjs) |
 | previews, outside the editor | [scripts/preview.mjs](scripts/preview.mjs), [scripts/machine.mjs](scripts/machine.mjs), [scripts/trace.mjs](scripts/trace.mjs) |
 
-## One tree, every target
+## One tree, for the document targets
 
 The page is not written twice. `riscv/soc/src/html.rs` is a **visual IR** — `Node = Text | Element`,
 with text and attribute values stored raw and escaped by whichever target needs escaping — and
@@ -57,11 +57,19 @@ What each target adds is only what a document cannot carry:
 | --- | --- |
 | the published page | nothing: every section, every row, stacked |
 | the webview | `src/app.ts` — tabs derived from `data-tab`, hover-and-pin on `data-name`, the live pc |
-| the window | next: `sim/ui` walks the same nodes into gpui elements |
+
+That is the whole club, and saying so is the point. The other two renderers **do not walk this
+tree**, and should not: the gpui window reads `soc::Report` and draws its own elements, and the
+Spade views render tables straight to text. What every renderer actually shares is `spec.rs` /
+`Facts` and the `View` registry — a document tree is a shape only a document or a DOM can use.
+"A `Node` for Spade" would have to become a code IR (identity, width, const-ness) and would let a
+rendered number disagree with the table it came from.
 
 `src/ir-app.ts` is the only place a webview creates an element; the apps above it never spell a
-tag. Classes are checked against the stylesheet (`scripts/check.mjs`), because the compiler cannot
-see the join.
+tag. The class-to-stylesheet join is checked on both halves: `views/page` tests that every
+`class("…")` literal has a rule and that a class is one token (the kernel `debug_assert`s it
+too), and `scripts/check.mjs` checks the rendered tree, which is the only place a `format!`-built
+class like `kind-mmio` is visible.
 
 Colour works the same way it always did: `riscv/soc/src/roles.rs` emits a block of custom
 properties that prefers the editor's variables and falls back to the repo's palette, and the model

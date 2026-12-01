@@ -9,8 +9,10 @@ use soc::Layout;
 
 use soc::facts::Facts;
 
+pub mod alu;
 pub mod bench;
 pub mod docs;
+pub mod exec;
 pub mod isa;
 pub mod json;
 pub mod kernel;
@@ -28,7 +30,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Layout>() -> [View; 10] {
+pub fn all<M: Layout>() -> [View; 14] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -68,6 +70,26 @@ pub fn all<M: Layout>() -> [View; 10] {
         View {
             path: "riscv/bench/isa_vectors.vh",
             render: |_| isa::vectors(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/soc/alu.spade",
+            render: |_| alu::spade(),
+            stable: true,
+        },
+        View {
+            path: "riscv/bench/alu_vectors.vh",
+            render: |_| alu::vectors(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/soc/exec.spade",
+            render: |_| exec::spade(),
+            stable: true,
+        },
+        View {
+            path: "riscv/bench/exec_vectors.vh",
+            render: |_| exec::vectors(),
             stable: true,
         },
         View {
@@ -158,5 +180,75 @@ mod tests {
             assert!(*ours > 0, "{path} rendered nothing for our machine");
             assert!(*theirs > 0, "{path} rendered nothing for hifive");
         }
+    }
+}
+
+#[cfg(test)]
+mod parse {
+    //! The generated Spade, parsed by Spade's own parser.
+    //!
+    //! Every other check here compares text to text: the drift check asks whether the file on disk
+    //! still matches what the table renders. None of them ask whether what it renders is *Spade*.
+    //! A missing brace is a valid string and an invalid program, and the only thing that used to
+    //! notice was `swim build` — a minute later, with a span pointing into a generated file.
+    //!
+    //! So: render, then parse. The parser is pinned to the revision `riscv/swim.lock` records,
+    //! which is the compiler the bitstream is built with.
+
+    use super::*;
+
+    /// The revision the hardware is built with, which is the only place it is written down.
+    fn swim_revision() -> String {
+        let lock = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../swim.lock"))
+            .expect("riscv/swim.lock");
+        for line in lock.lines() {
+            if let Some(rest) = line.trim().strip_prefix("commit") {
+                return rest
+                    .trim_start_matches([' ', '='])
+                    .trim_matches('"')
+                    .to_string();
+            }
+        }
+        panic!("no commit in swim.lock");
+    }
+
+    #[test]
+    fn every_generated_spade_file_parses() {
+        let mut parsed = 0;
+        for view in all::<soc::Crawdad>() {
+            if !view.path.ends_with(".spade") {
+                continue;
+            }
+            let source = (view.render)(&Facts::empty());
+            let mut parser = spade_parser::Parser::new(&source, 0, None);
+            // `top_level_module_body` returns `Ok` even when it recovered from a hard error — it
+            // hands back an empty module body and files the diagnostic. The diagnostics are the
+            // result; the return value only says the parser ran.
+            let _ = parser.top_level_module_body();
+            assert!(
+                parser.diags.errors.is_empty(),
+                "{} does not parse: {:?}\n{source}",
+                view.path,
+                parser.diags.errors
+            );
+            parsed += 1;
+        }
+        assert!(parsed > 0, "no Spade views to check");
+    }
+
+    /// The dependency and the lock file have to name the same revision, or the parse check is a
+    /// check against a grammar nobody compiles with.
+    #[test]
+    fn the_revision_matches_swim_lock() {
+        let manifest = include_str!("../../Cargo.toml");
+        let dep = manifest
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("spade-parser"))
+            .expect("spade-parser dependency");
+        let want = swim_revision();
+        assert!(
+            dep.contains(&want),
+            "Cargo.toml pins `{dep}`, swim.lock builds {want}"
+        );
     }
 }

@@ -1,12 +1,13 @@
-//! RV32IM as data: encodings, a decoder, a disassembler, and an instruction-set simulator.
+//! RV32IMAC as data: encodings, a decoder, a disassembler, and an instruction-set simulator.
 //!
 //! One table describes the instructions, and everything else reads it: the decoder, the
-//! disassembler, and (in time) the Spade decode the hardware uses. The simulator is the
-//! reference the hardware is diffed against, so it is written to be obviously correct rather
-//! than fast.
+//! disassembler, and the Spade decode the hardware uses. The simulator is the reference the
+//! hardware is diffed against, so it is written to be obviously correct rather than fast.
 //!
-//! Only the base integer set is here. Zicsr, M, A and C come later, and each records its own
-//! reason in docs/CPU.md.
+//! Zicsr and A are rows in that table. C is not: a compressed halfword is a shuffle of the
+//! arguments of an instruction the table already has, so `expand` turns it into an `Instr` and
+//! the rest of the crate never learns that sixteen-bit instructions exist. Each extension's
+//! reason is recorded in docs/CPU.md.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -324,6 +325,7 @@ pub enum Csr {
     Mepc,
     Mcause,
     Mtval,
+    Mip,
 }
 
 impl Csr {
@@ -336,6 +338,7 @@ impl Csr {
             Csr::Mepc => 0x341,
             Csr::Mcause => 0x342,
             Csr::Mtval => 0x343,
+            Csr::Mip => 0x344,
         }
     }
 
@@ -348,6 +351,7 @@ impl Csr {
             0x341 => Some(Csr::Mepc),
             0x342 => Some(Csr::Mcause),
             0x343 => Some(Csr::Mtval),
+            0x344 => Some(Csr::Mip),
             _ => None,
         }
     }
@@ -361,51 +365,161 @@ impl Csr {
             Csr::Mepc => "mepc",
             Csr::Mcause => "mcause",
             Csr::Mtval => "mtval",
+            Csr::Mip => "mip",
         }
+    }
+}
+
+/// An interrupt cause, and the bit of `mie`/`mip` a device drives to ask for it.
+///
+/// The cause codes and the bit positions are both written here, once, so a device model and a
+/// handler cannot disagree about which bit is the timer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Interrupt {
+    MachineExternal,
+    MachineSoftware,
+    MachineTimer,
+}
+
+impl Interrupt {
+    /// Highest priority first, the order the spec ranks them. The first enabled one is taken, so
+    /// the list order *is* the arbitration rule.
+    pub const ALL: [Interrupt; 3] = [
+        Interrupt::MachineExternal,
+        Interrupt::MachineSoftware,
+        Interrupt::MachineTimer,
+    ];
+
+    /// The bit of `mie` and `mip`.
+    pub const fn bit(self) -> u32 {
+        match self {
+            Interrupt::MachineSoftware => 1 << 3,
+            Interrupt::MachineTimer => 1 << 7,
+            Interrupt::MachineExternal => 1 << 11,
+        }
+    }
+
+    /// `mcause` with the interrupt bit set — the only place bit 31 is written.
+    pub const fn cause(self) -> u32 {
+        1 << 31
+            | match self {
+                Interrupt::MachineSoftware => 3,
+                Interrupt::MachineTimer => 7,
+                Interrupt::MachineExternal => 11,
+            }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Interrupt::MachineSoftware => "machine software",
+            Interrupt::MachineTimer => "machine timer",
+            Interrupt::MachineExternal => "machine external",
+        }
+    }
+}
+
+/// The bits of `mstatus` this core implements.
+///
+/// A raw `u32` with `1 << 3` spelled at each call site is how a core ends up handling one
+/// interrupt and then ignoring every later one: `mret` has to put back exactly what trap entry
+/// took away, and the two transitions are the only code that touches these bits.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Mstatus(pub u32);
+
+impl Mstatus {
+    /// Global interrupt enable.
+    const MIE: u32 = 1 << 3;
+    /// The enable `mret` restores.
+    const MPIE: u32 = 1 << 7;
+    /// The mode `mret` returns to. Machine, because there is no other mode yet.
+    const MPP: u32 = 0b11 << 11;
+
+    /// Every bit software may write. The rest read as zero rather than as a claim this core
+    /// cannot honour.
+    pub const IMPLEMENTED: u32 = Self::MIE | Self::MPIE | Self::MPP;
+
+    /// The state a boot program reaches just before it takes its first interrupt: everything
+    /// implemented turned off except the global enable.
+    pub const fn enabled() -> Self {
+        Mstatus(Self::MIE)
+    }
+
+    pub const fn interrupts_enabled(self) -> bool {
+        self.0 & Self::MIE != 0
+    }
+
+    /// Trap entry: remember the enable, close the door, and leave a mode for `mret` to read.
+    pub const fn enter_trap(self) -> Self {
+        let saved = if self.0 & Self::MIE != 0 { Self::MPIE } else { 0 };
+        Mstatus((self.0 & !Self::IMPLEMENTED) | saved | Self::MPP)
+    }
+
+    /// `mret`: the exact inverse of `enter_trap`, except that the saved enable is left set, which
+    /// is what makes the second interrupt behave like the first.
+    pub const fn leave_trap(self) -> Self {
+        let restored = if self.0 & Self::MPIE != 0 { Self::MIE } else { 0 };
+        Mstatus((self.0 & !Self::IMPLEMENTED) | restored | Self::MPIE | Self::MPP)
     }
 }
 
 /// The M-mode CSRs, as one value.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Csrs {
-    pub mstatus: u32,
+    pub mstatus: Mstatus,
     pub mie: u32,
     pub mtvec: u32,
     pub mscratch: u32,
     pub mepc: u32,
     pub mcause: u32,
     pub mtval: u32,
+    pub mip: u32,
 }
 
 impl Csrs {
     pub const fn read(&self, csr: Csr) -> u32 {
         match csr {
-            Csr::Mstatus => self.mstatus,
+            Csr::Mstatus => self.mstatus.0,
             Csr::Mie => self.mie,
             Csr::Mtvec => self.mtvec,
             Csr::Mscratch => self.mscratch,
             Csr::Mepc => self.mepc,
             Csr::Mcause => self.mcause,
             Csr::Mtval => self.mtval,
+            Csr::Mip => self.mip,
         }
     }
 
     pub const fn write(&mut self, csr: Csr, value: u32) {
         match csr {
-            Csr::Mstatus => self.mstatus = value,
+            Csr::Mstatus => self.mstatus = Mstatus(value & Mstatus::IMPLEMENTED),
             Csr::Mie => self.mie = value,
             Csr::Mtvec => self.mtvec = value,
             Csr::Mscratch => self.mscratch = value,
             Csr::Mepc => self.mepc = value,
             Csr::Mcause => self.mcause = value,
             Csr::Mtval => self.mtval = value,
+            Csr::Mip => self.mip = value,
         }
     }
 
-    /// Is anything ready to interrupt, given the enables?
-    pub const fn pending(&self) -> bool {
-        // Only the machine timer exists so far: bit 7 of `mie` and of the pending set.
-        (self.mie & 0x80) != 0 && (self.mstatus & 0x8) != 0
+    /// The highest-priority interrupt that is both pending and enabled, if any.
+    ///
+    /// `mip` is what a device asserts and `mie` is what software allows; the global enable in
+    /// `mstatus` gates the pair. Three conditions, three sources, no bit maths outside this fn.
+    pub const fn taken(&self) -> Option<Interrupt> {
+        if !self.mstatus.interrupts_enabled() {
+            return None;
+        }
+        let ready = self.mip & self.mie;
+        let mut i = 0;
+        while i < Interrupt::ALL.len() {
+            let irq = Interrupt::ALL[i];
+            if ready & irq.bit() != 0 {
+                return Some(irq);
+            }
+            i += 1;
+        }
+        None
     }
 }
 
@@ -639,6 +753,111 @@ pub enum Instr {
     Ecall,
     Ebreak,
     Mret,
+}
+
+/// The arithmetic, in one place.
+///
+/// The simulator calls these, and the hardware's generated ALU is checked against them — so an
+/// operator has exactly one meaning and the two implementations are diffed rather than trusted.
+pub const fn alu(k: Alu, a: u32, b: u32) -> u32 {
+    match k {
+        Alu::Add => a.wrapping_add(b),
+        Alu::Sub => a.wrapping_sub(b),
+        Alu::Sll => a << (b & 0x1f),
+        Alu::Slt => ((a as i32) < (b as i32)) as u32,
+        Alu::Sltu => (a < b) as u32,
+        Alu::Xor => a ^ b,
+        Alu::Srl => a >> (b & 0x1f),
+        Alu::Sra => ((a as i32) >> (b & 0x1f)) as u32,
+        Alu::Or => a | b,
+        Alu::And => a & b,
+    }
+}
+
+/// The register-immediate forms. `slti` compares against the signed immediate and `sltiu` against
+/// its bit pattern, which is the ISA's own inconsistency and not a typo here.
+pub const fn alu_imm(k: AluImm, a: u32, imm: i32) -> u32 {
+    match k {
+        AluImm::Add => a.wrapping_add(imm as u32),
+        AluImm::Slt => ((a as i32) < imm) as u32,
+        AluImm::Sltu => (a < imm as u32) as u32,
+        AluImm::Xor => a ^ (imm as u32),
+        AluImm::Or => a | (imm as u32),
+        AluImm::And => a & (imm as u32),
+    }
+}
+
+/// The three shifts, whose amount is a field rather than a register.
+pub const fn shift(k: Shift, a: u32, shamt: u32) -> u32 {
+    match k {
+        Shift::Sll => a << (shamt & 0x1f),
+        Shift::Srl => a >> (shamt & 0x1f),
+        Shift::Sra => ((a as i32) >> (shamt & 0x1f)) as u32,
+    }
+}
+
+/// What an instruction takes, in the three places an encoding keeps it.
+///
+/// One accessor rather than a match per consumer: the hardware vectors check their bit
+/// extraction against this. `imm` is the bit pattern as a number — a branch's displacement, a
+/// `lui`'s value, a CSR address — and is zero where the instruction has no immediate field.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Operands {
+    pub rd: u8,
+    pub rs1: u8,
+    pub rs2: u8,
+    pub imm: i32,
+}
+
+const fn operands_of(rd: Xreg, rs1: Xreg, rs2: Xreg, imm: i32) -> Operands {
+    Operands {
+        rd: rd.number(),
+        rs1: rs1.number(),
+        rs2: rs2.number(),
+        imm,
+    }
+}
+
+impl Instr {
+    /// The operands this instruction carries, whoever reads them.
+    ///
+    /// The immediate-source forms put their `zimm` in the `rs1` field, which is what the hardware
+    /// reads there, so that is what this reports.
+    pub const fn operands(self) -> Operands {
+        match self {
+            Instr::Upper { rd, imm, .. } => {
+                operands_of(rd, Xreg::ZERO, Xreg::ZERO, imm.0 as i32)
+            }
+            Instr::Jump { rd, target } => operands_of(rd, Xreg::ZERO, Xreg::ZERO, target.0),
+            Instr::Jalr { rd, base, offset } => operands_of(rd, base, Xreg::ZERO, offset.0),
+            Instr::Branch {
+                rs1, rs2, target, ..
+            } => operands_of(Xreg::ZERO, rs1, rs2, target.0),
+            Instr::Load {
+                rd, base, offset, ..
+            } => operands_of(rd, base, Xreg::ZERO, offset.0),
+            Instr::Store {
+                base, src, offset, ..
+            } => operands_of(Xreg::ZERO, base, src, offset.0),
+            Instr::AluImm { rd, rs1, imm, .. } => operands_of(rd, rs1, Xreg::ZERO, imm.0),
+            Instr::Shift {
+                rd, rs1, shamt, ..
+            } => operands_of(rd, rs1, Xreg::ZERO, shamt.0 as i32),
+            Instr::Alu { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
+            Instr::Mul { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
+            Instr::Amo { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
+            Instr::Csr { rd, csr, src, .. } => {
+                operands_of(rd, src, Xreg::ZERO, csr.address() as i32)
+            }
+            Instr::CsrImm { rd, csr, zimm, .. } => {
+                operands_of(rd, Xreg::new(zimm), Xreg::ZERO, csr.address() as i32)
+            }
+            Instr::Fence { imm } => operands_of(Xreg::ZERO, Xreg::ZERO, Xreg::ZERO, imm as i32),
+            Instr::Ecall | Instr::Ebreak | Instr::Mret => {
+                operands_of(Xreg::ZERO, Xreg::ZERO, Xreg::ZERO, 0)
+            }
+        }
+    }
 }
 
 impl Instr {
@@ -998,17 +1217,23 @@ pub enum Trap {
     StoreMisaligned(u32),
     Ecall,
     Ebreak,
+    Interrupt(Interrupt),
+    /// A jump to an odd address. With sixteen-bit instructions, two is the alignment that
+    /// matters, and the bus no longer catches this for us.
+    InstructionMisaligned(u32),
 }
 
 impl Trap {
     /// What `mcause` says.
     pub const fn cause(self) -> u32 {
         match self {
+            Trap::InstructionMisaligned(_) => 0,
             Trap::Illegal(_) => 2,
             Trap::Ebreak => 3,
             Trap::LoadMisaligned(_) => 4,
             Trap::StoreMisaligned(_) => 6,
             Trap::Ecall => 11, // from machine mode, which is the only mode there is
+            Trap::Interrupt(irq) => irq.cause(),
         }
     }
 
@@ -1016,8 +1241,10 @@ impl Trap {
     pub const fn value(self) -> u32 {
         match self {
             Trap::Illegal(word) => word,
-            Trap::LoadMisaligned(addr) | Trap::StoreMisaligned(addr) => addr,
-            Trap::Ebreak | Trap::Ecall => 0,
+            Trap::LoadMisaligned(addr)
+            | Trap::StoreMisaligned(addr)
+            | Trap::InstructionMisaligned(addr) => addr,
+            Trap::Ebreak | Trap::Ecall | Trap::Interrupt(_) => 0,
         }
     }
 }
@@ -1290,6 +1517,21 @@ const fn imm_b(w: u32) -> u32 {
     sext(hi | mid | lo | low, 13)
 }
 
+/// The immediate field of a word, by the format that decides where it lives.
+///
+/// The helpers below are the per-format shuffles; this is the one place the format column of the
+/// table is consulted for them, so a rendered extraction has a single thing to agree with.
+pub const fn immediate(word: u32, format: Format) -> i32 {
+    match format {
+        Format::R => 0,
+        Format::I => imm_i(word) as i32,
+        Format::S => imm_s(word) as i32,
+        Format::B => imm_b(word) as i32,
+        Format::U => imm_u(word) as i32,
+        Format::J => imm_j(word) as i32,
+    }
+}
+
 const fn imm_u(w: u32) -> u32 {
     w & 0xffff_f000
 }
@@ -1346,6 +1588,389 @@ pub const fn decode_in(table: &[Class], word: u32) -> Result<Instr, Trap> {
 /// Decode against the set this machine implements.
 pub const fn decode(word: u32) -> Result<Instr, Trap> {
     decode_in(RV32IM, word)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The C extension.
+//
+// RVC is not a second ISA. Every halfword is a bit-shuffle of the arguments of a 32-bit
+// instruction, so the table here is a set of shuffles into `Instr` and the *existing* `encode`
+// does the packing. Nothing in this section knows an opcode.
+// ---------------------------------------------------------------------------------------------
+
+// region: rvc-fields
+/// The sixteen bits, under the names the encoding's rows give them.
+#[derive(Clone, Copy)]
+pub struct Half(pub u16);
+
+impl Half {
+    const fn quadrant(self) -> u16 {
+        self.0 & 0b11
+    }
+
+    const fn funct3(self) -> u16 {
+        (self.0 >> 13) & 0b111
+    }
+
+    /// `rd` / `rs1`, the five-bit register.
+    const fn reg(self) -> u8 {
+        ((self.0 >> 7) & 0b1_1111) as u8
+    }
+
+    /// `rd'` / `rs1'` / `rs2'`: three bits naming x8 through x15.
+    const fn prime(self) -> u8 {
+        8 + ((self.0 >> 2) & 0b111) as u8
+    }
+
+    const fn prime_high(self) -> u8 {
+        8 + ((self.0 >> 7) & 0b111) as u8
+    }
+
+    /// `rs2`, the five-bit source.
+    const fn reg2(self) -> u8 {
+        ((self.0 >> 2) & 0b1_1111) as u8
+    }
+
+    const fn bit(self, n: u32) -> u32 {
+        ((self.0 as u32) >> n) & 1
+    }
+
+    /// CI's six-bit immediate: `inst[12]` and `inst[6:2]`, sign-extended.
+    const fn imm6(self) -> i32 {
+        let v = (self.bit(12) << 5) | ((self.0 as u32 >> 2) & 0b1_1111);
+        sign_shift_extend(v, 5)
+    }
+
+    /// The shared LW/SW offset in quadrant zero: `inst[5], inst[12:10], inst[6], 00`.
+    const fn lw_offset(self) -> i32 {
+        let word = (self.bit(5) << 4)
+            | (self.bit(12) << 3)
+            | (((self.0 as u32 >> 10) & 0b11) << 1)
+            | self.bit(6);
+        (word << 2) as i32
+    }
+
+    /// C.ADDI4SPN's immediate: `inst[10:7], inst[12:11], inst[5], inst[6], 00`. The two low zeros
+    /// are part of the field, so this is already a byte offset and 1020 is the top of its range.
+    const fn addi4spn(self) -> u32 {
+        (((self.0 as u32 >> 7) & 0b1111) << 6)
+            | (((self.0 as u32 >> 11) & 0b11) << 4)
+            | (self.bit(5) << 3)
+            | (self.bit(6) << 2)
+    }
+
+    /// The CJ displacement, whose bits are deliberately scrambled: `inst[12], inst[8],
+    /// inst[10:9], inst[6], inst[7], inst[2], inst[11], inst[5:3], 0`.
+    const fn cj_offset(self) -> i32 {
+        let v = (self.bit(12) << 11)
+            | (self.bit(11) << 4)
+            | (((self.0 as u32 >> 9) & 0b11) << 8)
+            | (self.bit(8) << 10)
+            | (self.bit(7) << 6)
+            | (self.bit(6) << 7)
+            | (((self.0 as u32 >> 3) & 0b111) << 1)
+            | (self.bit(2) << 5);
+        sign_shift_extend(v, 11)
+    }
+
+    /// The CB displacement: `inst[12], inst[6:5], inst[2], inst[11:10], inst[4:3], 0`.
+    const fn cb_offset(self) -> i32 {
+        let v = (self.bit(12) << 8)
+            | (((self.0 as u32 >> 10) & 0b11) << 3)
+            | (((self.0 as u32 >> 5) & 0b11) << 6)
+            | (((self.0 as u32 >> 3) & 0b11) << 1)
+            | (self.bit(2) << 5);
+        sign_shift_extend(v, 8)
+    }
+
+    /// The stack-relative LWSP offset: `inst[3:2], inst[12], inst[6:4], 00`.
+    const fn lwsp_offset(self) -> i32 {
+        (((((self.0 as u32 >> 2) & 0b11) << 4) | (self.bit(12) << 3)
+            | ((self.0 as u32 >> 4) & 0b111))
+            << 2) as i32
+    }
+
+    /// The stack-relative SWSP offset: `inst[8:7], inst[12:9], 00`.
+    const fn swsp_offset(self) -> i32 {
+        let word = (self.bit(8) << 5)
+            | (self.bit(7) << 4)
+            | ((self.0 as u32 >> 9) & 0b1111);
+        (word << 2) as i32
+    }
+}
+
+// endregion: rvc-fields
+
+/// Sign-extend a value whose sign bit is at `top`, as a displacement.
+const fn sign_shift_extend(value: u32, top: u32) -> i32 {
+    let sign = (value >> top) & 1;
+    if sign == 1 {
+        (value as i32) - (1 << (top + 1))
+    } else {
+        value as i32
+    }
+}
+
+/// A halfword as the instruction it means, or `None` for the encodings this core does not have —
+/// the floating-point ones, and the reserved holes.
+///
+/// Every arm builds a node; `Instr::encode` turns it back into thirty-two bits. A compressed
+/// instruction therefore *is* a 32-bit instruction by the time anything executes it, and the
+/// simulator has one path through the semantics rather than two.
+pub const fn expand(half: u16) -> Option<Instr> {
+    let h = Half(half);
+    let f3 = h.funct3();
+    match h.quadrant() {
+        // Quadrant 0: loads and stores off a prime register.
+        0b00 => match f3 {
+            // C.ADDI4SPN
+            0b000 => {
+                let imm = h.addi4spn();
+                if imm == 0 {
+                    None
+                } else {
+                    Some(Instr::AluImm {
+                        k: AluImm::Add,
+                        rd: Xreg::new(h.prime()),
+                        rs1: Xreg::new(2),
+                        imm: Simm(imm as i32),
+                    })
+                }
+            }
+            // C.LW
+            0b010 => Some(Instr::Load {
+                k: Load::W,
+                rd: Xreg::new(h.prime()),
+                base: Xreg::new(h.prime_high()),
+                offset: Simm(h.lw_offset()),
+            }),
+            // C.SW; `rd'` is the source here, which is why it is read from the other field.
+            0b110 => Some(Instr::Store {
+                k: Store::W,
+                base: Xreg::new(h.prime_high()),
+                src: Xreg::new(h.prime()),
+                offset: Simm(h.lw_offset()),
+            }),
+            _ => None,
+        },
+        // Quadrant 1: immediates, jumps and branches.
+        0b01 => match f3 {
+            // C.ADDI, and C.NOP when `rd` is zero.
+            0b000 => Some(Instr::AluImm {
+                k: AluImm::Add,
+                rd: Xreg::new(h.reg()),
+                rs1: Xreg::new(h.reg()),
+                imm: Simm(h.imm6()),
+            }),
+            // C.JAL: the one instruction RV32C has and RV64C does not.
+            0b001 => Some(Instr::Jump {
+                rd: Xreg::new(1),
+                target: Offset(h.cj_offset()),
+            }),
+            // C.LI
+            0b010 => Some(Instr::AluImm {
+                k: AluImm::Add,
+                rd: Xreg::new(h.reg()),
+                rs1: Xreg::ZERO,
+                imm: Simm(h.imm6()),
+            }),
+            // C.LUI, except that `rd == 2` is C.ADDI16SP sharing the encoding.
+            0b011 => {
+                if h.reg() == 2 {
+                    // nzimm[9:4]: `inst[12], inst[4:3], inst[5], inst[2], inst[6]`. Six bits,
+                    // sign-extended to thirty-two by the encoding's own definition — so the
+                    // range is -512..496 and not the ±8 KiB the ten documented bits suggest.
+                    let v = (h.bit(12) << 5)
+                        | (((h.0 as u32 >> 3) & 0b11) << 3)
+                        | (h.bit(5) << 2)
+                        | (h.bit(2) << 1)
+                        | h.bit(6);
+                    let imm = sign_shift_extend(v, 5) << 4;
+                    if imm == 0 {
+                        None
+                    } else {
+                        Some(Instr::AluImm {
+                            k: AluImm::Add,
+                            rd: Xreg::new(2),
+                            rs1: Xreg::new(2),
+                            imm: Simm(imm),
+                        })
+                    }
+                } else {
+                    let v = (h.bit(12) << 5) | ((h.0 as u32 >> 2) & 0b1_1111);
+                    let imm = sign_shift_extend(v, 5);
+                    if imm == 0 || h.reg() == 0 {
+                        None
+                    } else {
+                        Some(Instr::Upper {
+                            k: Upper::Lui,
+                            rd: Xreg::new(h.reg()),
+                            imm: UImm((imm as u32) << 12),
+                        })
+                    }
+                }
+            }
+            // C.SRLI, C.SRAI, C.ANDI, and the register-register group sharing bit 12.
+            0b100 => match (h.0 >> 10) & 0b11 {
+                0b00 => {
+                    let shamt = (h.bit(12) << 5) | ((h.0 as u32 >> 2) & 0b1_1111);
+                    // Bit 5 of the count is a sixty-four-bit shift, which this core does not
+                    // have: the same halfword is legal on RV64C and reserved on RV32C.
+                    if shamt >= 32 {
+                        None
+                    } else {
+                        Some(Instr::Shift {
+                            k: Shift::Srl,
+                            rd: Xreg::new(h.prime_high()),
+                            rs1: Xreg::new(h.prime_high()),
+                            shamt: Shamt(shamt as u8),
+                        })
+                    }
+                }
+                0b01 => {
+                    let shamt = (h.bit(12) << 5) | ((h.0 as u32 >> 2) & 0b1_1111);
+                    // Bit 5 of the count is a sixty-four-bit shift, which this core does not
+                    // have: the same halfword is legal on RV64C and reserved on RV32C.
+                    if shamt >= 32 {
+                        None
+                    } else {
+                        Some(Instr::Shift {
+                            k: Shift::Sra,
+                            rd: Xreg::new(h.prime_high()),
+                            rs1: Xreg::new(h.prime_high()),
+                            shamt: Shamt(shamt as u8),
+                        })
+                    }
+                }
+                0b10 => Some(Instr::AluImm {
+                    k: AluImm::And,
+                    rd: Xreg::new(h.prime_high()),
+                    rs1: Xreg::new(h.prime_high()),
+                    imm: Simm(h.imm6()),
+                }),
+                // bit 12 set selects the RV64 word forms, which this core does not have; clear,
+                // bits 6:5 pick the operation.
+                _ => {
+                    if h.bit(12) == 1 {
+                        return None;
+                    }
+                    let k = match (h.0 >> 5) & 0b11 {
+                        0b00 => Alu::Sub,
+                        0b01 => Alu::Xor,
+                        0b10 => Alu::Or,
+                        _ => Alu::And,
+                    };
+                    Some(Instr::Alu {
+                        k,
+                        rd: Xreg::new(h.prime_high()),
+                        rs1: Xreg::new(h.prime_high()),
+                        rs2: Xreg::new(h.prime()),
+                    })
+                }
+            },
+            // C.J
+            0b101 => Some(Instr::Jump {
+                rd: Xreg::ZERO,
+                target: Offset(h.cj_offset()),
+            }),
+            // C.BEQZ
+            0b110 => Some(Instr::Branch {
+                k: Branch::Eq,
+                rs1: Xreg::new(h.prime_high()),
+                rs2: Xreg::ZERO,
+                target: Offset(h.cb_offset()),
+            }),
+            // C.BNEZ
+            _ => Some(Instr::Branch {
+                k: Branch::Ne,
+                rs1: Xreg::new(h.prime_high()),
+                rs2: Xreg::ZERO,
+                target: Offset(h.cb_offset()),
+            }),
+        },
+        // Quadrant 2: shifts, loads and stores off the stack pointer, and the jump-register group.
+        0b10 => match f3 {
+            // C.SLLI
+            0b000 => {
+                let shamt = (h.bit(12) << 5) | ((h.0 as u32 >> 2) & 0b1_1111);
+                if shamt >= 32 {
+                    None
+                } else {
+                    Some(Instr::Shift {
+                        k: Shift::Sll,
+                        rd: Xreg::new(h.reg()),
+                        rs1: Xreg::new(h.reg()),
+                        shamt: Shamt(shamt as u8),
+                    })
+                }
+            }
+            // C.LWSP; `rd == 0` is reserved.
+            0b010 => {
+                if h.reg() == 0 {
+                    None
+                } else {
+                    Some(Instr::Load {
+                        k: Load::W,
+                        rd: Xreg::new(h.reg()),
+                        base: Xreg::new(2),
+                        offset: Simm(h.lwsp_offset()),
+                    })
+                }
+            }
+            // C.JR, C.MV, C.EBREAK and C.JALR share this encoding via bit 12 and register zero.
+            0b100 => {
+                if h.bit(12) == 0 {
+                    if h.reg2() == 0 {
+                        // C.JR: a jump to x0 is reserved.
+                        if h.reg() == 0 {
+                            None
+                        } else {
+                            Some(Instr::Jalr {
+                                rd: Xreg::ZERO,
+                                base: Xreg::new(h.reg()),
+                                offset: Simm(0),
+                            })
+                        }
+                    } else {
+                        // C.MV
+                        Some(Instr::Alu {
+                            k: Alu::Add,
+                            rd: Xreg::new(h.reg()),
+                            rs1: Xreg::ZERO,
+                            rs2: Xreg::new(h.reg2()),
+                        })
+                    }
+                } else if h.reg() == 0 && h.reg2() == 0 {
+                    Some(Instr::Ebreak)
+                } else if h.reg2() == 0 {
+                    // C.JALR
+                    Some(Instr::Jalr {
+                        rd: Xreg::new(1),
+                        base: Xreg::new(h.reg()),
+                        offset: Simm(0),
+                    })
+                } else {
+                    // C.ADD
+                    Some(Instr::Alu {
+                        k: Alu::Add,
+                        rd: Xreg::new(h.reg()),
+                        rs1: Xreg::new(h.reg()),
+                        rs2: Xreg::new(h.reg2()),
+                    })
+                }
+            }
+            // C.SWSP
+            0b110 => Some(Instr::Store {
+                k: Store::W,
+                base: Xreg::new(2),
+                src: Xreg::new(h.reg2()),
+                offset: Simm(h.swsp_offset()),
+            }),
+            _ => None,
+        },
+        // Quadrant 3 is where the thirty-two-bit instructions live.
+        _ => None,
+    }
 }
 
 /// Turn a matched row into the node its family needs, with the operands that family has.
@@ -1481,13 +2106,14 @@ impl Cpu {
             pc: 0,
             reservation: None,
             csrs: Csrs {
-                mstatus: 0,
+                mstatus: Mstatus(0),
                 mie: 0,
                 mtvec: 0,
                 mscratch: 0,
                 mepc: 0,
                 mcause: 0,
                 mtval: 0,
+                mip: 0,
             },
             retired: 0,
         }
@@ -1505,6 +2131,38 @@ impl Cpu {
         }
     }
 
+    /// A device asks for an interrupt. The bit stays set until the handler deals with the device,
+    /// which is why this is separate from the enable in `mie`.
+    pub fn raise(&mut self, irq: Interrupt) {
+        self.csrs.mip |= irq.bit();
+    }
+
+    /// A device stops asking.
+    pub fn clear(&mut self, irq: Interrupt) {
+        self.csrs.mip &= !irq.bit();
+    }
+
+    /// Read one instruction, and say how long it was.
+    ///
+    /// The two decoders are told apart by two bits, and that is the only place in the core that
+    /// knows a compressed instruction is shorter: everything downstream sees an `Instr`.
+    pub fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, u32), Trap> {
+        if self.pc & 1 != 0 {
+            return Err(Trap::InstructionMisaligned(self.pc));
+        }
+        let half = bus.read16(self.pc) as u16;
+        if half & 0b11 != 0b11 {
+            return match expand(half) {
+                Some(instr) => Ok((instr, 2)),
+                None => Err(Trap::Illegal(half as u32)),
+            };
+        }
+        match decode(bus.read32(self.pc)) {
+            Ok(instr) => Ok((instr, 4)),
+            Err(trap) => Err(trap),
+        }
+    }
+
     /// Take a trap: record where we were, then jump to `mtvec`.
     ///
     /// With `mtvec` unset there is no handler, and a trap is reported to the caller instead — which
@@ -1516,19 +2174,24 @@ impl Cpu {
         self.csrs.mepc = self.pc;
         self.csrs.mcause = trap.cause();
         self.csrs.mtval = trap.value();
+        self.csrs.mstatus = self.csrs.mstatus.enter_trap();
         self.pc = self.csrs.mtvec & !3;
         Ok(())
     }
 
     /// Execute one instruction. `Err` is a trap with no handler installed.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
-        let word = bus.read32(self.pc);
-        let instr = match decode(word) {
-            Ok(instr) => instr,
+        // An interrupt lands between instructions, so `mepc` names the instruction that has not
+        // run yet and a resume re-runs it.
+        if let Some(irq) = self.csrs.taken() {
+            return self.enter(Trap::Interrupt(irq));
+        }
+        let (instr, len) = match self.fetch(bus) {
+            Ok(fetched) => fetched,
             Err(trap) => return self.enter(trap),
         };
 
-        let mut next = self.pc.wrapping_add(4);
+        let mut next = self.pc.wrapping_add(len);
 
         // One arm per node, and the operands are already the ones the node has. No field is
         // read that the instruction does not own.
@@ -1623,43 +2286,13 @@ impl Cpu {
                 }
             }
             Instr::AluImm { k, rd, rs1, imm } => {
-                let a = self.get(rs1);
-                let i = imm.0 as u32;
-                let value = match k {
-                    AluImm::Add => a.wrapping_add(i),
-                    AluImm::Slt => ((a as i32) < (imm.0)) as u32,
-                    AluImm::Sltu => (a < i) as u32,
-                    AluImm::Xor => a ^ i,
-                    AluImm::Or => a | i,
-                    AluImm::And => a & i,
-                };
-                self.set(rd, value);
+                self.set(rd, alu_imm(k, self.get(rs1), imm.0));
             }
             Instr::Shift { k, rd, rs1, shamt } => {
-                let a = self.get(rs1);
-                let s = shamt.0 & 0x1f;
-                let value = match k {
-                    Shift::Sll => a << s,
-                    Shift::Srl => a >> s,
-                    Shift::Sra => ((a as i32) >> s) as u32,
-                };
-                self.set(rd, value);
+                self.set(rd, shift(k, self.get(rs1), shamt.0 as u32));
             }
             Instr::Alu { k, rd, rs1, rs2 } => {
-                let (a, b) = (self.get(rs1), self.get(rs2));
-                let value = match k {
-                    Alu::Add => a.wrapping_add(b),
-                    Alu::Sub => a.wrapping_sub(b),
-                    Alu::Sll => a << (b & 0x1f),
-                    Alu::Slt => ((a as i32) < (b as i32)) as u32,
-                    Alu::Sltu => (a < b) as u32,
-                    Alu::Xor => a ^ b,
-                    Alu::Srl => a >> (b & 0x1f),
-                    Alu::Sra => ((a as i32) >> (b & 0x1f)) as u32,
-                    Alu::Or => a | b,
-                    Alu::And => a & b,
-                };
-                self.set(rd, value);
+                self.set(rd, alu(k, self.get(rs1), self.get(rs2)));
             }
             Instr::Mul { k, rd, rs1, rs2 } => {
                 let (a, b) = (self.get(rs1), self.get(rs2));
@@ -1736,8 +2369,9 @@ impl Cpu {
                 }
             }
             Instr::Mret => {
-                // Enough of mret to return from a trap. mstatus's MPP/MPIE restoration and
-                // privilege levels arrive with the privilege model.
+                // Privilege levels arrive with the privilege model; until then `mret` returns to
+                // the machine mode it never left, and only the enable bits move.
+                self.csrs.mstatus = self.csrs.mstatus.leave_trap();
                 next = self.csrs.mepc;
             }
             Instr::Fence { .. } => {}
@@ -2321,6 +2955,288 @@ mod system {
         assert_eq!(cpu.csrs.mepc, 0x100, "recorded where we were");
         assert_eq!(cpu.csrs.mcause, 2, "illegal instruction");
         assert_eq!(cpu.csrs.mtval, 0, "the offending word");
+    }
+
+    /// Every halfword the decompressor accepts has to come back as itself after a trip through
+    /// the thirty-two-bit encoder and decoder. The shuffles are the only new code and this is
+    /// what proves each one lands.
+    #[test]
+    fn every_compressed_halfword_round_trips_through_the_thirty_two_bit_encoder() {
+        let mut half = 0u32;
+        let mut accepted = 0u32;
+        while half <= 0xffff {
+            if let Some(instr) = expand(half as u16) {
+                accepted += 1;
+                match decode(instr.encode()) {
+                    Ok(back) => assert_eq!(
+                        back, instr,
+                        "halfword {:04x} expanded to {instr} and came back as {back}",
+                        half
+                    ),
+                    Err(trap) => panic!(
+                        "halfword {:04x} expanded to {instr}, whose encoding does not decode: {trap:?}",
+                        half
+                    ),
+                }
+            }
+            half += 1;
+        }
+        assert!(accepted > 0, "nothing expanded at all");
+    }
+
+    /// The set of thirty-two-bit instructions RV32C can produce, straight from the spec's table of
+    /// expansions. A missing family means an encoding never fires; an extra one means a hole is
+    /// being filled with something it should not be.
+    #[test]
+    fn the_compressed_encodings_cover_the_expansions_the_spec_names() {
+        const WANT: [&str; 18] = [
+            "add", "addi", "and", "andi", "beq", "bne", "ebreak", "jal", "jalr", "lui", "lw",
+            "or", "slli", "srai", "srli", "sub", "sw", "xor",
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        let mut half = 0u32;
+        while half <= 0xffff {
+            if let Some(instr) = expand(half as u16) {
+                let text = instr.to_string();
+                if let Some(first) = text.split(' ').next() {
+                    seen.insert(first.to_string());
+                }
+            }
+            half += 1;
+        }
+        let got: Vec<&str> = seen.iter().map(String::as_str).collect();
+        assert_eq!(got, WANT);
+    }
+
+    /// Two halfwords and a word, executed in order: the core steps by two and then by four
+    /// without being told which.
+    #[test]
+    fn compressed_and_full_instructions_interleave() {
+        let mut ram = crate::tests::Ram::new(0x100);
+        // c.li a0, 5
+        ram.bytes[0..2].copy_from_slice(&0x4515u16.to_le_bytes());
+        // c.addi a0, 3
+        ram.bytes[2..4].copy_from_slice(&0x050du16.to_le_bytes());
+        ram.write32(
+            4,
+            Instr::Upper {
+                k: Upper::Lui,
+                rd: Xreg::new(11),
+                imm: UImm(0x1_0000),
+            }
+            .encode(),
+        );
+
+        let mut cpu = Cpu::new();
+        cpu.step(&mut ram).expect("c.li");
+        assert_eq!(cpu.regs[10], 5);
+        assert_eq!(cpu.pc, 2, "stepped two bytes");
+
+        cpu.step(&mut ram).expect("c.addi");
+        assert_eq!(cpu.regs[10], 8);
+        assert_eq!(cpu.pc, 4);
+
+        cpu.step(&mut ram).expect("lui");
+        assert_eq!(cpu.regs[11], 0x1_0000);
+        assert_eq!(cpu.pc, 8, "stepped four");
+    }
+
+    /// Halfwords that mean nothing here are illegal instructions, not silence.
+    #[test]
+    fn the_reserved_halfwords_are_illegal() {
+        // Quadrant zero with a zero stack immediate: reserved.
+        assert_eq!(expand(0x0000), None);
+        // funct3 = 100, bits 11:10 = 11 and bit 12 set: C.SUBW / C.ADDW, which are RV64 only.
+        assert_eq!(expand(0x9c01), None);
+        // C.SLLI by thirty-two, which is a 64-bit shift.
+        assert_eq!(expand(0x1002), None);
+        // C.ADDI16SP with a zero displacement.
+        assert_eq!(expand(0x6101), None);
+    }
+
+    /// A jump to an odd address is an instruction-address fault, which only becomes reachable
+    /// once instructions are two bytes long.
+    #[test]
+    fn an_odd_pc_is_an_aligned_fault() {
+        let mut ram = crate::tests::Ram::new(0x100);
+        let mut cpu = Cpu::new();
+        cpu.pc = 3;
+        assert_eq!(cpu.step(&mut ram), Err(Trap::InstructionMisaligned(3)));
+    }
+
+    /// The operands the AST reports and the operands the word carries are the same operands.
+    /// The hardware vectors are built from the first and checked against the second, so this is
+    /// the test that makes them interchangeable.
+    #[test]
+    fn operands_agree_with_the_word_they_were_decoded_from() {
+        for class in RV32IM {
+            let f = class.format;
+            // A register only exists where the format has a field for it; anywhere else those
+            // bits are part of the immediate and stay zero.
+            let rd = matches!(f, Format::R | Format::I | Format::U | Format::J);
+            let rs1 = matches!(f, Format::R | Format::I | Format::S | Format::B);
+            let rs2 = matches!(f, Format::R | Format::S | Format::B);
+            for row in class.rows {
+                let word = canonical_word(class, row, rd, rs1, rs2);
+                let instr = decode(word).expect("canonical word decodes");
+                let o = instr.operands();
+                let name = row.op.name();
+
+                // `fence`, `ecall`, `ebreak` and `mret` consume no operand field: those bits are
+                // the encoding itself, so there is nothing here to compare them with.
+                if matches!(instr, Instr::Fence { .. } | Instr::Ecall | Instr::Ebreak | Instr::Mret)
+                {
+                    assert_eq!((o.rd, o.rs1, o.rs2), (0, 0, 0), "{name} takes no register");
+                    continue;
+                }
+
+                if rd {
+                    assert_eq!(o.rd as u32, (word >> 7) & 0x1f, "{name} rd");
+                }
+                if rs1 {
+                    assert_eq!(o.rs1 as u32, (word >> 15) & 0x1f, "{name} rs1");
+                }
+                if rs2 {
+                    assert_eq!(o.rs2 as u32, (word >> 20) & 0x1f, "{name} rs2");
+                }
+                match instr {
+                    // The I field carries funct7 above the amount, so only its low five bits are
+                    // the operand.
+                    Instr::Shift { .. } => {
+                        assert_eq!(o.imm, immediate(word, f) & 0x1f, "{name} shamt")
+                    }
+                    _ => assert_eq!(o.imm, immediate(word, f), "{name} immediate"),
+                }
+            }
+        }
+    }
+
+    /// A word for a row: its discriminators, the registers its format has, and no immediate.
+    /// Spelled here rather than imported, so the hardware vectors are a check on this and not a
+    /// copy of it.
+    fn canonical_word(
+        class: &crate::Class,
+        row: &crate::Row,
+        rd: bool,
+        rs1: bool,
+        rs2: bool,
+    ) -> u32 {
+        let f3 = row.funct3.unwrap_or(0);
+        let high = match row.op {
+            Op::Csr(_) => 0x340,
+            _ => row.high(),
+        };
+        let rd = if rd { 1 } else { 0 };
+        let rs1 = if rs1 { 2 } else { 0 };
+        let rs2 = if rs2 { 3 } else { 0 };
+        (high << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | (rs2 << 20) | class.opcode
+    }
+
+    /// A core with a handler at 0x40, the timer enabled, and an instruction waiting at 0.
+    fn interruptible() -> (Cpu, crate::tests::Ram) {
+        let mut ram = crate::tests::Ram::new(0x1000);
+        ram.load_words_at(0x40 / 4, &[Instr::Mret.encode()]);
+        ram.load_words(&[Instr::Upper {
+            k: Upper::Lui,
+            rd: Xreg::new(1),
+            imm: UImm(0x1_0000),
+        }
+        .encode()]);
+        let mut cpu = Cpu::new();
+        cpu.csrs.mtvec = 0x40;
+        cpu.csrs.mie = Interrupt::MachineTimer.bit();
+        cpu.csrs.mstatus = Mstatus::enabled();
+        (cpu, ram)
+    }
+
+    /// An interrupt lands between instructions, so the instruction it interrupted has not run and
+    /// `mepc` names it.
+    #[test]
+    fn an_interrupt_is_taken_before_the_next_instruction() {
+        let (mut cpu, mut ram) = interruptible();
+        cpu.raise(Interrupt::MachineTimer);
+
+        cpu.step(&mut ram).expect("handled");
+        assert_eq!(cpu.pc, 0x40, "jumped to the handler");
+        assert_eq!(cpu.csrs.mepc, 0, "at the instruction that did not run");
+        assert_eq!(cpu.csrs.mcause, 0x8000_0007, "timer, flagged as an interrupt");
+        assert_eq!(cpu.regs[1], 0, "and that instruction did not run");
+
+        cpu.step(&mut ram).expect("mret");
+        assert_eq!(cpu.pc, 0, "back to the instruction that was interrupted");
+    }
+
+    /// `mret` has to put the enable back, or the core handles exactly one interrupt and then
+    /// ignores every later one — a failure that looks like a dead device.
+    #[test]
+    fn a_second_interrupt_behaves_like_the_first() {
+        let (mut cpu, mut ram) = interruptible();
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.step(&mut ram).expect("handled");
+        cpu.step(&mut ram).expect("mret");
+
+        assert!(
+            cpu.csrs.mstatus.interrupts_enabled(),
+            "mret restored the global enable"
+        );
+
+        // The handler would have dealt with the device; then it asks again.
+        cpu.clear(Interrupt::MachineTimer);
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.step(&mut ram).expect("handled");
+        assert_eq!(cpu.pc, 0x40, "the second interrupt is taken too");
+    }
+
+    /// Pending is not enough: the enable and the global enable are both gates.
+    #[test]
+    fn an_interrupt_nobody_enabled_is_not_taken() {
+        let (mut cpu, mut ram) = interruptible();
+        cpu.csrs.mie = 0;
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.step(&mut ram).expect("no trap");
+        assert_eq!(cpu.pc, 4, "the instruction ran");
+        assert_eq!(cpu.regs[1], 0x1_0000, "and did its work");
+
+        let (mut cpu, mut ram) = interruptible();
+        cpu.csrs.mstatus = Mstatus(0);
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.step(&mut ram).expect("no trap");
+        assert_eq!(cpu.pc, 4, "the global enable gates it on its own");
+    }
+
+    /// With several ready, the spec's ranking decides, and the table says what that ranking is.
+    #[test]
+    fn the_external_interrupt_wins() {
+        let (mut cpu, mut ram) = interruptible();
+        cpu.csrs.mie = Interrupt::MachineTimer.bit() | Interrupt::MachineExternal.bit();
+        cpu.raise(Interrupt::MachineTimer);
+        cpu.raise(Interrupt::MachineExternal);
+        cpu.step(&mut ram).expect("handled");
+        assert_eq!(cpu.csrs.mcause, 0x8000_000b, "external outranks timer");
+    }
+
+    /// Trap entry closes the door and remembers it was open; `mret` opens it again. Only
+    /// implemented bits survive a write.
+    #[test]
+    fn mstatus_round_trips_through_a_trap() {
+        let entered = Mstatus::enabled().enter_trap();
+        assert!(!entered.interrupts_enabled(), "nesting is closed");
+        assert!(
+            entered.leave_trap().interrupts_enabled(),
+            "and the return reopens it"
+        );
+
+        // One privilege level means one MPP and one MPIE, so a trap taken *inside* a handler
+        // clobbers the outer handler's saved enable. Software saves `mstatus`; the hardware does
+        // not, here or on any core with a single mode.
+        assert!(
+            !entered.enter_trap().leave_trap().interrupts_enabled(),
+            "a second trap in M-mode loses the first one's save"
+        );
+
+        let mut csrs = Csrs::default();
+        csrs.write(Csr::Mstatus, 0xffff_ffff);
+        assert_eq!(csrs.read(Csr::Mstatus), Mstatus::IMPLEMENTED);
     }
 
     #[test]

@@ -3,10 +3,13 @@
 //! ```text
 //! cargo run --manifest-path riscv/soc/Cargo.toml            # write the views
 //! cargo run --manifest-path riscv/soc/Cargo.toml -- --check # fail if a stable view is stale
+//! cargo run --manifest-path riscv/soc/Cargo.toml -- trace <file>  # read a bench trace
 //! ```
 
 mod html;
 mod image;
+mod text;
+mod trace;
 mod views;
 
 use std::path::{Path, PathBuf};
@@ -16,8 +19,99 @@ use soc::{Crawdad, Invalid, Irq, Layout, Region};
 
 use soc::facts::Facts;
 
+/// `sanitize`, `hoist` and `ppm2png`, each taking an input and an output path.
+fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
+    // `field` reads one JSON string out of a file, for the packaging script.
+    if tool == "field" {
+        return Some(match paths {
+            [src, key] => match text::field(src, &key.to_string_lossy()) {
+                Ok(value) => {
+                    println!("{value}");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("field: {e}");
+                    ExitCode::FAILURE
+                }
+            },
+            _ => {
+                eprintln!("usage: soc field <file> <key>");
+                ExitCode::FAILURE
+            }
+        });
+    }
+
+    // `pads` rewrites in place and takes any number of files.
+    if tool == "pads" {
+        return Some(match text::pads_as_outputs(paths) {
+            Ok(n) => {
+                eprintln!("rewrote {n} inout regs as outputs");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("pads: {e}");
+                ExitCode::FAILURE
+            }
+        });
+    }
+
+    let (src, dst) = match paths {
+        [src, dst] => (*src, *dst),
+        _ => {
+            if matches!(tool, "sanitize" | "hoist" | "ppm2png") {
+                eprintln!("usage: soc {tool} <input> <output>");
+                return Some(ExitCode::FAILURE);
+            }
+            return None;
+        }
+    };
+    let result = match tool {
+        "sanitize" => text::sanitize(src, dst).map(|n| {
+            eprintln!("sanitised {n} escaped identifiers -> {}", dst.display());
+        }),
+        "hoist" => text::hoist(src, dst).map(|()| {
+            eprintln!("hoisted {} -> {}", src.display(), dst.display());
+        }),
+        "ppm2png" => text::ppm2png(src, dst).map(|(w, h)| {
+            eprintln!("{w}x{h} -> {}", dst.display());
+        }),
+        _ => return None,
+    };
+    Some(match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{tool}: {e}");
+            ExitCode::FAILURE
+        }
+    })
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+
+    // The three text tools the platform scripts call, so the repository needs one language.
+    if let Some(tool) = args.first().map(String::as_str) {
+        let paths: Vec<&Path> = args[1..].iter().map(Path::new).collect();
+        if let Some(done) = run_tool(tool, &paths) {
+            return done;
+        }
+    }
+
+    // A bench trace is a file the benches write; this is the only thing that reads it.
+    if args.first().map(String::as_str) == Some("trace") {
+        let Some(path) = args.get(1) else {
+            eprintln!("usage: soc trace <file>");
+            return ExitCode::FAILURE;
+        };
+        return match trace::summarise(path) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("trace: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let check = args.iter().any(|a| a == "--check");
     // `--json` prints the report for a renderer that is not Rust: a webview reads stdout.
     let json = args.iter().any(|a| a == "--json");
