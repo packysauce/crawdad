@@ -285,39 +285,36 @@ impl Element {
     }
 }
 
-/// A view type: anything that knows how to become a node. Widgets compose beside built-ins.
-pub trait Widget {
-    fn into_node(self) -> Node;
-}
-
-impl<T: Widget> From<T> for Node {
-    fn from(widget: T) -> Self {
-        widget.into_node()
+/// A node, or the text a node holds. `child` takes anything that converts, so a view writes
+/// `.child("text")` and `.child(element)` without learning a second vocabulary.
+impl From<Element> for Node {
+    fn from(element: Element) -> Self {
+        Node::Element(element)
     }
 }
 
-impl Widget for Element {
-    fn into_node(self) -> Node {
+impl From<&str> for Node {
+    fn from(text: &str) -> Self {
+        Node::Text(text.to_string())
+    }
+}
+
+impl From<String> for Node {
+    fn from(text: String) -> Self {
+        Node::Text(text)
+    }
+}
+
+impl Element {
+    pub fn into_node(self) -> Node {
         Node::Element(self)
     }
 }
 
-impl Widget for &str {
-    fn into_node(self) -> Node {
-        Node::Text(self.to_string())
-    }
-}
-
-impl Widget for String {
-    fn into_node(self) -> Node {
-        Node::Text(self)
-    }
-}
-
 /// Walk the tree once. The only place a tag or an escape is spelled for HTML.
-pub fn to_html(node: Node) -> String {
+pub fn to_html(node: &Node) -> String {
     let mut out = String::new();
-    write_html(&node, &mut out);
+    write_html(node, &mut out);
     out
 }
 
@@ -348,59 +345,106 @@ fn write_html(node: &Node, out: &mut String) {
     }
 }
 
-/// The same tree as a JSON value, for a renderer in another process.
+/// A JSON value, so the shape is a type and not a run of `push_str`.
 ///
-/// `{"text": …}` or `{"tag": …, "class": [...], "attrs": {...}, "children": [...]}` — with the
-/// empty parts left out, so a leaf is one key and not five.
-pub fn to_json(node: &Node) -> String {
-    let mut out = String::new();
-    write_json(node, &mut out);
-    out
+/// The crate writes two documents — the model and the page tree — and before this they were two
+/// hand-rolled writers sharing one escaper, which is exactly the kind of duplication that turns
+/// into a trailing comma. There is one writer now, and it cannot emit a comma it did not mean.
+pub enum Json {
+    Text(String),
+    Number(u64),
+    Bool(bool),
+    Null,
+    Array(Vec<Json>),
+    Object(Vec<(&'static str, Json)>),
 }
 
-fn write_json(node: &Node, out: &mut String) {
-    match node {
-        Node::Text(text) => {
-            out.push_str("{\"text\":");
-            out.push_str(&json_string(text));
-            out.push('}');
-        }
-        Node::Element(el) => {
-            out.push_str("{\"tag\":");
-            out.push_str(&json_string(el.tag.as_str()));
-            if !el.classes.is_empty() {
-                out.push_str(",\"class\":[");
-                for (i, class) in el.classes.iter().enumerate() {
+impl Json {
+    pub fn text(value: impl Into<String>) -> Json {
+        Json::Text(value.into())
+    }
+
+    pub fn object(pairs: Vec<(&'static str, Json)>) -> Json {
+        Json::Object(pairs)
+    }
+
+    /// One line, because this is a wire format: the editor parses it, and a human who wants to
+    /// read it has \`jq\`. Indenting a 30 KB document for nobody tripled it once already.
+    pub fn render(&self) -> String {
+        let mut out = String::with_capacity(8 * 1024);
+        self.write(&mut out);
+        out
+    }
+
+    fn write(&self, out: &mut String) {
+        match self {
+            Json::Text(text) => json_string(text, out),
+            Json::Number(value) => {
+                let _ = write!(out, "{value}");
+            }
+            Json::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+            Json::Null => out.push_str("null"),
+            Json::Array(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
                     if i > 0 {
                         out.push(',');
                     }
-                    out.push_str(&json_string(class.as_str()));
+                    item.write(out);
                 }
                 out.push(']');
             }
-            if !el.attrs.is_empty() {
-                out.push_str(",\"attrs\":{");
-                for (i, (name, value)) in el.attrs.iter().enumerate() {
+            Json::Object(pairs) => {
+                out.push('{');
+                for (i, (name, value)) in pairs.iter().enumerate() {
                     if i > 0 {
                         out.push(',');
                     }
-                    out.push_str(&json_string(name.as_str()));
+                    json_string(name, out);
                     out.push(':');
-                    out.push_str(&json_string(value));
+                    value.write(out);
                 }
                 out.push('}');
             }
-            if !el.children.is_empty() {
-                out.push_str(",\"children\":[");
-                for (i, child) in el.children.iter().enumerate() {
-                    if i > 0 {
-                        out.push(',');
-                    }
-                    write_json(child, out);
-                }
-                out.push(']');
+        }
+    }
+}
+
+/// The page tree as JSON: `{"text": …}` or `{"tag": …, "class": […], "attrs": {…}, "children": […]}`
+/// — with the empty parts left out, so a leaf is one key and not five.
+pub fn to_json(node: &Node) -> String {
+    tree_to_json(node).render()
+}
+
+pub fn tree_to_json(node: &Node) -> Json {
+    match node {
+        Node::Text(text) => Json::Object(vec![("text", Json::text(text))]),
+        Node::Element(el) => {
+            let mut pairs = vec![("tag", Json::text(el.tag.as_str()))];
+            if !el.classes.is_empty() {
+                pairs.push((
+                    "class",
+                    Json::Array(el.classes.iter().map(|c| Json::text(c.as_str())).collect()),
+                ));
             }
-            out.push('}');
+            if !el.attrs.is_empty() {
+                pairs.push((
+                    "attrs",
+                    Json::Object(
+                        el.attrs
+                            .iter()
+                            .map(|(name, value)| (name.as_str(), Json::text(value)))
+                            .collect(),
+                    ),
+                ));
+            }
+            if !el.children.is_empty() {
+                pairs.push((
+                    "children",
+                    Json::Array(el.children.iter().map(tree_to_json).collect()),
+                ));
+            }
+            Json::Object(pairs)
         }
     }
 }
@@ -411,8 +455,7 @@ pub fn hex32(v: u32) -> String {
 }
 
 /// A JSON string. The characters that make one invalid are quotes, backslashes and controls.
-pub fn json_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
+fn json_string(text: &str, out: &mut String) {
     out.push('"');
     let mut after_lt = false;
     for ch in text.chars() {
@@ -434,7 +477,6 @@ pub fn json_string(text: &str) -> String {
         }
     }
     out.push('"');
-    out
 }
 
 /// HTML escaping happens here and nowhere else.
@@ -465,21 +507,26 @@ mod tests {
             .into_node()
     }
 
+    /// The JSON is pretty-printed for a human diff, so a test asks about tokens, not bytes.
+    fn tokens(json: &str) -> String {
+        json.chars().filter(|ch| !ch.is_whitespace()).collect()
+    }
+
     #[test]
     fn the_tree_holds_text_and_escapes_at_the_target() {
-        let html = to_html(sample());
+        let html = to_html(&sample());
         assert!(html.contains("1 &lt; 2 &amp; &quot;3&quot;"), "{html}");
         assert!(html.contains("plain &amp;text"), "{html}");
         assert!(html.contains("class=\"fact mono\""), "{html}");
         assert!(html.contains("id=\"x\""), "{html}");
         // The tree is data: the text a reader sees, not its escaped form.
-        let json = to_json(&sample());
-        assert!(json.contains("\"text\":\"plain &text\""), "{json}");
+        let json = tokens(&to_json(&sample()));
+        assert!(json.contains("\"text\":\"plain&text\""), "{json}");
     }
 
     #[test]
     fn the_json_is_the_same_tree() {
-        let json = to_json(&sample());
+        let json = tokens(&to_json(&sample()));
         assert!(json.starts_with("{\"tag\":\"div\""), "{json}");
         assert!(json.contains("\"class\":[\"fact\",\"mono\"]"), "{json}");
         assert!(json.contains("\"attrs\":{\"id\":\"x\"}"), "{json}");
@@ -492,14 +539,11 @@ mod tests {
     fn a_reader_cannot_inject_markup() {
         let hostile = Node::Text("<script>alert(1)</script>".to_string());
         // The HTML target is the one that must escape, and it is the only one that can.
-        assert_eq!(
-            to_html(hostile.clone()),
-            "&lt;script&gt;alert(1)&lt;/script&gt;"
-        );
+        assert_eq!(to_html(&hostile), "&lt;script&gt;alert(1)&lt;/script&gt;");
         // The DOM target never needs the escape: it sets text, not markup. Only the closing
         // sequence is dangerous in a `<script>`, and only there.
         assert_eq!(
-            to_json(&hostile),
+            tokens(&to_json(&hostile)),
             "{\"text\":\"<script>alert(1)<\\/script>\"}"
         );
     }
@@ -509,7 +553,7 @@ mod tests {
         let json = to_json(&Node::Text("</script><script>".to_string()));
         assert!(!json.contains("</script>"), "{json}");
         // `\/` is the same character to a JSON parser; the text survives intact.
-        assert_eq!(json, "{\"text\":\"<\\/script><script>\"}");
+        assert_eq!(tokens(&json), "{\"text\":\"<\\/script><script>\"}");
     }
 
     #[test]

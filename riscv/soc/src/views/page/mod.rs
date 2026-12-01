@@ -25,11 +25,17 @@ use crate::facts::Facts;
 use crate::report::{mhz, size, PlanRow, RegionRow, Report};
 use crate::{Kind, Layout};
 
-use crate::html::{to_html, Attr, Class, Element, Node, Tag, Widget};
+use crate::html::{to_html, Attr, Class, Element, Node, Tag};
 use crate::html::hex32;
 
-/// The stylesheet, inlined into the published page and shipped with the model.
+/// The rules, inlined into the published page and shipped with the model.
 pub const STYLE: &str = include_str!("style.css");
+
+/// The page's stylesheet: the palette this crate emits, then the rules. One definition, because
+/// the document and the model have to be the same page.
+pub fn stylesheet() -> String {
+    format!("{}{}", crate::roles::variables(":root"), STYLE)
+}
 
 /// The page's tabs. The webview builds its navigation from the tree, so the keys are the contract
 /// between this file and `sim/vscode/src/app.ts`.
@@ -78,10 +84,9 @@ pub fn tree(report: &Report) -> Node {
 pub fn render<M: Layout>(facts: &Facts) -> String {
     let report = Report::of::<M>(facts);
     let mut out = String::from("<style>\n");
-    out.push_str(&crate::roles::variables(":root"));
-    out.push_str(STYLE);
+    out.push_str(&stylesheet());
     out.push_str("</style>\n");
-    out.push_str(&to_html(tree(&report)));
+    out.push_str(&to_html(&tree(&report)));
     out
 }
 
@@ -592,7 +597,7 @@ mod tests {
     #[test]
     fn every_tab_is_a_section_with_a_label() {
         let page = tree(&report());
-        let html = to_html(page.clone());
+        let html = to_html(&page);
         for tab in Tab::ALL {
             assert!(
                 html.contains(&format!("data-tab=\"{}\"", tab.key())),
@@ -616,7 +621,7 @@ mod tests {
 
     #[test]
     fn a_region_can_be_found_from_either_half_of_the_split() {
-        let html = to_html(tree(&report()));
+        let html = to_html(&tree(&report()));
         for region in report().regions {
             // One block on the map and one row, both addressable by name — that is what makes
             // hovering one light the other.
@@ -635,7 +640,7 @@ mod tests {
         // has entries, which is a jj checkout and not a git worktree. The vocabulary stays
         // whole either way; this says so rather than pretending today's data is the contract.
         let report = report();
-        let html = to_html(tree(&report));
+        let html = to_html(&tree(&report));
         if report.plan.is_empty() {
             assert!(!html.contains("class=\"slice"), "a slice appeared from nowhere");
         } else {
