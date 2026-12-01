@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use isa::{AluImm, Instr, Load, Simm, Store, Xreg};
+use isa::{AluImm, Branch, Instr, Load, Offset, Simm, Store, Xreg};
 
 use super::exec::simulate;
 
@@ -16,7 +16,7 @@ pub const DATA: u32 = 0x400;
 
 /// Sixteen instructions, one for each thing that can go wrong: a store at each width, a load at
 /// each width and signedness, and a lane that is not zero.
-pub fn program() -> Vec<Instr> {
+fn memory_program() -> Vec<Instr> {
     let addi = |rd: u8, imm: i32| Instr::AluImm {
         k: AluImm::Add,
         rd: Xreg::new(rd),
@@ -53,6 +53,86 @@ pub fn program() -> Vec<Instr> {
         load(Load::Hu, 11, 1, 8),  // unsigned halfword
         load(Load::W, 12, 1, 4),   // a word that is mostly a byte
     ]
+}
+
+/// The same program with control flow on the end: a loop that runs three times, a branch that is
+/// taken, a branch that falls through, and a `jal` that skips an instruction and leaves a link.
+///
+/// Written as one program because the bench runs one program: the memory half is still checked,
+/// and the control-flow half proves the pc is data.
+pub fn program() -> Vec<Instr> {
+    let mut instrs = memory_program();
+    let addi = |rd: u8, imm: i32| Instr::AluImm {
+        k: AluImm::Add,
+        rd: Xreg::new(rd),
+        rs1: Xreg::ZERO,
+        imm: Simm(imm),
+    };
+
+    // x13 counts down from three; x14 accumulates five each time round; then a taken branch,
+    // a skipped instruction, a `jal` that skips one more and links into x16.
+    let loop_start = instrs.len();
+    instrs.push(addi(13, 3));
+    instrs.push(addi(14, 0));
+    let body = instrs.len();
+    instrs.push(Instr::AluImm {
+        k: AluImm::Add,
+        rd: Xreg::new(14),
+        rs1: Xreg::new(14),
+        imm: Simm(5),
+    });
+    instrs.push(Instr::AluImm {
+        k: AluImm::Add,
+        rd: Xreg::new(13),
+        rs1: Xreg::new(13),
+        imm: Simm(-1),
+    });
+    let here = instrs.len();
+    instrs.push(Instr::Branch {
+        k: Branch::Ne,
+        rs1: Xreg::new(13),
+        rs2: Xreg::ZERO,
+        target: Offset(((body as i32) - (here as i32)) * 4),
+    });
+    let here = instrs.len();
+    instrs.push(Instr::Branch {
+        k: Branch::Eq,
+        rs1: Xreg::ZERO,
+        rs2: Xreg::ZERO,
+        target: Offset(((here as i32 + 2) - here as i32) * 4),
+    });
+    instrs.push(addi(15, 99)); // skipped by the branch above
+    let here = instrs.len();
+    instrs.push(Instr::Jump {
+        rd: Xreg::new(16),
+        target: Offset(8),
+    });
+    instrs.push(addi(17, 99)); // skipped by the jump
+
+    let _ = loop_start;
+    instrs.push(addi(18, 42));
+
+    // `auipc` then `jalr`: the second way to reach an address, and the one that depends on the
+    // program counter being readable as a value.
+    let at = instrs.len();
+    instrs.push(Instr::Upper {
+        k: isa::Upper::Auipc,
+        rd: Xreg::new(20),
+        imm: isa::UImm(0),
+    });
+    instrs.push(Instr::AluImm {
+        k: AluImm::Add,
+        rd: Xreg::new(20),
+        rs1: Xreg::new(20),
+        imm: Simm(12),
+    });
+    instrs.push(Instr::Jalr {
+        rd: Xreg::new(21),
+        base: Xreg::new(20),
+        offset: Simm(0),
+    });
+    instrs.push(addi(23, 7));
+    instrs
 }
 
 /// The program, the register file it ends with, and the bytes it left in memory.
@@ -117,12 +197,14 @@ fn hexes(values: &[u32]) -> String {
 mod tests {
     use super::*;
 
-    /// The program has to exercise every lane and both signednesses, or it is not a memory
-    /// test: five loads, three stores, and at least one access at a lane that is not zero.
+    /// The program has to exercise every lane, both signednesses and every way of moving the
+    /// program counter, or a passing bench says nothing.
     #[test]
     fn the_program_covers_the_widths() {
         let program = program();
-        assert_eq!(program.len(), 16);
+        // The memory block, then the control-flow block; counted, not pinned, so adding a case
+        // does not mean editing a number.
+        assert!(program.len() >= 26);
         let loads = program
             .iter()
             .filter(|i| matches!(i, Instr::Load { .. }))
@@ -136,7 +218,23 @@ mod tests {
         assert!(program.iter().any(|i| matches!(
             i,
             Instr::Load {
-                offset: Simm(4 | 5 | 8),
+                offset: Simm(4) | Simm(5) | Simm(8),
+                ..
+            }
+        )));
+        // Every way the pc can move: a taken branch, a jump with a link, and an indirect jump.
+        assert!(program
+            .iter()
+            .any(|i| matches!(i, Instr::Branch { k: Branch::Eq, .. })));
+        assert!(program
+            .iter()
+            .any(|i| matches!(i, Instr::Branch { k: Branch::Ne, .. })));
+        assert!(program.iter().any(|i| matches!(i, Instr::Jump { .. })));
+        assert!(program.iter().any(|i| matches!(i, Instr::Jalr { .. })));
+        assert!(program.iter().any(|i| matches!(
+            i,
+            Instr::Upper {
+                k: isa::Upper::Auipc,
                 ..
             }
         )));

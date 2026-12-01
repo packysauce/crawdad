@@ -280,9 +280,16 @@ pub(crate) fn simulate(words: &[u32]) -> ([u32; 32], Vec<u8>) {
         bytes[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
     }
     let mut bus = Words(bytes);
+    // Step until the pc leaves the program, not a fixed number of times: a program with a loop
+    // in it executes more instructions than it has words, and counting words would cut the tail
+    // off. The budget is the guard against a program that never leaves.
     let mut cpu = isa::Cpu::new();
-    for _ in words {
+    let end = (words.len() * 4) as u64;
+    let mut budget = 10_000;
+    while cpu.pc.get() < end {
+        assert!(budget > 0, "the program never leaves its own words");
         cpu.step(&mut bus).expect("the program does not trap");
+        budget -= 1;
     }
     (cpu.regs, bus.0)
 }

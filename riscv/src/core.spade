@@ -119,6 +119,42 @@ pub entity core(
     };
     let memory: bool = is_load || is_store;
 
+    // Control flow. `exec` retires a branch or a jump without knowing where the program goes:
+    // the target is the core's, and so is the link a `jal`/`jalr` writes back.
+    let jump: bool = match op {
+        Op::Jal => true,
+        Op::Jalr => true,
+        _ => false,
+    };
+    let branch: bool = match op {
+        Op::Beq => true,
+        Op::Bne => true,
+        Op::Blt => true,
+        Op::Bge => true,
+        Op::Bltu => true,
+        Op::Bgeu => true,
+        _ => false,
+    };
+    // Signed less-than, by flipping the sign bit rather than casting: the trick the ALU uses,
+    // for the same reason — there is no signed compare in Spade without one.
+    let lt: bool = (rs1v ^ 0x8000_0000) < (rs2v ^ 0x8000_0000);
+    let taken: bool = match op {
+        Op::Beq => rs1v == rs2v,
+        Op::Bne => rs1v != rs2v,
+        Op::Blt => lt,
+        Op::Bge => !lt,
+        Op::Bltu => rs1v < rs2v,
+        Op::Bgeu => !(rs1v < rs2v),
+        _ => false,
+    };
+    let next: uint<32> = match op {
+        Op::Jal => pc.0 +. imm,
+        Op::Jalr => (rs1v +. imm) & 0xFFFF_FFFE,
+        _ => if branch && taken { pc.0 +. imm } else { e.next },
+    };
+    // `jal` and `jalr` write the instruction after themselves into `rd`.
+    let linking: bool = jump && (rd != 0);
+
     // A data address is the base plus the immediate. Its low bits are the byte lane, which is
     // where a store's data and a load's answer are shifted, and the lane width is the strobe.
     let target: uint<32> = rs1v +. imm;
@@ -164,14 +200,18 @@ pub entity core(
     // Register writes: the datapath's answer at the end of `act`, a load's answer at the end of
     // `waited`. Nothing else writes.
     set w_en.1 = if state.0 == act {
-        e.write && (e.rd != 0)
+        (e.write && (e.rd != 0)) || linking
     } else {
         reading && (rd != 0)
     };
-    set w_addr.1 = if state.0 == act { e.rd } else { rd };
-    set w_data.1 = if state.0 == act { e.value } else { loaded };
+    set w_addr.1 = if state.0 == act { if jump { rd } else { e.rd } } else { rd };
+    set w_data.1 = if state.0 == act {
+        if jump { pc.0 +. 4 } else { e.value }
+    } else {
+        loaded
+    };
 
-    reg(clk) pc_q: uint<32> reset(rst: 0) = if state.0 == act { e.next } else { pc_q };
+    reg(clk) pc_q: uint<32> reset(rst: 0) = if state.0 == act { next } else { pc_q };
     set pc.1 = pc_q;
 
     reg(clk) state_q: uint<3> reset(rst: fetch) = next_state;
