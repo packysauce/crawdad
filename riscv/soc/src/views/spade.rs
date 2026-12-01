@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::views::{banner, hex32};
-use soc::{Layout, Region};
+use soc::{Layout, Region, DEVICE_OUT};
 
 pub fn render<M: Layout>() -> String {
     let mut out = String::new();
@@ -19,12 +19,13 @@ pub fn render<M: Layout>() -> String {
         "// device it is talking to. `tx` is the console's side channel: a device"
     );
     let _ = writeln!(out, "// with nothing to say returns None.");
+    // Emitted from the field table: a field added there appears here, and the word is spelled
+    // the way this machine spells it.
+    let w = crate::views::word::<M>();
     let _ = writeln!(out, "pub struct DeviceOut {{");
-    let _ = writeln!(out, "    ready: bool,");
-    let _ = writeln!(out, "    rdata: uint<32>,");
-    let _ = writeln!(out, "    irq: bool,");
-    let _ = writeln!(out, "    tx: Option<uint<8>>,");
-    let _ = writeln!(out, "    halt: Option<uint<8>>,");
+    for f in DEVICE_OUT {
+        let _ = writeln!(out, "    {}: {},", f.name, f.repr.spade(&w));
+    }
     let _ = writeln!(out, "}}");
     out.push('\n');
 
@@ -58,7 +59,7 @@ pub fn render<M: Layout>() -> String {
     out.push('\n');
 
     let _ = writeln!(out, "#[no_mangle]");
-    let _ = writeln!(out, "entity bus_decode(addr: uint<32>) -> Decode {{");
+    let _ = writeln!(out, "entity bus_decode(addr: {}) -> Decode {{", crate::views::addr::<M>());
     for r in M::REGIONS {
         let _ = writeln!(out, "    let {}: bool = {};", r.name, span::<M>(r.base, r.size));
     }
@@ -83,7 +84,7 @@ pub fn render<M: Layout>() -> String {
     );
     let _ = writeln!(out, "struct RegionBases {{");
     for r in M::REGIONS {
-        let _ = writeln!(out, "    {}: uint<32>,", r.name);
+        let _ = writeln!(out, "    {}: {},", r.name, crate::views::addr::<M>());
     }
     let _ = writeln!(out, "}}");
     out.push('\n');
@@ -111,7 +112,7 @@ fn bus<M: Layout>(out: &mut String) {
     out.push('\n');
     let _ = writeln!(out, "pub struct BusOut {{");
     let _ = writeln!(out, "    ready: bool,");
-    let _ = writeln!(out, "    rdata: uint<32>,");
+    let _ = writeln!(out, "    rdata: {},", crate::views::word::<M>());
     let _ = writeln!(out, "    irq: bool,");
     let _ = writeln!(out, "    tx: Option<uint<8>>,");
     let _ = writeln!(out, "    halt: Option<uint<8>>,");
@@ -132,9 +133,9 @@ fn bus<M: Layout>(out: &mut String) {
     let _ = writeln!(out, "    rst: bool,");
     let _ = writeln!(out, "    valid: bool,");
     let _ = writeln!(out, "    write: bool,");
-    let _ = writeln!(out, "    addr: uint<32>,");
-    let _ = writeln!(out, "    wdata: uint<32>,");
-    let _ = writeln!(out, "    strb: uint<4>,");
+    let _ = writeln!(out, "    addr: {},", crate::views::addr::<M>());
+    let _ = writeln!(out, "    wdata: {},", crate::views::word::<M>());
+    let _ = writeln!(out, "    strb: uint<{}>,", M::LANES);
     let _ = writeln!(out, ") -> BusOut {{");
     let _ = writeln!(out, "    let d = inst bus_decode(addr);");
     let _ = writeln!(out, "    let base = region_bases();");
@@ -195,7 +196,7 @@ fn bus<M: Layout>(out: &mut String) {
         chain.push_str(&format!("if d.{} {{ {}_out.rdata }} else ", r.name, r.name));
     }
     chain.push_str("{ 0 }");
-    let _ = writeln!(out, "    let rdata: uint<32> = {chain};");
+    let _ = writeln!(out, "    let rdata: {} = {chain};", crate::views::word::<M>());
     out.push('\n');
     let _ = writeln!(
         out,

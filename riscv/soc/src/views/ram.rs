@@ -6,9 +6,9 @@
 
 use std::fmt::Write as _;
 
-use soc::WORDS;
+use soc::{Layout, WORDS};
 
-pub fn render() -> String {
+pub fn render<M: Layout>() -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -47,12 +47,18 @@ pub fn render() -> String {
     let _ = writeln!(out, "    rst: bool,");
     let _ = writeln!(out, "    valid: bool,");
     let _ = writeln!(out, "    write: bool,");
-    let _ = writeln!(out, "    addr: uint<32>,");
-    let _ = writeln!(out, "    wdata: uint<32>,");
-    let _ = writeln!(out, "    strb: uint<4>,");
+    let _ = writeln!(out, "    addr: {},", crate::views::addr::<M>());
+    let _ = writeln!(out, "    wdata: {},", crate::views::word::<M>());
+    let lanes = M::LANES as usize;
+    let _ = writeln!(out, "    strb: uint<{lanes}>,");
     let _ = writeln!(out, ") -> DeviceOut {{");
-    let _ = writeln!(out, "    let word: uint<12> = trunc(addr >> 2);");
-    for lane in 0..4 {
+    let _ = writeln!(
+        out,
+        "    let word: uint<{}> = trunc(addr >> {});",
+        WORDS.trailing_zeros(),
+        M::DATA_ALIGN
+    );
+    for lane in 0..lanes {
         let _ = writeln!(out, "\n    let s{lane}: uint<1> = trunc(strb >> {lane});");
         let _ = writeln!(
             out,
@@ -65,9 +71,10 @@ pub fn render() -> String {
         "\n    // The program, as the memory's initial contents."
     );
 
-    let bytes = crate::image::bytes();
+    let bytes = crate::image::bytes(lanes);
+    let stride = lanes.max(4);
 
-    for lane in 0..4 {
+    for lane in 0..lanes {
         let _ = writeln!(
             out,
             "    let lane{lane}: Memory<uint<8>, {WORDS}> = inst clocked_memory_init("
@@ -79,7 +86,7 @@ pub fn render() -> String {
             if w > 0 {
                 out.push_str(", ");
             }
-            let _ = write!(out, "{}", bytes[w * 4 + lane]);
+            let _ = write!(out, "{}", bytes[w * stride + lane]);
         }
         let _ = writeln!(out, "],");
         let _ = writeln!(out, "    );");
@@ -87,7 +94,7 @@ pub fn render() -> String {
 
     // Combinational read: the acknowledge has to land in the same cycle as the data, which is
     // what picorv32 waits for. A registered read would put data a cycle after the request.
-    for lane in 0..4 {
+    for lane in 0..lanes {
         let _ = writeln!(
             out,
             "\n    let r{lane}: uint<8> = inst read_memory(lane{lane}, word);"

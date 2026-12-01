@@ -11,6 +11,7 @@
 use std::fmt::Write as _;
 
 use isa::{Alu, AluImm, Instr, Op, Simm, UImm, Upper, Xreg, RV32IM};
+use soc::Layout;
 
 use super::isa::variant;
 use crate::emit::Spade;
@@ -60,7 +61,7 @@ fn effect(op: Op) -> String {
 }
 
 /// The unit, as Spade.
-pub fn spade() -> String {
+pub fn spade<M: Layout>() -> String {
     let mut s = Spade::new(
         "riscv/isa/src/lib.rs",
         &[
@@ -80,18 +81,24 @@ pub fn spade() -> String {
     s.blank();
     s.line("// Where it goes, whether it writes, and what.");
     s.open("struct Exec");
-    for field in ["next: uint<32>,", "write: bool,", "rd: uint<5>,", "value: uint<32>,"] {
+    let w = crate::views::word::<M>();
+    for field in [
+        format!("next: {w},"),
+        "write: bool,".to_string(),
+        "rd: uint<5>,".to_string(),
+        format!("value: {w},"),
+    ] {
         s.line(field);
     }
     s.close("");
     s.blank();
     s.line("#[no_mangle]");
-    s.open("pub fn exec(word: uint<32>, pc: uint<32>, rs1: uint<32>, rs2: uint<32>) -> Exec");
+    s.open(format!("pub fn exec(word: {w}, pc: {w}, rs1: {w}, rs2: {w}) -> Exec"));
     for line in [
-        "let op = decode(word);",
-        "let imm = immediate(word);",
-        "let rd: uint<5> = trunc(word >> 7);",
-        "let next: uint<32> = pc +. 4;",
+        "let op = decode(word);".to_string(),
+        "let imm = immediate(word);".to_string(),
+        "let rd: uint<5> = trunc(word >> 7);".to_string(),
+        format!("let next: {w} = pc +. 4;"),
     ] {
         s.line(line);
     }

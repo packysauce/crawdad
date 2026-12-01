@@ -512,10 +512,12 @@ impl Repr {
         }
     }
 
-    pub const fn spade(self) -> &'static str {
+    /// How the field is spelled in Spade. A word is whatever the machine's word is, asked for
+    /// rather than assumed.
+    pub fn spade<'a>(self, word: &'a str) -> &'a str {
         match self {
             Repr::Bool => "bool",
-            Repr::Word => "uint<32>",
+            Repr::Word => word,
             Repr::Byte => "Option<uint<8>>",
         }
     }

@@ -9,22 +9,36 @@ use std::path::Path;
 use soc::{PROGRAM, WORDS};
 
 /// Bytes of the program image, padded to the RAM's size.
-pub fn bytes() -> Vec<u8> {
+///
+/// `lanes` is how many bytes a machine word is. The program is RV32, so it fills the low four
+/// bytes of a word and the rest read as zero — which is also what the memory does when nothing
+/// wrote there. A machine narrower than four bytes reads the low lanes of the same image.
+pub fn bytes(lanes: usize) -> Vec<u8> {
+    let stride = lanes.max(4);
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .nth(2)
         .expect("the crate lives two levels below the root")
         .join("riscv/build/kernel.bin");
 
-    let mut image = vec![0u8; WORDS * 4];
+    let mut image = vec![0u8; WORDS * stride];
     match std::fs::read(&path) {
-        Ok(bytes) => {
+        Ok(bytes) if stride == 4 => {
             let n = bytes.len().min(image.len());
             image[..n].copy_from_slice(&bytes[..n]);
         }
+        Ok(bytes) => {
+            for (i, chunk) in bytes.chunks(4).enumerate() {
+                let at = i * stride;
+                if at + chunk.len() > image.len() {
+                    break;
+                }
+                image[at..at + chunk.len()].copy_from_slice(chunk);
+            }
+        }
         Err(_) => {
             for (i, word) in PROGRAM.iter().enumerate() {
-                image[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+                image[i * stride..i * stride + 4].copy_from_slice(&word.to_le_bytes());
             }
         }
     }

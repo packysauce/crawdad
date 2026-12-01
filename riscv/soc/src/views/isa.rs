@@ -80,6 +80,9 @@ pub fn spade() -> String {
 
     let _ = writeln!(out, "// The instruction a word is, or `Illegal`.");
     let _ = writeln!(out, "#[no_mangle]");
+    // The instruction register stays thirty-two bits: every RISC-V instruction is one word of
+    // thirty-two bits whatever the machine's word is, so this is the one width the table does
+    // not get to choose.
     let _ = writeln!(out, "pub fn decode(word: uint<32>) -> Op {{");
     let _ = writeln!(out, "    let opcode: uint<7> = trunc(word);");
     let _ = writeln!(out, "    let funct3: uint<3> = trunc(word >> 12);");

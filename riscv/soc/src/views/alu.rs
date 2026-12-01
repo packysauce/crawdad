@@ -11,6 +11,7 @@
 use std::fmt::Write as _;
 
 use isa::{Alu, Op, RV32IM};
+use soc::Layout;
 
 use crate::emit::Spade;
 
@@ -30,30 +31,33 @@ pub fn members() -> Vec<Alu> {
     out
 }
 
-/// How one operator is built out of unsigned pieces.
-fn expr(k: Alu) -> &'static str {
+/// How one operator is built out of unsigned pieces. `w` is the machine's word, spelled the way
+/// Spade spells it.
+fn expr(k: Alu, w: &str) -> String {
     match k {
-        Alu::Add => "a +. b",
-        Alu::Sub => "a -. b",
-        Alu::Sll => "{\n            let y: uint<32> = trunc(a << s);\n            y\n        }",
+        Alu::Add => format!("a +. b"),
+        Alu::Sub => format!("a -. b"),
+        Alu::Sll => format!("{{\n            let y: {w} = trunc(a << s);\n            y\n        }}"),
         // Signed less-than: flipping the sign bit makes the unsigned compare agree with the
         // signed one, which is the cheapest correct form.
-        Alu::Slt => "if (a ^ 0x8000_0000) < (b ^ 0x8000_0000) { 1 } else { 0 }",
-        Alu::Sltu => "if a < b { 1 } else { 0 }",
-        Alu::Xor => "a ^ b",
-        Alu::Srl => "{\n            let y: uint<32> = trunc(a >> s);\n            y\n        }",
+        Alu::Slt => "if (a ^ 0x8000_0000) < (b ^ 0x8000_0000) { 1 } else { 0 }".to_string(),
+        Alu::Sltu => "if a < b { 1 } else { 0 }".to_string(),
+        Alu::Xor => "a ^ b".to_string(),
+        Alu::Srl => format!("{{\n            let y: {w} = trunc(a >> s);\n            y\n        }}"),
         // Arithmetic shift: copy the sign down. `0xFFFF_FFFF - (0xFFFF_FFFF >> s)` is the mask of
         // the top `s` bits without a shift by thirty-two anywhere.
-        Alu::Sra => {
-            "{\n            let fill: uint<32> = trunc(0xFFFF_FFFF >> s);\n            let down: uint<32> = trunc(a >> s);\n            let mask: uint<32> = 0xFFFF_FFFF -. fill;\n            if ((a >> 31) & 1) == 1 { down | mask } else { down }\n        }"
-        }
-        Alu::Or => "a | b",
-        Alu::And => "a & b",
+        Alu::Sra => format!(
+            "{{\n            let fill: {w} = trunc(0xFFFF_FFFF >> s);\n            \
+             let down: {w} = trunc(a >> s);\n            let mask: {w} = 0xFFFF_FFFF -. fill;\n            \
+             if ((a >> 31) & 1) == 1 {{ down | mask }} else {{ down }}\n        }}"
+        ),
+        Alu::Or => "a | b".to_string(),
+        Alu::And => "a & b".to_string(),
     }
 }
 
 /// The ALU, as Spade.
-pub fn spade() -> String {
+pub fn spade<M: Layout>() -> String {
     let mut s = Spade::new(
         "riscv/isa/src/lib.rs",
         &["The ten register-register operators. `isa::alu` is the meaning; tb_alu checks this."],
@@ -65,15 +69,16 @@ pub fn spade() -> String {
     s.close("");
     s.blank();
     s.line("#[no_mangle]");
-    s.open("pub fn alu(op: AluOp, a: uint<32>, b: uint<32>) -> uint<32>");
+    let w = crate::views::word::<M>();
+    s.open(format!("pub fn alu(op: AluOp, a: {w}, b: {w}) -> {w}"));
     s.comment(&[
         "The amount is the low five bits of the operand, kept at full width so the shift",
         "stays inside the word.",
     ]);
-    s.line("let s: uint<32> = b & 0x1F;");
+    s.line(format!("let s: {w} = b & 0x1F;"));
     s.open("match op");
     for k in members() {
-        s.arm(format_args!("AluOp::{}", variant(k.name())), expr(k));
+        s.arm(format_args!("AluOp::{}", variant(k.name())), &expr(k, &w));
     }
     s.close("");
     s.close("");
