@@ -333,6 +333,28 @@ pub entity core(
     let pending: bool = ((mip & mie) != 0) && ((mstatus & MIE) != 0);
     let illegal: bool = match op {
         Op::Illegal => true,
+        // Decoded by the table, and not implemented here: the M extension and the atomics need a
+        // multiplier, a divider and a bus that can do a read-modify-write. Retiring them silently
+        // is what the random bench caught, and a wrong answer is worse than a trap.
+        Op::Mul => true,
+        Op::Mulh => true,
+        Op::Mulhsu => true,
+        Op::Mulhu => true,
+        Op::Div => true,
+        Op::Divu => true,
+        Op::Rem => true,
+        Op::Remu => true,
+        Op::LrW => true,
+        Op::ScW => true,
+        Op::AmoswapW => true,
+        Op::AmoaddW => true,
+        Op::AmoxorW => true,
+        Op::AmoandW => true,
+        Op::AmoorW => true,
+        Op::AmominW => true,
+        Op::AmomaxW => true,
+        Op::AmominuW => true,
+        Op::AmomaxuW => true,
         _ => false,
     };
     let ecall: bool = match op {
@@ -416,8 +438,11 @@ pub entity core(
         mstatus
     };
     let mie_next: uint<32> = if set_csr && csr_addr == CSR_MIE { csr_new } else { mie };
+    // `mtvec` stores what was written, mode bits and all; the base is masked where the jump is
+    // made. Masking on the way in is a different machine: it loses the mode field, and a program
+    // that reads the register back sees a value it did not write.
     let mtvec_next: uint<32> = if set_csr && csr_addr == CSR_MTVEC {
-        csr_new & 0xFFFF_FFFC
+        csr_new
     } else {
         mtvec
     };
@@ -454,7 +479,7 @@ pub entity core(
     // Where the program goes next: a trap to `mtvec`, a return to `mepc`, or the instruction's
     // own answer.
     let target_pc: uint<32> = if trapping {
-        mtvec
+        mtvec & 0xFFFF_FFFC
     } else if returning {
         mepc
     } else {

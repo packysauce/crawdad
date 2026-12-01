@@ -23,7 +23,11 @@ pub mod page;
 #[cfg(feature = "std")]
 pub mod report;
 #[cfg(feature = "std")]
+pub mod random;
+#[cfg(feature = "std")]
 pub mod roles;
+#[cfg(feature = "std")]
+pub mod run;
 pub mod rom;
 pub mod spec;
 pub mod validate;

@@ -10,7 +10,15 @@ HAL := CARGO_TARGET_DIR=os/target cargo
 HAL_CRATE := os/hal/Cargo.toml
 KERNEL_TARGET := riscv32i-unknown-none-elf
 KERNEL_CRATE := os/kernel/Cargo.toml
-OBJCOPY := $(shell ls $(HOME)/.rustup/toolchains/*/lib/rustlib/*/bin/llvm-objcopy 2>/dev/null | head -1)
+# `llvm-objcopy` comes from whichever toolchain has `llvm-tools-preview`, which is not necessarily
+# the default one — and `~/.rustup` is not where it lives when RUSTUP_HOME points elsewhere, which
+# is every container. The sysroot first, then any installed toolchain, then PATH.
+SYSROOT := $(shell rustc --print sysroot 2>/dev/null)
+RUSTUP ?= $(if $(RUSTUP_HOME),$(RUSTUP_HOME),$(HOME)/.rustup)
+OBJCOPY := $(firstword \
+  $(wildcard $(SYSROOT)/lib/rustlib/*/bin/llvm-objcopy) \
+  $(wildcard $(RUSTUP)/toolchains/*/lib/rustlib/*/bin/llvm-objcopy) \
+  $(shell command -v llvm-objcopy 2>/dev/null))
 
 .PHONY: help machine kernel isa report build verify sim vsim ui bitstream quartus-image quartus-image tools pkg clean
 
@@ -22,11 +30,14 @@ help:
 	@echo "  make sim        whole-core sim (APF + core_top), writes platform/sim/frame.png"
 	@echo "  make vsim       the machine as a C++ model (Verilator); runs the kernel in ms"
 	@echo "  make bitstream  Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r"
+	@echo "  make lint       verilator + yosys on the generated Verilog: latches, drivers, widths"
+	@echo "  make random     constrained-random programs, each against the simulator"
 	@echo "  make tools      what this box can build, and with which tool"
 	@echo "  make pkg        SD-card zip"
 	@echo "  make clean"
 
 kernel:     ## build os/kernel to riscv/build/kernel.bin (RV32I, our own _start)
+	@test -n "$(OBJCOPY)" || { echo "error: llvm-objcopy not found (rustup component add llvm-tools-preview)" >&2; exit 1; }
 	RUSTFLAGS="-C link-arg=-T$(PWD)/os/kernel/link.ld" \
 	  CARGO_TARGET_DIR=os/kernel/target cargo build --release --target $(KERNEL_TARGET) \
 	  --manifest-path $(KERNEL_CRATE)
@@ -56,14 +67,22 @@ verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SD
 	$(SOC) build --quiet --lib --no-default-features --target $(KERNEL_TARGET) --manifest-path $(SOC_CRATE)
 	./riscv/verify/run.sh
 	./riscv/verify/run_sdram.sh
+	./riscv/verify/lint.sh
 	./riscv/verify/run_isa.sh
 	./riscv/verify/run_core.sh
+	SEEDS=24 OPS=32 ./riscv/verify/run_random.sh
 	./riscv/verify/run_alu.sh
 	./riscv/verify/run_exec.sh
 	./riscv/verify/run_soc.sh
 	./riscv/verify/run_bus.sh
 	./riscv/verify/run_devices.sh
 	./riscv/verify/run_decode.sh
+
+lint:       ## verilator + yosys on the generated Verilog: latches, drivers, widths
+	./riscv/verify/lint.sh
+
+random:     ## constrained-random programs, each against the simulator (SEEDS=, OPS=)
+	./riscv/verify/run_random.sh
 
 vsim:       ## the machine as a C++ model (Verilator): runs the kernel in milliseconds
 	./riscv/vsim/run.sh

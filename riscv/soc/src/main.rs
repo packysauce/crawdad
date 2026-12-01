@@ -42,6 +42,44 @@ fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
         });
     }
 
+    // `random` writes one generated program and the state the simulator says it ends with, and
+    // prints the word count the bench needs for its `+WORDS=`. Two files rather than one because
+    // `$readmemh` reads a file, and a bench that has to parse its own hex is a bench with a bug.
+    if tool == "random" {
+        return Some(match paths {
+            [seed, ops, program, want] => {
+                let (seed, ops) = match (
+                    seed.to_string_lossy().parse::<u64>(),
+                    ops.to_string_lossy().parse::<usize>(),
+                ) {
+                    (Ok(seed), Ok(ops)) => (seed, ops),
+                    _ => {
+                        eprintln!("usage: soc random <seed> <ops> <program.hex> <want.hex>");
+                        return Some(ExitCode::FAILURE);
+                    }
+                };
+                let case = soc::random::case(seed, ops);
+                let written = std::fs::write(program, case.program_hex())
+                    .and_then(|()| std::fs::write(want, case.want_hex()));
+                match written {
+                    Ok(()) => {
+                        // The count, and nothing else on stdout: the bench's `+WORDS=` reads it.
+                        println!("{}", case.program.len());
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("random: {e}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            _ => {
+                eprintln!("usage: soc random <seed> <ops> <program.hex> <want.hex>");
+                ExitCode::FAILURE
+            }
+        });
+    }
+
     // `pads` rewrites in place and takes any number of files.
     if tool == "pads" {
         return Some(match text::pads_as_outputs(paths) {

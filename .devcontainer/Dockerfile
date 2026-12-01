@@ -27,10 +27,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # --- Rust: host toolchain + bare-metal RISC-V targets ----------------------------
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
         sh -s -- -y --no-modify-path --default-toolchain stable --profile minimal \
-    && rustup target add riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf \
+    && rustup target add riscv32i-unknown-none-elf riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf \
     && rustup component add rust-src llvm-tools-preview rustfmt clippy \
     && cargo install cargo-binutils --locked \
     && rustup component add rust-analyzer
+
+# --- node, for the debugger extension's TypeScript build (`make vscode`) ----------
+RUN apt-get update && apt-get install -y --no-install-recommends nodejs npm \
+    && rm -rf /var/lib/apt/lists/*
 
 # --- pf-dev-tools (bitstream reversal, image conversion) -------------------------
 RUN python3 -m venv /opt/pf && /opt/pf/bin/pip install --no-cache-dir pf-dev-tools

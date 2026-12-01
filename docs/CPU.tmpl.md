@@ -33,10 +33,23 @@ The shape is the one that has worked all session: **one table, several views**.
 | Register file, memory, CSRs, traps, control | `riscv/src/core.spade` | hand-written, and diffed against the simulator |
 | Pipeline control | not written | — |
 
-**Status.** The ISS has M0, M1, M2, M3 and M4, and the hardware has all of it: `core.spade` is a
-five-phase multicycle RV32IM with Zicsr and the standard trap model, and `tb_core` runs one program
-through it and through the simulator, comparing all thirty-two registers and the words the program
-stored. It fits the Cyclone V at 507 ALMs with 5.85 ns of slack, and the kernel boots on it.
+**Status.** The ISS has M0, M1, M2, M3 and M4, and the hardware has all of it except the two
+extensions it decodes and traps on: `core.spade` is a five-phase multicycle RV32I with Zicsr and the
+standard trap model. `M` and `A` are rows in the table and illegal instructions on the silicon,
+which is the honest arrangement — a retired-by-accident `div` is what the random bench found, and a
+wrong answer is worse than a trap.
+
+Three checks hold it up, and they are the ones a hardware team would ask for first:
+
+- **Differential, directed.** `tb_core` runs one program through the core and through the
+  simulator, comparing all thirty-two registers and the words the program stored.
+- **Differential, random.** `soc random <seed>` generates a program from the families the machine
+  implements, and `make random` runs hundreds of them against the simulator. It found the `div`
+  and the `mtvec` bug in its first three seeds.
+- **Static.** `make lint` runs verilator and yosys: no width mismatches, no inferred latches, no
+  multiple drivers, no combinational loops.
+
+It fits the Cyclone V at 507 ALMs with 5.85 ns of slack, and the kernel boots on it.
 
 The ALU is the first piece of the datapath, and it is the shape the rest will take: ten
 operators whose meaning lives once, in `isa::alu`, which the simulator executes; the Spade is

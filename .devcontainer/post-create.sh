@@ -26,11 +26,20 @@ pub extern "C" fn _start() -> ! {
     loop {}
 }
 RS
-rustc --target riscv32imac-unknown-none-elf --edition 2021 -O \
+rustc --target riscv32i-unknown-none-elf --edition 2021 -O \
       -C panic=abort -C link-arg=-Ttext=0x20000000 \
       -o "$tmp/probe" "$tmp/probe.rs" 2>/dev/null \
-  && echo "rustc -> riscv32imac: ok" \
-  || echo "rustc -> riscv32imac: FAILED"
+  && echo "rustc -> riscv32i: ok" \
+  || echo "rustc -> riscv32i: FAILED"
+
+# The target being installed is not the same as the kernel building: this is the check that
+# would have caught `riscv32i` being left out of the image.
+(cd /workspaces/*/ 2>/dev/null && make kernel >/dev/null 2>&1) \
+  && echo "make kernel: ok" \
+  || echo "make kernel: FAILED (see make tools)"
+
+echo "== what this box can build =="
+./platform/tools.sh 2>/dev/null || true
 
 echo "== project =="
 (cd riscv && swim build >/dev/null) && echo "spade core builds"

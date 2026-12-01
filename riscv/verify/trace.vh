@@ -86,6 +86,9 @@
             end else begin
                 $display("RESULT: FAIL - %0d of %0d cases in %0s disagreed",
                          trace_errors, trace_cases, trace_suite);
+                // A bench that only prints FAIL is a bench `make verify` cannot see: vvp exits
+                // zero and every script around it carries on. `$fatal` is the exit code.
+                $fatal(1, "trace errors");
             end
         end
     endtask

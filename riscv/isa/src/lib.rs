@@ -610,7 +610,10 @@ impl Csrs {
             Csr::Mie => self.mie = value,
             Csr::Mtvec => self.mtvec = value,
             Csr::Mscratch => self.mscratch = value,
-            Csr::Mepc => self.mepc = value,
+            // With four-byte instructions, `mepc[1:0]` read as zero: a program that writes an
+            // unaligned address there gets an aligned one back, and a return cannot land
+            // mid-instruction by accident.
+            Csr::Mepc => self.mepc = value & !3,
             Csr::Mcause => self.mcause = value,
             Csr::Mtval => self.mtval = value,
             Csr::Mip => self.mip = value,

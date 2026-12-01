@@ -244,68 +244,12 @@ pub fn vectors() -> String {
 }
 
 /// Run the words in the ISA simulator, which is the reference the hardware is diffed against.
-///
-/// The memory comes back too: a program the core runs has stores in it, and the only honest
-/// oracle for what landed is the simulator's own bytes.
-pub(crate) fn simulate(words: &[u32]) -> ([u32; 32], Vec<u8>) {
-    simulate_with(words, false)
+pub(crate) fn simulate_with(words: &[u32], irq: bool) -> ([u32; 32], Vec<u8>) {
+    soc::run::simulate(words, irq)
 }
 
-/// The same, with the timer interrupt held asserted from reset — which is what the bench's `irq`
-/// wire does. The simulator's `mip` is a register, so it is set once and stays set until software
-/// disarms `mie`; the core's is the wire, and the harness holds it the same way.
-pub(crate) fn simulate_with(words: &[u32], irq: bool) -> ([u32; 32], Vec<u8>) {
-    struct Words(Vec<u8>);
-    impl isa::Bus for Words {
-        fn read8(&mut self, a: isa::Addr) -> u32 {
-            let a = a.get() as usize;
-            self.0[a] as u32
-        }
-        fn read16(&mut self, a: isa::Addr) -> u32 {
-            let a = a.get() as usize;
-            u16::from_le_bytes([self.0[a], self.0[a + 1]]) as u32
-        }
-        fn read32(&mut self, a: isa::Addr) -> u32 {
-            let a = a.get() as usize;
-            u32::from_le_bytes(self.0[a..a + 4].try_into().unwrap())
-        }
-        fn write8(&mut self, a: isa::Addr, v: u32) {
-            self.0[a.get() as usize] = v as u8;
-        }
-        fn write16(&mut self, a: isa::Addr, v: u32) {
-            let a = a.get() as usize;
-            self.0[a..a + 2].copy_from_slice(&(v as u16).to_le_bytes());
-        }
-        fn write32(&mut self, a: isa::Addr, v: u32) {
-            let a = a.get() as usize;
-            self.0[a..a + 4].copy_from_slice(&v.to_le_bytes());
-        }
-    }
-
-    let mut bytes = vec![0u8; 0x1000];
-    for (i, w) in words.iter().enumerate() {
-        bytes[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
-    }
-    let mut bus = Words(bytes);
-    // Step until the pc leaves the program, not a fixed number of times: a program with a loop
-    // in it executes more instructions than it has words, and counting words would cut the tail
-    // off. The budget is the guard against a program that never leaves.
-    let mut cpu = isa::Cpu::new();
-    if irq {
-        cpu.raise(isa::Interrupt::MachineTimer);
-    }
-    let end = (words.len() * 4) as u64;
-    let mut budget = 10_000;
-    while cpu.pc.get() < end {
-        assert!(
-            budget > 0,
-            "the program never leaves its own words (stuck at {:#x})",
-            cpu.pc.get()
-        );
-        cpu.step(&mut bus).expect("the program does not trap");
-        budget -= 1;
-    }
-    (cpu.regs, bus.0)
+pub(crate) fn simulate(words: &[u32]) -> ([u32; 32], Vec<u8>) {
+    simulate_with(words, false)
 }
 
 #[cfg(test)]
