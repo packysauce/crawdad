@@ -1,10 +1,9 @@
-// The report, in two places: a view in the Crawdad container and a tab in the editor.
+// The report, as an editor tab.
 //
-// Same document either way — the container's view is the narrow column, the tab is the wide
-// page — because both are the same model drawn by the same app. The only difference is where
-// the editor puts it. While a debug session runs, both also take the live value: the page folds
-// it into its first paint and then updates the map in place, so the region the pc is in lights
-// up without the tab being rebuilt.
+// The container's sidebar is native now — the memory map, the clocks and the roadmap are trees —
+// so the page has one home: a tab, where a wide page belongs. While a debug session runs the tab
+// also takes the live value, and later stops are a message rather than a rebuild, so the open
+// region and the chosen tab survive.
 
 import * as vscode from "vscode";
 
@@ -39,40 +38,6 @@ function withLive(raw: string, live: Live | undefined): string {
   return JSON.stringify(model);
 }
 
-export class ReportView implements vscode.WebviewViewProvider {
-  private view?: vscode.WebviewView;
-  private live?: Live;
-
-  constructor(
-    private readonly context: vscode.ExtensionContext,
-    private readonly source: Source,
-  ) {}
-
-  async resolveWebviewView(view: vscode.WebviewView): Promise<void> {
-    this.view = view;
-    view.webview.options = { enableScripts: true, localResourceRoots: [] };
-    await this.refresh(false);
-  }
-
-  async refresh(refresh: boolean): Promise<void> {
-    if (this.view === undefined) {
-      return;
-    }
-    try {
-      this.view.webview.html = await document(this.context, this.source, this.live, refresh);
-    } catch (error) {
-      this.view.webview.html = `<pre>${String(error)}</pre>`;
-    }
-  }
-
-  /** The debugger's latest step: the map follows the pc. */
-  async update(live: Live): Promise<void> {
-    this.live = live;
-    await this.view?.webview.postMessage({ type: "live", live });
-  }
-}
-
-/** The same page, as an editor tab — one tab, revealed rather than opened again. */
 export class ReportPanel {
   private static current?: ReportPanel;
   private live?: Live;
@@ -89,7 +54,7 @@ export class ReportPanel {
     const panel = vscode.window.createWebviewPanel(
       "crawdad.report",
       TITLE,
-      vscode.ViewColumn.Active,
+      vscode.ViewColumn.Beside,
       { enableScripts: true, localResourceRoots: [], retainContextWhenHidden: true },
     );
     ReportPanel.current = new ReportPanel(panel, context, source, live);

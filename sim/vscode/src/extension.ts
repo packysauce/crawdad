@@ -1,21 +1,22 @@
 // The extension: one container, five views, one debugger.
 //
-// The container is the machine: the layout page, the machine window, the signal trace, the
-// memory map and the roadmap. The debugger is the ROM under the ISA simulator, and every window
-// is redrawn from the one `Report` the adapter publishes on each stop — which is why the trace,
-// the registers and the map are never looking at different steps.
+// The container is native: the memory map, the clocks and the roadmap are trees the editor
+// already knows how to draw, and the two things that need a canvas — the machine window and the
+// signal trace — are webviews. The report is a tab, where a wide page belongs.
 //
-// Nothing here formats a fact or names a colour — the model comes from the soc crate, and the
-// pages inherit the editor's palette through the role block the model carries.
+// The debugger is the ROM under the ISA simulator, and every view is redrawn from the one
+// `Report` the adapter publishes on each stop, which is why the trace, the registers and the map
+// are never looking at different steps. Nothing here formats a fact or names a colour.
 
 import * as vscode from "vscode";
 
+import { ClockTree } from "./clocks-tree";
 import { CrawdadSession, type Report } from "./debug";
 import { LayoutTree } from "./layout-tree";
 import { MachineView } from "./machine";
 import { Source, type Model } from "./model";
 import { PlanTree } from "./plan-tree";
-import { openReport, ReportPanel, ReportView } from "./report";
+import { openReport, ReportPanel } from "./report";
 import { TraceView } from "./trace";
 import { liveOf, watchesOf, type Live } from "./workbench";
 
@@ -35,35 +36,46 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const source = new Source(root ?? process.cwd());
   const layout = new LayoutTree(async () => (await source.load()).model.regions);
+  const clockTree = new ClockTree();
   const plan = new PlanTree();
-  const report = new ReportView(context, source);
   const trace = new TraceView(context, source);
   const machine = new MachineView(context, source);
 
-  /** The last thing the debugger published, so a model refresh does not blank the windows. */
+  // `createTreeView` rather than `registerTreeDataProvider` for the two that carry a summary:
+  // the header is the page's own tagline, formatted in Rust, not a count assembled here.
+  const regions = vscode.window.createTreeView("crawdad.regions", {
+    treeDataProvider: layout,
+    showCollapseAll: true,
+  });
+  const clocks = vscode.window.createTreeView("crawdad.clocks", {
+    treeDataProvider: clockTree,
+    showCollapseAll: true,
+  });
+
+  /** The last thing the debugger published, so a model refresh does not blank the views. */
   let last: Report | undefined;
   let live: Live | undefined;
 
   /**
-   * The one fan-out: the debugger's stop goes to every window, and to the editor's status bar.
-   * `undefined` is the state before a session and after it ends — the windows say so.
+   * The one fan-out: the debugger's stop goes to every view, and to the editor's status bar.
+   * `undefined` is the state before a session and after it ends — the views say so.
    */
   const push = async (update?: Report): Promise<void> => {
     last = update;
     const { model } = await source.load();
     const current = liveOf(model, update);
     live = current;
+    layout.setLive(current.region ?? undefined);
     await Promise.all([
       trace.show(update),
       machine.show(update),
-      report.update(current),
       ReportPanel.existing()?.update(current),
     ]);
 
     if (current.active) {
       status.text = `$(circuit-board) ${current.pcHex} · ${current.retired} instructions`;
       status.tooltip = `${current.instr}${current.region === null ? "" : ` · in ${current.region}`}`;
-      status.command = "crawdad.machine.focus";
+      status.command = "crawdad.regions.focus";
       status.show();
     } else {
       status.hide();
@@ -72,11 +84,17 @@ export function activate(context: vscode.ExtensionContext): void {
 
   const refresh = async (regenerate: boolean): Promise<void> => {
     const { model } = await source.load(regenerate);
+    apply(model);
     plan.refresh(model.plan);
     layout.refresh();
-    await report.refresh(regenerate);
     await ReportPanel.existing()?.refresh(regenerate);
     await push(last);
+  };
+
+  /** The static side of the container: what the table says, before anything runs. */
+  const apply = (model: Model): void => {
+    regions.description = model.tagline;
+    clockTree.refresh(model.clocks, model.interrupts);
   };
 
   const newSession = (model: Model): CrawdadSession =>
@@ -88,11 +106,11 @@ export function activate(context: vscode.ExtensionContext): void {
     });
 
   context.subscriptions.push(
-    // The container: the page, the machine, the trace, and two trees.
-    vscode.window.registerWebviewViewProvider("crawdad.layout", report),
+    // The container: two canvases, three trees.
     vscode.window.registerWebviewViewProvider("crawdad.machine", machine),
     vscode.window.registerWebviewViewProvider("crawdad.signals", trace),
-    vscode.window.registerTreeDataProvider("crawdad.regions", layout),
+    regions,
+    clocks,
     vscode.window.registerTreeDataProvider("crawdad.plan", plan),
 
     vscode.commands.registerCommand("crawdad.report", () => {
@@ -121,7 +139,7 @@ export function activate(context: vscode.ExtensionContext): void {
       },
     }),
 
-    // A finished session leaves the windows showing why it finished, and the bar empty.
+    // A finished session leaves the views showing why it finished, and the bar empty.
     vscode.debug.onDidTerminateDebugSession((session) => {
       if (session.type === "crawdad") {
         void push(undefined);
@@ -129,12 +147,12 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
   );
 
-  // The trees and the pages have something to say before a debug session exists.
+  // The trees have something to say before a debug session exists.
   void refresh(false).catch((error: unknown) => output.appendLine(String(error)));
 
   // F5 should land on the machine, not on an empty window hunting the palette.
   if (context.extensionMode === vscode.ExtensionMode.Development) {
-    void vscode.commands.executeCommand("crawdad.layout.focus");
+    void vscode.commands.executeCommand("crawdad.regions.focus");
   }
 }
 

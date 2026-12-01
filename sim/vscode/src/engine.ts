@@ -7,6 +7,8 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { join } from "node:path";
 
+import { resolveCargo } from "./cargo";
+
 export interface Step {
   pc: number;
   pcHex: string;
@@ -52,7 +54,7 @@ export class Engine {
     // Built from source on first launch: the binary is a path inside this repo, and `cargo run`
     // is the same command a reader would type.
     this.child = spawn(
-      "cargo",
+      resolveCargo(),
       ["run", "--quiet", "--manifest-path", join("sim", "dap", "Cargo.toml"), "--"],
       { cwd: root },
     );

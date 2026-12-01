@@ -53,6 +53,12 @@ class MarkdownString {
   }
 }
 
+class ThemeColor {
+  constructor(id) {
+    this.id = id;
+  }
+}
+
 class DebugAdapterInlineImplementation {
   constructor(implementation) {
     this.implementation = implementation;
@@ -69,6 +75,7 @@ module.exports = {
   TreeItem,
   ThemeIcon,
   MarkdownString,
+  ThemeColor,
   DebugAdapterInlineImplementation,
   StatusBarAlignment: { Left: 1 },
   ViewColumn: { Active: -1 },
@@ -84,6 +91,11 @@ module.exports = {
     registerTreeDataProvider: (id, provider) => {
       record.trees.push([id, provider]);
       return new Disposable();
+    },
+    // The shape `createTreeView` returns: a disposable with a header a provider may set.
+    createTreeView: (id, options) => {
+      record.trees.push([id, options.treeDataProvider]);
+      return { description: "", dispose() {} };
     },
     createWebviewPanel: () => ({
       webview: {

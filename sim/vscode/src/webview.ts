@@ -39,6 +39,7 @@ export function webviewDocument(page: Page, nonce: string): string {
   const model = page.model.replace(/<\//g, "<\\/");
   const lib = (page.lib ?? "").replace(/<\/(script)/gi, "<\\/$1");
   const app = page.app.replace(/<\/(script)/gi, "<\\/$1");
+  const entry = page.entry ?? "crawdadRender";
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -52,11 +53,33 @@ export function webviewDocument(page: Page, nonce: string): string {
 <script type="application/json" id="model">${model}</script>
 ${lib === "" ? "" : `<script nonce="${nonce}">${lib}</script>`}
 <script nonce="${nonce}">${app}</script>
-<script nonce="${nonce}">
-${page.entry ?? "crawdadRender"}(JSON.parse(document.getElementById("model").textContent));
-</script>
+${
+  entry === ""
+    ? ""
+    : `<script nonce="${nonce}">
+${entry}(JSON.parse(document.getElementById("model").textContent));
+</script>`
+}
 </body>
 </html>`;
+}
+
+/**
+ * The same document, for a message instead of a page.
+ *
+ * An error page is still a webview: without the CSP the editor warns that the extension created
+ * one, and the warning is the only trace a reader would get. The message is escaped as text —
+ * it can carry a path, and a path can carry anything.
+ */
+export function errorDocument(message: string, nonce: string): string {
+  const text = message.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  const css =
+    "body { margin: 0; padding: 10px; color: var(--text-muted); " +
+    "font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }";
+  return webviewDocument({ model: "{}", css, app: "", entry: "" }, nonce).replace(
+    "<body>",
+    `<body><pre>${text}</pre>`,
+  );
 }
 
 /** A nonce with enough entropy for one frame; the content is ours either way. */

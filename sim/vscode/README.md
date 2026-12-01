@@ -1,10 +1,10 @@
 # sim/vscode
 
-The machine, in the editor: a container with the layout, the machine window, the signal trace,
-the memory map and the roadmap; a debugger that runs the ROM one instruction at a time; and a
-page renderer that draws the model the soc crate publishes. Five windows, one report: every one
-of them is redrawn from the `Report` the adapter publishes on each stop, so the trace, the
-registers and the map are never looking at different steps.
+The machine, in the editor: a container where the memory map, the clocks and the roadmap are
+**native trees**, and the two things that need a canvas — the machine window and the signal trace
+— are webviews. The report lives in a tab, where a wide page belongs. Every view is redrawn from
+the one `Report` the adapter publishes on each stop, so the trace, the registers and the map are
+never looking at different steps.
 
 ```sh
 npm install     # once: typescript, the vscode types, the debug adapter library
@@ -22,9 +22,10 @@ page in a tab, and the container's refresh icon to regenerate the model.
 | the container, the views, the commands, the debugger | [src/extension.ts](src/extension.ts) |
 | the model, once per refresh | [src/model.ts](src/model.ts) |
 | the live value and every window's payload | [src/workbench.ts](src/workbench.ts) |
-| memory map tree (regions → registers) | [src/layout-tree.ts](src/layout-tree.ts) |
+| memory map tree (regions → registers, pc marked) | [src/layout-tree.ts](src/layout-tree.ts) |
+| clocks and interrupts tree | [src/clocks-tree.ts](src/clocks-tree.ts) |
 | roadmap tree (recent / upcoming) | [src/plan-tree.ts](src/plan-tree.ts) |
-| the report, as a view and as a tab | [src/report.ts](src/report.ts) |
+| the report, as a tab | [src/report.ts](src/report.ts) |
 | the IR renderer every page shares | [src/ir-app.ts](src/ir-app.ts) |
 | the IR as the host sees it (types, walks) | [src/ir.ts](src/ir.ts) |
 | the machine window | [src/machine.ts](src/machine.ts) + [src/machine-app.ts](src/machine-app.ts) |

@@ -188,9 +188,10 @@ const registered = [...entry.matchAll(/registerCommand\("([^"]+)"/g)].map((m) =>
 assert.deepEqual(registered, contributedCommands, "contributed commands match the registered ones");
 
 const views = pkg.contributes.views.crawdad.map((view) => view.id).sort();
-const registeredViews = [...entry.matchAll(/register(?:WebviewViewProvider|TreeDataProvider)\("([^"]+)"/g)]
-  .map((m) => m[1])
-  .sort();
+const registeredViews = [
+  ...[...entry.matchAll(/register(?:WebviewViewProvider|TreeDataProvider)\("([^"]+)"/g)].map((m) => m[1]),
+  ...[...entry.matchAll(/createTreeView\("([^"]+)"/g)].map((m) => m[1]),
+].sort();
 assert.deepEqual(registeredViews, views, "contributed views match the registered providers");
 
 const container = pkg.contributes.viewsContainers.activitybar.map((item) => item.id);

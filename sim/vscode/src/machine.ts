@@ -13,7 +13,7 @@ import * as vscode from "vscode";
 import { pageFor } from "./assets";
 import type { Report } from "./debug";
 import type { Source } from "./model";
-import { nonce, webviewDocument } from "./webview";
+import { errorDocument, nonce, webviewDocument } from "./webview";
 import { machinePayload } from "./workbench";
 
 export class MachineView implements vscode.WebviewViewProvider {
@@ -50,7 +50,7 @@ export class MachineView implements vscode.WebviewViewProvider {
       );
       this.view.webview.html = webviewDocument(page, nonce());
     } catch (error) {
-      this.view.webview.html = `<pre>${String(error)}</pre>`;
+      this.view.webview.html = errorDocument(String(error), nonce());
     }
   }
 }

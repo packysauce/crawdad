@@ -9,6 +9,8 @@ import { execFile } from "node:child_process";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
+import { resolveCargo } from "./cargo";
+
 const run = promisify(execFile);
 
 /** The crate that owns the table. */
@@ -102,7 +104,7 @@ export class Source {
       return this.cached;
     }
     const { stdout } = await run(
-      "cargo",
+      resolveCargo(),
       ["run", "--quiet", "--manifest-path", CRATE, "--", "--json"],
       {
         cwd: this.root,

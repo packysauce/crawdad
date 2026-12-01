@@ -28,11 +28,6 @@
     "views": {
       "crawdad": [
         {
-          "id": "crawdad.layout",
-          "name": "Layout",
-          "type": "webview"
-        },
-        {
           "id": "crawdad.machine",
           "name": "Machine",
           "type": "webview"
@@ -45,6 +40,10 @@
         {
           "id": "crawdad.regions",
           "name": "Memory map"
+        },
+        {
+          "id": "crawdad.clocks",
+          "name": "Clocks & interrupts"
         },
         {
           "id": "crawdad.plan",
@@ -80,7 +79,7 @@
       "view/title": [
         {
           "command": "crawdad.refresh",
-          "when": "view == crawdad.regions || view == crawdad.plan || view == crawdad.layout || view == crawdad.machine || view == crawdad.signals",
+          "when": "view == crawdad.regions || view == crawdad.clocks || view == crawdad.plan || view == crawdad.machine || view == crawdad.signals",
           "group": "navigation"
         },
         {
