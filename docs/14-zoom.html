@@ -1,0 +1,91 @@
+<style>
+  #zm { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); }
+  #zm { font-size: 13px; line-height: 1.5; color: var(--F); }
+  #zm .hd { font-weight: 600; margin-bottom: 2px; }
+  #zm .note { color: var(--M); font-size: 12px; }
+  #zm .h2 { font-weight: 600; margin: 20px 0 2px; }
+  #zm .mono, #zm .addr, #zm .dev { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                                  white-space: nowrap; }
+  #zm .dev { color: var(--A); font-size: 11.5px; }
+  #zm table { border-collapse: collapse; width: 100%; margin: 8px 0 14px; }
+  #zm th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase;
+           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B);
+           padding: 4px 12px 4px 0; }
+  #zm td { border-bottom: 1px solid var(--B); padding: 5px 12px 5px 0; vertical-align: top; }
+  #zm .split { display: flex; gap: 16px; align-items: flex-start; margin-top: 6px; }
+  #zm .strip { flex: 0 0 auto; }
+  #zm table.regions { margin-top: 0; }
+</style>
+<div id="zm">
+  <div class="hd">the same table, four zooms</div>
+  <div class="note" style="margin-bottom:14px">
+    Every pane below is generated from <span class="mono">spec.rs</span>. The address in the first is the same value as the register offset in the second and the bit range in the fourth — that is what "one table, many views" has to mean to be worth saying.
+  </div>
+  <div class="h2">zoom 1 — the machine</div>
+  <div class="note">0x0000_0000 to 0xFFFF_FFFF, the whole of crawdad. The strip is the address space; each block is a region, positioned by its base and sized by its share of 4 GiB, with a floor so a 4 KiB device is not invisible.</div>
+  <div class="split">
+    <div class="strip">
+      <svg viewBox="0 0 28 260" width="72" height="260" role="img" aria-label="the address space, one block per region" style="display:block">
+        <rect x="0" y="0" width="28" height="260" fill="none" stroke="#d3d6dd"/>
+        <rect x="3" y="0.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>bram at 0x00000000</title></rect>
+        <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>console at 0x80000000</title></rect>
+        <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>timer at 0x80040000</title></rect>
+        <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>exit at 0x80001000</title></rect>
+        <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>mailbox at 0x80080000</title></rect>
+        <rect x="3" y="146.2" width="22" height="6.0" fill="#8a8f9a" fill-opacity=".75" rx="1"><title>sdram at 0x90000000</title></rect>
+      </svg>
+    </div>
+    <table class="regions">
+      <tr><th>region</th><th>base</th><th>size</th><th>answers</th></tr>
+      <tr><td class="mono">bram</td><td class="addr">0x00000000</td><td class="addr">16 KiB</td><td class="mono dev">bram::bram</td></tr>
+      <tr><td class="mono">console</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="mono dev">console::console</td></tr>
+      <tr><td class="mono">timer</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="mono dev">timer::timer</td></tr>
+      <tr><td class="mono">exit</td><td class="addr">0x80001000</td><td class="addr">4 KiB</td><td class="mono dev">exit::exit</td></tr>
+      <tr><td class="mono">mailbox</td><td class="addr">0x80080000</td><td class="addr">4 KiB</td><td class="mono dev">mailbox::mailbox</td></tr>
+      <tr><td class="mono">sdram</td><td class="addr">0x90000000</td><td class="addr">64 MiB</td><td class="mono dev">—</td></tr>
+    </table>
+  </div>
+  <div class="note" style="margin-bottom:4px">
+    The same zoom, painted by a second renderer: the gpui window, captured headlessly by its screenshot test. Different code, different toolkit, the same table.
+  </div>
+  <img src="images/machine-view.png" alt="the machine view drawn by the gpui window" style="max-width:680px;width:100%;border:1px solid #d3d6dd;border-radius:6px">
+  <div class="h2">zoom 2 — a region: <span class="mono">timer</span></div>
+  <div class="note">CLINT-shaped 64-bit counter and compare register. — 4 KiB at 0x80040000, mmio. The bar is the first 64 B, where the registers are; a register's offset is measured from the region's base, which is why a device never has to know where it lives.</div>
+  <svg viewBox="0 0 640 76" width="100%" role="img" aria-label="the register map of timer" style="max-width:640px;display:block;font-family:ui-monospace,Menlo,monospace">
+    <rect x="0" y="18" width="640" height="26" fill="#f4f5f7" stroke="#d3d6dd"/>
+    <rect x="0.0" y="18" width="80.0" height="26" fill="#b4531f" fill-opacity=".7"><title>mtime at +0 (64 bits)</title></rect>
+    <text x="0.0" y="58" font-size="9" fill="#5b616e">+0</text>
+    <text x="0.0" y="12" font-size="9" fill="#16181d">mtime</text>
+    <rect x="80.0" y="18" width="80.0" height="26" fill="#b4531f" fill-opacity=".7"><title>mtimecmp at +8 (64 bits)</title></rect>
+    <text x="80.0" y="58" font-size="9" fill="#5b616e">+8</text>
+    <text x="80.0" y="12" font-size="9" fill="#16181d">mtimecmp</text>
+  </svg>
+  <table>
+    <tr><th>register</th><th>offset</th><th>width</th><th>access</th><th>what</th></tr>
+    <tr><td class="mono">mtime</td><td class="addr">+0x0</td><td class="addr">64 bit</td><td class="mono dev">rw</td><td>Free-running counter, incremented every clock.</td></tr>
+    <tr><td class="mono">mtimecmp</td><td class="addr">+0x8</td><td class="addr">64 bit</td><td class="mono dev">rw</td><td>The timer interrupts when mtime &gt;= mtimecmp.</td></tr>
+  </table>
+  <div class="h2">zoom 3 — a register: <span class="mono">timer.mtime</span></div>
+  <div class="note">64 bits at +0x0. It is read as two words, low half first — writing them out of order is the bug this pane exists to make obvious.</div>
+  <svg viewBox="0 0 340 96" width="100%" role="img" aria-label="mtime split into words" style="max-width:340px;display:block;font-family:ui-monospace,Menlo,monospace">
+    <rect x="10.0" y="24" width="130.0" height="34" fill="#f4f5f7" stroke="#b4531f"/>
+    <text x="10.0" y="16" font-size="9" fill="#5b616e">+0x0 · bits 31:0</text>
+    <text x="10.0" y="46" font-size="10" fill="#16181d">word 0</text>
+    <text x="10.0" y="80" font-size="9" fill="#5b616e">byte 0 lowest</text>
+    <rect x="160.0" y="24" width="130.0" height="34" fill="#f4f5f7" stroke="#b4531f"/>
+    <text x="160.0" y="16" font-size="9" fill="#5b616e">+0x4 · bits 63:32</text>
+    <text x="160.0" y="46" font-size="10" fill="#16181d">word 1</text>
+    <text x="160.0" y="80" font-size="9" fill="#5b616e">byte 0 lowest</text>
+  </svg>
+  <div class="h2">zoom 4 — the wire</div>
+  <div class="note">Every device returns the same struct, 52 bits packed in this order. The bench's offsets come from this list, so a field cannot sit in one place on the wire and another in the test.</div>
+  <table>
+    <tr><th>field</th><th>bits</th><th>width</th><th>what</th></tr>
+    <tr><td class="mono">ready</td><td class="addr">[51:51]</td><td class="addr">1 bit</td><td>a single wire</td></tr>
+    <tr><td class="mono">rdata</td><td class="addr">[50:19]</td><td class="addr">32 bit</td><td>whatever you asked for</td></tr>
+    <tr><td class="mono">irq</td><td class="addr">[18:18]</td><td class="addr">1 bit</td><td>a single wire</td></tr>
+    <tr><td class="mono">tx</td><td class="addr">[17:9]</td><td class="addr">9 bit</td><td>a flag bit and 8 data bits</td></tr>
+    <tr><td class="mono">halt</td><td class="addr">[8:0]</td><td class="addr">9 bit</td><td>a flag bit and 8 data bits</td></tr>
+  </table>
+</div>

@@ -1,15 +1,16 @@
 # crawdad
 
 An Analogue Pocket openFPGA core in [Spade](https://spade-lang.org), built on Analogue's
-`open-fpga/core-template` — and the place where a RISC-V SoC on this fabric is being grown.
+`open-fpga/core-template` — and the computer that grew inside it.
 
 Named for a hybrid: the kernel is Rust, whose mascot is a crab; the hardware is Spade, whose
 name is a fish; a crawdad is both at once.
 
-Today it is a video generator: the Spade code replaces the template's hardcoded gray test
-screen with a scrolling RGB gradient, 320x240 at 60 Hz, driven by a frame counter.
-
-Next it becomes a computer. See [docs/ROADMAP.md](docs/ROADMAP.md).
+It boots. `make vsim` runs the kernel on the machine and prints `Hi` at cycle 46. The CPU is ours —
+`riscv/src/core.spade`, a five-phase RV32I with Zicsr and the standard trap model — and the kernel
+is `no_std` Rust against a HAL the SoC fills at compile time. Nothing below the kernel is
+borrowed: the core, the bus, the devices, the toolchain glue and the build are all in this tree,
+and the things that are borrowed are called out by name.
 
 ```
 riscv/src/main.spade
@@ -19,13 +20,34 @@ riscv/src/main.spade
         -> platform/pocket/output/bitstream.rbf_r -> SD card
 ```
 
+## The map
+
+One machine, four zooms, every pane generated from the same table —
+[docs/14-zoom.html](docs/14-zoom.html) draws them all: the address space, a region's registers, one
+register's words, and the packed reply every device sends back. The point is that the address in
+the first is the same value as the offset in the second and the bit range in the fourth.
+
+Different renderers, one value:
+
+| renderer | what it shows | where |
+|---|---|---|
+| HTML/SVG, generated | all four zooms | [docs/14-zoom.html](docs/14-zoom.html) |
+| markdown, generated | the manual, from the source it quotes | [docs/CPU.md](docs/CPU.md) |
+| JSON, generated | the same rows for a webview | `soc --json` |
+| gpui, live | zoom 1, with the plan and the console | [`make ui`](#run-it) |
+| PNG, headless | zoom 1 as pixels, asserted to have drawn | [docs/images/machine-view.png](docs/images/machine-view.png) |
+
+<!-- Rendered by `make ui`'s headless screenshot test: no window, the real text system and the
+     real renderer, so this is proof the paint pass ran rather than a promise that layout worked. -->
+![the machine view, rendered headlessly](docs/images/machine-view.png)
+
 ## Layout
 
 Three concepts at the root, plus the two directories that span all of them.
 
 | path | what |
 |---|---|
-| `riscv/` | **the SoC** — Spade RTL, the vendor CPU, unit testbenches |
+| `riscv/` | **the SoC** — Spade RTL including the CPU, the ISA crate, the generator, and every testbench |
 | `platform/` | **the Pocket** — APF seam, Quartus project, core JSONs, whole-core sim, bitstream scripts |
 | `os/` | **crawdad OS** — the kernel, and the HAL seam the SoC fills |
 | `docs/` | explainers, placement data, `PLAN.md`, `ROADMAP.md` |
@@ -39,9 +61,14 @@ Inside them:
 | `riscv/soc/` | the SoC as a Rust type — memory map, registers, IRQs, clocks as associated consts — plus the wiring the kernel consumes and the views it generates |
 | `os/hal/` | the seam between kernel and machine: the slots a machine fills and the platform it seals |
 | `riscv/soc/src/consts.rs` | generated: the same table as constants, which the kernel links against (`soc::CONSOLE_BASE`) |
-| `riscv/swim.toml` | Spade build config |
-| `riscv/src/core.spade` | the CPU: RV32IM with Zicsr and traps, in Spade, diffed against `riscv/isa` |
-| `riscv/verify/` | iverilog testbenches: video timing diff, SDRAM timing model |
+| `riscv/src/core.spade` | the CPU: RV32I + Zicsr + traps, five phases, an RVFI port; diffed against `riscv/isa` |
+| `riscv/isa/` | the ISA as data — tables, decoder, encoder, simulator — and `rv32`/`rv64` arithmetic from one source |
+| `riscv/bench/` | generated vectors: the same constants the benches include, so a bench cannot describe a wire the machine lacks |
+| `riscv/verify/` | the benches, the static checks, and the random harness |
+| `riscv/swim.toml` | Spade build config. `verilog.sources` is empty: the machine is Spade |
+| `sim/ui/` | the gpui window: machine view, report, console — standalone, so `make verify` does not pay for gpui |
+| `sim/vscode/` | the debugger extension: tree views, preview pages, trace, an inline DAP |
+| `.devcontainer/` | one container that builds and tests everything above the bitstream |
 | `platform/pocket/` | Analogue `open-fpga/core-template` @ `da3a021` (core JSONs, APF framework, Quartus project) |
 | `platform/sim/` | whole-core simulation: APF + `core_top` + the Spade blocks |
 | `platform/build.sh` | `swim build` + copy generated Verilog into the Quartus project |
@@ -49,23 +76,40 @@ Inside them:
 | `platform/package.sh` | assemble the SD card folder and zip it |
 | `riscv/soc/src/text.rs` | the host tools: `sanitize` (Spade's escaped identifiers, flattened for Quartus 22.1), `hoist` and `pads` (vendor RTL, made palatable to iverilog), `ppm2png` |
 
-## Scripts
+## Run it
 
 ```sh
-./platform/build.sh    # Spade -> Verilog -> Quartus project
-./riscv/verify/run.sh  # simulate: cycle-diff vs the original timing + pattern checks
-./platform/quartus.sh  # full bitstream (needs Docker; Quartus has no macOS build)
-./platform/package.sh  # zip the core for the SD card
+make            # what exists, one line each
+make tools      # what this box can build, and with which tool
+make verify     # thirteen gates: static, tables, the core, random programs, the RTL benches
+make random     # constrained-random programs against the simulator (SEEDS=, OPS=)
+make vsim       # the machine as a C++ model: runs the kernel in milliseconds
+make sim        # the whole SoC in iverilog: APF, video, SDRAM, a captured frame
+make bitstream  # Quartus -> .sof -> .rbf -> bitstream.rbf_r (container on macOS)
+make pkg        # the SD-card zip
 ```
+
+`make verify` is the one that matters, and [docs/12-gates.html](docs/12-gates.html) says what each
+gate proves *and what it cannot see*. A bench that only printed `FAIL` was a bench the build could
+not see; they abort now, so a red bench is a red build.
+
+On a machine with nothing installed:
+
+```sh
+docker run --rm -v "$PWD:/workspace" -w /workspace crawdad-dev bash -lc "make verify"
+```
+
+built with `docker build -f .devcontainer/Dockerfile -t crawdad-dev .` — or open the folder in VS
+Code and let the devcontainer do it.
 
 `make` prints the same list, plus the whole-core sim.
 
 The SoC is a type in `riscv/soc/src/spec.rs` — `struct Crawdad`, implementing a
 `Machine` trait of associated consts, each entry built by a `const fn`. It is all checked at
 compile time: a region that overlaps, a size that is not a power of two, or a base that is
-not aligned does not build. `make machine` regenerates its three views —
-`riscv/src/soc/main.spade`, `riscv/soc/src/consts.rs`, `riscv/src/soc/bram.spade` — and `make verify`
-fails if any of them is stale, so an address is written once.
+not aligned does not build. `make machine` regenerates its seventeen stable views — the Spade bus and
+devices, the ISA decoder and its vectors, the kernel's constants, the manual, and the pages — and
+`make verify` fails if any stable one is stale, so an address is written once.
 
 The same table is also a program, twice over. In Rust, `Pocket::init` binds each region to
 the device that needs it and `soc::READY` is that wiring sealed at compile time by
@@ -74,14 +118,17 @@ the bus itself — decode, one instance per device, and the mux — and requires
 for every region, so a region can be neither unwired nor unanswered. `docs/09-machine.html`
 is the same table drawn as a block diagram.
 
-Two more pages are generated from the same source rather than written beside it:
-`docs/12-gates.html` is every gate in `make verify` with what it proves and what it cannot see,
-and `docs/13-traps.html` is the trap path — seven causes, one frame — with the numbers checked
-against `isa::Trap` by a test, so the page and the simulator cannot drift apart.
+Four more pages are generated rather than written beside it:
+[docs/12-gates.html](docs/12-gates.html) is every gate with what it proves and what it cannot see,
+[docs/13-traps.html](docs/13-traps.html) is the trap path — seven causes, one frame, the cause
+numbers checked against `isa::Trap` by a test —
+[docs/14-zoom.html](docs/14-zoom.html) is the same machine at four zooms, and
+[docs/11-progress.html](docs/11-progress.html) reads the plan out of the repository itself.
 
-Prereqs: `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools`
-(brings iverilog/verilator/yosys), and `pip install pf-dev-tools` (for `pf reverse`).
-`platform/quartus.sh` looks for `pf` on PATH, then at `~/.venvs/pf/bin/pf`, and tells you if neither exists.
+If you would rather not install anything: the container has all of it (below). On a host:
+`cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools` (iverilog,
+verilator, yosys, sby and four solvers come with it), plus `pip install pf-dev-tools` for
+`pf reverse`. `platform/quartus.sh` looks for `pf` on PATH, then at `~/.venvs/pf/bin/pf`.
 
 ## What the seam looks like
 
@@ -98,7 +145,7 @@ video spade_video_inst (
 
 ## Simulation
 
-`./platform/sim/run_pocket.sh` boots the whole thing in iverilog — APF framework, `core_top`, the Spade
+`make sim` (which runs `platform/sim/run_pocket.sh`) boots the whole thing in iverilog — APF framework, `core_top`, the Spade
 video generator and the SDRAM controller — captures a frame and writes `platform/sim/frame.png`. About
 25 s for three frames.
 
@@ -125,7 +172,30 @@ test never looked at the whole picture.
 
 ## Verification
 
-`./riscv/verify/run.sh` runs 4 frames (614,401 cycles, 844,800 checks) against a replica of the
+[docs/12-gates.html](docs/12-gates.html) is the matrix: thirteen gates, what each proves, and what
+each is blind to. The shape of it:
+
+- **Static** — verilator's full warning set and yosys's synthesis view on the generated Verilog. No
+  width mismatch, no inferred latch, no multiple driver, no combinational loop.
+- **The tables against the RTL** — the rendered decoder, ALU and execution slice agree with
+  `riscv/isa` on every row, and on corner cases stated from the manual rather than computed.
+- **The core against the simulator** — one program through the whole machine (fetch, register file,
+  memory, CSR file, traps) ends with the register file and memory `riscv/isa` predicts, and reports
+  one retirement per instruction.
+- **Random programs** — `make random` generates programs from the families the machine implements,
+  runs each through both models, and compares 32 registers, 16 memory words and the retirement
+  count. `SEEDS=512 OPS=64` is about thirty thousand instructions.
+- **The machine end to end** — the first program runs on the SoC bench, in the Verilated model, and
+  in the whole-core APF simulation.
+
+That is where the bugs came from. The random harness found `div` being *silently retired* (the
+table has `M`, the generated executor does not implement it, and `rd` was left untouched — now it
+traps) and `mtvec` masking its own mode bits on write. Chasing RVFI's `pc_rdata` found that loads
+and stores reported the *next* instruction's address, which was the trap frame's `mepc` too.
+
+### The video gate, in detail
+
+`riscv/verify/run.sh` runs 4 frames (614,401 cycles, 844,800 checks) against a replica of the
 template's original timing block:
 
 - `de` / `vs` / `hs` identical to the original Verilog on every cycle
@@ -142,8 +212,9 @@ real synthesizable RTL, not just simulatable.
   `didiermalenfant/quartus:22.1-apple-silicon` under `--platform linux/amd64`.
   In Docker Desktop enable *Virtualization framework* and *Rosetta for x86/amd64 emulation*.
 - Device is `5CEBA4F23C8` (Cyclone V), taken from the template's `ap_core.qsf`.
-- Full compile is ~80 s under Rosetta: 422/18,480 ALMs (2%), 749 registers, 1 PLL,
-  0 errors.
+- Full compile is ~80 s under Rosetta: **507/18,480 ALMs (3%), 799 registers, 1 PLL,
+  0 errors**, and the 74 MHz clock closes with **5.85 ns** of slack — measured on our own core,
+  where the vendor one took 483 ALMs and closed at 5.9 ns.
 - **Spade's escaped identifiers break Quartus**: it emits modules named
   `\core::ops::impl#76::wrapping_add[1539]`, and Quartus truncates the name at the `#`,
   producing "instantiates undefined entity core" errors. `soc sanitize` rewrites every escaped
