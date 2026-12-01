@@ -138,22 +138,23 @@ pub mod domains {
 /// One impl per domain, and the numbers come from the clock the domain declares — so the type and
 /// the table are the same fact seen twice, not two facts.
 macro_rules! typed_domain {
-    ($(($machine:ty, $t:ty, $i:expr)),* $(,)?) => {
+    ($($t:ty),* $(,)?) => {
         $(
             impl hal::ClockDomain for $t {
                 const NAME: &'static str = Self::CLOCK.name;
-                // Derived from the table, so a domain and its table entry cannot disagree.
-                const HZ: u32 = <$machine as Layout>::CLOCKS[$i].hz();
+                // The clock answers for itself: no machine and no index, because the rate is
+                // already a property of the clock the marker holds.
+                const HZ: u32 = Self::CLOCK.hz();
             }
         )*
     };
 }
 
 typed_domain!(
-    (Crawdad, domains::crawdad::Core, 0),
-    (Crawdad, domains::crawdad::Pixel, 1),
-    (Hifive, domains::hifive::Core, 0),
-    (Mos, domains::mos::Core, 0),
+    domains::crawdad::Core,
+    domains::crawdad::Pixel,
+    domains::hifive::Core,
+    domains::mos::Core,
 );
 
 pub trait Layout: Sized {

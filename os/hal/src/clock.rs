@@ -162,6 +162,12 @@ impl<C: ClockDomain> Typed<C> {
 /// top of it — the shape `pollster::block_on` has, and `embassy`'s `Executor::run` without its task
 /// list.
 ///
+/// **Nothing calls this yet.** When it was written, `Cpu::step` was an `async fn` that something
+/// had to poll; the CPU drives its own bus now, so the only executor in use is `isa`'s. This one
+/// stays because it is the interface for the day something *else* is async — a task list, a timer,
+/// a second core — and because deleting it would mean rebuilding it then. If that day does not
+/// come, it is dead weight and should go.
+///
 /// What it is deliberately *not*: no `spawn`, no `JoinHandle`, no `Spawner`, no timer queue. Those
 /// exist to schedule several futures and to sleep between polls. This machine drives one
 /// instruction at a time on a clock that never sleeps, so the smallest interface is the honest
