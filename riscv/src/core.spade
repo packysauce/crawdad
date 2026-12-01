@@ -1,18 +1,17 @@
 // The core: a RISC-V we own, in Spade.
 //
-// The generated decoder (`soc/decode.spade`), immediate (`soc/decode.spade`) and execution slice
-// (`soc/exec.spade`) are the datapath, benched against `riscv/isa`. This file is the machine
-// around them: a program counter, a register file, memory, and — as the slices land — the CSR
-// file and traps.
+// The generated decoder (`soc/decode.spade`) and execution slice (`soc/exec.spade`) are the
+// datapath, benched against `riscv/isa`. This file is the machine around them: a program
+// counter, a register file, memory, the CSR file and traps.
 //
 // It speaks the same request/reply shape every device on the bus already implements, so the SoC
 // does not change when the core does. `valid` is a level held until the device answers with
 // `ready`, so a device that answers in the same cycle (the console) and one that answers the
 // cycle after (the RAM) are both right.
 //
-// The three values that are read by the logic that computes them — the state, the program
-// counter and the register file's write port — are `port`s, driven by `set` at the bottom. That
-// is the `dp_bram` idiom, and it is why there is no loop in the source or the netlist.
+// The values that are read by the logic that computes them — the state, the program counter and
+// the register file's write port — are `port`s, driven by `set` at the bottom. That is the
+// `dp_bram` idiom, and it is why there is no loop in the source or the netlist.
 
 use std::mem::clocked_memory_init;
 use std::mem::read_memory;
@@ -24,11 +23,39 @@ use super::soc::exec::exec;
 
 /// Sign-extend the low bits of a value from the bit named by `sign`.
 ///
-/// The alternative is a signed shift, and a shift that changes width cannot be written in
-/// Spade without an `int` cast. The mask is the same answer without one.
+/// The alternative is a signed shift, and a shift that changes width cannot be written in Spade
+/// without an `int` cast. The mask is the same answer without one.
 fn sext(value: uint<32>, sign: uint<32>) -> uint<32> {
     let mask: uint<32> = 0xFFFF_FFFF << sign;
     if ((value >> sign) & 1) == 1 { value | mask } else { value }
+}
+
+/// `mstatus` across a trap, in one place.
+///
+/// Entry remembers the enable, closes the door, and leaves a mode for `mret` to read. The return
+/// is the inverse, except that the saved enable is left set — which is what makes a second
+/// interrupt behave like the first. Only these three bits are implemented; the rest read as
+/// zero rather than as a claim this core cannot honour.
+fn mstatus_across_trap(status: uint<32>, entering: bool) -> uint<32> {
+    let mie: uint<32> = 0x8;
+    let mpie: uint<32> = 0x80;
+    let mpp: uint<32> = 0x1800;
+    let implemented: uint<32> = mie | mpie | mpp;
+    let closing: uint<32> = if (status & mie) != 0 { mpie } else { 0 };
+    let restoring: uint<32> = if (status & mpie) != 0 { mie } else { 0 };
+    (status & (implemented ^ 0xFFFF_FFFF)) | (if entering { closing } else { restoring | mpie }) | mpp
+}
+
+/// The machine-mode CSRs, as one value: what the trap unit reads and writes, and what a `csrrw`
+/// reaches.
+pub struct Csrs {
+    mstatus: uint<32>,
+    mie: uint<32>,
+    mtvec: uint<32>,
+    mscratch: uint<32>,
+    mepc: uint<32>,
+    mcause: uint<32>,
+    mtval: uint<32>,
 }
 
 /// What the core hands the bus, and what it knows about itself.
@@ -43,6 +70,7 @@ pub struct CoreOut {
     strb: uint<4>,
     trap: bool,
     halted: bool,
+    pc: uint<32>,
     dbg: uint<32>,
 }
 
@@ -52,6 +80,7 @@ pub entity core(
     rst: bool,
     ready: bool,
     rdata: uint<32>,
+    irq: bool,
     dbg_sel: uint<5>,
 ) -> CoreOut {
     // Five phases, nothing pipelined:
@@ -59,27 +88,49 @@ pub entity core(
     //   fetched  hold the request until `ready`; the word lands here
     //   act      decode, read the registers, execute, issue the memory request, move the pc
     //   waited   hold the memory request until `ready`; a load's answer lands here
-    //   drain    one cycle with no request, so the device's answer — which is a cycle behind
-    //            the request — has fallen before the next one is made. Without it the fetch
-    //            after a load would latch the load's answer as its instruction.
+    //   drain    one cycle with no request, so the device's answer — which is a cycle behind the
+    //            request — has fallen before the next one is made
     let fetch: uint<3> = 0;
     let fetched: uint<3> = 1;
     let act: uint<3> = 2;
     let waited: uint<3> = 3;
     let drain: uint<3> = 4;
 
+    // The three `mstatus` bits this machine implements. `mstatus_across_trap` owns them; this
+    // is the mask a `csrrw` is held to.
+    let IMPLEMENTED: uint<32> = 0x1888;
+    let MIE: uint<32> = 0x8;
+
+    // CSR addresses, spelled once rather than at every read.
+    let CSR_MSTATUS: uint<12> = 0x300;
+    let CSR_MIE: uint<12> = 0x304;
+    let CSR_MTVEC: uint<12> = 0x305;
+    let CSR_MSCRATCH: uint<12> = 0x340;
+    let CSR_MEPC: uint<12> = 0x341;
+    let CSR_MCAUSE: uint<12> = 0x342;
+    let CSR_MTVAL: uint<12> = 0x343;
+
+    // `mcause` values; the interrupt bit is the top one, as the ISA says.
+    let CAUSE_MISALIGNED_FETCH: uint<32> = 0;
+    let CAUSE_ILLEGAL: uint<32> = 2;
+    let CAUSE_BREAKPOINT: uint<32> = 3;
+    let CAUSE_LOAD_MISALIGNED: uint<32> = 4;
+    let CAUSE_STORE_MISALIGNED: uint<32> = 6;
+    let CAUSE_ECALL: uint<32> = 11;
+    let CAUSE_TIMER: uint<32> = 0x8000_0007;
+
+
     let state = port();
     let asking: bool = state.0 == fetch || state.0 == fetched;
 
-    reg(clk) instr: uint<32> reset(rst: 0) =
-        if ready && asking { rdata } else { instr };
+    reg(clk) instr: uint<32> reset(rst: 0) = if ready && asking { rdata } else { instr };
 
     let rs1: uint<5> = trunc(instr >> 15);
     let rs2: uint<5> = trunc(instr >> 20);
     let rd: uint<5> = trunc(instr >> 7);
 
-    // The register file. Read combinationally, written on the edge that ends whichever phase
-    // has the answer; `x0` reads as zero here and its writes are dropped below.
+    // The register file. Read combinationally, written on the edge that ends whichever phase has
+    // the answer; `x0` reads as zero here and its writes are dropped below.
     let w_en = port();
     let w_addr = port();
     let w_data = port();
@@ -103,6 +154,90 @@ pub entity core(
     let op: Op = decode(instr);
     let imm: uint<32> = immediate(instr);
 
+    // --- the CSR file --------------------------------------------------------------------
+    //
+    // Eight registers, of which seven are state and `mip` is what the machine says. Only the
+    // `mstatus` bits in `IMPLEMENTED` are writeable: the rest read as zero rather than as a
+    // claim this core cannot honour.
+    // A port, not a register, because the trap unit reads `mstatus` and `mie` and writes them
+    // on the same edge. The registers that hold them are at the bottom, driven through `set`.
+    let csrs = port();
+    let mstatus: uint<32> = csrs.0.mstatus;
+    let mie: uint<32> = csrs.0.mie;
+    let mtvec: uint<32> = csrs.0.mtvec;
+    let mscratch: uint<32> = csrs.0.mscratch;
+    let mepc: uint<32> = csrs.0.mepc;
+    let mcause: uint<32> = csrs.0.mcause;
+    let mtval: uint<32> = csrs.0.mtval;
+
+    // `mip` is the machine's: the timer device asserts a level, and software does not get to
+    // pretend otherwise.
+    let mip: uint<32> = if irq { 0x80 } else { 0 };
+
+    let csr_addr: uint<12> = trunc(instr >> 20);
+    let is_csr: bool = match op {
+        Op::Csrrw => true,
+        Op::Csrrs => true,
+        Op::Csrrc => true,
+        Op::Csrrwi => true,
+        Op::Csrrsi => true,
+        Op::Csrrci => true,
+        _ => false,
+    };
+    let csr_imm: bool = match op {
+        Op::Csrrwi => true,
+        Op::Csrrsi => true,
+        Op::Csrrci => true,
+        _ => false,
+    };
+    // The immediate forms take the register field as a five-bit unsigned value.
+    let csr_src: uint<32> = if csr_imm { zext(rs1) } else { rs1v };
+    let csr_old: uint<32> = if csr_addr == CSR_MSTATUS {
+        mstatus
+    } else if csr_addr == CSR_MIE {
+        mie
+    } else if csr_addr == CSR_MTVEC {
+        mtvec
+    } else if csr_addr == CSR_MSCRATCH {
+        mscratch
+    } else if csr_addr == CSR_MEPC {
+        mepc
+    } else if csr_addr == CSR_MCAUSE {
+        mcause
+    } else if csr_addr == CSR_MTVAL {
+        mtval
+    } else if csr_addr == 0x344 {
+        mip
+    } else {
+        0
+    };
+    let csr_new: uint<32> = match op {
+        Op::Csrrw => csr_src,
+        Op::Csrrwi => csr_src,
+        Op::Csrrs => csr_old | csr_src,
+        Op::Csrrsi => csr_old | csr_src,
+        Op::Csrrc => csr_old & (csr_src ^ 0xFFFF_FFFF),
+        Op::Csrrci => csr_old & (csr_src ^ 0xFFFF_FFFF),
+        _ => csr_old,
+    };
+    // Two rules, not one. The set/clear forms *read* `rd` whether or not the source is zero; what
+    // a zero source changes is the CSR, and writing back `old` is the no-op that says so. Only
+    // `csrrw`/`csrrwi` into `x0` skip the register write.
+    let csr_rd_gets: bool = match op {
+        Op::Csrrw => rd != 0,
+        Op::Csrrwi => rd != 0,
+        _ => true,
+    };
+    let known_csr: bool = csr_addr == CSR_MSTATUS
+        || csr_addr == CSR_MIE
+        || csr_addr == CSR_MTVEC
+        || csr_addr == CSR_MSCRATCH
+        || csr_addr == CSR_MEPC
+        || csr_addr == CSR_MCAUSE
+        || csr_addr == CSR_MTVAL
+        || csr_addr == 0x344;
+
+    // --- memory --------------------------------------------------------------------------
     let is_load: bool = match op {
         Op::Lb => true,
         Op::Lh => true,
@@ -119,44 +254,6 @@ pub entity core(
     };
     let memory: bool = is_load || is_store;
 
-    // Control flow. `exec` retires a branch or a jump without knowing where the program goes:
-    // the target is the core's, and so is the link a `jal`/`jalr` writes back.
-    let jump: bool = match op {
-        Op::Jal => true,
-        Op::Jalr => true,
-        _ => false,
-    };
-    let branch: bool = match op {
-        Op::Beq => true,
-        Op::Bne => true,
-        Op::Blt => true,
-        Op::Bge => true,
-        Op::Bltu => true,
-        Op::Bgeu => true,
-        _ => false,
-    };
-    // Signed less-than, by flipping the sign bit rather than casting: the trick the ALU uses,
-    // for the same reason — there is no signed compare in Spade without one.
-    let lt: bool = (rs1v ^ 0x8000_0000) < (rs2v ^ 0x8000_0000);
-    let taken: bool = match op {
-        Op::Beq => rs1v == rs2v,
-        Op::Bne => rs1v != rs2v,
-        Op::Blt => lt,
-        Op::Bge => !lt,
-        Op::Bltu => rs1v < rs2v,
-        Op::Bgeu => !(rs1v < rs2v),
-        _ => false,
-    };
-    let next: uint<32> = match op {
-        Op::Jal => pc.0 +. imm,
-        Op::Jalr => (rs1v +. imm) & 0xFFFF_FFFE,
-        _ => if branch && taken { pc.0 +. imm } else { e.next },
-    };
-    // `jal` and `jalr` write the instruction after themselves into `rd`.
-    let linking: bool = jump && (rd != 0);
-
-    // A data address is the base plus the immediate. Its low bits are the byte lane, which is
-    // where a store's data and a load's answer are shifted, and the lane width is the strobe.
     let target: uint<32> = rs1v +. imm;
     let lane: uint<32> = trunc(target) & 3;
     let bits: uint<32> = lane << 3;
@@ -172,8 +269,6 @@ pub entity core(
     let store_data: uint<32> = rs2v << bits;
     let store_strb: uint<4> = trunc(width << lane);
 
-    // What a load hands back: the lane it asked for, sign-extended for the signed forms and
-    // masked for the unsigned ones.
     let pulled: uint<32> = rdata >> bits;
     let loaded: uint<32> = match op {
         Op::Lb => sext(pulled & 0xFF, 7),
@@ -182,36 +277,190 @@ pub entity core(
         Op::Lhu => pulled & 0xFFFF,
         _ => pulled,
     };
+    // A halfword must start on an even byte and a word on a multiple of four; a byte is always
+    // aligned. A misaligned access traps rather than being split, which is what CATCH_MISALIGN
+    // did on the core this replaces.
+    let straddles: bool = if width == 0xF {
+        lane != 0
+    } else if width == 3 {
+        (lane & 1) != 0
+    } else {
+        false
+    };
+
+    // --- control flow --------------------------------------------------------------------
+    let jump: bool = match op {
+        Op::Jal => true,
+        Op::Jalr => true,
+        _ => false,
+    };
+    let branch: bool = match op {
+        Op::Beq => true,
+        Op::Bne => true,
+        Op::Blt => true,
+        Op::Bge => true,
+        Op::Bltu => true,
+        Op::Bgeu => true,
+        _ => false,
+    };
+    // Signed less-than by flipping the sign bit, the trick the rendered ALU uses for `slt`.
+    let lt: bool = (rs1v ^ 0x8000_0000) < (rs2v ^ 0x8000_0000);
+    let taken: bool = match op {
+        Op::Beq => rs1v == rs2v,
+        Op::Bne => rs1v != rs2v,
+        Op::Blt => lt,
+        Op::Bge => !lt,
+        Op::Bltu => rs1v < rs2v,
+        Op::Bgeu => !(rs1v < rs2v),
+        _ => false,
+    };
+    let next: uint<32> = match op {
+        Op::Jal => pc.0 +. imm,
+        Op::Jalr => (rs1v +. imm) & 0xFFFF_FFFE,
+        _ => if branch && taken { pc.0 +. imm } else { e.next },
+    };
+    let linking: bool = jump && (rd != 0);
+    let returning: bool = match op {
+        Op::Mret => true,
+        _ => false,
+    };
+
+    // --- traps ---------------------------------------------------------------------------
+    //
+    // Everything that can go wrong in this instruction, decided in one place: an interrupt that
+    // was pending before it, an illegal word, an environment call, a misaligned access, or a
+    // jump that lands off a word boundary.
+    let pending: bool = ((mip & mie) != 0) && ((mstatus & MIE) != 0);
+    let illegal: bool = match op {
+        Op::Illegal => true,
+        _ => false,
+    };
+    let ecall: bool = match op {
+        Op::Ecall => true,
+        _ => false,
+    };
+    let ebreak: bool = match op {
+        Op::Ebreak => true,
+        _ => false,
+    };
+    let bad_csr: bool = is_csr && !known_csr;
+    let bad_access: bool = (is_load || is_store) && straddles;
+    let bad_fetch: bool = ((next & 3) != 0) && !returning && !pending;
+    let exception: bool = illegal || ecall || ebreak || bad_csr || bad_access || bad_fetch;
+    let faulting: bool = exception || pending;
+    let cause: uint<32> = if pending {
+        CAUSE_TIMER
+    } else if bad_fetch {
+        CAUSE_MISALIGNED_FETCH
+    } else if bad_access && is_load {
+        CAUSE_LOAD_MISALIGNED
+    } else if bad_access {
+        CAUSE_STORE_MISALIGNED
+    } else if ecall {
+        CAUSE_ECALL
+    } else if ebreak {
+        CAUSE_BREAKPOINT
+    } else {
+        CAUSE_ILLEGAL
+    };
+    let tval: uint<32> = if pending {
+        0
+    } else if bad_fetch {
+        next
+    } else if bad_access {
+        target
+    } else {
+        instr
+    };
+    // Only the `act` phase decides: that is the phase with the instruction and no side effects
+    // yet. A trap there means the memory request was never made.
+    let trapping: bool = state.0 == act && faulting;
+    let interrupted: bool = trapping && pending;
 
     let reading: bool = state.0 == waited && is_load && ready;
-    let writing: bool = state.0 == act && is_store;
-    let answering: bool = (state.0 == act && memory) || state.0 == waited;
+    let writing: bool = state.0 == act && is_store && !faulting;
+    let answering: bool = (state.0 == act && memory && !faulting) || state.0 == waited;
 
     let next_state: uint<3> = if asking {
         if ready { act } else { fetched }
     } else if state.0 == act {
-        if memory { waited } else { fetch }
+        if faulting { fetch } else if memory { waited } else { fetch }
     } else if state.0 == waited {
         if ready { drain } else { waited }
     } else {
         fetch
     };
 
-    // Register writes: the datapath's answer at the end of `act`, a load's answer at the end of
-    // `waited`. Nothing else writes.
-    set w_en.1 = if state.0 == act {
-        (e.write && (e.rd != 0)) || linking
+    // What a register write is worth this cycle: the datapath's answer, a load's answer, or a
+    // CSR read. Nothing writes when a trap is being taken.
+    let write_rd: bool = if state.0 == act {
+        !faulting && ((e.write && (e.rd != 0)) || linking || (is_csr && csr_rd_gets))
     } else {
         reading && (rd != 0)
     };
-    set w_addr.1 = if state.0 == act { if jump { rd } else { e.rd } } else { rd };
-    set w_data.1 = if state.0 == act {
-        if jump { pc.0 +. 4 } else { e.value }
+    let rd_value: uint<32> = if is_csr { csr_old } else if jump { pc.0 +. 4 } else { e.value };
+    let rd_index: uint<5> = if is_csr || jump { rd } else { e.rd };
+    set w_en.1 = write_rd;
+    set w_addr.1 = if state.0 == act { rd_index } else { rd };
+    set w_data.1 = if state.0 == act { rd_value } else { loaded };
+
+    // The CSRs, one next-value each: a trap writes three of them, a `csrrw` writes one, and
+    // both can happen in the same cycle only for different registers.
+    let csr_writing: bool = state.0 == act && is_csr && !faulting;
+    let set_csr: bool = csr_writing;
+    let mstatus_next: uint<32> = if trapping || returning {
+        mstatus_across_trap(mstatus, !returning)
+    } else if set_csr && csr_addr == CSR_MSTATUS {
+        csr_new & IMPLEMENTED
     } else {
-        loaded
+        mstatus
+    };
+    let mie_next: uint<32> = if set_csr && csr_addr == CSR_MIE { csr_new } else { mie };
+    let mtvec_next: uint<32> = if set_csr && csr_addr == CSR_MTVEC {
+        csr_new & 0xFFFF_FFFC
+    } else {
+        mtvec
+    };
+    let mscratch_next: uint<32> = if set_csr && csr_addr == CSR_MSCRATCH {
+        csr_new
+    } else {
+        mscratch
+    };
+    let mepc_next: uint<32> = if trapping { pc.0 } else if set_csr && csr_addr == CSR_MEPC {
+        csr_new & 0xFFFF_FFFC
+    } else {
+        mepc
+    };
+    let mcause_next: uint<32> = if trapping { cause } else { mcause };
+    let mtval_next: uint<32> = if trapping { tval } else { mtval };
+
+    reg(clk) mstatus_q: uint<32> reset(rst: 0) = mstatus_next;
+    reg(clk) mie_q: uint<32> reset(rst: 0) = mie_next;
+    reg(clk) mtvec_q: uint<32> reset(rst: 0) = mtvec_next;
+    reg(clk) mscratch_q: uint<32> reset(rst: 0) = mscratch_next;
+    reg(clk) mepc_q: uint<32> reset(rst: 0) = mepc_next;
+    reg(clk) mcause_q: uint<32> reset(rst: 0) = mcause_next;
+    reg(clk) mtval_q: uint<32> reset(rst: 0) = mtval_next;
+    set csrs.1 = Csrs {
+        mstatus: mstatus_q,
+        mie: mie_q,
+        mtvec: mtvec_q,
+        mscratch: mscratch_q,
+        mepc: mepc_q,
+        mcause: mcause_q,
+        mtval: mtval_q,
     };
 
-    reg(clk) pc_q: uint<32> reset(rst: 0) = if state.0 == act { next } else { pc_q };
+    // Where the program goes next: a trap to `mtvec`, a return to `mepc`, or the instruction's
+    // own answer.
+    let target_pc: uint<32> = if trapping {
+        mtvec
+    } else if returning {
+        mepc
+    } else {
+        next
+    };
+    reg(clk) pc_q: uint<32> reset(rst: 0) = if state.0 == act { target_pc } else { pc_q };
     set pc.1 = pc_q;
 
     reg(clk) state_q: uint<3> reset(rst: fetch) = next_state;
@@ -223,8 +472,9 @@ pub entity core(
         addr: if asking { pc.0 } else { target },
         wdata: if writing { store_data } else { 0 },
         strb: if writing { store_strb } else { 0 },
-        trap: false,
+        trap: trapping,
         halted: false,
+        pc: pc.0,
         dbg: if dbg_sel == 0 { 0 } else { inst read_memory(regs, dbg_sel) },
     }
 }

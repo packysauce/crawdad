@@ -7,9 +7,9 @@
 
 use std::fmt::Write as _;
 
-use isa::{AluImm, Branch, Instr, Load, Offset, Simm, Store, Xreg};
+use isa::{AluImm, Branch, Csr, CsrOp, Instr, Load, Offset, Simm, Store, Xreg};
 
-use super::exec::simulate;
+use super::exec::simulate_with;
 
 /// Where the program puts its data. Above the code, and inside the 4 KiB the bench models.
 pub const DATA: u32 = 0x400;
@@ -132,13 +132,124 @@ pub fn program() -> Vec<Instr> {
         offset: Simm(0),
     });
     instrs.push(addi(23, 7));
+
+    // And a trap: a handler, a call that lands in it, and a return past the call.
+    //
+    // The handler is written first, with a `jal` over it that is patched once its size is known,
+    // so the straight-line path cannot fall into it and no offset is counted by hand. The
+    // handler also disarms the timer, because the interrupt below is a level and a returning
+    // handler that left it armed would be taken again immediately.
+    let over = instrs.len();
+    instrs.push(Instr::Jump {
+        rd: Xreg::ZERO,
+        target: Offset(0),
+    });
+    let handler = instrs.len();
+    instrs.push(addi(28, 9)); // the handler ran
+    // Branch on the cause: an `ecall` is stepped over, an interrupt is not. That is what a real
+    // handler does, and it is also what makes the test independent of *which* instruction the
+    // pending interrupt happens to land on — an interrupt may be taken before or after any
+    // instruction, and both are legal.
+    instrs.push(Instr::Csr {
+        k: CsrOp::Rs,
+        rd: Xreg::new(30),
+        csr: Csr::Mcause,
+        src: Xreg::ZERO,
+    });
+    instrs.push(addi(5, 11)); // the `ecall` cause
+    instrs.push(Instr::Branch {
+        k: Branch::Ne,
+        rs1: Xreg::new(30),
+        rs2: Xreg::new(5),
+        target: Offset(16),
+    });
+    instrs.push(Instr::Csr {
+        k: CsrOp::Rs,
+        rd: Xreg::new(29),
+        csr: Csr::Mepc,
+        src: Xreg::ZERO,
+    });
+    instrs.push(Instr::AluImm {
+        k: AluImm::Add,
+        rd: Xreg::new(29),
+        rs1: Xreg::new(29),
+        imm: Simm(4),
+    });
+    instrs.push(Instr::Csr {
+        k: CsrOp::Rw,
+        rd: Xreg::ZERO,
+        csr: Csr::Mepc,
+        src: Xreg::new(29),
+    });
+    // Both paths: disarm the timer, because the level the bench holds is taken again the moment
+    // `mret` restores the enable.
+    instrs.push(Instr::Csr {
+        k: CsrOp::Rw,
+        rd: Xreg::ZERO,
+        csr: Csr::Mie,
+        src: Xreg::ZERO,
+    });
+    instrs.push(Instr::Mret);
+    let main = instrs.len();
+    instrs[over] = Instr::Jump {
+        rd: Xreg::ZERO,
+        target: Offset(((main - over) as i32) * 4),
+    };
+
+    // The main path: point `mtvec` back at the handler, call the environment, and prove the
+    // instruction after the call ran.
+    instrs.push(Instr::Upper {
+        k: isa::Upper::Auipc,
+        rd: Xreg::new(24),
+        imm: isa::UImm(0),
+    });
+    // `auipc` names the instruction *after* itself, so the offset is measured from `main`, not
+    // from this instruction.
+    instrs.push(Instr::AluImm {
+        k: AluImm::Add,
+        rd: Xreg::new(24),
+        rs1: Xreg::new(24),
+        imm: Simm(((handler as i32) - (main as i32)) * 4),
+    });
+    instrs.push(Instr::Csr {
+        k: CsrOp::Rw,
+        rd: Xreg::ZERO,
+        csr: Csr::Mtvec,
+        src: Xreg::new(24),
+    });
+    instrs.push(addi(25, 1));
+    instrs.push(Instr::Ecall);
+    instrs.push(addi(26, 5));
+    instrs.push(addi(27, 6));
+
+    // And the asynchronous half: arm the timer in `mie`, turn on the global enable, and let the
+    // level that the bench holds high be taken between two instructions. The handler steps
+    // `mepc` past it, so what follows is skipped — which is why it is a pad.
+    // `csrrsi` takes a five-bit immediate, and the timer is bit seven of `mie`: a register is
+    // the only way to set it.
+    instrs.push(addi(1, 0x80));
+    instrs.push(Instr::Csr {
+        k: CsrOp::Rw,
+        rd: Xreg::ZERO,
+        csr: Csr::Mie,
+        src: Xreg::new(1),
+    });
+    instrs.push(Instr::CsrImm {
+        k: CsrOp::Rsi,
+        rd: Xreg::ZERO,
+        csr: Csr::Mstatus,
+        zimm: 0x8,
+    });
+    instrs.push(addi(0, 0)); // the instruction the interrupt lands on, and skips
+    instrs.push(addi(31, 7));
+    let _ = at;
     instrs
 }
 
 /// The program, the register file it ends with, and the bytes it left in memory.
 pub fn vectors() -> String {
     let words: Vec<u32> = program().iter().map(|i| i.encode()).collect();
-    let (regs, bytes) = simulate(&words);
+    let (regs, bytes) = simulate_with(&words, true);
 
     let mut out = String::new();
     let _ = writeln!(
@@ -240,12 +351,25 @@ mod tests {
         )));
     }
 
+    /// Print the code the oracle actually walks, for when the core disagrees with it.
+    #[test]
+    #[ignore]
+    fn trace_the_program() {
+        let listing = program();
+        for (i, ins) in listing.iter().enumerate() {
+            println!("{i:3} {:08x} {:08x} {ins}", i * 4, ins.encode());
+        }
+        let words: Vec<u32> = listing.iter().map(|i| i.encode()).collect();
+        let (regs, _) = simulate_with(&words, false);
+        let _ = regs;
+    }
+
     /// The oracle really moved data: if every expected word were zero, the bench would pass on a
     /// core that never wrote anything.
     #[test]
     fn the_simulator_sees_the_stores() {
         let words: Vec<u32> = program().iter().map(|i| i.encode()).collect();
-        let (regs, bytes) = simulate(&words);
+        let (regs, bytes) = simulate_with(&words, true);
         let at = DATA as usize;
         assert_eq!(&bytes[at..at + 2], &[0x23, 0x01]);
         assert_eq!(bytes[at + 4], 0x7f);

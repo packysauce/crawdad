@@ -248,6 +248,13 @@ pub fn vectors() -> String {
 /// The memory comes back too: a program the core runs has stores in it, and the only honest
 /// oracle for what landed is the simulator's own bytes.
 pub(crate) fn simulate(words: &[u32]) -> ([u32; 32], Vec<u8>) {
+    simulate_with(words, false)
+}
+
+/// The same, with the timer interrupt held asserted from reset — which is what the bench's `irq`
+/// wire does. The simulator's `mip` is a register, so it is set once and stays set until software
+/// disarms `mie`; the core's is the wire, and the harness holds it the same way.
+pub(crate) fn simulate_with(words: &[u32], irq: bool) -> ([u32; 32], Vec<u8>) {
     struct Words(Vec<u8>);
     impl isa::Bus for Words {
         fn read8(&mut self, a: isa::Addr) -> u32 {
@@ -284,10 +291,17 @@ pub(crate) fn simulate(words: &[u32]) -> ([u32; 32], Vec<u8>) {
     // in it executes more instructions than it has words, and counting words would cut the tail
     // off. The budget is the guard against a program that never leaves.
     let mut cpu = isa::Cpu::new();
+    if irq {
+        cpu.raise(isa::Interrupt::MachineTimer);
+    }
     let end = (words.len() * 4) as u64;
     let mut budget = 10_000;
     while cpu.pc.get() < end {
-        assert!(budget > 0, "the program never leaves its own words");
+        assert!(
+            budget > 0,
+            "the program never leaves its own words (stuck at {:#x})",
+            cpu.pc.get()
+        );
         cpu.step(&mut bus).expect("the program does not trap");
         budget -= 1;
     }

@@ -73,6 +73,7 @@ pub const CORE_OUT: &[(&str, u32)] = &[
     ("strb", 4),
     ("trap", 1),
     ("halted", 1),
+    ("pc", 32),
     ("dbg", 32),
 ];
 
