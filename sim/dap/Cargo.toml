@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 description = "The debugger's engine: the SoC's program running on the ISA simulator, behind a line protocol."
 publish = false
+# PolyForm Noncommercial 1.0.0; there is no SPDX identifier for it, so the file is the licence.
+license-file = "../../LICENSE"
 
 [dependencies]
 isa = { path = "../../riscv/isa" }
