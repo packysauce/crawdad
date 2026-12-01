@@ -66,7 +66,7 @@ pub fn simulate(words: &[u32], irq: bool) -> Ended {
             "the program never leaves its own words (stuck at {:#x})",
             cpu.pc.get()
         );
-        block_on(cpu.step(&mut bus)).expect("the program does not trap");
+        cpu.step(&mut bus).expect("the program does not trap");
         budget -= 1;
     }
     Ended {

@@ -2619,12 +2619,22 @@ pub fn disassemble(word: Word) -> String {
 /// modelled by not being ready rather than by a cycle counter bolted onto the interpreter.
 #[cfg(feature = "std")]
 pub fn block_on<F: core::future::Future>(future: F) -> F::Output {
+    drive(future).0
+}
+
+/// The same loop, saying how many edges it took.
+///
+/// The CPU is the driver here — [`Cpu::step`] calls this — so the count belongs to the
+/// instruction that spent it, not to a counter beside the interpreter.
+fn drive<F: core::future::Future>(future: F) -> (F::Output, u64) {
     let mut future = core::pin::pin!(future);
     let waker = core::task::Waker::noop();
     let mut cx = core::task::Context::from_waker(waker);
+    let mut edges = 0u64;
     loop {
+        edges += 1;
         if let core::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
-            return out;
+            return (out, edges);
         }
     }
 }
@@ -2746,15 +2756,48 @@ impl Cpu {
     }
 
     /// Execute one instruction. `Err` is a trap with no handler installed.
-    pub async fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
-        self.step_in(RV32IM, bus).await
+    ///
+    /// The CPU drives its own bus: this is the loop, not a thing that needs a loop around it. There
+    /// is nothing for an outside executor to schedule — `&mut self` means two steps can never be in
+    /// flight — so the clock lives where the hardware puts it.
+    pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
+        self.step_cycles(bus).0
+    }
+
+    /// The same, saying how many clock edges the instruction took.
+    pub fn step_cycles(&mut self, bus: &mut impl Bus) -> (Result<(), Trap>, u64) {
+        drive(self.step_async(bus))
+    }
+
+    /// One instruction as a state machine: the composition, with its suspensions left to whoever
+    /// drives it. [`Cpu::step`] is that driver.
+    pub async fn step_async(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
+        self.step_in_async(RV32IM, bus).await
     }
 
     /// Execute one instruction of a named table.
     ///
     /// The table is a parameter because it is data: `RV64IM` decodes here too, and the arms that
     /// this register file cannot hold say so by name rather than by quietly keeping half.
-    pub async fn step_in(&mut self, table: &[Class], bus: &mut impl Bus) -> Result<(), Trap> {
+    pub fn step_in(&mut self, table: &[Class], bus: &mut impl Bus) -> Result<(), Trap> {
+        self.step_in_cycles(table, bus).0
+    }
+
+    /// The same for a named table, saying how many edges it took.
+    pub fn step_in_cycles(
+        &mut self,
+        table: &[Class],
+        bus: &mut impl Bus,
+    ) -> (Result<(), Trap>, u64) {
+        drive(self.step_in_async(table, bus))
+    }
+
+    /// One instruction of a named table, as a state machine.
+    pub async fn step_in_async(
+        &mut self,
+        table: &[Class],
+        bus: &mut impl Bus,
+    ) -> Result<(), Trap> {
         // An interrupt lands between instructions, so `mepc` names the instruction that has not
         // run yet and a resume re-runs it.
         if let Some(irq) = self.csrs.taken() {
@@ -3179,7 +3222,7 @@ mod tests {
         ram.load_words(&program);
         let mut cpu = Cpu::new();
         for _ in 0..100 {
-            let _ = block_on(cpu.step(&mut ram));
+            let _ = cpu.step(&mut ram);
         }
         assert_eq!(ram.out, b"Hi\n");
         assert_eq!(cpu.pc.word(), 36, "spinning on the last instruction");
@@ -3200,7 +3243,7 @@ mod tests {
         ram.load_words(&program);
         let mut cpu = Cpu::new();
         for _ in 0..5 {
-            block_on(cpu.step(&mut ram)).unwrap();
+            cpu.step(&mut ram).unwrap();
         }
         assert_eq!(cpu.regs[3], 7);
         assert_eq!(
@@ -3215,8 +3258,8 @@ mod tests {
         let mut ram = Ram::new(0x1000);
         ram.load_words(&program);
         let mut cpu = Cpu::new();
-        block_on(cpu.step(&mut ram)).unwrap();
-        assert_eq!(block_on(cpu.step(&mut ram)), Err(Trap::LoadMisaligned(Addr(2))));
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.step(&mut ram), Err(Trap::LoadMisaligned(Addr(2))));
     }
 }
 
@@ -3232,6 +3275,89 @@ mod compile_time {
         Err(_) => panic!("beq does not decode"),
     };
     const BEQ_NAME: &str = DECODED.op().name();
+
+    /// A bus that is not ready straight away.
+    ///
+    /// This is the whole reason the CPU drives: a latency is visible as *edges*, and the count
+    /// comes back from the instruction that spent it rather than from a counter beside it.
+    struct Slow {
+        bytes: [u8; 16],
+        latency: u32,
+        outstanding: u32,
+    }
+
+    impl Slow {
+        fn new(word: Word, latency: u32) -> Self {
+            let mut bytes = [0u8; 16];
+            bytes[..4].copy_from_slice(&word.to_le_bytes());
+            Slow {
+                bytes,
+                latency,
+                outstanding: 0,
+            }
+        }
+
+        /// One edge of the transaction, which is one `Pending`.
+        async fn stall(&mut self) {
+            core::future::poll_fn(|cx| {
+                if self.outstanding == 0 {
+                    core::task::Poll::Ready(())
+                } else {
+                    self.outstanding -= 1;
+                    cx.waker().wake_by_ref();
+                    core::task::Poll::Pending
+                }
+            })
+            .await
+        }
+
+        fn read(&self, a: usize, n: usize) -> Word {
+            let mut v = 0;
+            for i in 0..n {
+                v |= (self.bytes[a + i] as Word) << (8 * i);
+            }
+            v
+        }
+    }
+
+    impl Bus for Slow {
+        async fn read8(&mut self, a: Addr) -> Word {
+            self.outstanding = self.latency;
+            self.stall().await;
+            self.read(a.get() as usize, 1)
+        }
+        async fn read16(&mut self, a: Addr) -> Word {
+            self.outstanding = self.latency;
+            self.stall().await;
+            self.read(a.get() as usize, 2)
+        }
+        async fn read32(&mut self, a: Addr) -> Word {
+            self.outstanding = self.latency;
+            self.stall().await;
+            self.read(a.get() as usize, 4)
+        }
+        async fn write8(&mut self, _a: Addr, _v: Word) {}
+        async fn write16(&mut self, _a: Addr, _v: Word) {}
+        async fn write32(&mut self, _a: Addr, _v: Word) {}
+    }
+
+    /// The CPU is the driver, so an instruction's stalls are the instruction's cycles.
+    #[test]
+    fn a_stalling_bus_costs_the_instruction_edges() {
+        // `addi x1, x0, 1` — one fetch, no operands, so every edge is the fetch's.
+        let word = (1 << 20) | (0 << 15) | (0 << 12) | (1 << 7) | 0b0010011;
+        let edges = |latency| {
+            let mut bus = Slow::new(word, latency);
+            let mut cpu = Cpu::new();
+            let (result, cycles) = cpu.step_cycles(&mut bus);
+            result.expect("the instruction runs");
+            cycles
+        };
+        let (quick, slow) = (edges(0), edges(4));
+        assert!(slow > quick, "a slower bus must cost more edges: {slow} vs {quick}");
+        // The fetch reads a halfword and then the word, so a latency of four is eight edges.
+        assert_eq!(slow - quick, 8, "two fetches at four edges each");
+    }
 
     #[test]
     fn the_decoder_is_const() {
@@ -3328,7 +3454,7 @@ mod second_table {
         let mut ram = crate::tests::Ram::new(0x1000);
         ram.load_words(&[0x0081_3503]);
         let mut cpu = Cpu::new();
-        let _ = block_on(cpu.step_in(RV64IM, &mut ram));
+        let _ = cpu.step_in(RV64IM, &mut ram);
     }
 
     /// Every `.d` atomic knows it is one, which is what the executor keys on.
@@ -3501,7 +3627,7 @@ mod ast {
         ram.load_words(&program.iter().map(|i| i.encode()).collect::<Vec<_>>());
         let mut cpu = Cpu::new();
         for _ in 0..40 {
-            if block_on(cpu.step(&mut ram)).is_err() {
+            if cpu.step(&mut ram).is_err() {
                 break;
             }
         }
@@ -3541,7 +3667,7 @@ mod extension_m {
         let mut cpu = Cpu::new();
         cpu.regs[1] = a;
         cpu.regs[2] = b;
-        block_on(cpu.step(&mut ram)).expect("no trap");
+        cpu.step(&mut ram).expect("no trap");
         cpu.regs[3]
     }
 
@@ -3697,7 +3823,7 @@ mod system {
 
         // An illegal word at 0x100.
         block_on(ram.write32(Addr(0x100), 0x0000_0000));
-        block_on(cpu.step(&mut ram)).expect("handled, not fatal");
+        cpu.step(&mut ram).expect("handled, not fatal");
 
         assert_eq!(cpu.pc.word(), 0x40, "jumped to mtvec");
         assert_eq!(cpu.csrs.mepc, 0x100, "recorded where we were");
@@ -3776,15 +3902,15 @@ mod system {
         ));
 
         let mut cpu = Cpu::new();
-        block_on(cpu.step(&mut ram)).expect("c.li");
+        cpu.step(&mut ram).expect("c.li");
         assert_eq!(cpu.regs[10], 5);
         assert_eq!(cpu.pc.word(), 2, "stepped two bytes");
 
-        block_on(cpu.step(&mut ram)).expect("c.addi");
+        cpu.step(&mut ram).expect("c.addi");
         assert_eq!(cpu.regs[10], 8);
         assert_eq!(cpu.pc.word(), 4);
 
-        block_on(cpu.step(&mut ram)).expect("lui");
+        cpu.step(&mut ram).expect("lui");
         assert_eq!(cpu.regs[11], 0x1_0000);
         assert_eq!(cpu.pc.word(), 8, "stepped four");
     }
@@ -3809,7 +3935,7 @@ mod system {
         let mut ram = crate::tests::Ram::new(0x100);
         let mut cpu = Cpu::new();
         cpu.pc = Addr(3);
-        assert_eq!(block_on(cpu.step(&mut ram)), Err(Trap::InstructionMisaligned(Addr(3))));
+        assert_eq!(cpu.step(&mut ram), Err(Trap::InstructionMisaligned(Addr(3))));
     }
 
     /// The operands the AST reports and the operands the word carries are the same operands.
@@ -3904,13 +4030,13 @@ mod system {
         let (mut cpu, mut ram) = interruptible();
         cpu.raise(Interrupt::MachineTimer);
 
-        block_on(cpu.step(&mut ram)).expect("handled");
+        cpu.step(&mut ram).expect("handled");
         assert_eq!(cpu.pc.word(), 0x40, "jumped to the handler");
         assert_eq!(cpu.csrs.mepc, 0, "at the instruction that did not run");
         assert_eq!(cpu.csrs.mcause, 0x8000_0007, "timer, flagged as an interrupt");
         assert_eq!(cpu.regs[1], 0, "and that instruction did not run");
 
-        block_on(cpu.step(&mut ram)).expect("mret");
+        cpu.step(&mut ram).expect("mret");
         assert_eq!(cpu.pc.word(), 0, "back to the instruction that was interrupted");
     }
 
@@ -3920,8 +4046,8 @@ mod system {
     fn a_second_interrupt_behaves_like_the_first() {
         let (mut cpu, mut ram) = interruptible();
         cpu.raise(Interrupt::MachineTimer);
-        block_on(cpu.step(&mut ram)).expect("handled");
-        block_on(cpu.step(&mut ram)).expect("mret");
+        cpu.step(&mut ram).expect("handled");
+        cpu.step(&mut ram).expect("mret");
 
         assert!(
             cpu.csrs.mstatus.interrupts_enabled(),
@@ -3931,7 +4057,7 @@ mod system {
         // The handler would have dealt with the device; then it asks again.
         cpu.clear(Interrupt::MachineTimer);
         cpu.raise(Interrupt::MachineTimer);
-        block_on(cpu.step(&mut ram)).expect("handled");
+        cpu.step(&mut ram).expect("handled");
         assert_eq!(cpu.pc.word(), 0x40, "the second interrupt is taken too");
     }
 
@@ -3941,14 +4067,14 @@ mod system {
         let (mut cpu, mut ram) = interruptible();
         cpu.csrs.mie = 0;
         cpu.raise(Interrupt::MachineTimer);
-        block_on(cpu.step(&mut ram)).expect("no trap");
+        cpu.step(&mut ram).expect("no trap");
         assert_eq!(cpu.pc.word(), 4, "the instruction ran");
         assert_eq!(cpu.regs[1], 0x1_0000, "and did its work");
 
         let (mut cpu, mut ram) = interruptible();
         cpu.csrs.mstatus = Mstatus(0);
         cpu.raise(Interrupt::MachineTimer);
-        block_on(cpu.step(&mut ram)).expect("no trap");
+        cpu.step(&mut ram).expect("no trap");
         assert_eq!(cpu.pc.word(), 4, "the global enable gates it on its own");
     }
 
@@ -3959,7 +4085,7 @@ mod system {
         cpu.csrs.mie = Interrupt::MachineTimer.bit() | Interrupt::MachineExternal.bit();
         cpu.raise(Interrupt::MachineTimer);
         cpu.raise(Interrupt::MachineExternal);
-        block_on(cpu.step(&mut ram)).expect("handled");
+        cpu.step(&mut ram).expect("handled");
         assert_eq!(cpu.csrs.mcause, 0x8000_000b, "external outranks timer");
     }
 
@@ -3992,7 +4118,7 @@ mod system {
         let mut ram = crate::tests::Ram::new(0x1000);
         block_on(ram.write32(Addr(0x0), 0x0000_0000));
         let mut cpu = Cpu::new();
-        assert_eq!(block_on(cpu.step(&mut ram)), Err(Trap::Illegal(0)));
+        assert_eq!(cpu.step(&mut ram), Err(Trap::Illegal(0)));
     }
 
     /// CSR instructions read the old value and write the new one, in one instruction.
@@ -4008,16 +4134,16 @@ mod system {
         let mut cpu = Cpu::new();
         cpu.regs[2] = 0b1010;
 
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.csrs.mscratch, 0b1010, "csrrw replaced");
         assert_eq!(cpu.regs[1], 0, "and handed back the old value");
 
         cpu.regs[4] = 0b0100;
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.csrs.mscratch, 0b1110, "csrrs set");
         assert_eq!(cpu.regs[3], 0b1010, "and handed back what was there");
 
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.csrs.mscratch, 0b1010, "csrrc cleared");
         assert_eq!(cpu.regs[5], 0b1110);
     }
@@ -4033,8 +4159,8 @@ mod system {
         ram.load_words(&program);
         let mut cpu = Cpu::new();
         cpu.regs[1] = 42;
-        block_on(cpu.step(&mut ram)).unwrap();
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.csrs.mscratch, 42);
         assert_eq!(cpu.regs[2], 42, "a read that did not modify");
     }
@@ -4045,7 +4171,7 @@ mod system {
         ram.load_words(&[Instr::Mret.encode()]);
         let mut cpu = Cpu::new();
         cpu.csrs.mepc = 0x88;
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.pc.word(), 0x88);
     }
 
@@ -4056,7 +4182,7 @@ mod system {
         let mut ram = crate::tests::Ram::new(0x100);
         ram.load_words(&[word]);
         let mut cpu = Cpu::new();
-        assert_eq!(block_on(cpu.step(&mut ram)), Err(Trap::Illegal(word)));
+        assert_eq!(cpu.step(&mut ram), Err(Trap::Illegal(word)));
     }
 }
 
@@ -4100,11 +4226,11 @@ mod extension_a {
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 0x1234;
 
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[1], 0xabcd_ef01, "lr read the word");
         assert_eq!(cpu.reservation, Some(Addr(0x200)));
 
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[3], 1, "sc succeeded");
         assert_eq!(block_on(ram.read32(Addr(0x200))), 0x1234, "and wrote");
         assert_eq!(cpu.reservation, None, "and cleared the reservation");
@@ -4117,7 +4243,7 @@ mod extension_a {
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 0x1234;
 
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[3], 0, "no reservation, no store");
         assert_eq!(block_on(ram.read32(Addr(0x200))), 0xabcd_ef01, "memory untouched");
     }
@@ -4140,7 +4266,7 @@ mod extension_a {
             block_on(ram.write32(Addr(0x200), start));
             cpu.regs[2] = 0x200;
             cpu.regs[4] = operand;
-            block_on(cpu.step(&mut ram)).unwrap();
+            cpu.step(&mut ram).unwrap();
             assert_eq!(cpu.regs[1], start, "{} returns the old value", k.name());
             assert_eq!(block_on(ram.read32(Addr(0x200))), want, "{} wrote the new one", k.name());
         }
@@ -4153,14 +4279,14 @@ mod extension_a {
         block_on(ram.write32(Addr(0x200), (-1i32) as Word));
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(block_on(ram.read32(Addr(0x200))), (-1i32) as Word, "signed min: -1 < 1");
 
         let (mut ram, mut cpu) = machine(&[amo(Amo::Minu, 1, 2, 4)]);
         block_on(ram.write32(Addr(0x200), (-1i32) as Word));
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(block_on(ram.read32(Addr(0x200))), 1, "unsigned min: 1 < 0xffff_ffff");
     }
 
@@ -4180,7 +4306,7 @@ mod extension_a {
         cpu.regs[2] = 0x200;
         block_on(ram.write32(Addr(0x200), 5));
         cpu.regs[4] = 6;
-        block_on(cpu.step(&mut ram)).unwrap();
+        cpu.step(&mut ram).unwrap();
         assert_eq!(block_on(ram.read32(Addr(0x200))), 11, "amoadd with aq/rl set still adds");
     }
 }
