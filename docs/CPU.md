@@ -321,6 +321,10 @@ pub enum Load {
     W,
     Bu,
     Hu,
+    /// `ld`: eight bytes. RV64 only — a thirty-two-bit register cannot hold the answer.
+    D,
+    /// `lwu`: four bytes, zero-extended to the word. RV64 only.
+    Wu,
 }
 
 /// The three integer stores.
@@ -329,6 +333,8 @@ pub enum Store {
     B,
     H,
     W,
+    /// `sd`: eight bytes. RV64 only.
+    D,
 }
 
 /// Register-immediate arithmetic.
@@ -340,6 +346,8 @@ pub enum AluImm {
     Xor,
     Or,
     And,
+    /// `addiw`: an add at thirty-two bits, sign-extended back to the word. RV64 only.
+    Addw,
 }
 
 /// The three register-immediate shifts, whose immediate is a 5-bit amount rather than a
@@ -349,6 +357,10 @@ pub enum Shift {
     Sll,
     Srl,
     Sra,
+    /// The word forms: a five-bit amount, and a thirty-two-bit result sign-extended. RV64 only.
+    Sllw,
+    Srlw,
+    Sraw,
 }
 
 /// Register-register arithmetic, including the three shifts.
@@ -364,6 +376,13 @@ pub enum Alu {
     Sra,
     Or,
     And,
+    /// The word forms, whose operation happens at thirty-two bits and whose answer is
+    /// sign-extended to the word. RV64 only.
+    Addw,
+    Subw,
+    Sllw,
+    Srlw,
+    Sraw,
 }
 
 /// The A extension: load-reserved, store-conditional, and the atomics.
@@ -384,6 +403,18 @@ pub enum Amo {
     Max,
     Minu,
     Maxu,
+    /// The doubleword forms: the same operations on eight bytes. RV64 only.
+    LrD,
+    ScD,
+    SwapD,
+    AddD,
+    XorD,
+    AndD,
+    OrD,
+    MinD,
+    MaxD,
+    MinuD,
+    MaxuD,
 }
 
 /// The M extension: multiply and divide.
@@ -400,6 +431,12 @@ pub enum Mul {
     Divu,
     Rem,
     Remu,
+    /// The word forms of the M extension, at thirty-two bits and sign-extended. RV64 only.
+    Mulw,
+    Divw,
+    Divuw,
+    Remw,
+    Remuw,
 }
 
 /// The six CSR instructions. `i` on the end means the source is a five-bit immediate rather than
@@ -466,6 +503,8 @@ impl Load {
             Load::W => "lw",
             Load::Bu => "lbu",
             Load::Hu => "lhu",
+            Load::D => "ld",
+            Load::Wu => "lwu",
         }
     }
 }
@@ -477,6 +516,7 @@ impl Store {
             Store::B => "sb",
             Store::H => "sh",
             Store::W => "sw",
+            Store::D => "sd",
         }
     }
 }
@@ -491,6 +531,7 @@ impl AluImm {
             AluImm::Xor => "xori",
             AluImm::Or => "ori",
             AluImm::And => "andi",
+            AluImm::Addw => "addiw",
         }
     }
 }
@@ -502,6 +543,9 @@ impl Shift {
             Shift::Sll => "slli",
             Shift::Srl => "srli",
             Shift::Sra => "srai",
+            Shift::Sllw => "slliw",
+            Shift::Srlw => "srliw",
+            Shift::Sraw => "sraiw",
         }
     }
 }
@@ -520,6 +564,11 @@ impl Alu {
             Alu::Sra => "sra",
             Alu::Or => "or",
             Alu::And => "and",
+            Alu::Addw => "addw",
+            Alu::Subw => "subw",
+            Alu::Sllw => "sllw",
+            Alu::Srlw => "srlw",
+            Alu::Sraw => "sraw",
         }
     }
 }
@@ -536,6 +585,11 @@ impl Mul {
             Mul::Divu => "divu",
             Mul::Rem => "rem",
             Mul::Remu => "remu",
+            Mul::Mulw => "mulw",
+            Mul::Divw => "divw",
+            Mul::Divuw => "divuw",
+            Mul::Remw => "remw",
+            Mul::Remuw => "remuw",
         }
     }
 }
@@ -785,6 +839,17 @@ impl Amo {
             Amo::Max => "amomax.w",
             Amo::Minu => "amominu.w",
             Amo::Maxu => "amomaxu.w",
+            Amo::LrD => "lr.d",
+            Amo::ScD => "sc.d",
+            Amo::SwapD => "amoswap.d",
+            Amo::AddD => "amoadd.d",
+            Amo::XorD => "amoxor.d",
+            Amo::AndD => "amoand.d",
+            Amo::OrD => "amoor.d",
+            Amo::MinD => "amomin.d",
+            Amo::MaxD => "amomax.d",
+            Amo::MinuD => "amominu.d",
+            Amo::MaxuD => "amomaxu.d",
         }
     }
 
@@ -802,7 +867,36 @@ impl Amo {
             Amo::Max => 0b10100,
             Amo::Minu => 0b11000,
             Amo::Maxu => 0b11100,
+            Amo::LrD => 0b00010,
+            Amo::ScD => 0b00011,
+            Amo::SwapD => 0b00001,
+            Amo::AddD => 0b00000,
+            Amo::XorD => 0b00100,
+            Amo::OrD => 0b01000,
+            Amo::AndD => 0b01100,
+            Amo::MinD => 0b10000,
+            Amo::MaxD => 0b10100,
+            Amo::MinuD => 0b11000,
+            Amo::MaxuD => 0b11100,
         }
+    }
+
+    /// True for the doubleword forms, whose answer does not fit a thirty-two-bit register file.
+    pub const fn wide(self) -> bool {
+        matches!(
+            self,
+            Amo::LrD
+                | Amo::ScD
+                | Amo::SwapD
+                | Amo::AddD
+                | Amo::XorD
+                | Amo::AndD
+                | Amo::OrD
+                | Amo::MinD
+                | Amo::MaxD
+                | Amo::MinuD
+                | Amo::MaxuD
+        )
     }
 }
 
@@ -868,123 +962,248 @@ impl core::fmt::Display for Op {
 ```
 
 ```rust
+
+const CLASS_LUI: Class = Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]);
+const CLASS_AUIPC: Class = Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]);
+const CLASS_JAL: Class = Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]);
+const CLASS_JALR: Class = Class::new(0b1100111, Format::I, &[f3(Op::Jump(Jump::Jalr), 0)]);
+const CLASS_BRANCH: Class = Class::new(
+    0b1100011,
+    Format::B,
+    &[
+        f3(Op::Branch(Branch::Eq), 0),
+        f3(Op::Branch(Branch::Ne), 1),
+        f3(Op::Branch(Branch::Lt), 4),
+        f3(Op::Branch(Branch::Ge), 5),
+        f3(Op::Branch(Branch::Ltu), 6),
+        f3(Op::Branch(Branch::Geu), 7),
+    ],
+);
+
+/// The five loads a thirty-two-bit word has. `dle`/`lwu` are one value away, and the class is
+/// repeated rather than merged because an opcode's rows are a slice, not a concatenation.
+const CLASS_LOAD32: Class = Class::new(
+    0b0000011,
+    Format::I,
+    &[
+        f3(Op::Load(Load::B), 0),
+        f3(Op::Load(Load::H), 1),
+        f3(Op::Load(Load::W), 2),
+        f3(Op::Load(Load::Bu), 4),
+        f3(Op::Load(Load::Hu), 5),
+    ],
+);
+
+/// The same class with the two loads only a sixty-four-bit word has.
+const CLASS_LOAD64: Class = Class::new(
+    0b0000011,
+    Format::I,
+    &[
+        f3(Op::Load(Load::B), 0),
+        f3(Op::Load(Load::H), 1),
+        f3(Op::Load(Load::W), 2),
+        f3(Op::Load(Load::D), 3),
+        f3(Op::Load(Load::Bu), 4),
+        f3(Op::Load(Load::Hu), 5),
+        f3(Op::Load(Load::Wu), 6),
+    ],
+);
+
+const CLASS_STORE32: Class = Class::new(
+    0b0100011,
+    Format::S,
+    &[
+        f3(Op::Store(Store::B), 0),
+        f3(Op::Store(Store::H), 1),
+        f3(Op::Store(Store::W), 2),
+    ],
+);
+
+const CLASS_STORE64: Class = Class::new(
+    0b0100011,
+    Format::S,
+    &[
+        f3(Op::Store(Store::B), 0),
+        f3(Op::Store(Store::H), 1),
+        f3(Op::Store(Store::W), 2),
+        f3(Op::Store(Store::D), 3),
+    ],
+);
+
+const CLASS_ALU_IMM: Class = Class::new(
+    0b0010011,
+    Format::I,
+    &[
+        f3(Op::AluImm(AluImm::Add), 0),
+        f3(Op::AluImm(AluImm::Slt), 2),
+        f3(Op::AluImm(AluImm::Sltu), 3),
+        f3(Op::AluImm(AluImm::Xor), 4),
+        f3(Op::AluImm(AluImm::Or), 6),
+        f3(Op::AluImm(AluImm::And), 7),
+        f7(Op::Shift(Shift::Sll), 1, 0b0000000),
+        f7(Op::Shift(Shift::Srl), 5, 0b0000000),
+        f7(Op::Shift(Shift::Sra), 5, 0b0100000),
+    ],
+);
+
+/// OP-IMM-32: the immediate forms whose answer is thirty-two bits sign-extended.
+const CLASS_ALU_IMM_W: Class = Class::new(
+    0b0011011,
+    Format::I,
+    &[
+        f3(Op::AluImm(AluImm::Addw), 0),
+        f7(Op::Shift(Shift::Sllw), 1, 0b0000000),
+        f7(Op::Shift(Shift::Srlw), 5, 0b0000000),
+        f7(Op::Shift(Shift::Sraw), 5, 0b0100000),
+    ],
+);
+
+const CLASS_ALU: Class = Class::new(
+    0b0110011,
+    Format::R,
+    &[
+        f7(Op::Alu(Alu::Add), 0, 0b0000000),
+        f7(Op::Alu(Alu::Sub), 0, 0b0100000),
+        f7(Op::Alu(Alu::Sll), 1, 0b0000000),
+        f7(Op::Alu(Alu::Slt), 2, 0b0000000),
+        f7(Op::Alu(Alu::Sltu), 3, 0b0000000),
+        f7(Op::Alu(Alu::Xor), 4, 0b0000000),
+        f7(Op::Alu(Alu::Srl), 5, 0b0000000),
+        f7(Op::Alu(Alu::Sra), 5, 0b0100000),
+        f7(Op::Alu(Alu::Or), 6, 0b0000000),
+        f7(Op::Alu(Alu::And), 7, 0b0000000),
+        // The M extension shares the R-type opcode: one funct7, eight funct3 values.
+        f7(Op::Mul(Mul::Mul), 0, 0b0000001),
+        f7(Op::Mul(Mul::Mulh), 1, 0b0000001),
+        f7(Op::Mul(Mul::Mulhsu), 2, 0b0000001),
+        f7(Op::Mul(Mul::Mulhu), 3, 0b0000001),
+        f7(Op::Mul(Mul::Div), 4, 0b0000001),
+        f7(Op::Mul(Mul::Divu), 5, 0b0000001),
+        f7(Op::Mul(Mul::Rem), 6, 0b0000001),
+        f7(Op::Mul(Mul::Remu), 7, 0b0000001),
+    ],
+);
+
+/// OP-32: the register forms whose answer is thirty-two bits sign-extended.
+const CLASS_ALU_W: Class = Class::new(
+    0b0111011,
+    Format::R,
+    &[
+        f7(Op::Alu(Alu::Addw), 0, 0b0000000),
+        f7(Op::Alu(Alu::Subw), 0, 0b0100000),
+        f7(Op::Alu(Alu::Sllw), 1, 0b0000000),
+        f7(Op::Alu(Alu::Srlw), 5, 0b0000000),
+        f7(Op::Alu(Alu::Sraw), 5, 0b0100000),
+        f7(Op::Mul(Mul::Mulw), 0, 0b0000001),
+        f7(Op::Mul(Mul::Divw), 4, 0b0000001),
+        f7(Op::Mul(Mul::Divuw), 5, 0b0000001),
+        f7(Op::Mul(Mul::Remw), 6, 0b0000001),
+        f7(Op::Mul(Mul::Remuw), 7, 0b0000001),
+    ],
+);
+
+/// The A extension: funct3 010 selects word-sized atomics; funct5 names the operation.
+const CLASS_AMO32: Class = Class::new(
+    0b0101111,
+    Format::R,
+    &[
+        f5(Op::Amo(Amo::Lr), 2, 0b00010),
+        f5(Op::Amo(Amo::Sc), 2, 0b00011),
+        f5(Op::Amo(Amo::Swap), 2, 0b00001),
+        f5(Op::Amo(Amo::Add), 2, 0b00000),
+        f5(Op::Amo(Amo::Xor), 2, 0b00100),
+        f5(Op::Amo(Amo::And), 2, 0b01100),
+        f5(Op::Amo(Amo::Or), 2, 0b01000),
+        f5(Op::Amo(Amo::Min), 2, 0b10000),
+        f5(Op::Amo(Amo::Max), 2, 0b10100),
+        f5(Op::Amo(Amo::Minu), 2, 0b11000),
+        f5(Op::Amo(Amo::Maxu), 2, 0b11100),
+    ],
+);
+
+/// The same operations on eight bytes: funct3 011 is the doubleword form of every one of them.
+const CLASS_AMO64: Class = Class::new(
+    0b0101111,
+    Format::R,
+    &[
+        f5(Op::Amo(Amo::LrD), 3, 0b00010),
+        f5(Op::Amo(Amo::ScD), 3, 0b00011),
+        f5(Op::Amo(Amo::SwapD), 3, 0b00001),
+        f5(Op::Amo(Amo::AddD), 3, 0b00000),
+        f5(Op::Amo(Amo::XorD), 3, 0b00100),
+        f5(Op::Amo(Amo::AndD), 3, 0b01100),
+        f5(Op::Amo(Amo::OrD), 3, 0b01000),
+        f5(Op::Amo(Amo::MinD), 3, 0b10000),
+        f5(Op::Amo(Amo::MaxD), 3, 0b10100),
+        f5(Op::Amo(Amo::MinuD), 3, 0b11000),
+        f5(Op::Amo(Amo::MaxuD), 3, 0b11100),
+    ],
+);
+
+const CLASS_FENCE: Class = Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]);
+
+/// The privileged opcode. Zicsr joins this class in M1:
+///   f3(Op::csrrw, 1), f3(Op::csrrws, 2), ...
+const CLASS_SYSTEM: Class = Class::new(
+    0b1110011,
+    Format::I,
+    &[
+        imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
+        imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
+        imm(Op::Misc(Misc::Mret), 0, 0b0011000, 2),
+        // Zicsr: funct3 alone decides — funct7 is part of the CSR address, so these rows
+        // must not constrain it.
+        f3(Op::Csr(CsrOp::Rw), 1),
+        f3(Op::Csr(CsrOp::Rs), 2),
+        f3(Op::Csr(CsrOp::Rc), 3),
+        f3(Op::Csr(CsrOp::Rwi), 5),
+        f3(Op::Csr(CsrOp::Rsi), 6),
+        f3(Op::Csr(CsrOp::Rci), 7),
+    ],
+);
+
+/// Every instruction this machine decodes: RV32I, then the M extension sharing the R-type
+/// opcode, then Zicsr and the privileged returns in the class the ISA gives them.
+///
+/// Reading it: one line per class, one line per instruction inside the class. Adding an
+/// extension is a row here — the decoder is a search over this data and never changes.
 pub const RV32IM: &[Class] = &[
-    Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]),
-    Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]),
-    Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]),
-    Class::new(0b1100111, Format::I, &[f3(Op::Jump(Jump::Jalr), 0)]),
-    Class::new(
-        0b1100011,
-        Format::B,
-        &[
-            f3(Op::Branch(Branch::Eq), 0),
-            f3(Op::Branch(Branch::Ne), 1),
-            f3(Op::Branch(Branch::Lt), 4),
-            f3(Op::Branch(Branch::Ge), 5),
-            f3(Op::Branch(Branch::Ltu), 6),
-            f3(Op::Branch(Branch::Geu), 7),
-        ],
-    ),
-    Class::new(
-        0b0000011,
-        Format::I,
-        &[
-            f3(Op::Load(Load::B), 0),
-            f3(Op::Load(Load::H), 1),
-            f3(Op::Load(Load::W), 2),
-            f3(Op::Load(Load::Bu), 4),
-            f3(Op::Load(Load::Hu), 5),
-        ],
-    ),
-    Class::new(
-        0b0100011,
-        Format::S,
-        &[
-            f3(Op::Store(Store::B), 0),
-            f3(Op::Store(Store::H), 1),
-            f3(Op::Store(Store::W), 2),
-        ],
-    ),
-    Class::new(
-        0b0010011,
-        Format::I,
-        &[
-            f3(Op::AluImm(AluImm::Add), 0),
-            f3(Op::AluImm(AluImm::Slt), 2),
-            f3(Op::AluImm(AluImm::Sltu), 3),
-            f3(Op::AluImm(AluImm::Xor), 4),
-            f3(Op::AluImm(AluImm::Or), 6),
-            f3(Op::AluImm(AluImm::And), 7),
-            f7(Op::Shift(Shift::Sll), 1, 0b0000000),
-            f7(Op::Shift(Shift::Srl), 5, 0b0000000),
-            f7(Op::Shift(Shift::Sra), 5, 0b0100000),
-        ],
-    ),
-    Class::new(
-        0b0110011,
-        Format::R,
-        &[
-            f7(Op::Alu(Alu::Add), 0, 0b0000000),
-            f7(Op::Alu(Alu::Sub), 0, 0b0100000),
-            f7(Op::Alu(Alu::Sll), 1, 0b0000000),
-            f7(Op::Alu(Alu::Slt), 2, 0b0000000),
-            f7(Op::Alu(Alu::Sltu), 3, 0b0000000),
-            f7(Op::Alu(Alu::Xor), 4, 0b0000000),
-            f7(Op::Alu(Alu::Srl), 5, 0b0000000),
-            f7(Op::Alu(Alu::Sra), 5, 0b0100000),
-            f7(Op::Alu(Alu::Or), 6, 0b0000000),
-            f7(Op::Alu(Alu::And), 7, 0b0000000),
-            // The M extension shares the R-type opcode: one funct7, eight funct3 values.
-            f7(Op::Mul(Mul::Mul), 0, 0b0000001),
-            f7(Op::Mul(Mul::Mulh), 1, 0b0000001),
-            f7(Op::Mul(Mul::Mulhsu), 2, 0b0000001),
-            f7(Op::Mul(Mul::Mulhu), 3, 0b0000001),
-            f7(Op::Mul(Mul::Div), 4, 0b0000001),
-            f7(Op::Mul(Mul::Divu), 5, 0b0000001),
-            f7(Op::Mul(Mul::Rem), 6, 0b0000001),
-            f7(Op::Mul(Mul::Remu), 7, 0b0000001),
-        ],
-    ),
-    // The A extension: funct3 010 selects word-sized atomics; funct5 names the operation.
-    Class::new(
-        0b0101111,
-        Format::R,
-        &[
-            f5(Op::Amo(Amo::Lr), 2, 0b00010),
-            f5(Op::Amo(Amo::Sc), 2, 0b00011),
-            f5(Op::Amo(Amo::Swap), 2, 0b00001),
-            f5(Op::Amo(Amo::Add), 2, 0b00000),
-            f5(Op::Amo(Amo::Xor), 2, 0b00100),
-            f5(Op::Amo(Amo::And), 2, 0b01100),
-            f5(Op::Amo(Amo::Or), 2, 0b01000),
-            f5(Op::Amo(Amo::Min), 2, 0b10000),
-            f5(Op::Amo(Amo::Max), 2, 0b10100),
-            f5(Op::Amo(Amo::Minu), 2, 0b11000),
-            f5(Op::Amo(Amo::Maxu), 2, 0b11100),
-        ],
-    ),
-    Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]),
-    // The privileged opcode. Zicsr joins this class in M1:
-    //   f3(Op::csrrw, 1), f3(Op::csrrs, 2), f3(Op::csrrc, 3),
-    //   f3(Op::csrrwi, 5), f3(Op::csrrsi, 6), f3(Op::csrrci, 7),
-    //   imm(Op::mret, 0, 0b0011000, 2), imm(Op::wfi, 0, 0b0001000, 5),
-    Class::new(
-        0b1110011,
-        Format::I,
-        &[
-            imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
-            imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
-            imm(Op::Misc(Misc::Mret), 0, 0b0011000, 2),
-            // Zicsr: funct3 alone decides — funct7 is part of the CSR address, so these rows
-            // must not constrain it.
-            f3(Op::Csr(CsrOp::Rw), 1),
-            f3(Op::Csr(CsrOp::Rs), 2),
-            f3(Op::Csr(CsrOp::Rc), 3),
-            f3(Op::Csr(CsrOp::Rwi), 5),
-            f3(Op::Csr(CsrOp::Rsi), 6),
-            f3(Op::Csr(CsrOp::Rci), 7),
-        ],
-    ),
+    CLASS_LUI,
+    CLASS_AUIPC,
+    CLASS_JAL,
+    CLASS_JALR,
+    CLASS_BRANCH,
+    CLASS_LOAD32,
+    CLASS_STORE32,
+    CLASS_ALU_IMM,
+    CLASS_ALU,
+    CLASS_AMO32,
+    CLASS_FENCE,
+    CLASS_SYSTEM,
+];
+
+/// `RV64IM`: the same machine with a sixty-four-bit word.
+///
+/// Twelve rows are new — `ld`, `sd`, `lwu`, `addiw`, `slliw`, `srliw`, `sraiw`, `mulw`, `divw`,
+/// `divuw`, `remw`, `remuw` — plus the ten OP-32 arithmetic forms and the eleven `.d` atomics
+/// that a table without them could not call RV64IM. Nothing above this line is new code: the
+/// rows are data, and the classes that did not change are the same consts.
+pub const RV64IM: &[Class] = &[
+    CLASS_LUI,
+    CLASS_AUIPC,
+    CLASS_JAL,
+    CLASS_JALR,
+    CLASS_BRANCH,
+    CLASS_LOAD64,
+    CLASS_STORE64,
+    CLASS_ALU_IMM,
+    CLASS_ALU_IMM_W,
+    CLASS_ALU,
+    CLASS_ALU_W,
+    CLASS_AMO32,
+    CLASS_AMO64,
+    CLASS_FENCE,
+    CLASS_SYSTEM,
 ];
 
 ```

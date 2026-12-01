@@ -135,6 +135,10 @@ pub enum Load {
     W,
     Bu,
     Hu,
+    /// `ld`: eight bytes. RV64 only — a thirty-two-bit register cannot hold the answer.
+    D,
+    /// `lwu`: four bytes, zero-extended to the word. RV64 only.
+    Wu,
 }
 
 /// The three integer stores.
@@ -143,6 +147,8 @@ pub enum Store {
     B,
     H,
     W,
+    /// `sd`: eight bytes. RV64 only.
+    D,
 }
 
 /// Register-immediate arithmetic.
@@ -154,6 +160,8 @@ pub enum AluImm {
     Xor,
     Or,
     And,
+    /// `addiw`: an add at thirty-two bits, sign-extended back to the word. RV64 only.
+    Addw,
 }
 
 /// The three register-immediate shifts, whose immediate is a 5-bit amount rather than a
@@ -163,6 +171,10 @@ pub enum Shift {
     Sll,
     Srl,
     Sra,
+    /// The word forms: a five-bit amount, and a thirty-two-bit result sign-extended. RV64 only.
+    Sllw,
+    Srlw,
+    Sraw,
 }
 
 /// Register-register arithmetic, including the three shifts.
@@ -178,6 +190,13 @@ pub enum Alu {
     Sra,
     Or,
     And,
+    /// The word forms, whose operation happens at thirty-two bits and whose answer is
+    /// sign-extended to the word. RV64 only.
+    Addw,
+    Subw,
+    Sllw,
+    Srlw,
+    Sraw,
 }
 
 /// The A extension: load-reserved, store-conditional, and the atomics.
@@ -198,6 +217,18 @@ pub enum Amo {
     Max,
     Minu,
     Maxu,
+    /// The doubleword forms: the same operations on eight bytes. RV64 only.
+    LrD,
+    ScD,
+    SwapD,
+    AddD,
+    XorD,
+    AndD,
+    OrD,
+    MinD,
+    MaxD,
+    MinuD,
+    MaxuD,
 }
 
 /// The M extension: multiply and divide.
@@ -214,6 +245,12 @@ pub enum Mul {
     Divu,
     Rem,
     Remu,
+    /// The word forms of the M extension, at thirty-two bits and sign-extended. RV64 only.
+    Mulw,
+    Divw,
+    Divuw,
+    Remw,
+    Remuw,
 }
 
 /// The six CSR instructions. `i` on the end means the source is a five-bit immediate rather than
@@ -280,6 +317,8 @@ impl Load {
             Load::W => "lw",
             Load::Bu => "lbu",
             Load::Hu => "lhu",
+            Load::D => "ld",
+            Load::Wu => "lwu",
         }
     }
 }
@@ -291,6 +330,7 @@ impl Store {
             Store::B => "sb",
             Store::H => "sh",
             Store::W => "sw",
+            Store::D => "sd",
         }
     }
 }
@@ -305,6 +345,7 @@ impl AluImm {
             AluImm::Xor => "xori",
             AluImm::Or => "ori",
             AluImm::And => "andi",
+            AluImm::Addw => "addiw",
         }
     }
 }
@@ -316,6 +357,9 @@ impl Shift {
             Shift::Sll => "slli",
             Shift::Srl => "srli",
             Shift::Sra => "srai",
+            Shift::Sllw => "slliw",
+            Shift::Srlw => "srliw",
+            Shift::Sraw => "sraiw",
         }
     }
 }
@@ -334,6 +378,11 @@ impl Alu {
             Alu::Sra => "sra",
             Alu::Or => "or",
             Alu::And => "and",
+            Alu::Addw => "addw",
+            Alu::Subw => "subw",
+            Alu::Sllw => "sllw",
+            Alu::Srlw => "srlw",
+            Alu::Sraw => "sraw",
         }
     }
 }
@@ -350,6 +399,11 @@ impl Mul {
             Mul::Divu => "divu",
             Mul::Rem => "rem",
             Mul::Remu => "remu",
+            Mul::Mulw => "mulw",
+            Mul::Divw => "divw",
+            Mul::Divuw => "divuw",
+            Mul::Remw => "remw",
+            Mul::Remuw => "remuw",
         }
     }
 }
@@ -599,6 +653,17 @@ impl Amo {
             Amo::Max => "amomax.w",
             Amo::Minu => "amominu.w",
             Amo::Maxu => "amomaxu.w",
+            Amo::LrD => "lr.d",
+            Amo::ScD => "sc.d",
+            Amo::SwapD => "amoswap.d",
+            Amo::AddD => "amoadd.d",
+            Amo::XorD => "amoxor.d",
+            Amo::AndD => "amoand.d",
+            Amo::OrD => "amoor.d",
+            Amo::MinD => "amomin.d",
+            Amo::MaxD => "amomax.d",
+            Amo::MinuD => "amominu.d",
+            Amo::MaxuD => "amomaxu.d",
         }
     }
 
@@ -616,7 +681,36 @@ impl Amo {
             Amo::Max => 0b10100,
             Amo::Minu => 0b11000,
             Amo::Maxu => 0b11100,
+            Amo::LrD => 0b00010,
+            Amo::ScD => 0b00011,
+            Amo::SwapD => 0b00001,
+            Amo::AddD => 0b00000,
+            Amo::XorD => 0b00100,
+            Amo::OrD => 0b01000,
+            Amo::AndD => 0b01100,
+            Amo::MinD => 0b10000,
+            Amo::MaxD => 0b10100,
+            Amo::MinuD => 0b11000,
+            Amo::MaxuD => 0b11100,
         }
+    }
+
+    /// True for the doubleword forms, whose answer does not fit a thirty-two-bit register file.
+    pub const fn wide(self) -> bool {
+        matches!(
+            self,
+            Amo::LrD
+                | Amo::ScD
+                | Amo::SwapD
+                | Amo::AddD
+                | Amo::XorD
+                | Amo::AndD
+                | Amo::OrD
+                | Amo::MinD
+                | Amo::MaxD
+                | Amo::MinuD
+                | Amo::MaxuD
+        )
     }
 }
 
@@ -856,6 +950,17 @@ macro_rules! arithmetic {
             pub const MAX: Word = Word::MAX;
             /// The bit that makes a word negative.
             pub const SIGN: Word = 1 << (BITS - 1);
+            /// The low half of a word, which is the operand of a word form.
+            const fn half(v: Word) -> u32 {
+                v as u32
+            }
+
+            /// A thirty-two-bit answer, sign-extended back to the word. At thirty-two bits the
+            /// truncation and the extension are both the identity, so this is the truth at
+            /// either width and the word forms are one body rather than two.
+            const fn widen(v: u32) -> Word {
+                v as i32 as Word
+            }
 
             /// The ten register-register operators, in one place.
             ///
@@ -874,6 +979,13 @@ macro_rules! arithmetic {
                     Alu::Sra => ((a as Signed) >> (b & SHIFT_MASK)) as Word,
                     Alu::Or => a | b,
                     Alu::And => a & b,
+                    // The word forms: thirty-two bits of arithmetic, five bits of amount, and the
+                    // answer sign-extended back to the word.
+                    Alu::Addw => widen(half(a).wrapping_add(half(b))),
+                    Alu::Subw => widen(half(a).wrapping_sub(half(b))),
+                    Alu::Sllw => widen(half(a) << (half(b) & 0x1f)),
+                    Alu::Srlw => widen(half(a) >> (half(b) & 0x1f)),
+                    Alu::Sraw => widen(((half(a) as i32) >> (half(b) & 0x1f)) as u32),
                 }
             }
 
@@ -888,6 +1000,7 @@ macro_rules! arithmetic {
                     AluImm::Xor => a ^ (imm as Word),
                     AluImm::Or => a | (imm as Word),
                     AluImm::And => a & (imm as Word),
+                    AluImm::Addw => widen(half(a).wrapping_add(imm as u32)),
                 }
             }
 
@@ -897,6 +1010,10 @@ macro_rules! arithmetic {
                     Shift::Sll => a << (shamt & SHIFT_MASK),
                     Shift::Srl => a >> (shamt & SHIFT_MASK),
                     Shift::Sra => ((a as Signed) >> (shamt & SHIFT_MASK)) as Word,
+                    // The word forms take a five-bit amount at either width.
+                    Shift::Sllw => widen(half(a) << (half(shamt) & 0x1f)),
+                    Shift::Srlw => widen(half(a) >> (half(shamt) & 0x1f)),
+                    Shift::Sraw => widen(((half(a) as i32) >> (half(shamt) & 0x1f)) as u32),
                 }
             }
 
@@ -937,6 +1054,39 @@ macro_rules! arithmetic {
                             a % b
                         }
                     }
+                    // The word forms, at thirty-two bits with the same two rules of totality.
+                    Mul::Mulw => widen(half(a).wrapping_mul(half(b))),
+                    Mul::Divw => widen(div32(half(a), half(b))),
+                    Mul::Divuw => widen(if half(b) == 0 {
+                        u32::MAX
+                    } else {
+                        half(a) / half(b)
+                    }),
+                    Mul::Remw => widen(rem32(half(a), half(b))),
+                    Mul::Remuw => widen(if half(b) == 0 {
+                        half(a)
+                    } else {
+                        half(a) % half(b)
+                    }),
+                }
+            }
+
+            /// Division at thirty-two bits, for the word forms: MIN / -1 wraps and x / 0 is -1.
+            const fn div32(a: u32, b: u32) -> u32 {
+                match (a, b) {
+                    (_, 0) => u32::MAX,
+                    (x, y) if x == 0x8000_0000 && y == u32::MAX => 0x8000_0000,
+                    (x, y) => ((x as i32) / (y as i32)) as u32,
+                }
+            }
+
+            /// And the remainder, which follows the dividend and is the dividend when dividing
+            /// by zero.
+            const fn rem32(a: u32, b: u32) -> u32 {
+                match (a, b) {
+                    (x, 0) => x,
+                    (x, y) if x == 0x8000_0000 && y == u32::MAX => 0,
+                    (x, y) => ((x as i32) % (y as i32)) as u32,
                 }
             }
 
@@ -1213,9 +1363,21 @@ impl Instr {
 
 /// Where an instruction lives: its opcode, its format, and the discriminator bits to write.
 const fn encoding(op: Op) -> Option<(Word, Format, Word, Word, Word)> {
+    // Both tables, in order: an instruction's encoding does not depend on which ISA names it,
+    // and a word form is only in the second one.
+    match encoding_in(RV32IM, op) {
+        Some(found) => Some(found),
+        None => encoding_in(RV64IM, op),
+    }
+}
+
+const fn encoding_in(
+    table: &[Class],
+    op: Op,
+) -> Option<(Word, Format, Word, Word, Word)> {
     let mut c = 0;
-    while c < RV32IM.len() {
-        let class = RV32IM[c];
+    while c < table.len() {
+        let class = table[c];
         let mut r = 0;
         while r < class.rows.len() {
             let row = class.rows[r];
@@ -1260,6 +1422,18 @@ const fn csr_write(k: CsrOp, old: Word, value: Word) -> Word {
 /// answer: a row reached here that the table does not describe.
 const fn unreachable_is_a_table_bug() -> Word {
     panic!("lr/sc handled above")
+}
+
+/// The sixty-four-bit forms of a table this machine decodes but cannot hold. `Cpu` is one width —
+/// thirty-two bits — so `ld`, `sd` and the `.d` atomics are decoded, encoded and rendered, and
+/// executing one is a named failure rather than a silently truncated answer.
+const fn needs_a_wider_machine() -> Word {
+    panic!("this instruction needs a register file wider than the one this Cpu has")
+}
+
+/// The same failure where the arm has no answer to give.
+const fn needs_a_wider_machine_here() {
+    let _ = needs_a_wider_machine();
 }
 
 /// `Op` has no `==` at const time, so the comparison is spelled out.
@@ -1396,11 +1570,11 @@ impl core::fmt::Display for Instr {
                 write!(f, "{} {}, {}, {}", k.name(), rd, rs1, rs2)
             }
             Instr::Amo {
-                k: Amo::Lr,
+                k,
                 rd,
                 rs1,
                 ..
-            } => write!(f, "lr.w {}, ({})", rd, rs1),
+            } if matches!(k, Amo::Lr | Amo::LrD) => write!(f, "{} {}, ({})", k.name(), rd, rs1),
             Instr::Amo { k, rd, rs1, rs2 } => {
                 write!(f, "{} {}, {}, ({})", k.name(), rd, rs2, rs1)
             }
@@ -1573,137 +1747,262 @@ pub const fn imm(op: Op, funct3: Word, funct7: Word, imm: Word) -> Row {
     }
 }
 
-/// Every instruction the machine decodes, once per opcode class: the 40 of RV32I, then the
-/// 8 of the M extension sharing the R-type opcode.
-///
-/// Reading it: one line per class (opcode, format, rows), one line per instruction. Adding an
-/// extension is a row here — the decoder is a search over this data and never changes. M1's
-/// Zicsr and the privileged returns land in the `0b1110011` class beside `ecall`, because that
-/// is the opcode the ISA gives them.
+// One const per opcode class. The rows that do not change are written once and named, so the
+// second table cannot disagree with the first about what the two ISAs share.
 // region: table
+
+const CLASS_LUI: Class = Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]);
+const CLASS_AUIPC: Class = Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]);
+const CLASS_JAL: Class = Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]);
+const CLASS_JALR: Class = Class::new(0b1100111, Format::I, &[f3(Op::Jump(Jump::Jalr), 0)]);
+const CLASS_BRANCH: Class = Class::new(
+    0b1100011,
+    Format::B,
+    &[
+        f3(Op::Branch(Branch::Eq), 0),
+        f3(Op::Branch(Branch::Ne), 1),
+        f3(Op::Branch(Branch::Lt), 4),
+        f3(Op::Branch(Branch::Ge), 5),
+        f3(Op::Branch(Branch::Ltu), 6),
+        f3(Op::Branch(Branch::Geu), 7),
+    ],
+);
+
+/// The five loads a thirty-two-bit word has. `dle`/`lwu` are one value away, and the class is
+/// repeated rather than merged because an opcode's rows are a slice, not a concatenation.
+const CLASS_LOAD32: Class = Class::new(
+    0b0000011,
+    Format::I,
+    &[
+        f3(Op::Load(Load::B), 0),
+        f3(Op::Load(Load::H), 1),
+        f3(Op::Load(Load::W), 2),
+        f3(Op::Load(Load::Bu), 4),
+        f3(Op::Load(Load::Hu), 5),
+    ],
+);
+
+/// The same class with the two loads only a sixty-four-bit word has.
+const CLASS_LOAD64: Class = Class::new(
+    0b0000011,
+    Format::I,
+    &[
+        f3(Op::Load(Load::B), 0),
+        f3(Op::Load(Load::H), 1),
+        f3(Op::Load(Load::W), 2),
+        f3(Op::Load(Load::D), 3),
+        f3(Op::Load(Load::Bu), 4),
+        f3(Op::Load(Load::Hu), 5),
+        f3(Op::Load(Load::Wu), 6),
+    ],
+);
+
+const CLASS_STORE32: Class = Class::new(
+    0b0100011,
+    Format::S,
+    &[
+        f3(Op::Store(Store::B), 0),
+        f3(Op::Store(Store::H), 1),
+        f3(Op::Store(Store::W), 2),
+    ],
+);
+
+const CLASS_STORE64: Class = Class::new(
+    0b0100011,
+    Format::S,
+    &[
+        f3(Op::Store(Store::B), 0),
+        f3(Op::Store(Store::H), 1),
+        f3(Op::Store(Store::W), 2),
+        f3(Op::Store(Store::D), 3),
+    ],
+);
+
+const CLASS_ALU_IMM: Class = Class::new(
+    0b0010011,
+    Format::I,
+    &[
+        f3(Op::AluImm(AluImm::Add), 0),
+        f3(Op::AluImm(AluImm::Slt), 2),
+        f3(Op::AluImm(AluImm::Sltu), 3),
+        f3(Op::AluImm(AluImm::Xor), 4),
+        f3(Op::AluImm(AluImm::Or), 6),
+        f3(Op::AluImm(AluImm::And), 7),
+        f7(Op::Shift(Shift::Sll), 1, 0b0000000),
+        f7(Op::Shift(Shift::Srl), 5, 0b0000000),
+        f7(Op::Shift(Shift::Sra), 5, 0b0100000),
+    ],
+);
+
+/// OP-IMM-32: the immediate forms whose answer is thirty-two bits sign-extended.
+const CLASS_ALU_IMM_W: Class = Class::new(
+    0b0011011,
+    Format::I,
+    &[
+        f3(Op::AluImm(AluImm::Addw), 0),
+        f7(Op::Shift(Shift::Sllw), 1, 0b0000000),
+        f7(Op::Shift(Shift::Srlw), 5, 0b0000000),
+        f7(Op::Shift(Shift::Sraw), 5, 0b0100000),
+    ],
+);
+
+const CLASS_ALU: Class = Class::new(
+    0b0110011,
+    Format::R,
+    &[
+        f7(Op::Alu(Alu::Add), 0, 0b0000000),
+        f7(Op::Alu(Alu::Sub), 0, 0b0100000),
+        f7(Op::Alu(Alu::Sll), 1, 0b0000000),
+        f7(Op::Alu(Alu::Slt), 2, 0b0000000),
+        f7(Op::Alu(Alu::Sltu), 3, 0b0000000),
+        f7(Op::Alu(Alu::Xor), 4, 0b0000000),
+        f7(Op::Alu(Alu::Srl), 5, 0b0000000),
+        f7(Op::Alu(Alu::Sra), 5, 0b0100000),
+        f7(Op::Alu(Alu::Or), 6, 0b0000000),
+        f7(Op::Alu(Alu::And), 7, 0b0000000),
+        // The M extension shares the R-type opcode: one funct7, eight funct3 values.
+        f7(Op::Mul(Mul::Mul), 0, 0b0000001),
+        f7(Op::Mul(Mul::Mulh), 1, 0b0000001),
+        f7(Op::Mul(Mul::Mulhsu), 2, 0b0000001),
+        f7(Op::Mul(Mul::Mulhu), 3, 0b0000001),
+        f7(Op::Mul(Mul::Div), 4, 0b0000001),
+        f7(Op::Mul(Mul::Divu), 5, 0b0000001),
+        f7(Op::Mul(Mul::Rem), 6, 0b0000001),
+        f7(Op::Mul(Mul::Remu), 7, 0b0000001),
+    ],
+);
+
+/// OP-32: the register forms whose answer is thirty-two bits sign-extended.
+const CLASS_ALU_W: Class = Class::new(
+    0b0111011,
+    Format::R,
+    &[
+        f7(Op::Alu(Alu::Addw), 0, 0b0000000),
+        f7(Op::Alu(Alu::Subw), 0, 0b0100000),
+        f7(Op::Alu(Alu::Sllw), 1, 0b0000000),
+        f7(Op::Alu(Alu::Srlw), 5, 0b0000000),
+        f7(Op::Alu(Alu::Sraw), 5, 0b0100000),
+        f7(Op::Mul(Mul::Mulw), 0, 0b0000001),
+        f7(Op::Mul(Mul::Divw), 4, 0b0000001),
+        f7(Op::Mul(Mul::Divuw), 5, 0b0000001),
+        f7(Op::Mul(Mul::Remw), 6, 0b0000001),
+        f7(Op::Mul(Mul::Remuw), 7, 0b0000001),
+    ],
+);
+
+/// The A extension: funct3 010 selects word-sized atomics; funct5 names the operation.
+const CLASS_AMO32: Class = Class::new(
+    0b0101111,
+    Format::R,
+    &[
+        f5(Op::Amo(Amo::Lr), 2, 0b00010),
+        f5(Op::Amo(Amo::Sc), 2, 0b00011),
+        f5(Op::Amo(Amo::Swap), 2, 0b00001),
+        f5(Op::Amo(Amo::Add), 2, 0b00000),
+        f5(Op::Amo(Amo::Xor), 2, 0b00100),
+        f5(Op::Amo(Amo::And), 2, 0b01100),
+        f5(Op::Amo(Amo::Or), 2, 0b01000),
+        f5(Op::Amo(Amo::Min), 2, 0b10000),
+        f5(Op::Amo(Amo::Max), 2, 0b10100),
+        f5(Op::Amo(Amo::Minu), 2, 0b11000),
+        f5(Op::Amo(Amo::Maxu), 2, 0b11100),
+    ],
+);
+
+/// The same operations on eight bytes: funct3 011 is the doubleword form of every one of them.
+const CLASS_AMO64: Class = Class::new(
+    0b0101111,
+    Format::R,
+    &[
+        f5(Op::Amo(Amo::LrD), 3, 0b00010),
+        f5(Op::Amo(Amo::ScD), 3, 0b00011),
+        f5(Op::Amo(Amo::SwapD), 3, 0b00001),
+        f5(Op::Amo(Amo::AddD), 3, 0b00000),
+        f5(Op::Amo(Amo::XorD), 3, 0b00100),
+        f5(Op::Amo(Amo::AndD), 3, 0b01100),
+        f5(Op::Amo(Amo::OrD), 3, 0b01000),
+        f5(Op::Amo(Amo::MinD), 3, 0b10000),
+        f5(Op::Amo(Amo::MaxD), 3, 0b10100),
+        f5(Op::Amo(Amo::MinuD), 3, 0b11000),
+        f5(Op::Amo(Amo::MaxuD), 3, 0b11100),
+    ],
+);
+
+const CLASS_FENCE: Class = Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]);
+
+/// The privileged opcode. Zicsr joins this class in M1:
+///   f3(Op::csrrw, 1), f3(Op::csrrws, 2), ...
+const CLASS_SYSTEM: Class = Class::new(
+    0b1110011,
+    Format::I,
+    &[
+        imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
+        imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
+        imm(Op::Misc(Misc::Mret), 0, 0b0011000, 2),
+        // Zicsr: funct3 alone decides — funct7 is part of the CSR address, so these rows
+        // must not constrain it.
+        f3(Op::Csr(CsrOp::Rw), 1),
+        f3(Op::Csr(CsrOp::Rs), 2),
+        f3(Op::Csr(CsrOp::Rc), 3),
+        f3(Op::Csr(CsrOp::Rwi), 5),
+        f3(Op::Csr(CsrOp::Rsi), 6),
+        f3(Op::Csr(CsrOp::Rci), 7),
+    ],
+);
+
+/// Every instruction this machine decodes: RV32I, then the M extension sharing the R-type
+/// opcode, then Zicsr and the privileged returns in the class the ISA gives them.
+///
+/// Reading it: one line per class, one line per instruction inside the class. Adding an
+/// extension is a row here — the decoder is a search over this data and never changes.
 pub const RV32IM: &[Class] = &[
-    Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]),
-    Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]),
-    Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]),
-    Class::new(0b1100111, Format::I, &[f3(Op::Jump(Jump::Jalr), 0)]),
-    Class::new(
-        0b1100011,
-        Format::B,
-        &[
-            f3(Op::Branch(Branch::Eq), 0),
-            f3(Op::Branch(Branch::Ne), 1),
-            f3(Op::Branch(Branch::Lt), 4),
-            f3(Op::Branch(Branch::Ge), 5),
-            f3(Op::Branch(Branch::Ltu), 6),
-            f3(Op::Branch(Branch::Geu), 7),
-        ],
-    ),
-    Class::new(
-        0b0000011,
-        Format::I,
-        &[
-            f3(Op::Load(Load::B), 0),
-            f3(Op::Load(Load::H), 1),
-            f3(Op::Load(Load::W), 2),
-            f3(Op::Load(Load::Bu), 4),
-            f3(Op::Load(Load::Hu), 5),
-        ],
-    ),
-    Class::new(
-        0b0100011,
-        Format::S,
-        &[
-            f3(Op::Store(Store::B), 0),
-            f3(Op::Store(Store::H), 1),
-            f3(Op::Store(Store::W), 2),
-        ],
-    ),
-    Class::new(
-        0b0010011,
-        Format::I,
-        &[
-            f3(Op::AluImm(AluImm::Add), 0),
-            f3(Op::AluImm(AluImm::Slt), 2),
-            f3(Op::AluImm(AluImm::Sltu), 3),
-            f3(Op::AluImm(AluImm::Xor), 4),
-            f3(Op::AluImm(AluImm::Or), 6),
-            f3(Op::AluImm(AluImm::And), 7),
-            f7(Op::Shift(Shift::Sll), 1, 0b0000000),
-            f7(Op::Shift(Shift::Srl), 5, 0b0000000),
-            f7(Op::Shift(Shift::Sra), 5, 0b0100000),
-        ],
-    ),
-    Class::new(
-        0b0110011,
-        Format::R,
-        &[
-            f7(Op::Alu(Alu::Add), 0, 0b0000000),
-            f7(Op::Alu(Alu::Sub), 0, 0b0100000),
-            f7(Op::Alu(Alu::Sll), 1, 0b0000000),
-            f7(Op::Alu(Alu::Slt), 2, 0b0000000),
-            f7(Op::Alu(Alu::Sltu), 3, 0b0000000),
-            f7(Op::Alu(Alu::Xor), 4, 0b0000000),
-            f7(Op::Alu(Alu::Srl), 5, 0b0000000),
-            f7(Op::Alu(Alu::Sra), 5, 0b0100000),
-            f7(Op::Alu(Alu::Or), 6, 0b0000000),
-            f7(Op::Alu(Alu::And), 7, 0b0000000),
-            // The M extension shares the R-type opcode: one funct7, eight funct3 values.
-            f7(Op::Mul(Mul::Mul), 0, 0b0000001),
-            f7(Op::Mul(Mul::Mulh), 1, 0b0000001),
-            f7(Op::Mul(Mul::Mulhsu), 2, 0b0000001),
-            f7(Op::Mul(Mul::Mulhu), 3, 0b0000001),
-            f7(Op::Mul(Mul::Div), 4, 0b0000001),
-            f7(Op::Mul(Mul::Divu), 5, 0b0000001),
-            f7(Op::Mul(Mul::Rem), 6, 0b0000001),
-            f7(Op::Mul(Mul::Remu), 7, 0b0000001),
-        ],
-    ),
-    // The A extension: funct3 010 selects word-sized atomics; funct5 names the operation.
-    Class::new(
-        0b0101111,
-        Format::R,
-        &[
-            f5(Op::Amo(Amo::Lr), 2, 0b00010),
-            f5(Op::Amo(Amo::Sc), 2, 0b00011),
-            f5(Op::Amo(Amo::Swap), 2, 0b00001),
-            f5(Op::Amo(Amo::Add), 2, 0b00000),
-            f5(Op::Amo(Amo::Xor), 2, 0b00100),
-            f5(Op::Amo(Amo::And), 2, 0b01100),
-            f5(Op::Amo(Amo::Or), 2, 0b01000),
-            f5(Op::Amo(Amo::Min), 2, 0b10000),
-            f5(Op::Amo(Amo::Max), 2, 0b10100),
-            f5(Op::Amo(Amo::Minu), 2, 0b11000),
-            f5(Op::Amo(Amo::Maxu), 2, 0b11100),
-        ],
-    ),
-    Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]),
-    // The privileged opcode. Zicsr joins this class in M1:
-    //   f3(Op::csrrw, 1), f3(Op::csrrs, 2), f3(Op::csrrc, 3),
-    //   f3(Op::csrrwi, 5), f3(Op::csrrsi, 6), f3(Op::csrrci, 7),
-    //   imm(Op::mret, 0, 0b0011000, 2), imm(Op::wfi, 0, 0b0001000, 5),
-    Class::new(
-        0b1110011,
-        Format::I,
-        &[
-            imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
-            imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
-            imm(Op::Misc(Misc::Mret), 0, 0b0011000, 2),
-            // Zicsr: funct3 alone decides — funct7 is part of the CSR address, so these rows
-            // must not constrain it.
-            f3(Op::Csr(CsrOp::Rw), 1),
-            f3(Op::Csr(CsrOp::Rs), 2),
-            f3(Op::Csr(CsrOp::Rc), 3),
-            f3(Op::Csr(CsrOp::Rwi), 5),
-            f3(Op::Csr(CsrOp::Rsi), 6),
-            f3(Op::Csr(CsrOp::Rci), 7),
-        ],
-    ),
+    CLASS_LUI,
+    CLASS_AUIPC,
+    CLASS_JAL,
+    CLASS_JALR,
+    CLASS_BRANCH,
+    CLASS_LOAD32,
+    CLASS_STORE32,
+    CLASS_ALU_IMM,
+    CLASS_ALU,
+    CLASS_AMO32,
+    CLASS_FENCE,
+    CLASS_SYSTEM,
+];
+
+/// `RV64IM`: the same machine with a sixty-four-bit word.
+///
+/// Twelve rows are new — `ld`, `sd`, `lwu`, `addiw`, `slliw`, `srliw`, `sraiw`, `mulw`, `divw`,
+/// `divuw`, `remw`, `remuw` — plus the ten OP-32 arithmetic forms and the eleven `.d` atomics
+/// that a table without them could not call RV64IM. Nothing above this line is new code: the
+/// rows are data, and the classes that did not change are the same consts.
+pub const RV64IM: &[Class] = &[
+    CLASS_LUI,
+    CLASS_AUIPC,
+    CLASS_JAL,
+    CLASS_JALR,
+    CLASS_BRANCH,
+    CLASS_LOAD64,
+    CLASS_STORE64,
+    CLASS_ALU_IMM,
+    CLASS_ALU_IMM_W,
+    CLASS_ALU,
+    CLASS_ALU_W,
+    CLASS_AMO32,
+    CLASS_AMO64,
+    CLASS_FENCE,
+    CLASS_SYSTEM,
 ];
 // endregion: table
 
-/// How many instructions the table holds, without walking it by hand.
+/// How many instructions a table holds, without walking it by hand.
+pub fn count_of(table: &[Class]) -> usize {
+    table.iter().map(|class| class.rows.len()).sum()
+}
+
+/// How many instructions this machine decodes.
 pub fn count() -> usize {
-    RV32IM.iter().map(|class| class.rows.len()).sum()
+    count_of(RV32IM)
 }
 
 /// Sign-extend the low `bits` of `value`.
@@ -2361,6 +2660,16 @@ impl Cpu {
     /// The two decoders are told apart by two bits, and that is the only place in the core that
     /// knows a compressed instruction is shorter: everything downstream sees an `Instr`.
     pub fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, Word), Trap> {
+        self.fetch_in(RV32IM, bus)
+    }
+
+    /// Fetch against a named table, which is how a machine that is not this one decodes: the
+    /// table is data, so an executor does not need a width to read it — only a table.
+    pub fn fetch_in(
+        &mut self,
+        table: &[Class],
+        bus: &mut impl Bus,
+    ) -> Result<(Instr, Word), Trap> {
         if self.pc.get() & 1 != 0 {
             return Err(Trap::InstructionMisaligned(self.pc));
         }
@@ -2371,10 +2680,7 @@ impl Cpu {
                 None => Err(Trap::Illegal(half as Word)),
             };
         }
-        match decode(bus.read32(self.pc)) {
-            Ok(instr) => Ok((instr, 4)),
-            Err(trap) => Err(trap),
-        }
+        decode_in(table, bus.read32(self.pc)).map(|instr| (instr, 4))
     }
 
     /// Take a trap: record where we were, then jump to `mtvec`.
@@ -2395,12 +2701,20 @@ impl Cpu {
 
     /// Execute one instruction. `Err` is a trap with no handler installed.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
+        self.step_in(RV32IM, bus)
+    }
+
+    /// Execute one instruction of a named table.
+    ///
+    /// The table is a parameter because it is data: `RV64IM` decodes here too, and the arms that
+    /// this register file cannot hold say so by name rather than by quietly keeping half.
+    pub fn step_in(&mut self, table: &[Class], bus: &mut impl Bus) -> Result<(), Trap> {
         // An interrupt lands between instructions, so `mepc` names the instruction that has not
         // run yet and a resume re-runs it.
         if let Some(irq) = self.csrs.taken() {
             return self.enter(Trap::Interrupt(irq));
         }
-        let (instr, len) = match self.fetch(bus) {
+        let (instr, len) = match self.fetch_in(table, bus) {
             Ok(fetched) => fetched,
             Err(trap) => return self.enter(trap),
         };
@@ -2467,12 +2781,18 @@ impl Cpu {
                             _ => half & 0xffff,
                         }
                     }
-                    Load::W => {
+                    Load::W | Load::Wu => {
                         if addr.get() & 3 != 0 {
                             return self.enter(Trap::LoadMisaligned(addr));
                         }
+                        // `lwu` zero-extends to the word, which at thirty-two bits is the load.
                         bus.read32(addr)
                     }
+                    // Eight bytes do not fit this register file. The length is the machine's,
+                    // not the table's: `RV64IM` decodes `ld`, and a thirty-two-bit `Cpu` cannot
+                    // hold its answer, so the honest answer is a named failure and not a
+                    // silently truncated half.
+                    Load::D => needs_a_wider_machine(),
                 };
                 self.set(rd, value);
             }
@@ -2498,6 +2818,7 @@ impl Cpu {
                         }
                         bus.write32(addr, value);
                     }
+                    Store::D => needs_a_wider_machine_here(),
                 }
             }
             Instr::AluImm { k, rd, rs1, imm } => {
@@ -2531,6 +2852,17 @@ impl Cpu {
                         }
                         ok as Word
                     }
+                    Amo::LrD
+                    | Amo::ScD
+                    | Amo::SwapD
+                    | Amo::AddD
+                    | Amo::XorD
+                    | Amo::AndD
+                    | Amo::OrD
+                    | Amo::MinD
+                    | Amo::MaxD
+                    | Amo::MinuD
+                    | Amo::MaxuD => needs_a_wider_machine(),
                     _ => {
                         // Read, combine, write — the read-modify-write the A extension exists for.
                         let old = bus.read32(addr);
@@ -2545,7 +2877,8 @@ impl Cpu {
                             Amo::Max => (old as i32).max(other as i32) as Word,
                             Amo::Minu => old.min(other),
                             Amo::Maxu => old.max(other),
-                            Amo::Lr | Amo::Sc => unreachable_is_a_table_bug(),
+                            // `lr`/`sc` are above, and the doubleword forms never reach here.
+                            _ => unreachable_is_a_table_bug(),
                         };
                         bus.write32(addr, new);
                         old
@@ -2872,6 +3205,100 @@ mod compile_time {
 }
 
 #[cfg(test)]
+mod second_table {
+    use super::*;
+
+    /// The rows of a table, flattened: what an "is this the same instruction" question needs.
+    fn rows(table: &[Class]) -> Vec<(Word, &'static str, Option<Word>, Option<Word>)> {
+        let mut out = Vec::new();
+        for class in table {
+            for row in class.rows {
+                out.push((class.opcode, row.op.name(), row.funct3, row.funct7));
+            }
+        }
+        out
+    }
+
+    /// The second table is the first one plus rows, not a second description of one machine:
+    /// every instruction the thirty-two-bit table decodes is decodable here too, and the extra
+    /// twenty-eight are the ones a wide word has.
+    #[test]
+    fn the_second_table_contains_the_first() {
+        let small = rows(RV32IM);
+        let wide = rows(RV64IM);
+        for row in &small {
+            assert!(wide.contains(row), "RV64IM lost {row:?}");
+        }
+        assert_eq!(wide.len(), small.len() + 28);
+        assert_eq!(count_of(RV64IM), count_of(RV32IM) + 28);
+    }
+
+    /// Encodings taken from the manual, not from the encoder: the decoder agrees with the
+    /// document, and the encoder agrees with the decoder.
+    #[test]
+    fn the_wide_rows_decode() {
+        let cases: &[(Word, &str)] = &[
+            (0x0081_3503, "ld x10, 8(x2)"),
+            (0x0081_6503, "lwu x10, 8(x2)"),
+            (0x00a1_3423, "sd x10, 8(x2)"),
+            (0x0015_051b, "addiw x10, x10, 1"),
+            (0x4036_561b, "sraiw x12, x12, 3"),
+            (0x00c5_853b, "addw x10, x11, x12"),
+            (0x02c5_853b, "mulw x10, x11, x12"),
+            (0x1005_b52f, "lr.d x10, (x11)"),
+        ];
+        for &(word, want) in cases {
+            let instr = match decode_in(RV64IM, word) {
+                Ok(instr) => instr,
+                Err(trap) => panic!("{word:08x} does not decode: {trap:?}"),
+            };
+            assert_eq!(instr.to_string(), want, "{word:08x}");
+            assert_eq!(instr.encode(), word, "{want}");
+        }
+    }
+
+    /// The word forms are the word's to define, and at sixty-four bits they sign-extend: the
+    /// same source that is the identity at thirty-two is a widening at sixty-four.
+    #[test]
+    fn the_word_forms_only_widen_at_sixty_four() {
+        // `addiw` of -1 at both widths.
+        assert_eq!(rv32::alu_imm(AluImm::Addw, 0, -1), 0xffff_ffff);
+        assert_eq!(rv64::alu_imm(AluImm::Addw, 0, -1), 0xffff_ffff_ffff_ffff);
+        // `addw` of two negatives: the thirty-two-bit sum, sign-extended.
+        assert_eq!(rv32::alu(Alu::Addw, 1, 1), 2);
+        assert_eq!(rv64::alu(Alu::Addw, 0xffff_ffff, 1), 0);
+        assert_eq!(rv64::alu(Alu::Subw, 0, 1), 0xffff_ffff_ffff_ffff);
+        // `mulw` keeps thirty-two bits of answer even when the operands do not.
+        assert_eq!(rv64::mul(Mul::Mulw, 0x1_0000_0001, 2), 2);
+        // And the sra word form fills from bit thirty-one, not bit sixty-three.
+        assert_eq!(rv64::alu(Alu::Sraw, 0x8000_0000, 4), 0xffff_ffff_f800_0000);
+    }
+
+    /// The wide forms are in the table and in the decoder, and the machine this crate ships is
+    /// one width: executing one is a named failure, not a silently truncated half.
+    #[test]
+    #[should_panic(expected = "wider than the one this Cpu has")]
+    fn a_thirty_two_bit_machine_cannot_load_a_doubleword() {
+        let mut ram = crate::tests::Ram::new(0x1000);
+        ram.load_words(&[0x0081_3503]);
+        let mut cpu = Cpu::new();
+        let _ = cpu.step_in(RV64IM, &mut ram);
+    }
+
+    /// Every `.d` atomic knows it is one, which is what the executor keys on.
+    #[test]
+    fn the_doubleword_atomics_are_wide() {
+        for class in RV64IM {
+            for row in class.rows {
+                if let Op::Amo(k) = row.op {
+                    assert_eq!(k.wide(), k.name().ends_with(".d"), "{}", k.name());
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod width {
     use super::*;
 
@@ -2930,14 +3357,21 @@ mod ast {
     /// cannot round-trip fails where it is written.
     #[test]
     fn every_row_round_trips() {
-        for class in RV32IM {
+        for table in [RV32IM, RV64IM] {
+            every_row_of(table);
+        }
+    }
+
+    fn every_row_of(table: &[Class]) {
+        for class in table {
             for row in class.rows {
                 let word = crate::tests::sample_word(class, row);
-                let instr = decode(word).unwrap_or_else(|e| panic!("{}: {e:?}", row.op.name()));
+                let instr = decode_in(table, word)
+                    .unwrap_or_else(|e| panic!("{}: {e:?}", row.op.name()));
                 // The instruction must survive storage. The *word* need not: fields the ISA
                 // reserves (fence's rd and rs1) are dropped by the model and re-encoded as
                 // zero, which is why the comparison is on the instruction, not the bits.
-                let back = decode(instr.encode()).unwrap_or_else(|e| {
+                let back = decode_in(table, instr.encode()).unwrap_or_else(|e| {
                     panic!("{} re-encoded to an illegal word: {e:?}", row.op.name())
                 });
                 assert_eq!(

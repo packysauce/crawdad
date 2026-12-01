@@ -35,6 +35,9 @@ fn effect(op: Op) -> String {
                 AluImm::Xor => Alu::Xor,
                 AluImm::Or => Alu::Or,
                 AluImm::And => Alu::And,
+                // The word forms are `RV64IM`'s, and the machine this view renders is RV32's.
+                // Saying so is better than rendering a thirty-two-bit ALU as if it were one.
+                AluImm::Addw => not_this_machine("addiw"),
             };
             format!(
                 "Exec {{ next: next, write: true, rd: rd, value: {} }}",
@@ -46,6 +49,9 @@ fn effect(op: Op) -> String {
                 isa::Shift::Sll => Alu::Sll,
                 isa::Shift::Srl => Alu::Srl,
                 isa::Shift::Sra => Alu::Sra,
+                isa::Shift::Sllw => not_this_machine("slliw"),
+                isa::Shift::Srlw => not_this_machine("srliw"),
+                isa::Shift::Sraw => not_this_machine("sraiw"),
             };
             format!(
                 "Exec {{ next: next, write: true, rd: rd, value: {} }}",
@@ -119,6 +125,13 @@ pub fn spade<M: Layout>() -> String {
     s.close("");
     s.close("");
     s.finish()
+}
+
+/// A row of a table this view does not render. The emitters render the machine the table in
+/// `spec.rs` describes; a row from a wider ISA reaching here means the view was pointed at the
+/// wrong table, and a panic names it.
+fn not_this_machine(name: &str) -> Alu {
+    panic!("{name} is an RV64 form and this view renders RV32IM")
 }
 
 /// The program the bench runs. Every one of these is an instruction `exec` implements; the

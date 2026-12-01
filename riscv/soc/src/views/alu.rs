@@ -53,6 +53,11 @@ fn expr(k: Alu, w: &str) -> String {
         ),
         Alu::Or => "a | b".to_string(),
         Alu::And => "a & b".to_string(),
+        // The word forms belong to `RV64IM`; the machine's ALU is rendered at its own width, and
+        // a thirty-two-bit body cannot be a sixty-four-bit one.
+        Alu::Addw | Alu::Subw | Alu::Sllw | Alu::Srlw | Alu::Sraw => {
+            panic!("{} is an RV64 form and this view renders RV32IM", k.name())
+        }
     }
 }
 
