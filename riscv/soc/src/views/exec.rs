@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 use isa::{Alu, AluImm, Instr, Op, Simm, UImm, Upper, Xreg, RV32IM};
 
 use super::isa::variant;
+use crate::emit::Spade;
 
 /// What one instruction does to the machine.
 fn effect(op: Op) -> String {
@@ -60,63 +61,57 @@ fn effect(op: Op) -> String {
 
 /// The unit, as Spade.
 pub fn spade() -> String {
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "// Generated from riscv/isa/src/lib.rs by the `machine` crate — do not edit."
+    let mut s = Spade::new(
+        "riscv/isa/src/lib.rs",
+        &[
+            "One instruction, executed: the tag from the decode, the immediate from the format, the",
+            "answer from the ALU. Memory, traps and the register file are not here.",
+        ],
     );
-    let _ = writeln!(out, "//");
-    let _ = writeln!(
-        out,
-        "// One instruction, executed: the tag from the decode, the immediate from the format, the"
-    );
-    let _ = writeln!(
-        out,
-        "// answer from the ALU. Memory, traps and the register file are not here."
-    );
-    out.push('\n');
-    let _ = writeln!(out, "use super::alu::alu;");
-    let _ = writeln!(out, "use super::alu::AluOp;");
-    let _ = writeln!(out, "use super::decode::decode;");
-    let _ = writeln!(out, "use super::decode::immediate;");
-    let _ = writeln!(out, "use super::decode::Op;");
-    out.push('\n');
-    let _ = writeln!(out, "// Where it goes, whether it writes, and what.");
-    let _ = writeln!(out, "struct Exec {{");
-    let _ = writeln!(out, "    next: uint<32>,");
-    let _ = writeln!(out, "    write: bool,");
-    let _ = writeln!(out, "    rd: uint<5>,");
-    let _ = writeln!(out, "    value: uint<32>,");
-    let _ = writeln!(out, "}}");
-    out.push('\n');
-    let _ = writeln!(out, "#[no_mangle]");
-    let _ = writeln!(
-        out,
-        "pub fn exec(word: uint<32>, pc: uint<32>, rs1: uint<32>, rs2: uint<32>) -> Exec {{"
-    );
-    let _ = writeln!(out, "    let op = decode(word);");
-    let _ = writeln!(out, "    let imm = immediate(word);");
-    let _ = writeln!(out, "    let rd: uint<5> = trunc(word >> 7);");
-    let _ = writeln!(out, "    let next: uint<32> = pc +. 4;");
-    let _ = writeln!(out, "    match op {{");
+    for use_line in [
+        "use super::alu::alu;",
+        "use super::alu::AluOp;",
+        "use super::decode::decode;",
+        "use super::decode::immediate;",
+        "use super::decode::Op;",
+    ] {
+        s.line(use_line);
+    }
+    s.blank();
+    s.line("// Where it goes, whether it writes, and what.");
+    s.open("struct Exec");
+    for field in ["next: uint<32>,", "write: bool,", "rd: uint<5>,", "value: uint<32>,"] {
+        s.line(field);
+    }
+    s.close("");
+    s.blank();
+    s.line("#[no_mangle]");
+    s.open("pub fn exec(word: uint<32>, pc: uint<32>, rs1: uint<32>, rs2: uint<32>) -> Exec");
+    for line in [
+        "let op = decode(word);",
+        "let imm = immediate(word);",
+        "let rd: uint<5> = trunc(word >> 7);",
+        "let next: uint<32> = pc +. 4;",
+    ] {
+        s.line(line);
+    }
+    s.open("match op");
     for class in RV32IM {
         for row in class.rows {
-            let _ = writeln!(
-                out,
-                "        Op::{} => {},",
-                variant(row.op.name()),
-                effect(row.op)
+            s.arm(
+                format_args!("Op::{}", variant(row.op.name())),
+                &effect(row.op),
             );
         }
     }
     // The illegal word, which the trap unit will claim. Until then it retires.
-    let _ = writeln!(
-        out,
-        "        Op::Illegal => Exec {{ next: next, write: false, rd: 0, value: 0 }},"
+    s.arm(
+        "Op::Illegal",
+        "Exec { next: next, write: false, rd: 0, value: 0 }",
     );
-    let _ = writeln!(out, "    }}");
-    let _ = writeln!(out, "}}");
-    out
+    s.close("");
+    s.close("");
+    s.finish()
 }
 
 /// The program the bench runs. Every one of these is an instruction `exec` implements; the

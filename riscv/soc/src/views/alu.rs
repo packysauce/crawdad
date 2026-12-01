@@ -12,6 +12,8 @@ use std::fmt::Write as _;
 
 use isa::{Alu, Op, RV32IM};
 
+use crate::emit::Spade;
+
 /// The `Alu` members, in the order the table first mentions them. That order is the wire value
 /// the vectors encode, so it has to come from the table and not from a list kept by hand.
 pub fn members() -> Vec<Alu> {
@@ -52,41 +54,30 @@ fn expr(k: Alu) -> &'static str {
 
 /// The ALU, as Spade.
 pub fn spade() -> String {
-    let mut out = String::new();
-    let _ = writeln!(
-        out,
-        "// Generated from riscv/isa/src/lib.rs by the `machine` crate — do not edit."
+    let mut s = Spade::new(
+        "riscv/isa/src/lib.rs",
+        &["The ten register-register operators. `isa::alu` is the meaning; tb_alu checks this."],
     );
-    let _ = writeln!(out, "//");
-    let _ = writeln!(
-        out,
-        "// The ten register-register operators. `isa::alu` is the meaning; tb_alu checks this."
-    );
-    out.push('\n');
-    let _ = writeln!(out, "pub enum AluOp {{");
+    s.open("pub enum AluOp");
     for k in members() {
-        let _ = writeln!(out, "    {}, // {}", variant(k.name()), k.name());
+        s.line(format!("{}, // {}", variant(k.name()), k.name()));
     }
-    let _ = writeln!(out, "}}");
-    out.push('\n');
-    let _ = writeln!(out, "#[no_mangle]");
-    let _ = writeln!(
-        out,
-        "pub fn alu(op: AluOp, a: uint<32>, b: uint<32>) -> uint<32> {{"
-    );
-    let _ = writeln!(
-        out,
-        "    // The amount is the low five bits of the operand, kept at full width so the shift"
-    );
-    let _ = writeln!(out, "    // stays inside the word.");
-    let _ = writeln!(out, "    let s: uint<32> = b & 0x1F;");
-    let _ = writeln!(out, "    match op {{");
+    s.close("");
+    s.blank();
+    s.line("#[no_mangle]");
+    s.open("pub fn alu(op: AluOp, a: uint<32>, b: uint<32>) -> uint<32>");
+    s.comment(&[
+        "The amount is the low five bits of the operand, kept at full width so the shift",
+        "stays inside the word.",
+    ]);
+    s.line("let s: uint<32> = b & 0x1F;");
+    s.open("match op");
     for k in members() {
-        let _ = writeln!(out, "        AluOp::{} => {},", variant(k.name()), expr(k));
+        s.arm(format_args!("AluOp::{}", variant(k.name())), expr(k));
     }
-    let _ = writeln!(out, "    }}");
-    let _ = writeln!(out, "}}");
-    out
+    s.close("");
+    s.close("");
+    s.finish()
 }
 
 /// `add` -> `Add`.

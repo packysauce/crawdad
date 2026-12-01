@@ -6,6 +6,7 @@
 //! cargo run --manifest-path riscv/soc/Cargo.toml -- trace <file>  # read a bench trace
 //! ```
 
+mod emit;
 mod html;
 mod image;
 mod text;
