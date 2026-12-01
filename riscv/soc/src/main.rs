@@ -11,7 +11,9 @@
 //! `make <task>` is a one-line shim onto this, for muscle memory and for scripts that already say
 //! `make`. The list of jobs lives in [`tasks`]; the gate's steps live in [`verify`].
 
+mod diagram;
 mod emit;
+mod platform;
 mod expr;
 mod image;
 mod tasks;
@@ -142,6 +144,20 @@ fn main() -> ExitCode {
         if matches!(first, "help" | "--help" | "-h") {
             return help();
         }
+        if first == "diagram" {
+            let page = diagram::mermaid(&diagram::model::<Crawdad>(&views::all::<Crawdad>()));
+            match args.get(1) {
+                Some(path) => {
+                    if let Err(e) = std::fs::write(path, page) {
+                        eprintln!("diagram: {path}: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                    eprintln!("wrote {path}");
+                }
+                None => print!("{page}"),
+            }
+            return ExitCode::SUCCESS;
+        }
         if let Some(done) = tasks::run(first, &args[1..], &root) {
             return done;
         }
@@ -153,6 +169,68 @@ fn main() -> ExitCode {
         if let Some(done) = run_tool(tool, &paths) {
             return done;
         }
+    }
+
+    // `soc platform [--check]` — the carrier's files, rendered from the machine.
+    if args.first().map(String::as_str) == Some("platform") {
+        let check = args.iter().any(|a| a == "--check");
+        let mut stale = 0;
+        for (name, text) in platform::files::<Crawdad>(&platform::CRAWDAD) {
+            let path = root.join("platform/pocket").join(name);
+            if check {
+                if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+                    eprintln!("stale: platform/pocket/{name}");
+                    stale += 1;
+                }
+            } else if let Err(e) = std::fs::write(&path, &text) {
+                eprintln!("platform: {name}: {e}");
+                return ExitCode::FAILURE;
+            } else {
+                println!("ok: platform/pocket/{name}");
+            }
+        }
+        return if stale == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
+
+    // `soc clocks [machine]` — the clock tree of a machine, or of all three, as Mermaid. Fenced,
+    // because the file it is written to is a document.
+    if args.first().map(String::as_str) == Some("clocks") {
+        let want = args.get(1).map(String::as_str);
+        let mut out = String::new();
+        for (name, text) in [
+            ("crawdad", diagram::clocks::<Crawdad>()),
+            ("hifive", diagram::clocks::<soc::Hifive>()),
+            ("mos", diagram::clocks::<soc::Mos>()),
+        ] {
+            if want.is_some_and(|w| w != name) {
+                continue;
+            }
+            out.push_str("```mermaid\n");
+            out.push_str(&text);
+            out.push_str("```\n\n");
+        }
+        print!("{out}");
+        return ExitCode::SUCCESS;
+    }
+
+    // `soc alu <op> <a> <b>` — the two readings of one operator, for a UI that must not
+    // reimplement either of them. Field-per-line, because a caller parsing this should not need a
+    // JSON parser and the values are hex.
+    if args.first().map(String::as_str) == Some("alu") {
+        return match alu_report(&args[1..]) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("alu: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
 
     // A bench trace is a file the benches write; this is the only thing that reads it.
@@ -265,6 +343,43 @@ fn help() -> ExitCode {
     println!("  trace <file>    read a bench trace written with +TRACEFILE=");
     println!("  sanitize|hoist|pads|ppm2png|field   the text tools the platform scripts call");
     ExitCode::SUCCESS
+}
+
+/// One operator, evaluated and printed.
+fn alu_report(args: &[String]) -> Result<String, String> {
+    use isa::word::{Arena, Sym};
+    use std::fmt::Write as _;
+
+    let [op, a, b] = args else {
+        return Err("usage: soc alu <op> <a> <b>  (operands as hex or decimal)".into());
+    };
+    let k = views::alu::members()
+        .into_iter()
+        .find(|k| k.name() == op.as_str())
+        .ok_or_else(|| format!("no operator {op:?}"))?;
+    let hex = |s: &str| -> Result<u32, String> {
+        let s = s.trim_start_matches("0x").replace('_', "");
+        u32::from_str_radix(&s, 16).map_err(|_| format!("{s:?} is not a 32-bit hex operand"))
+    };
+    let (a, b) = (hex(a)?, hex(b)?);
+
+    let arena = Arena::default();
+    let x = Sym::<isa::Riscv<32>>::new(&arena, arena.var("a"));
+    let y = Sym::<isa::Riscv<32>>::new(&arena, arena.var("b"));
+    let body = crate::expr::body(&arena, isa::alu(k, x, y).id(), "uint<32>");
+
+    let mut out = String::new();
+    let _ = writeln!(out, "op\t{}", k.name());
+    let _ = writeln!(out, "a\t0x{a:08X}");
+    let _ = writeln!(out, "b\t0x{b:08X}");
+    let _ = writeln!(out, "val\t0x{:08X}", isa::alu32(k, a, b));
+    for line in body.lines() {
+        let line = line.trim();
+        if !line.is_empty() {
+            let _ = writeln!(out, "spade\t{line}");
+        }
+    }
+    Ok(out)
 }
 
 /// The problem spelled out with the names the table uses. Runtime only: the const evaluator

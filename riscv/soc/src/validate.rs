@@ -132,7 +132,7 @@ pub const fn check<M: Layout>() -> Result<(), Invalid> {
 pub const fn check_parts(
     regions: &[Region],
     irqs: &[Irq],
-    clocks: &[Clock],
+    clocks: &[&Clock<'static>],
     space: Space,
 ) -> Result<(), Invalid> {
     if regions.is_empty() {
@@ -267,23 +267,33 @@ pub const fn check_parts(
     let mut i = 0;
     while i < clocks.len() {
         let c = clocks[i];
-        if !is_ident(c.name) || c.hz == 0 {
-            return Err(Invalid::whole("a clock has a bad name or no frequency"));
+        if !is_ident(c.name) {
+            return Err(Invalid::whole("a clock has a bad name"));
         }
-        if let Source::Pll { from, .. } = c.source {
-            let mut found = false;
+        // A cycle and a dangling parent are compile errors now — the parent is borrowed — so the
+        // only thing left to check is a pin claimed twice at different rates.
+        if let Source::Pin { pin, hz } = c.source {
+            if hz == 0 || !is_ident(pin) {
+                return Err(Invalid::whole("a clock's pin has a bad name or no rate"));
+            }
             let mut k = 0;
-            while k < clocks.len() {
-                if str_eq(clocks[k].name, from) {
-                    found = true;
+            while k < i {
+                if let Source::Pin {
+                    pin: other,
+                    hz: other_hz,
+                } = clocks[k].source
+                {
+                    if str_eq(other, pin) && other_hz != hz {
+                        return Err(Invalid::whole(
+                            "two clocks claim one pin at different rates",
+                        ));
+                    }
                 }
                 k += 1;
             }
-            if !found {
-                return Err(Invalid::whole(
-                    "a PLL is fed by a clock that does not exist",
-                ));
-            }
+        }
+        if c.hz() == 0 {
+            return Err(Invalid::whole("a clock has no frequency"));
         }
         let mut j = 0;
         while j < i {
@@ -398,9 +408,10 @@ const fn is_width(width: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{clock, irq, region, register, Crawdad, KiB, Layout, Register};
+    use crate::spec::{clock, irq, pin, region, register, Crawdad, Clock, KiB, Layout, Register, Source};
 
-    const CLOCKS: &[Clock] = &[clock("core", 1, Source::Pin("pin"))];
+    const PINNED: Clock<'static> = clock("core", pin("pin", 1));
+    const CLOCKS: &[&Clock<'static>] = &[&PINNED];
 
     /// The friendly spelling lives in the `machine` binary (the lib is `no_std`), so the
     /// tests build their own here.
@@ -634,25 +645,40 @@ mod tests {
         assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok());
     }
 
+    // A tree that is wrong is not checked here any more, because it cannot be written: a derived
+    // clock holds a `&Clock` to its parent, so a dangling one has no value to borrow and two that
+    // feed each other are `E0391: cycle detected`. What is left for a checker is the part the
+    // borrow cannot see — a *pin* named twice.
+
+    /// The bug the clock diagram found: `clk_74a` was declared twice, at two rates. One edge
+    /// cannot be two frequencies, so the table is refused.
     #[test]
-    fn rejects_a_pll_fed_by_nothing() {
-        let clocks = [
-            clock("core", 1, Source::Pin("pin")),
-            clock(
-                "fast",
-                2,
-                Source::Pll {
-                    from: "nope",
-                    mult: 2,
-                    div: 1,
-                },
-            ),
-        ];
+    fn rejects_one_pin_at_two_rates() {
+        const A: Clock<'static> = clock("core", pin("clk_74a", 74_250_000));
+        const B: Clock<'static> = clock("pixel", pin("clk_74a", 12_288_000));
+        let clocks = [&A, &B];
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
-        assert!(check_parts(&regions, &[], &clocks, Space::of::<Crawdad>())
-            .unwrap_err()
-            .what
-            .contains("PLL"));
+        let bad = check_parts(&regions, &[], &clocks, Space::of::<Crawdad>()).unwrap_err();
+        assert!(bad.what.contains("pin"), "{}", bad.what);
+    }
+
+    /// And a ratio is derived from the clock it borrows, so a PLL's rate cannot disagree with its
+    /// parent's — there is nowhere to write the second number.
+    #[test]
+    fn a_plls_rate_comes_from_the_clock_it_borrows() {
+        const BASE: Clock<'static> = clock("core", pin("clk", 74_250_000));
+        const HALF: Clock<'static> = clock(
+            "half",
+            Source::Pll {
+                from: &BASE,
+                mult: 1,
+                div: 2,
+            },
+        );
+        let clocks = [&BASE, &HALF];
+        assert_eq!(clocks[1].hz(), 37_125_000);
+        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        assert!(check_parts(&regions, &[], &clocks, Space::of::<Crawdad>()).is_ok());
     }
 
     #[test]

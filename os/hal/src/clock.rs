@@ -115,13 +115,18 @@ pub trait ClockDomain {
     const HZ: u32;
 }
 
-/// A domain carried as a type rather than as a value.
+/// The executor for one clock domain, named by its type.
+///
+/// `Domain<'a>` is a domain carried as a *borrow* of the clock; this is the same domain carried as
+/// a *type parameter*, which is what lets two domains be two types even at the same rate. Its work
+/// is driving futures — every method below ends in `block_on` — so it is named for the job rather
+/// than for the mechanism that makes the job possible.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Typed<C: ClockDomain>(core::marker::PhantomData<C>);
+pub struct Executor<C: ClockDomain>(core::marker::PhantomData<C>);
 
-impl<C: ClockDomain> Typed<C> {
+impl<C: ClockDomain> Executor<C> {
     pub const fn new() -> Self {
-        Typed(core::marker::PhantomData)
+        Executor(core::marker::PhantomData)
     }
 
     pub const fn hz(&self) -> u32 {
@@ -161,6 +166,12 @@ impl<C: ClockDomain> Typed<C> {
 /// In the ecosystem's terms this is the `Future`/`Waker` contract plus the smallest entry point on
 /// top of it — the shape `pollster::block_on` has, and `embassy`'s `Executor::run` without its task
 /// list.
+///
+/// **Nothing calls this yet.** When it was written, `Cpu::step` was an `async fn` that something
+/// had to poll; the CPU drives its own bus now, so the only executor in use is `isa`'s. This one
+/// stays because it is the interface for the day something *else* is async — a task list, a timer,
+/// a second core — and because deleting it would mean rebuilding it then. If that day does not
+/// come, it is dead weight and should go.
 ///
 /// What it is deliberately *not*: no `spawn`, no `JoinHandle`, no `Spawner`, no timer queue. Those
 /// exist to schedule several futures and to sleep between polls. This machine drives one
@@ -378,6 +389,7 @@ mod tests {
     /// beside the future.
     #[test]
     fn a_pending_future_costs_edges() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(domain.block_on(Yields(3)), (7, 4));
@@ -388,6 +400,7 @@ mod tests {
     /// waited.
     #[test]
     fn a_watchdog_turns_a_hang_into_an_error() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(
@@ -434,6 +447,7 @@ mod tests {
 
     #[test]
     fn a_woken_future_is_polled_on_its_edges() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(domain.block_on_woken(Wakes(3), 20), Ok((9, 4)));
@@ -441,8 +455,8 @@ mod tests {
         assert_eq!(domain.block_on_woken(Silent, 20), Err(Overrun { edges: 20 }));
     }
 
-    /// A domain carried as a type and one carried as a value are the same executor with the same
-    /// clock — the difference is only what a caller can *say* about it.
+    /// A domain carried as a type and one carried as a borrow are the same executor with the same
+    /// clock: the difference is only what a caller can *say* about it.
     struct Core;
     impl ClockDomain for Core {
         const NAME: &'static str = "core";
@@ -450,8 +464,8 @@ mod tests {
     }
 
     #[test]
-    fn a_typed_domain_drives_like_a_valued_one() {
-        let typed = Typed::<Core>::new();
+    fn a_named_domain_drives_like_a_borrowed_one() {
+        let typed = Executor::<Core>::new();
         assert_eq!(typed.name(), "core");
         assert_eq!(typed.hz(), 74_250_000);
         let clock = Clock::new("core", 74_250_000);

@@ -92,7 +92,7 @@ pub const fn space<M: Layout>() -> u64 {
 /// — and two domains are two types even if their rates ever coincide. The same move as
 /// `Riscv<WORD, ADDR>`: identity is the type, and the numbers are what you print.
 pub mod domains {
-    use super::{clock, Clock, Source};
+    use super::{clock, pin, Clock};
 
     pub mod crawdad {
         use super::*;
@@ -102,11 +102,15 @@ pub mod domains {
         pub struct Pixel;
 
         impl Core {
-            pub const CLOCK: Clock = clock("core", 74_250_000, Source::Pin("clk_74a"))
+            pub const CLOCK: Clock<'static> = clock("core", pin("clk_74a", 74_250_000))
                 .doc("The CPU, the bus and every device on it run here.");
         }
         impl Pixel {
-            pub const CLOCK: Clock = clock("pixel", 12_288_000, Source::Pin("clk_74a")).doc(
+            pub const CLOCK: Clock<'static> = // Its own pin, not a division of `clk_74a`: the video entity is clocked by the carrier's
+            // video bus, and 74.25/12.288 is 6.04 — no integer ratio could produce it. Declaring
+            // it as a second `Pin` used to be indistinguishable from a mistake; now the checker
+            // reads the rates.
+            clock("pixel", pin("clk_video", 12_288_000)).doc(
                 "The video generator only. It talks to the CPU through the framebuffer.",
             );
         }
@@ -116,7 +120,7 @@ pub mod domains {
         use super::*;
         pub struct Core;
         impl Core {
-            pub const CLOCK: Clock = clock("core", 1_000_000_000, Source::Pin("coreclk"))
+            pub const CLOCK: Clock<'static> = clock("core", pin("coreclk", 1_000_000_000))
                 .doc("1 GHz from the on-board PLL; one domain for all four harts.");
         }
     }
@@ -125,7 +129,7 @@ pub mod domains {
         use super::*;
         pub struct Core;
         impl Core {
-            pub const CLOCK: Clock = clock("core", 1_790_000, Source::Pin("clk"))
+            pub const CLOCK: Clock<'static> = clock("core", pin("clk", 1_790_000))
                 .doc("1.79 MHz, the 6502's clock.");
         }
     }
@@ -138,7 +142,9 @@ macro_rules! typed_domain {
         $(
             impl hal::ClockDomain for $t {
                 const NAME: &'static str = Self::CLOCK.name;
-                const HZ: u32 = Self::CLOCK.hz;
+                // The clock answers for itself: no machine and no index, because the rate is
+                // already a property of the clock the marker holds.
+                const HZ: u32 = Self::CLOCK.hz();
             }
         )*
     };
@@ -192,42 +198,84 @@ pub trait Layout: Sized {
     /// The units of bus decode, in the order the docs and the decode present them.
     const REGIONS: &'static [Region];
     const IRQS: &'static [Irq];
+    /// The picture this machine produces, if it produces one.
+    ///
+    /// A resolution is a machine fact, not a packaging one: the counters in the Spade and the
+    /// scaler mode the platform reports are the same two numbers, and nothing was tying them.
+    const VIDEO: Option<Video> = None;
+
     /// Every clock the machine runs on. A region names one; nothing runs on a clock that is
     /// not here.
-    const CLOCKS: &'static [Clock];
+    const CLOCKS: &'static [&'static Clock<'static>];
 }
 
-/// A clock domain: where the edge comes from and how fast it is.
+/// The picture a machine draws: the visible area, and the shape it is presented at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Video {
+    pub width: u16,
+    pub height: u16,
+    pub aspect_w: u8,
+    pub aspect_h: u8,
+}
+
+pub const fn video(width: u16, height: u16, aspect: (u8, u8)) -> Video {
+    Video {
+        width,
+        height,
+        aspect_w: aspect.0,
+        aspect_h: aspect.1,
+    }
+}
+
+/// A clock domain: where the edge comes from, and how fast.
+///
+/// A derived clock **borrows its parent**, so the tree is the borrow graph and an invalid one
+/// cannot be written down: a dangling parent has no value to borrow, and two clocks that feed each
+/// other is `E0391: cycle detected`. The rate is then a consequence, computed by walking back to
+/// a pin — there is no second place for it to disagree with.
 #[derive(Clone, Copy)]
-pub struct Clock {
+pub struct Clock<'a> {
     pub name: &'static str,
-    pub hz: u32,
-    pub source: Source,
+    pub source: Source<'a>,
     pub doc: &'static str,
 }
 
+/// Where an edge comes from.
 #[derive(Clone, Copy)]
-pub enum Source {
-    /// Straight from a pin.
-    Pin(&'static str),
-    /// From a PLL fed by another clock: out = in * mult / div.
+pub enum Source<'a> {
+    /// Straight from a pin, which has a rate: a pin is not a free parameter, and two clocks that
+    /// name the same pin have to agree about it.
+    Pin { pin: &'static str, hz: u32 },
+    /// From the clock it borrows: out = in * mult / div.
     Pll {
-        from: &'static str,
+        from: &'a Clock<'a>,
         mult: u32,
         div: u32,
     },
 }
 
-pub const fn clock(name: &'static str, hz: u32, source: Source) -> Clock {
+pub const fn clock<'a>(name: &'static str, source: Source<'a>) -> Clock<'a> {
     Clock {
         name,
-        hz,
         source,
         doc: "",
     }
 }
 
-impl Clock {
+/// A source that is a pin at a rate, which is most of them.
+pub const fn pin(pin: &'static str, hz: u32) -> Source<'static> {
+    Source::Pin { pin, hz }
+}
+
+impl Clock<'_> {
+    /// The rate, derived all the way back to a pin.
+    pub const fn hz(&self) -> u32 {
+        match self.source {
+            Source::Pin { hz, .. } => hz,
+            Source::Pll { from, mult, div } => from.hz() * mult / div,
+        }
+    }
+
     pub const fn doc(mut self, doc: &'static str) -> Self {
         self.doc = doc;
         self
@@ -509,10 +557,12 @@ impl Layout for Crawdad {
         .code(7)
         .doc("Layout timer interrupt; mcause reads 0x8000_0007.")];
 
-    const CLOCKS: &'static [Clock] = &[
-        domains::crawdad::Core::CLOCK,
-        domains::crawdad::Pixel::CLOCK,
+    const CLOCKS: &'static [&'static Clock<'static>] = &[
+        &domains::crawdad::Core::CLOCK,
+        &domains::crawdad::Pixel::CLOCK,
     ];
+
+    const VIDEO: Option<Video> = Some(video(320, 240, (4, 3)));
 }
 
 // A machine that cannot exist does not compile. The const evaluator cannot format, so the
@@ -690,7 +740,7 @@ impl Layout for Hifive {
             .doc("Machine timer, the same cause code our own machine uses."),
     ];
 
-    const CLOCKS: &'static [Clock] = &[domains::hifive::Core::CLOCK];
+    const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::hifive::Core::CLOCK];
 }
 
 #[cfg(test)]
@@ -733,7 +783,7 @@ mod tests {
 
         const REGIONS: &'static [Region] = &[];
         const IRQS: &'static [Irq] = &[];
-        const CLOCKS: &'static [Clock] = &[];
+        const CLOCKS: &'static [&'static Clock<'static>] = &[];
     }
 
     #[test]
@@ -849,6 +899,6 @@ impl Layout for Mos {
 
     const IRQS: &'static [Irq] = &[];
 
-    const CLOCKS: &'static [Clock] = &[domains::mos::Core::CLOCK];
+    const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::mos::Core::CLOCK];
 }
 // endregion: a-machine-that-is-not-this-one

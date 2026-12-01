@@ -24,7 +24,7 @@ pub trait Driver {
 
 pub mod clock;
 
-pub use clock::{Clock, ClockDomain, Domain, Typed};
+pub use clock::{Clock, ClockDomain, Domain, Executor};
 
 pub struct Console;
 pub struct Timer;

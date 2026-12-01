@@ -92,7 +92,7 @@ mod tests {
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
-        const CLOCKS: &'static [Clock] = &[];
+        const CLOCKS: &'static [&'static Clock<'static>] = &[];
     }
 
     #[test]
@@ -126,7 +126,7 @@ mod tests {
                 .device("mailbox::mailbox"),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
-        const CLOCKS: &'static [Clock] = &[];
+        const CLOCKS: &'static [&'static Clock<'static>] = &[];
     }
 
     /// A machine may offer more than the kernel asks for: the bus still answers for the

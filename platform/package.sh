@@ -10,6 +10,9 @@ CORE=platform/pocket
 
 NAME="Packy.SpadeTest"
 SOC="cargo run --quiet --manifest-path riscv/soc/Cargo.toml --"
+# The carrier's files are rendered from the machine, not checked in: `core.json`'s version and
+# `video.json`'s scaler mode are facts the table already states.
+$SOC platform >/dev/null
 VERSION="$($SOC field "$CORE/core.json" version)"
 DATE="$($SOC field "$CORE/core.json" date_release)"
 ZIP="${NAME}_${VERSION}_${DATE}.zip"
