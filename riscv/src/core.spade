@@ -1,19 +1,35 @@
 // The core: a RISC-V we own, in Spade.
 //
-// The generated decoder (`soc/decode.spade`) and execution slice (`soc/exec.spade`) are the
-// datapath, benched against `riscv/isa`. This file is the machine around them: a program
-// counter, a register file, and — as the slices land — memory, the CSR file and traps.
+// The generated decoder (`soc/decode.spade`), immediate (`soc/decode.spade`) and execution slice
+// (`soc/exec.spade`) are the datapath, benched against `riscv/isa`. This file is the machine
+// around them: a program counter, a register file, memory, and — as the slices land — the CSR
+// file and traps.
 //
-// It speaks the same request/reply shape every device on the bus already implements, so the
-// SoC does not change when the core does. `valid` for one cycle is the whole request; the
-// device answers with `ready`, and the answer is on `rdata` when it does. A device that answers
-// in the same cycle (the console) and one that answers the cycle after (the RAM) are both
-// correct, which is why the machine samples `ready` in both waiting phases.
+// It speaks the same request/reply shape every device on the bus already implements, so the SoC
+// does not change when the core does. `valid` is a level held until the device answers with
+// `ready`, so a device that answers in the same cycle (the console) and one that answers the
+// cycle after (the RAM) are both right.
+//
+// The three values that are read by the logic that computes them — the state, the program
+// counter and the register file's write port — are `port`s, driven by `set` at the bottom. That
+// is the `dp_bram` idiom, and it is why there is no loop in the source or the netlist.
 
 use std::mem::clocked_memory_init;
 use std::mem::read_memory;
 
+use super::soc::decode::decode;
+use super::soc::decode::immediate;
+use super::soc::decode::Op;
 use super::soc::exec::exec;
+
+/// Sign-extend the low bits of a value from the bit named by `sign`.
+///
+/// The alternative is a signed shift, and a shift that changes width cannot be written in
+/// Spade without an `int` cast. The mask is the same answer without one.
+fn sext(value: uint<32>, sign: uint<32>) -> uint<32> {
+    let mask: uint<32> = 0xFFFF_FFFF << sign;
+    if ((value >> sign) & 1) == 1 { value | mask } else { value }
+}
 
 /// What the core hands the bus, and what it knows about itself.
 ///
@@ -38,75 +54,137 @@ pub entity core(
     rdata: uint<32>,
     dbg_sel: uint<5>,
 ) -> CoreOut {
-    // One instruction per two or three cycles, because nothing is pipelined yet:
-    //   fetch  ask for the word at `pc`
-    //   wait   a device that answers the cycle after is heard here
-    //   phase  decode, read, compute, write back, move the pc
-    let fetch: uint<2> = 0;
-    let wait: uint<2> = 1;
-    let phase: uint<2> = 2;
+    // Five phases, nothing pipelined:
+    //   fetch    ask for the instruction word at the pc
+    //   fetched  hold the request until `ready`; the word lands here
+    //   act      decode, read the registers, execute, issue the memory request, move the pc
+    //   waited   hold the memory request until `ready`; a load's answer lands here
+    //   drain    one cycle with no request, so the device's answer — which is a cycle behind
+    //            the request — has fallen before the next one is made. Without it the fetch
+    //            after a load would latch the load's answer as its instruction.
+    let fetch: uint<3> = 0;
+    let fetched: uint<3> = 1;
+    let act: uint<3> = 2;
+    let waited: uint<3> = 3;
+    let drain: uint<3> = 4;
 
-    // The request is held until the device answers, so a device that needs a cycle (or five)
-    // is answered as readily as one that answers in the same cycle.
-    reg(clk) state: uint<2> reset(rst: fetch) =
-        if state == phase { fetch } else if ready { phase } else { wait };
+    let state = port();
+    let asking: bool = state.0 == fetch || state.0 == fetched;
 
-    // The word we asked for, kept until the cycle that uses it.
-    let landing: bool = ready && (state == fetch || state == wait);
-    reg(clk) instr: uint<32> reset(rst: 0) = if landing { rdata } else { instr };
+    reg(clk) instr: uint<32> reset(rst: 0) =
+        if ready && asking { rdata } else { instr };
 
     let rs1: uint<5> = trunc(instr >> 15);
     let rs2: uint<5> = trunc(instr >> 20);
+    let rd: uint<5> = trunc(instr >> 7);
 
-    // The program counter is read by the datapath that computes its next value, so it is a
-    // port: the datapath reads the forward side, and the register drives it below.
-    let pc = port();
-
-    // The register file. Its read ports feed the datapath that produces its write port, so the
-    // two are one cycle apart by construction and `port` is what says so: the write enables are
-    // set below, after the datapath has an answer.
+    // The register file. Read combinationally, written on the edge that ends whichever phase
+    // has the answer; `x0` reads as zero here and its writes are dropped below.
     let w_en = port();
     let w_addr = port();
     let w_data = port();
-    // Zeroed at reset, like the simulator's register file: a register a program has never
-    // written reads as zero rather than as an unknown, which is what makes the differential
-    // bench a comparison of thirty-two registers and not of twelve.
     let regs: Memory<uint<32>, 32> = inst clocked_memory_init(
         clk,
         [(w_en.0, w_addr.0, w_data.0)],
-        [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32],
+        [
+            0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+            0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+            0u32, 0u32, 0u32, 0u32,
+        ],
     );
-
     let raw1: uint<32> = inst read_memory(regs, rs1);
     let raw2: uint<32> = inst read_memory(regs, rs2);
-    // `x0` reads as zero here and a write to it is dropped below: the two halves of the rule,
-    // and the only places either lives.
     let rs1v: uint<32> = if rs1 == 0 { 0 } else { raw1 };
     let rs2v: uint<32> = if rs2 == 0 { 0 } else { raw2 };
 
+    let pc = port();
     let e = exec(instr, pc.0, rs1v, rs2v);
 
-    reg(clk) pc_q: uint<32> reset(rst: 0) = if state == phase { e.next } else { pc_q };
+    let op: Op = decode(instr);
+    let imm: uint<32> = immediate(instr);
+
+    let is_load: bool = match op {
+        Op::Lb => true,
+        Op::Lh => true,
+        Op::Lw => true,
+        Op::Lbu => true,
+        Op::Lhu => true,
+        _ => false,
+    };
+    let is_store: bool = match op {
+        Op::Sb => true,
+        Op::Sh => true,
+        Op::Sw => true,
+        _ => false,
+    };
+    let memory: bool = is_load || is_store;
+
+    // A data address is the base plus the immediate. Its low bits are the byte lane, which is
+    // where a store's data and a load's answer are shifted, and the lane width is the strobe.
+    let target: uint<32> = rs1v +. imm;
+    let lane: uint<32> = trunc(target) & 3;
+    let bits: uint<32> = lane << 3;
+    let width: uint<32> = match op {
+        Op::Lb => 1,
+        Op::Lbu => 1,
+        Op::Sb => 1,
+        Op::Lh => 3,
+        Op::Lhu => 3,
+        Op::Sh => 3,
+        _ => 0xF,
+    };
+    let store_data: uint<32> = rs2v << bits;
+    let store_strb: uint<4> = trunc(width << lane);
+
+    // What a load hands back: the lane it asked for, sign-extended for the signed forms and
+    // masked for the unsigned ones.
+    let pulled: uint<32> = rdata >> bits;
+    let loaded: uint<32> = match op {
+        Op::Lb => sext(pulled & 0xFF, 7),
+        Op::Lbu => pulled & 0xFF,
+        Op::Lh => sext(pulled & 0xFFFF, 15),
+        Op::Lhu => pulled & 0xFFFF,
+        _ => pulled,
+    };
+
+    let reading: bool = state.0 == waited && is_load && ready;
+    let writing: bool = state.0 == act && is_store;
+    let answering: bool = (state.0 == act && memory) || state.0 == waited;
+
+    let next_state: uint<3> = if asking {
+        if ready { act } else { fetched }
+    } else if state.0 == act {
+        if memory { waited } else { fetch }
+    } else if state.0 == waited {
+        if ready { drain } else { waited }
+    } else {
+        fetch
+    };
+
+    // Register writes: the datapath's answer at the end of `act`, a load's answer at the end of
+    // `waited`. Nothing else writes.
+    set w_en.1 = if state.0 == act {
+        e.write && (e.rd != 0)
+    } else {
+        reading && (rd != 0)
+    };
+    set w_addr.1 = if state.0 == act { e.rd } else { rd };
+    set w_data.1 = if state.0 == act { e.value } else { loaded };
+
+    reg(clk) pc_q: uint<32> reset(rst: 0) = if state.0 == act { e.next } else { pc_q };
     set pc.1 = pc_q;
 
-    set w_en.1 = (state == phase) && e.write && (e.rd != 0);
-    set w_addr.1 = e.rd;
-    set w_data.1 = e.value;
-
-    // Asserted through both waiting phases: the request is a level, not a pulse, so a device
-    // that needs time still sees it. A *store* will have to be gated to one cycle when memory
-    // arrives, because a level write would happen twice.
-    let valid: bool = (state == fetch) || (state == wait);
-    let dbg_raw: uint<32> = inst read_memory(regs, dbg_sel);
+    reg(clk) state_q: uint<3> reset(rst: fetch) = next_state;
+    set state.1 = state_q;
 
     CoreOut {
-        valid: valid,
-        write: false,
-        addr: pc.0,
-        wdata: 0,
-        strb: 0,
+        valid: asking || answering,
+        write: writing,
+        addr: if asking { pc.0 } else { target },
+        wdata: if writing { store_data } else { 0 },
+        strb: if writing { store_strb } else { 0 },
         trap: false,
         halted: false,
-        dbg: if dbg_sel == 0 { 0 } else { dbg_raw },
+        dbg: if dbg_sel == 0 { 0 } else { inst read_memory(regs, dbg_sel) },
     }
 }

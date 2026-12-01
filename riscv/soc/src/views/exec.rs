@@ -186,7 +186,7 @@ const FIELDS: [(&str, u32); 4] = [("NEXT", 32), ("WRITE", 1), ("RD", 5), ("VALUE
 pub fn vectors() -> String {
     let program = program();
     let words: Vec<u32> = program.iter().map(|i| i.encode()).collect();
-    let regs = simulate(&words);
+    let (regs, _) = simulate(&words);
 
     let mut out = String::new();
     let _ = writeln!(
@@ -244,7 +244,10 @@ pub fn vectors() -> String {
 }
 
 /// Run the words in the ISA simulator, which is the reference the hardware is diffed against.
-fn simulate(words: &[u32]) -> [u32; 32] {
+///
+/// The memory comes back too: a program the core runs has stores in it, and the only honest
+/// oracle for what landed is the simulator's own bytes.
+pub(crate) fn simulate(words: &[u32]) -> ([u32; 32], Vec<u8>) {
     struct Words(Vec<u8>);
     impl isa::Bus for Words {
         fn read8(&mut self, a: isa::Addr) -> u32 {
@@ -281,7 +284,7 @@ fn simulate(words: &[u32]) -> [u32; 32] {
     for _ in words {
         cpu.step(&mut bus).expect("the program does not trap");
     }
-    cpu.regs
+    (cpu.regs, bus.0)
 }
 
 #[cfg(test)]
