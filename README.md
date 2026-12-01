@@ -74,6 +74,11 @@ the bus itself — decode, one instance per device, and the mux — and requires
 for every region, so a region can be neither unwired nor unanswered. `docs/09-machine.html`
 is the same table drawn as a block diagram.
 
+Two more pages are generated from the same source rather than written beside it:
+`docs/12-gates.html` is every gate in `make verify` with what it proves and what it cannot see,
+and `docs/13-traps.html` is the trap path — seven causes, one frame — with the numbers checked
+against `isa::Trap` by a test, so the page and the simulator cannot drift apart.
+
 Prereqs: `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools`
 (brings iverilog/verilator/yosys), and `pip install pf-dev-tools` (for `pf reverse`).
 `platform/quartus.sh` looks for `pf` on PATH, then at `~/.venvs/pf/bin/pf`, and tells you if neither exists.

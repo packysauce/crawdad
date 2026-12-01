@@ -1,0 +1,76 @@
+<style>
+  #tp { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
+        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7); }
+  #tp { font-size: 13px; line-height: 1.5; color: var(--F); }
+  #tp .hd { font-weight: 600; margin-bottom: 2px; }
+  #tp .note { color: var(--M); font-size: 12px; }
+  #tp .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  #tp .causes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+  #tp button.cause { font: 12px ui-monospace, Menlo, monospace; padding: 5px 10px;
+                     border-radius: 4px; border: 1px solid var(--B); background: var(--C);
+                     color: var(--F); cursor: pointer; }
+  #tp button.cause:hover { border-color: var(--A); }
+  #tp button.cause.on { border-color: var(--A); color: var(--A); }
+  #tp .why { color: var(--M); font-size: 12.5px; padding: 0 0 8px 2px; }
+  #tp .frame { border: 1px solid var(--B); border-radius: 6px; padding: 10px 12px; }
+  #tp .row { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; }
+  #tp .key { width: 64px; font-weight: 600; }
+  #tp .val { width: 300px; color: var(--A); }
+</style>
+<div id="tp">
+  <div class="hd">one frame, seven ways in</div>
+  <div class="note" style="margin-bottom:12px">
+    A trap is the core being made to stop mid-stream and jump somewhere else. It answers three questions — where was I, why, and where do I go — and every cause below writes the same four things.
+  </div>
+  <div class="causes">
+    <button class="cause" data-i="0">instruction address misaligned</button>
+    <button class="cause" data-i="1">illegal instruction</button>
+    <button class="cause" data-i="2">breakpoint</button>
+    <button class="cause" data-i="3">load address misaligned</button>
+    <button class="cause" data-i="4">store address misaligned</button>
+    <button class="cause" data-i="5">environment call</button>
+    <button class="cause" data-i="6">machine timer interrupt</button>
+  </div>
+  <div class="why" id="v-why"></div>
+  <div class="frame">
+    <div class="row"><span class="mono key">mcause</span><span class="mono val" id="v-mcause">—</span><span class="note">what happened; the top bit means interrupt</span></div>
+    <div class="row"><span class="mono key">mepc</span><span class="mono val" id="v-mepc">—</span><span class="note">where it happened</span></div>
+    <div class="row"><span class="mono key">mtval</span><span class="mono val" id="v-mtval">—</span><span class="note">the offending value, if there is one</span></div>
+    <div class="row"><span class="mono key">mstatus</span><span class="mono val" id="v-mstatus">—</span><span class="note">the enable is remembered and closed</span></div>
+    <div class="row"><span class="mono key">pc</span><span class="mono val" id="v-pc">—</span><span class="note">where the program goes next</span></div>
+  </div>
+  <div class="note" style="margin:14px 0 4px">
+    And the way back: <span class="mono">mret</span> is the exact inverse — the saved enable is restored, and the saved one is left set so a second interrupt behaves like the first.
+  </div>
+  <script>
+  (function () {
+    var causes = [
+      { name: "instruction address misaligned", code: 0, why: "a jump or return to an address that is not a multiple of four", tval: "the target that was asked for", mepc: "the jump that asked", intr: false },
+      { name: "illegal instruction", code: 2, why: "a word the table does not decode — and `M` and `A`, which this core decodes and does not implement, because a silent retire is worse than a trap", tval: "the instruction word", mepc: "the word that could not run", intr: false },
+      { name: "breakpoint", code: 3, why: "`ebreak`", tval: "zero", mepc: "the `ebreak`", intr: false },
+      { name: "load address misaligned", code: 4, why: "`lh` or `lw` at an address its width cannot start on", tval: "the address", mepc: "the load", intr: false },
+      { name: "store address misaligned", code: 6, why: "`sh` or `sw` at an address its width cannot start on", tval: "the address", mepc: "the store", intr: false },
+      { name: "environment call", code: 11, why: "`ecall` — how a program asks the kernel for something", tval: "zero", mepc: "the `ecall`", intr: false },
+      { name: "machine timer interrupt", code: 2147483655, why: "the timer's level, taken between two instructions", tval: "zero", mepc: "the instruction that has not run yet", intr: true },
+    ];
+    var root = document.getElementById("tp");
+        if (!root) return;
+        var buttons = root.querySelectorAll("button.cause");
+        function hex(v) { return "0x" + v.toString(16).padStart(8, "0"); }
+        function show(i) {
+          var c = causes[i];
+          buttons.forEach(function (b, j) { b.className = "cause" + (j === i ? " on" : ""); });
+          root.querySelector("#v-why").textContent = "raised by " + c.why;
+          root.querySelector("#v-mcause").textContent = hex(c.code);
+          root.querySelector("#v-mepc").textContent = "← " + c.mepc;
+          root.querySelector("#v-mtval").textContent = "← " + c.tval;
+          root.querySelector("#v-mstatus").textContent = c.intr
+            ? "MIE→MPIE, MIE←0  (an interrupt, so the level is masked until mret)"
+            : "MIE→MPIE, MIE←0, MPP←11";
+          root.querySelector("#v-pc").textContent = "← mtvec & ~3";
+        }
+        buttons.forEach(function (b, i) { b.addEventListener("click", function () { show(i); }); });
+        show(0);
+      })();
+  </script>
+</div>
