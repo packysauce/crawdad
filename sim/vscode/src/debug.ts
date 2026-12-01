@@ -572,7 +572,9 @@ export class CrawdadSession extends LoggingDebugSession {
   private banner(): void {
     this.sendEvent(
       new OutputEvent(
-        "Crawdad: xN · pc · mem[0x80000000] · mtime · regs · disasm [n]\n",
+        // The program is the first thing a new console should say, then the verbs.
+        "Crawdad: running riscv/soc/src/rom.rs — ten instructions that print Hi and exit 0\n" +
+          "  xN · pc · mem[0x80000000] · mtime · regs · disasm [n]\n",
         "console",
       ),
     );

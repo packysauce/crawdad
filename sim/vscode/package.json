@@ -117,15 +117,16 @@
           {
             "id": "load",
             "title": "Load the program",
-            "description": "What is running, and where it lives",
+            "description": "`riscv/soc/src/rom.rs`: ten instructions that print Hi and exit 0",
             "completionEvents": [
               "onView:crawdad.regions"
             ],
             "markdown": [
-              "The ROM is baked into the bitstream — no disk, no loader, no relocation. `riscv/soc/src/rom.rs` hand-assembles it, and the machine starts at address 0.",
-              "The **Memory map** is the same table the hardware is built from, so it cannot lie about where the program is or where it prints:",
+              "There is one program today, and it is small enough to read: **`riscv/soc/src/rom.rs`**. Ten instructions. It loads the console at `0x8000_0000`, writes `H`, `i` and a newline, loads the exit device at `0x8000_1000`, stores zero there, and then sits in a branch to itself in case anything wakes it up.",
+              "In the **Memory map**, that is `bram` (where the ten instructions live), `console` (where the `Hi` goes) and `exit` (the store that halts the machine with exit code 0).",
               "- `bram` — 16 KiB of block RAM, the program and its stacks.\n- `console` — write a byte, the testbench prints it.\n- `exit` — write a byte, the machine halts with it as the exit code.",
-              "`make machine` regenerates the model from the table; `make verify` fails if a generated file drifts."
+              "`make machine` regenerates the model from the table; `make verify` fails if a generated file is stale.",
+              "Running *your* program — a `kernel.bin`, someone else's ELF — is not there yet: [#29](https://github.com/packysauce/crawdad/issues/29)."
             ],
             "media": {
               "svg": "media/mark.svg",
@@ -135,7 +136,7 @@
           {
             "id": "debug",
             "title": "Debug it",
-            "description": "Press F5 and open the machine's insides",
+            "description": "F5 runs those ten instructions; the debug view has the machine's insides",
             "completionEvents": [
               "onCommand:crawdad.debug.start"
             ],
@@ -206,7 +207,7 @@
             "properties": {
               "stopOnEntry": {
                 "type": "boolean",
-                "description": "Stop before the first instruction.",
+                "description": "Stop before the first instruction (the ROM starts with `lui t0, 0x80000`).",
                 "default": true
               },
               "budget": {
@@ -228,14 +229,14 @@
           {
             "type": "crawdad",
             "request": "launch",
-            "name": "Crawdad: run the ROM",
+            "name": "Crawdad: run the ROM (prints Hi, exits 0)",
             "stopOnEntry": true
           }
         ],
         "configurationSnippets": [
           {
             "label": "Crawdad: run the ROM",
-            "description": "Run the baked-in program on the ISA simulator, one instruction at a time.",
+            "description": "Run riscv/soc/src/rom.rs on the ISA simulator: ten instructions that print Hi and exit 0.",
             "body": {
               "type": "crawdad",
               "request": "launch",

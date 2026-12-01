@@ -27,7 +27,8 @@ import { liveOf, watchesOf, type Live } from "./workbench";
 const LAUNCH: vscode.DebugConfiguration = {
   type: "crawdad",
   request: "launch",
-  name: "Crawdad: run the ROM",
+  // The name is the answer to "what program?": there is one, it prints Hi, it exits 0.
+  name: "Crawdad: run the ROM (prints Hi, exits 0)",
   stopOnEntry: true,
 };
 

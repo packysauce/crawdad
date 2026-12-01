@@ -14,8 +14,8 @@ make vscode     # compile, check the manifest, drive the debugger, render the pa
 ```
 
 Then `F5` in this folder (or `code --extensionDevelopmentPath=sim/vscode .`). In the editor:
-`F5` with the "Crawdad: run the ROM" configuration to debug — which opens the **Run and Debug**
-view, because that is where the variables, the disassembly and the console live. `Crawdad: Show
+`F5` with the "Crawdad: run the ROM (prints Hi, exits 0)" configuration to debug — which opens
+**Run and Debug**, because that is where the variables, the disassembly and the console live. `Crawdad: Show
 SoC Report` opens the page in a tab, and the container's refresh icon regenerates the model.
 
 ## What is where
