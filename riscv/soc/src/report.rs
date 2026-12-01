@@ -81,7 +81,7 @@ impl Report {
 
         let spade = facts.count("riscv/src", &["spade"]);
         let regions: Vec<RegionRow> = M::REGIONS.iter().map(region_row).collect();
-        let clocks: Vec<ClockRow> = M::CLOCKS.iter().map(|c| clock_row(c, M::CLOCKS)).collect();
+        let clocks: Vec<ClockRow> = M::CLOCKS.iter().map(|c| clock_row(c)).collect();
 
         let devices = regions.iter().filter(|r| r.device.is_some()).count();
         let tagline = format!(
@@ -127,14 +127,14 @@ fn region_row(r: &Region) -> RegionRow {
     }
 }
 
-fn clock_row(c: &Clock, clocks: &[Clock]) -> ClockRow {
+fn clock_row(c: &Clock) -> ClockRow {
     let source = match c.source {
-        Source::Pin { name, .. } => name.to_string(),
-        Source::Pll { from, mult, div } => format!("{} ×{mult} ÷{div}", clocks[from].name),
+        Source::Pin { pin, .. } => pin.to_string(),
+        Source::Pll { from, mult, div } => format!("{} ×{mult} ÷{div}", from.name),
     };
     ClockRow {
         name: c.name,
-        hz: c.hz(clocks),
+        hz: c.hz(),
         source,
         doc: c.doc,
     }

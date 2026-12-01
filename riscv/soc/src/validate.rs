@@ -132,7 +132,7 @@ pub const fn check<M: Layout>() -> Result<(), Invalid> {
 pub const fn check_parts(
     regions: &[Region],
     irqs: &[Irq],
-    clocks: &[Clock],
+    clocks: &[&Clock<'static>],
     space: Space,
 ) -> Result<(), Invalid> {
     if regions.is_empty() {
@@ -270,40 +270,30 @@ pub const fn check_parts(
         if !is_ident(c.name) {
             return Err(Invalid::whole("a clock has a bad name"));
         }
-        match c.source {
-            Source::Pin { name, hz } => {
-                if hz == 0 || !is_ident(name) {
-                    return Err(Invalid::whole("a clock's pin has a bad name or no rate"));
-                }
-                // One pin, one rate. Two clocks that name the same pin are the same edge, so a
-                // disagreement here is a table that cannot describe the hardware.
-                let mut k = 0;
-                while k < i {
-                    if let Source::Pin {
-                        name: other,
-                        hz: other_hz,
-                    } = clocks[k].source
-                    {
-                        if str_eq(other, name) && other_hz != hz {
-                            return Err(Invalid::whole(
-                                "two clocks claim one pin at different rates",
-                            ));
-                        }
+        // A cycle and a dangling parent are compile errors now — the parent is borrowed — so the
+        // only thing left to check is a pin claimed twice at different rates.
+        if let Source::Pin { pin, hz } = c.source {
+            if hz == 0 || !is_ident(pin) {
+                return Err(Invalid::whole("a clock's pin has a bad name or no rate"));
+            }
+            let mut k = 0;
+            while k < i {
+                if let Source::Pin {
+                    pin: other,
+                    hz: other_hz,
+                } = clocks[k].source
+                {
+                    if str_eq(other, pin) && other_hz != hz {
+                        return Err(Invalid::whole(
+                            "two clocks claim one pin at different rates",
+                        ));
                     }
-                    k += 1;
                 }
+                k += 1;
             }
-            Source::Pll { from, mult, div } => {
-                // An index that must point backwards cannot dangle and cannot close a cycle.
-                if from >= i {
-                    return Err(Invalid::whole(
-                        "a PLL is fed by a clock that is not earlier in the table",
-                    ));
-                }
-                if mult == 0 || div == 0 {
-                    return Err(Invalid::whole("a PLL ratio has a zero in it"));
-                }
-            }
+        }
+        if c.hz() == 0 {
+            return Err(Invalid::whole("a clock has no frequency"));
         }
         let mut j = 0;
         while j < i {
@@ -418,9 +408,10 @@ const fn is_width(width: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{clock, irq, pin, region, register, Crawdad, KiB, Layout, Register};
+    use crate::spec::{clock, irq, pin, region, register, Crawdad, Clock, KiB, Layout, Register, Source};
 
-    const CLOCKS: &[Clock] = &[clock("core", pin("pin", 1))];
+    const PINNED: Clock<'static> = clock("core", pin("pin", 1));
+    const CLOCKS: &[&Clock<'static>] = &[&PINNED];
 
     /// The friendly spelling lives in the `machine` binary (the lib is `no_std`), so the
     /// tests build their own here.
@@ -654,42 +645,38 @@ mod tests {
         assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok());
     }
 
-    /// A PLL names its parent by index, so "fed by nothing" can only be written as a forward
-    /// reference or a self-reference — and both are the same rule.
-    #[test]
-    fn rejects_a_pll_fed_by_a_later_clock() {
-        let clocks = [
-            clock("core", pin("pin", 32_768)),
-            clock("fast", Source::Pll { from: 1, mult: 2, div: 1 }),
-        ];
-        let regions = [region("a").at(0x0000_0000).size(0x1000)];
-        assert!(check_parts(&regions, &[], &clocks, Space::of::<Crawdad>())
-            .unwrap_err()
-            .what
-            .contains("PLL"));
-    }
+    // A tree that is wrong is not checked here any more, because it cannot be written: a derived
+    // clock holds a `&Clock` to its parent, so a dangling one has no value to borrow and two that
+    // feed each other are `E0391: cycle detected`. What is left for a checker is the part the
+    // borrow cannot see — a *pin* named twice.
 
     /// The bug the clock diagram found: `clk_74a` was declared twice, at two rates. One edge
-    /// cannot be two frequencies, so the table is now refused.
+    /// cannot be two frequencies, so the table is refused.
     #[test]
     fn rejects_one_pin_at_two_rates() {
-        let clocks = [
-            clock("core", pin("clk_74a", 74_250_000)),
-            clock("pixel", pin("clk_74a", 12_288_000)),
-        ];
+        const A: Clock<'static> = clock("core", pin("clk_74a", 74_250_000));
+        const B: Clock<'static> = clock("pixel", pin("clk_74a", 12_288_000));
+        let clocks = [&A, &B];
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
         let bad = check_parts(&regions, &[], &clocks, Space::of::<Crawdad>()).unwrap_err();
         assert!(bad.what.contains("pin"), "{}", bad.what);
     }
 
-    /// And a ratio is derived, so a PLL's rate cannot disagree with its parent's.
+    /// And a ratio is derived from the clock it borrows, so a PLL's rate cannot disagree with its
+    /// parent's — there is nowhere to write the second number.
     #[test]
-    fn a_plls_rate_comes_from_its_parent() {
-        let clocks = [
-            clock("core", pin("clk", 74_250_000)),
-            clock("half", Source::Pll { from: 0, mult: 1, div: 2 }),
-        ];
-        assert_eq!(clocks[1].hz(&clocks), 37_125_000);
+    fn a_plls_rate_comes_from_the_clock_it_borrows() {
+        const BASE: Clock<'static> = clock("core", pin("clk", 74_250_000));
+        const HALF: Clock<'static> = clock(
+            "half",
+            Source::Pll {
+                from: &BASE,
+                mult: 1,
+                div: 2,
+            },
+        );
+        let clocks = [&BASE, &HALF];
+        assert_eq!(clocks[1].hz(), 37_125_000);
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
         assert!(check_parts(&regions, &[], &clocks, Space::of::<Crawdad>()).is_ok());
     }

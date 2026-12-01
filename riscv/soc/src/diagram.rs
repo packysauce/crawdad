@@ -186,10 +186,10 @@ pub fn clocks<M: Layout>() -> String {
     let mut seen: Vec<String> = Vec::new();
     let mut roots = String::new();
     for clock in M::CLOCKS {
-        if let soc::Source::Pin { name, hz } = clock.source {
-            let id = format!("pin_{}", slug(name));
+        if let soc::Source::Pin { pin, hz } = clock.source {
+            let id = format!("pin_{}", slug(pin));
             if !seen.contains(&id) {
-                let _ = writeln!(roots, "    {id}([\"{name} · {} MHz\"])", mhz(hz));
+                let _ = writeln!(roots, "    {id}([\"{pin} · {} MHz\"])", mhz(hz));
                 seen.push(id);
             }
         }
@@ -206,7 +206,7 @@ pub fn clocks<M: Layout>() -> String {
             .map(|r| r.name)
             .collect();
         load.sort_unstable();
-        let mut label = format!("{} · {} MHz", clock.name, mhz(clock.hz(M::CLOCKS)));
+        let mut label = format!("{} · {} MHz", clock.name, mhz(clock.hz()));
         if !load.is_empty() {
             label.push_str(&format!("<br/>{}", load.join(" · ")));
         }
@@ -216,9 +216,9 @@ pub fn clocks<M: Layout>() -> String {
 
     for clock in M::CLOCKS {
         let (parent, how) = match clock.source {
-            soc::Source::Pin { name, .. } => (format!("pin_{}", slug(name)), "direct".to_string()),
+            soc::Source::Pin { pin, .. } => (format!("pin_{}", slug(pin)), "direct".to_string()),
             soc::Source::Pll { from, mult, div } => (
-                format!("clk_{}", slug(M::CLOCKS[from].name)),
+                format!("clk_{}", slug(from.name)),
                 format!("×{mult} ÷{div}"),
             ),
         };
@@ -249,17 +249,31 @@ mod tests {
     /// renderer has to draw the day one arrives.
     struct Chain;
 
+    const CORE: Clock<'static> = clock("core", pin("clk", 74_250_000));
+    const HALF: Clock<'static> = clock(
+        "half",
+        Source::Pll {
+            from: &CORE,
+            mult: 1,
+            div: 2,
+        },
+    );
+    const THIRD: Clock<'static> = clock(
+        "third",
+        Source::Pll {
+            from: &HALF,
+            mult: 2,
+            div: 3,
+        },
+    );
+
     impl Layout for Chain {
         type Shape = soc::Riscv<32>;
         const NAME: &'static str = "chain";
         const DOC: &'static str = "";
         const REGIONS: &'static [Region] = &[];
         const IRQS: &'static [Irq] = &[];
-        const CLOCKS: &'static [Clock] = &[
-            clock("core", pin("clk", 74_250_000)),
-            clock("half", Source::Pll { from: 0, mult: 1, div: 2 }),
-            clock("third", Source::Pll { from: 1, mult: 2, div: 3 }),
-        ];
+        const CLOCKS: &'static [&'static Clock<'static>] = &[&CORE, &HALF, &THIRD];
     }
 
     /// A derived clock hangs off its parent *clock*. It used to hang off a second `pll_` node
@@ -276,7 +290,7 @@ mod tests {
     /// And a chain of ratios is a chain of rates.
     #[test]
     fn a_chain_of_ratios_is_a_chain_of_rates() {
-        assert_eq!(Chain::CLOCKS[1].hz(Chain::CLOCKS), 37_125_000);
-        assert_eq!(Chain::CLOCKS[2].hz(Chain::CLOCKS), 24_750_000);
+        assert_eq!(Chain::CLOCKS[1].hz(), 37_125_000);
+        assert_eq!(Chain::CLOCKS[2].hz(), 24_750_000);
     }
 }
