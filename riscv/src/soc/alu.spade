@@ -1,6 +1,15 @@
 // Generated from riscv/isa/src/lib.rs by the `machine` crate — do not edit.
 //
-// The ten register-register operators. `isa::alu` is the meaning; tb_alu checks this.
+// The register-register operators, printed from `isa::alu` itself.
+//
+// The function is written once, over `isa::word::Word`. The simulator runs it on `Val`;
+// this file is the same function built on `Sym`, where each operator appends a node, so
+// the ALU is not a second opinion about the hardware — it is the hardware's source, with
+// the names kept. A per-operator Spade string cannot drift because there are none.
+//
+// Nothing is signed. An adder adds bit patterns, and the two operators that care about
+// sign get it by flipping the sign bit (`slt`) and by filling with ones (`sra`), which is
+// what the compiler would have to synthesise anyway.
 
 pub enum AluOp {
     Add, // add
@@ -17,30 +26,57 @@ pub enum AluOp {
 
 #[no_mangle]
 pub fn alu(op: AluOp, a: uint<32>, b: uint<32>) -> uint<32> {
-    // The amount is the low five bits of the operand, kept at full width so the shift
-    // stays inside the word.
-    let s: uint<32> = b & 0x1F;
     match op {
-        AluOp::Add => a +. b,
-        AluOp::Sub => a -. b,
-        AluOp::Sll => {
-            let y: uint<32> = trunc(a << s);
-            y
+        AluOp::Add => {
+            let n0: uint<32> = a +. b;
+            n0
         },
-        AluOp::Slt => if (a ^ 0x8000_0000) < (b ^ 0x8000_0000) { 1 } else { 0 },
-        AluOp::Sltu => if a < b { 1 } else { 0 },
-        AluOp::Xor => a ^ b,
+        AluOp::Sub => {
+            let n0: uint<32> = a -. b;
+            n0
+        },
+        AluOp::Sll => {
+            let n0: uint<32> = b & 0x0000001F;
+            let n1: uint<32> = trunc(a << n0);
+            n1
+        },
+        AluOp::Slt => {
+            let n0: uint<32> = a ^ 0x80000000;
+            let n1: uint<32> = b ^ 0x80000000;
+            let n2: uint<32> = if n0 < n1 { 1 } else { 0 };
+            n2
+        },
+        AluOp::Sltu => {
+            let n0: uint<32> = if a < b { 1 } else { 0 };
+            n0
+        },
+        AluOp::Xor => {
+            let n0: uint<32> = a ^ b;
+            n0
+        },
         AluOp::Srl => {
-            let y: uint<32> = trunc(a >> s);
-            y
+            let n0: uint<32> = b & 0x0000001F;
+            let n1: uint<32> = trunc(a >> n0);
+            n1
         },
         AluOp::Sra => {
-            let fill: uint<32> = trunc(0xFFFF_FFFF >> s);
-            let down: uint<32> = trunc(a >> s);
-            let mask: uint<32> = 0xFFFF_FFFF -. fill;
-            if ((a >> 31) & 1) == 1 { down | mask } else { down }
+            let n0: uint<32> = trunc(a >> 0x0000001F);
+            let n1: uint<32> = n0 & 0x00000001;
+            let n2: uint<32> = b & 0x0000001F;
+            let n3: uint<32> = trunc(a >> n2);
+            let n4: uint<32> = trunc(0xFFFFFFFF >> n2);
+            let n5: uint<32> = ~n4;
+            let n6: uint<32> = n3 | n5;
+            let n7: uint<32> = if n1 == 1 { n6 } else { n3 };
+            n7
         },
-        AluOp::Or => a | b,
-        AluOp::And => a & b,
+        AluOp::Or => {
+            let n0: uint<32> = a | b;
+            n0
+        },
+        AluOp::And => {
+            let n0: uint<32> = a & b;
+            n0
+        },
     }
 }

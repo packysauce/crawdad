@@ -1,0 +1,7 @@
+# `cargo soc <task>` from the repository root: the same entry point `make <task>` reaches.
+#
+# There is no root `Cargo.toml` on purpose — the crates here keep separate target directories so
+# the window (gpui, heavy and pre-1.0) and the kernel (riscv32i, no std) never share a build with
+# the generator. An alias is how you get one command without a workspace.
+[alias]
+soc = "run --quiet --manifest-path riscv/soc/Cargo.toml --"

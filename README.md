@@ -79,15 +79,25 @@ Inside them:
 ## Run it
 
 ```sh
-make            # what exists, one line each
-make tools      # what this box can build, and with which tool
-make verify     # thirteen gates: static, tables, the core, random programs, the RTL benches
+make            # every job, one line each — the list lives in `soc`, not in the Makefile
+make verify     # the whole gate: kernel, unit tests, every bench, the core, random programs, lint
+cargo soc verify alu  # only the steps whose tag matches (make takes targets, not arguments)
 make random     # constrained-random programs against the simulator (SEEDS=, OPS=)
 make vsim       # the machine as a C++ model: runs the kernel in milliseconds
 make sim        # the whole SoC in iverilog: APF, video, SDRAM, a captured frame
 make bitstream  # Quartus -> .sof -> .rbf -> bitstream.rbf_r (container on macOS)
 make pkg        # the SD-card zip
 ```
+
+`cargo soc <task>` is the same thing without make (see [.cargo/config.toml](.cargo/config.toml)), and
+`cargo soc verify --list` prints every step in the gate — no count is written down here to go stale.
+The jobs live in [`riscv/soc/src/main.rs`](riscv/soc/src/main.rs) — the generator, the gate, the
+builds and the sims — because a second entry point is a second place for the list to drift. The
+Makefile is a shim: every target is one line onto `soc`. The scripts a task shells out to
+(`platform/quartus.sh`, `riscv/vsim/run.sh`) still run on their own.
+
+`cargo soc verify` keeps going after a failure and writes one log per step to
+`riscv/build/verify/`, so one run says everything that is broken rather than the first thing.
 
 `make verify` is the one that matters, and [docs/12-gates.html](docs/12-gates.html) says what each
 gate proves *and what it cannot see*. A bench that only printed `FAIL` was a bench the build could
@@ -101,8 +111,6 @@ docker run --rm -v "$PWD:/workspace" -w /workspace crawdad-dev bash -lc "make ve
 
 built with `docker build -f .devcontainer/Dockerfile -t crawdad-dev .` — or open the folder in VS
 Code and let the devcontainer do it.
-
-`make` prints the same list, plus the whole-core sim.
 
 The SoC is a type in `riscv/soc/src/spec.rs` — `struct Crawdad`, implementing a
 `Machine` trait of associated consts, each entry built by a `const fn`. It is all checked at

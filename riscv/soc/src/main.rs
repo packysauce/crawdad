@@ -1,16 +1,23 @@
-//! Regenerate the machine's views, or check that the stable ones are current.
+//! The machine's generator, and the way into every other job in this repository.
 //!
 //! ```text
-//! cargo run --manifest-path riscv/soc/Cargo.toml            # write the views
-//! cargo run --manifest-path riscv/soc/Cargo.toml -- --check # fail if a stable view is stale
-//! cargo run --manifest-path riscv/soc/Cargo.toml -- trace <file>  # read a bench trace
+//! soc                  # write the views
+//! soc help             # every job, one per line
+//! soc verify           # the whole gate
+//! soc verify alu       # just the ALU checks
+//! soc trace <file>     # read a bench trace
 //! ```
+//!
+//! `make <task>` is a one-line shim onto this, for muscle memory and for scripts that already say
+//! `make`. The list of jobs lives in [`tasks`]; the gate's steps live in [`verify`].
 
 mod emit;
+mod expr;
 mod image;
-
+mod tasks;
 mod text;
 mod trace;
+mod verify;
 mod views;
 
 use std::path::{Path, PathBuf};
@@ -127,6 +134,18 @@ fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let root = repo_root();
+
+    // One front door: every job is a subcommand. `soc` with no arguments still renders the views,
+    // so the old habit — and `make machine` — keeps working.
+    if let Some(first) = args.first().map(String::as_str) {
+        if matches!(first, "help" | "--help" | "-h") {
+            return help();
+        }
+        if let Some(done) = tasks::run(first, &args[1..], &root) {
+            return done;
+        }
+    }
 
     // The three text tools the platform scripts call, so the repository needs one language.
     if let Some(tool) = args.first().map(String::as_str) {
@@ -151,11 +170,14 @@ fn main() -> ExitCode {
             }
         };
     }
-    let check = args.iter().any(|a| a == "--check");
+    // The generator's own flags, and the task names that mean the same thing, so `soc check` and
+    // `soc --check` cannot drift apart.
+    let named = args.first().map(String::as_str);
+    let check = named == Some("check") || args.iter().any(|a| a == "--check");
     // `--json` prints the report for a renderer that is not Rust: a webview reads stdout.
-    let json = args.iter().any(|a| a == "--json");
+    let json = named == Some("json") || args.iter().any(|a| a == "--json");
     // `--report` writes only the page that reads the world (the file tree).
-    let report_only = args.iter().any(|a| a == "--report");
+    let report_only = named == Some("report") || args.iter().any(|a| a == "--report");
 
     if let Err(invalid) = soc::check::<Crawdad>() {
         eprintln!(
@@ -165,7 +187,6 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let root = repo_root();
     let views = views::all::<Crawdad>();
 
     if json {
@@ -226,6 +247,24 @@ fn main() -> ExitCode {
     }
     eprintln!("run `make machine` to regenerate");
     ExitCode::FAILURE
+}
+
+/// Everything this binary can be asked to do. One list, printed from the same array the dispatcher
+/// matches, so help cannot describe a job that does not exist.
+fn help() -> ExitCode {
+    println!("soc — the machine's generator, and the way into every other job here");
+    println!();
+    println!("usage: soc <task> [args…]        (make <task> is a one-line shim onto this)");
+    println!();
+    for (name, what) in tasks::TASKS {
+        println!("  {name:<14} {what}");
+    }
+    println!();
+    println!("  verify --list   every step in the gate, one per line");
+    println!("  verify <tag>…   only the steps whose tag or name matches (`soc verify alu`)");
+    println!("  trace <file>    read a bench trace written with +TRACEFILE=");
+    println!("  sanitize|hoist|pads|ppm2png|field   the text tools the platform scripts call");
+    ExitCode::SUCCESS
 }
 
 /// The problem spelled out with the names the table uses. Runtime only: the const evaluator

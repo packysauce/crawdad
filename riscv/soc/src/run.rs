@@ -4,31 +4,31 @@
 //! random program cannot disagree about what *running* means. The memory comes back too: a
 //! program with stores in it has left the only honest oracle for what landed.
 
-use isa::{Addr, Bus, Cpu, Interrupt};
+use isa::{block_on, Addr, Bus, Cpu, Interrupt};
 
 /// A flat memory: enough for a program, and an oracle for what was written.
 pub struct Ram(pub Vec<u8>);
 
 impl Bus for Ram {
-    fn read8(&mut self, a: Addr) -> u32 {
+    async fn read8(&mut self, a: Addr) -> u32 {
         self.0[a.get() as usize] as u32
     }
-    fn read16(&mut self, a: Addr) -> u32 {
+    async fn read16(&mut self, a: Addr) -> u32 {
         let a = a.get() as usize;
         u16::from_le_bytes([self.0[a], self.0[a + 1]]) as u32
     }
-    fn read32(&mut self, a: Addr) -> u32 {
+    async fn read32(&mut self, a: Addr) -> u32 {
         let a = a.get() as usize;
         u32::from_le_bytes(self.0[a..a + 4].try_into().unwrap())
     }
-    fn write8(&mut self, a: Addr, v: u32) {
+    async fn write8(&mut self, a: Addr, v: u32) {
         self.0[a.get() as usize] = v as u8;
     }
-    fn write16(&mut self, a: Addr, v: u32) {
+    async fn write16(&mut self, a: Addr, v: u32) {
         let a = a.get() as usize;
         self.0[a..a + 2].copy_from_slice(&(v as u16).to_le_bytes());
     }
-    fn write32(&mut self, a: Addr, v: u32) {
+    async fn write32(&mut self, a: Addr, v: u32) {
         let a = a.get() as usize;
         self.0[a..a + 4].copy_from_slice(&v.to_le_bytes());
     }
@@ -66,7 +66,7 @@ pub fn simulate(words: &[u32], irq: bool) -> Ended {
             "the program never leaves its own words (stuck at {:#x})",
             cpu.pc.get()
         );
-        cpu.step(&mut bus).expect("the program does not trap");
+        block_on(cpu.step(&mut bus)).expect("the program does not trap");
         budget -= 1;
     }
     Ended {

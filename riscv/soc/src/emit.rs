@@ -37,7 +37,12 @@ impl Spade {
         );
         let _ = writeln!(out, "//");
         for line in about {
-            let _ = writeln!(out, "// {line}");
+            if line.is_empty() {
+                // A paragraph break in the banner, not `// ` with a space on the end.
+                let _ = writeln!(out, "//");
+            } else {
+                let _ = writeln!(out, "// {line}");
+            }
         }
         out.push('\n');
         Spade { out, depth: 0 }
@@ -128,13 +133,6 @@ impl Spade {
         self.depth += 1;
     }
 
-    /// A comment block at the current depth, one `//` line per input line.
-    pub fn comment(&mut self, lines: &[&str]) {
-        for line in lines {
-            self.line(format_args!("// {line}"));
-        }
-    }
-
     /// The finished file. Panics if a block was left open: a generator that forgot a `close` is a
     /// bug at the call site, and it should say so here rather than produce a file that fails to
     /// parse three steps later.
@@ -188,6 +186,17 @@ mod tests {
              // about.\n\
              \n\
              fn f() {\n    match op {\n        Op::A => a + b,\n        Op::B => {\n            let y = 1;\n            y\n        },\n    }\n}\n"
+        );
+    }
+
+    /// A blank line in the banner is `//`, not `// ` — the writer's job is not to leave trailing
+    /// spaces in a generated file, and `--check` compares bytes.
+    #[test]
+    fn a_blank_banner_line_has_no_trailing_space() {
+        let s = Spade::new("a.rs", &["one.", "", "two."]);
+        assert!(
+            s.finish().contains("// one.\n//\n// two.\n"),
+            "banner lost its paragraph break"
         );
     }
 

@@ -44,8 +44,8 @@ pub use rom::PROGRAM;
 pub use rom::WORDS;
 pub use spec::{
     addr_space, bus_bits, data_align, fetch, fetch_align, irq, lanes, region, register, shamt_bits,
-    shamt_mask, space, xlen, Access, Addr, AddrWidth, Crawdad, Field, Hifive, Irq, KiB, Kind,
-    Layout, MiB, Mos, Region, Register, Repr, Scale, Word, DEVICE_OUT,
+    shamt_mask, space, xlen, Access, Addr, Crawdad, Field, Hifive, Irq, KiB, Kind,
+    Layout, MiB, Mos, Region, Register, Repr, Riscv, Shape, DEVICE_OUT,
 };
 pub use validate::{check, check_parts, Align, Invalid, Space};
 pub use wire::READY;

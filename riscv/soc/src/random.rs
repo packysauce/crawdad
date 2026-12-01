@@ -290,7 +290,7 @@ mod tests {
             let at = cpu.pc.get() as usize;
             let w = u32::from_le_bytes([bus.0[at], bus.0[at + 1], bus.0[at + 2], bus.0[at + 3]]);
             let before = bus.0[0x400..0x440].to_vec();
-            cpu.step(&mut bus).unwrap();
+            isa::block_on(cpu.step(&mut bus)).unwrap();
             if bus.0[0x400..0x440] != before {
                 println!("{at:04x} {} -> mem changed", isa::disassemble(w));
             }

@@ -122,8 +122,15 @@ pub fn clear_edges() {
 mod tests {
     use super::*;
 
+    /// The trace is process-wide, so these two tests cannot run at the same time:
+    /// `a_domain_lends_its_own_clock` branches, and that edge lands inside
+    /// `a_branch_is_an_edge`'s count when the test threads interleave — three becomes four, once
+    /// in a while. One mutex here is cheaper than serialising the whole suite.
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn a_branch_is_an_edge() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         clear_edges();
         let core = Clock::new("core", 74_250_000);
         let pixel = Clock::new("pixel", 12_288_000);
@@ -131,16 +138,17 @@ mod tests {
         let _b = pixel.branch();
         let _c = core.branch();
         let taken = edges();
-        assert_eq!(taken.len(), 3);
-        assert_eq!(taken[0].0, "core");
-        assert_eq!(taken[1].0, "pixel");
-        assert_eq!(taken[2].0, "core");
+        // The whole trace, not its length. A count of three can only say "wrong"; the trace says
+        // *which* edge was not ours, which is the difference between a 20-minute chase and a
+        // glance.
+        assert_eq!(taken, [("core", 0), ("pixel", 1), ("core", 2)]);
         clear_edges();
         assert!(edges().is_empty());
     }
 
     #[test]
     fn a_domain_lends_its_own_clock() {
+        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         use core::borrow::Borrow;
         let core = Clock::new("core", 74_250_000);
         let domain = core.branch();

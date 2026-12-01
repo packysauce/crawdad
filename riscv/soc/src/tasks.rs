@@ -1,0 +1,264 @@
+//! The jobs that are not "render a view": build, simulate, verify, clean.
+//!
+//! Every one of these used to be a Makefile recipe, which meant `make` was the entry point and the
+//! real command was one tab-indented line away from anything that could read it. They live here
+//! so the repository has one front door, and so a task can be argued about in the same language as
+//! the thing it builds.
+//!
+//! The scripts that remain — `platform/*.sh`, `riscv/vsim/run.sh` — are spawned rather than
+//! reimplemented. A docker invocation or a `tsc` pipeline is shell's job; what was wrong was that
+//! you had to know they existed.
+
+use std::io::{Error, ErrorKind, Result};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+
+/// Every job `soc` knows, in the order help prints them: the generator first, then the gate, then
+/// the things that build or run what was generated.
+pub const TASKS: &[(&str, &str)] = &[
+    ("machine", "write the views, the kernel constants and the docs"),
+    ("check", "fail if a stable view is stale"),
+    ("report", "write only the progress page (it counts files on disk)"),
+    ("json", "print the report as JSON"),
+    ("verify", "the whole gate: kernel, unit tests, every bench, ALU equivalence"),
+    ("bench", "only the hardware benches"),
+    ("lint", "latches, drivers and widths in the generated Verilog"),
+    ("sweep", "constrained-random programs against the simulator (SEEDS=, OPS=)"),
+    ("tools", "what this box can build, and with which tool"),
+    ("kernel", "build the kernel to riscv/build/kernel.bin"),
+    ("build", "Spade -> Verilog -> Quartus project sources"),
+    ("bitstream", "Quartus in a container -> .sof -> .rbf"),
+    ("quartus-image", "fetch the Quartus container (about 19 GB, once)"),
+    ("pkg", "the SD-card zip"),
+    ("sim", "whole-core sim, writes platform/sim/frame.png"),
+    ("vsim", "the machine as a C++ model (Verilator)"),
+    ("ui", "the window's components, headless"),
+    ("vscode", "the extension: compile, check the manifest, drive the debugger"),
+    ("clean", "remove build output"),
+];
+
+/// Run a named job. `None` means "not a job", so the caller can fall through to the generator's
+/// own flags and to the text tools.
+pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
+    Some(match task {
+        "verify" => crate::verify::run(args, root),
+        "bench" => {
+            let mut args = args.to_vec();
+            args.push("--benches".to_string());
+            crate::verify::run(&args, root)
+        }
+        "kernel" => report(kernel(root)),
+        "lint" => script("riscv/verify/lint.sh", root),
+        // Not `random`: that is the generator the sweep calls, one program at a time.
+        "sweep" => script("riscv/verify/run_random.sh", root),
+        "tools" => script("platform/tools.sh", root),
+        "quartus-image" => quartus_image(),
+        "build" => script("platform/build.sh", root),
+        "bitstream" => script("platform/quartus.sh", root),
+        "pkg" => script("platform/package.sh", root),
+        "sim" => script("platform/sim/run_pocket.sh", root),
+        "vsim" => script("riscv/vsim/run.sh", root),
+        "ui" => ui(root),
+        "vscode" => vscode(root),
+        "clean" => clean(root),
+        _ => return None,
+    })
+}
+
+/// The kernel image the bram is loaded with. `RUSTFLAGS` carries the linker script, because the
+/// kernel is the one crate here that must land at a fixed address.
+pub fn kernel(root: &Path) -> Result<String> {
+    const TARGET: &str = "riscv32i-unknown-none-elf";
+    let linker = root.join("os/kernel/link.ld");
+
+    let built = Command::new("cargo")
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", root.join("os/kernel/target"))
+        .env("RUSTFLAGS", format!("-C link-arg=-T{}", linker.display()))
+        .args([
+            "build",
+            "--release",
+            "--target",
+            TARGET,
+            "--manifest-path",
+            "os/kernel/Cargo.toml",
+        ])
+        .output()?;
+    if !built.status.success() {
+        return Err(Error::new(
+            ErrorKind::Other,
+            String::from_utf8_lossy(&built.stderr).into_owned(),
+        ));
+    }
+
+    let elf = root.join(format!("os/kernel/target/{TARGET}/release/kernel"));
+    let image = root.join("riscv/build/kernel.bin");
+    if let Some(dir) = image.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+
+    let objcopy = llvm_objcopy().unwrap_or_else(|| PathBuf::from("llvm-objcopy"));
+    let copied = Command::new(&objcopy)
+        .args(["-O", "binary"])
+        .arg(&elf)
+        .arg(&image)
+        .output()?;
+    if !copied.status.success() {
+        return Err(Error::new(
+            ErrorKind::Other,
+            format!(
+                "{}: {}",
+                objcopy.display(),
+                String::from_utf8_lossy(&copied.stderr).trim()
+            ),
+        ));
+    }
+
+    let bytes = std::fs::metadata(&image).map(|m| m.len()).unwrap_or(0);
+    Ok(format!("{bytes} bytes -> riscv/build/kernel.bin\n"))
+}
+
+/// The toolchain's `llvm-objcopy`, which is the one that matches the linker that produced the ELF.
+/// Discovered rather than assumed: `llvm-objcopy` on `PATH` may be a different version.
+fn llvm_objcopy() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    let toolchains = Path::new(&home).join(".rustup/toolchains");
+    let mut found = Vec::new();
+    for toolchain in std::fs::read_dir(toolchains).ok()?.flatten() {
+        for target in std::fs::read_dir(toolchain.path().join("lib/rustlib"))
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let candidate = target.path().join("bin/llvm-objcopy");
+            if candidate.is_file() {
+                found.push(candidate);
+            }
+        }
+    }
+    found.sort();
+    found.into_iter().next()
+}
+
+/// The Quartus container is nineteen gigabytes, so fetching it is a job you ask for by name
+/// rather than one that happens inside a build. Runtime and image are overridable for the boxes
+/// where `docker` is `podman`, or the image is mirrored.
+fn quartus_image() -> ExitCode {
+    let runtime = std::env::var("QUARTUS_RUNTIME").unwrap_or_else(|_| "docker".to_string());
+    let image = std::env::var("QUARTUS_IMAGE")
+        .unwrap_or_else(|_| "didiermalenfant/quartus:22.1-apple-silicon".to_string());
+    match Command::new(&runtime).args(["pull", &image]).status() {
+        Ok(s) if s.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("{runtime} pull {image}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A shell script that is still the best way to say what it says.
+fn script(path: &str, root: &Path) -> ExitCode {
+    match Command::new(root.join(path)).current_dir(root).status() {
+        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(_) => ExitCode::FAILURE,
+        Err(e) => {
+            eprintln!("{path}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `sim/ui` is a standalone workspace: gpui is heavy and pre-1.0, so the gate does not pay for it.
+fn ui(root: &Path) -> ExitCode {
+    let dir = root.join("sim/ui");
+    for args in [
+        ["test", "--lib"].as_slice(),
+        ["test", "--test", "theme"].as_slice(),
+        ["test", "--test", "screenshot"].as_slice(),
+    ] {
+        match Command::new("cargo").args(args).current_dir(&dir).status() {
+            Ok(s) if s.success() => {}
+            Ok(_) => return ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("cargo {}: {e}", args.join(" "));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// The extension compiles three ways and then runs four scripts. The scripts stay scripts: they are
+/// the extension's own rig, and moving them would put TypeScript's build in Rust for no gain.
+fn vscode(root: &Path) -> ExitCode {
+    let dir = root.join("sim/vscode");
+    let steps: [&[&str]; 9] = [
+        &["node", "scripts/native.mjs"],
+        &["npx", "tsc", "-p", "tsconfig.json"],
+        &["npx", "tsc", "-p", "tsconfig.app.json"],
+        &["npx", "tsc", "-p", "tsconfig.ir.json"],
+        &["node", "scripts/check.mjs"],
+        &["node", "scripts/activate.mjs"],
+        &[
+            "cargo",
+            "build",
+            "--quiet",
+            "--manifest-path",
+            "../dap/Cargo.toml",
+        ],
+        &["node", "scripts/dap-check.mjs"],
+        &["node", "scripts/preview.mjs", "--dark"],
+    ];
+    for step in steps {
+        match Command::new(step[0]).args(&step[1..]).current_dir(&dir).status() {
+            Ok(s) if s.success() => {}
+            Ok(_) => return ExitCode::FAILURE,
+            Err(e) => {
+                eprintln!("{}: {e}", step.join(" "));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+fn clean(root: &Path) -> ExitCode {
+    for path in [
+        "riscv/build",
+        "os/target",
+        "platform/sim/build",
+        "pkg",
+        "platform/pocket/src/fpga/output_files",
+        "platform/pocket/src/fpga/db",
+    ] {
+        let path = root.join(path);
+        let removed = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else if path.exists() {
+            std::fs::remove_file(&path)
+        } else {
+            Ok(())
+        };
+        if let Err(e) = removed {
+            eprintln!("clean: {}: {e}", path.display());
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
+}
+
+/// Print what a task did, or why it did not.
+fn report(outcome: Result<String>) -> ExitCode {
+    match outcome {
+        Ok(said) => {
+            print!("{said}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}

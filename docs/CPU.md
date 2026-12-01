@@ -28,7 +28,7 @@ The shape is the one that has worked all session: **one table, several views**.
 | Compressed decompressor | `riscv/isa` (`expand`) | hand-written shuffles, one arm per encoding |
 | Hardware decoder (tag + immediate) | `riscv/src/soc/decode.spade` | yes, from the table |
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
-| ALU | `riscv/src/soc/alu.spade` | yes, from the table, and diffed against the simulator |
+| ALU | `riscv/src/soc/alu.spade` | yes — it is printed from `isa::alu` itself |
 | Execute (one instruction) | `riscv/src/soc/exec.spade` | yes, and diffed against the simulator |
 | Register file, memory, CSRs, traps, control | `riscv/src/core.spade` | hand-written, and diffed against the simulator |
 | Pipeline control | not written | — |
@@ -51,11 +51,31 @@ Three checks hold it up, and they are the ones a hardware team would ask for fir
 
 It fits the Cyclone V at 507 ALMs with 5.85 ns of slack, and the kernel boots on it.
 
-The ALU is the first piece of the datapath, and it is the shape the rest will take: ten
-operators whose meaning lives once, in `isa::alu`, which the simulator executes; the Spade is
-generated from the same table and checked against it on eighty corner cases. Signedness never
-crosses into the hardware — `slt` flips the sign bit, `sra` builds a mask of ones — because the
-compiler would have to synthesise that anyway and this way the vectors can see it.
+The ALU is the first piece of the datapath, and it is the shape the rest will take — but the
+Spade is no longer *generated from* `isa::alu`, it **is** `isa::alu`. The operators are written
+once, over a word type (`riscv/isa/src/word.rs`), and that one body is everything the ALU has to
+be at once: `Val` makes it the arithmetic the simulator executes, `Sym` makes each operator append
+a node to a graph that `riscv/soc/src/expr.rs` prints as Spade, and the width is part of the word,
+so `rv32` and `rv64` are two names for it rather than two copies of it. The word forms are the
+proof: `addw` is thirty-two bits of arithmetic sign-extended back, which is one line at either
+width because `half` and `widen` are the identity at thirty-two. A per-operator Spade string
+cannot drift from the function, because there is no per-operator Spade string.
+
+Two costs were paid for that, and they are the discipline the rest of the datapath inherits. A
+symbolic word has no value to branch on, so a data-dependent `if` becomes `mux` — which is the
+difference between code that describes a computation and code that describes a circuit. And
+because `Word` is a trait, `isa::alu` is no longer a `const fn`, so its answers are checked by
+`cargo test` rather than by the compiler; the immediate half of the table is still a build
+failure.
+
+Signedness never crosses into the hardware — `slt` flips the sign bit, `sra` fills with ones —
+because the compiler would have to synthesise that anyway and this way the vectors can see it.
+
+Two checks say it, and they say different things. The vectors come from `ALU_SPEC` and the corner
+pairs and ask whether the netlist agrees on the cases we thought of. `riscv/verify/run_equiv.sh`
+miters the printed ALU against the netlist it replaced, `riscv/verify/alu_reference.v`, and proves
+the difference unsatisfiable — so a one-in-2<sup>64</sup> disagreement is still a disagreement. It
+is the same trick as `orig.v`, applied to the piece this repository rewrote itself.
 
 `exec` is one instruction, executed: the tag from the decode, the immediate from the format, the
 answer from the ALU, and where to go next. It is a pure function, so the register file is still
