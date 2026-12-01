@@ -11,6 +11,7 @@
 //! `make <task>` is a one-line shim onto this, for muscle memory and for scripts that already say
 //! `make`. The list of jobs lives in [`tasks`]; the gate's steps live in [`verify`].
 
+mod diagram;
 mod emit;
 mod expr;
 mod image;
@@ -141,6 +142,20 @@ fn main() -> ExitCode {
     if let Some(first) = args.first().map(String::as_str) {
         if matches!(first, "help" | "--help" | "-h") {
             return help();
+        }
+        if first == "diagram" {
+            let page = diagram::mermaid(&diagram::model::<Crawdad>(&views::all::<Crawdad>()));
+            match args.get(1) {
+                Some(path) => {
+                    if let Err(e) = std::fs::write(path, page) {
+                        eprintln!("diagram: {path}: {e}");
+                        return ExitCode::FAILURE;
+                    }
+                    eprintln!("wrote {path}");
+                }
+                None => print!("{page}"),
+            }
+            return ExitCode::SUCCESS;
         }
         if let Some(done) = tasks::run(first, &args[1..], &root) {
             return done;

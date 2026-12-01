@@ -4,7 +4,7 @@
 //! random program cannot disagree about what *running* means. The memory comes back too: a
 //! program with stores in it has left the only honest oracle for what landed.
 
-use isa::{block_on, Addr, Bus, Cpu, Interrupt};
+use isa::{Addr, Bus, Cpu, Interrupt};
 
 /// A flat memory: enough for a program, and an oracle for what was written.
 pub struct Ram(pub Vec<u8>);
