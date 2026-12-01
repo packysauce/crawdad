@@ -21,13 +21,17 @@ The shape is the one that has worked all session: **one table, several views**.
 
 | layer | lives in | generated? |
 |---|---|---|
-| ISA table (encodings, formats, semantics) | `riscv/isa/src/lib.rs` | hand-written, const data |
-| Decoder | `riscv/isa` (Rust), `riscv/src/cpu/decode.spade` | yes, from the table |
-| ISS (register file, memory, one `step`) | `riscv/isa` | partly |
-| Assembler / disassembler | `riscv/isa` | yes |
-| Datapath (ALU, regfile, LSU, shifter) | `riscv/src/cpu/*.spade` | no |
-| Pipeline control | `riscv/src/cpu/*.spade` | no |
-| Docs page, test vectors | `docs/`, benches | yes |
+| ISA table (families, encodings, discriminators) | `riscv/isa/src/lib.rs` | hand-written, const data |
+| Decoder, encoder, disassembler | `riscv/isa` | read the table |
+| ISS (register file, CSRs, reservation, `step`) | `riscv/isa` | semantics hand-written per family |
+| Hardware decoder | `riscv/src/soc/decode.spade` | yes, from the table |
+| Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
+| Datapath (ALU, regfile, LSU, shifter) | not written yet | no |
+| Pipeline control | not written yet | no |
+
+**Status.** The ISS has M0, M1 (minus interrupts), M2 and M3. The hardware has the decoder and
+nothing else: the machine still runs on picorv32, and the decode is checked against the table for
+all 66 encodings without being wired to a datapath.
 
 Generated decode, hand-written machines — the same split that worked for the bus.
 
@@ -35,28 +39,36 @@ Generated decode, hand-written machines — the same split that worked for the b
 
 ### M0 — RV32I
 
+- **ISS: done.** 40 instructions, traps for illegal and misaligned, a round-trip property over
+  every row.
 - 40 instructions, single issue, no traps beyond illegal/misaligned.
 - Acceptance: the ISS passes `riscv-tests rv32ui-p-*`; the RTL passes the same binaries; our kernel
   prints `Hi` on both.
 
 ### M1 — Zicsr and traps
 
+- **ISS: mostly done.** CSR instructions, `mret`, and trap entry into `mtvec`. Missing:
+  `mstatus` MPP/MPIE restore, privilege levels, and interrupts — the timer is a bus device and
+  the simulator has no interrupt line yet.
 - `mtvec`, `mepc`, `mcause`, `mtval`, `mie`, `mstatus`; a timer interrupt from the existing device.
 - Acceptance: the timer-heartbeat slice runs on our core.
 
 ### M2 — M
 
+- **ISS: done.** The corner cases are four `const fn`s: division by zero, and `MIN / -1`.
 - `mul`, `mulh`, `mulhsu`, `mulhu`, `div`, `divu`, `rem`, `remu`. Three cycles through a multiplier,
   or a DSP block if it earns its place.
 - Acceptance: arithmetic tests; nothing in the kernel falls back to software multiply.
 
 ### M3 — A
 
+- **ISS: done.** One reservation word on the `Cpu`; `sc` succeeds only for the address `lr` took.
 - `lr.w`, `sc.w`, `amo*.w` — what `AtomicBool`, `critical-section` and a real `Mutex` need.
 - Acceptance: the async executor's waker works on hardware.
 
 ### M4 — C
 
+- **Not started**, and deliberately last: it doubles the decode surface.
 - Compressed encodings, 16-bit.
 - Deferred: it doubles the decode surface. Do it when 16 KiB of BRAM is the binding constraint.
 
