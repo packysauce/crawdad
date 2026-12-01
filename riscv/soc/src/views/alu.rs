@@ -125,7 +125,9 @@ pub fn vectors() -> String {
     let _ = writeln!(out, "// also what the simulator executes, so this is a differential test.");
     out.push('\n');
     let _ = writeln!(out, "localparam ALU_OPS = {};", ops.len());
-    let _ = writeln!(out, "localparam ALU_CASES = {};", ops.len() * PAIRS.len());
+    // The specification's cases, then the corner pairs for every operator.
+    let cases = isa::ALU_SPEC.len() + ops.len() * PAIRS.len();
+    let _ = writeln!(out, "localparam ALU_CASES = {cases};");
     out.push('\n');
 
     // The enum's own width, so the bench never has to part-select an array element.
@@ -134,6 +136,17 @@ pub fn vectors() -> String {
     let mut a = Vec::new();
     let mut b = Vec::new();
     let mut want = Vec::new();
+    // The specification first: answers from the manual, so the rendered ALU is compared against
+    // something other than the function that rendered it.
+    for &(k, x, y, w) in isa::ALU_SPEC {
+        let i = ops.iter().position(|o| *o == k).expect("spec op in table");
+        which.push(format!("{width}'d{i}"));
+        a.push(format!("32'h{x:08x}"));
+        b.push(format!("32'h{y:08x}"));
+        want.push(format!("32'h{w:08x}"));
+    }
+    // Then the breadth: every operator against every corner pair, where the answer is the
+    // function's — which the specification above keeps honest.
     for (i, k) in ops.iter().enumerate() {
         for (x, y) in PAIRS {
             which.push(format!("{width}'d{i}"));
