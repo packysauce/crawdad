@@ -734,9 +734,75 @@ mod tests {
         }
     }
 
+    /// The scale is not RV32-shaped: an eight-bit word and a sixteen-bit address answer for
+    /// themselves, and the numbers that follow from the two types follow.
+    #[test]
+    fn a_machine_that_is_not_this_one_compiles() {
+        assert_eq!(Mos::XLEN, 8);
+        assert_eq!(Mos::SHAMT, 3);
+        assert_eq!(Mos::SHAMT_MASK, 0x7);
+        assert_eq!(Mos::LANES, 1);
+        assert_eq!(Mos::DATA_ALIGN, 0);
+        assert_eq!(Mos::FETCH, 1);
+        assert_eq!(Mos::ADDR_SPACE, 1 << 16);
+        assert_ne!(Mos::XLEN, Mos::ADDR_SPACE.trailing_zeros());
+        crate::validate::check::<Mos>().expect("the second machine is a valid table");
+    }
+
     #[test]
     fn the_bus_is_the_machines_bus() {
         assert_eq!(bus_bits(32), bus_bits(Crawdad::BUS));
         assert_eq!(bus_bits(64), bus_bits(32) + 32);
     }
 }
+
+// region: a-machine-that-is-not-this-one
+/// A machine whose word and address disagree, and neither is this one's.
+///
+/// The shape a 6502 has: an eight-bit word, a sixteen-bit address, an opcode one byte wide.
+/// There are no instruction rows and no devices — its only job is to be *built*, because a
+/// table that can describe only RV32 is a table that has hidden the conflations the rest of
+/// this repository was written to remove.
+///
+/// It is a `Layout`, so every view renders it, and the numbers it derives are the evidence:
+/// `XLEN` 8, `LANES` 1, `SHAMT` 3, `ADDR_SPACE` 64 KiB.
+pub struct Mos;
+
+impl Layout for Mos {
+    const NAME: &'static str = "mos";
+
+    const DOC: &'static str =
+        "A 6502-shaped machine: an eight-bit word, a sixteen-bit address, and an opcode one \
+         byte wide. Not our silicon; the scale is the point.";
+
+    type Word = WordWidth<8>;
+    type Addr = AddrWidth<16>;
+
+    /// The opcode is one byte, so a fetch is one byte and the fetch alignment is trivial.
+    const INSTR: u32 = 8;
+    /// One byte per transfer: this machine has no bus wider than its word.
+    const BUS: u32 = 8;
+    /// A 6502 page is 256 bytes, which is what the stack and the zero page are indexed by.
+    const PAGE: u32 = 256;
+    /// There is no counter in this description; the number is still the machine's to state.
+    const COUNTER: u32 = 0;
+
+    const REGIONS: &'static [Region] = &[
+        region("ram")
+            .at(0x0000)
+            .size(2 * KiB)
+            .kind(Kind::Ram)
+            .doc("Two kilobytes of RAM: the zero page, the stack, and whatever is left."),
+        region("rom")
+            .at(0xe000)
+            .size(8 * KiB)
+            .kind(Kind::Ram)
+            .doc("Eight kilobytes of ROM at the top of the address space: the reset vector."),
+    ];
+
+    const IRQS: &'static [Irq] = &[];
+
+    const CLOCKS: &'static [Clock] =
+        &[clock("core", 1_790_000, Source::Pin("clk")).doc("1.79 MHz, the 6502's clock.")];
+}
+// endregion: a-machine-that-is-not-this-one

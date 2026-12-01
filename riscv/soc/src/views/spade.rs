@@ -165,17 +165,30 @@ fn bus<M: Layout>(out: &mut String) {
             "    // so an access there waits rather than landing somewhere else."
         );
     }
+    // A machine may declare no devices at all — the tables that exist only to prove the scale
+    // does. Nothing is ready and nothing interrupts, which is a true answer rather than an
+    // empty expression.
     let terms: Vec<String> = live
         .iter()
         .map(|r| format!("(d.{} && {}_out.ready)", r.name, r.name))
         .collect();
-    let _ = writeln!(out, "    let ready: bool = {};", terms.join(" || "));
+    let ready = if terms.is_empty() {
+        "false".to_string()
+    } else {
+        terms.join(" || ")
+    };
+    let _ = writeln!(out, "    let ready: bool = {ready};");
 
     let irqs: Vec<String> = live
         .iter()
         .map(|r| format!("(d.{} && {}_out.irq)", r.name, r.name))
         .collect();
-    let _ = writeln!(out, "    let irq: bool = {};", irqs.join(" || "));
+    let irq = if irqs.is_empty() {
+        "false".to_string()
+    } else {
+        irqs.join(" || ")
+    };
+    let _ = writeln!(out, "    let irq: bool = {irq};");
 
     let mut tx_chain = String::new();
     for r in &live {
