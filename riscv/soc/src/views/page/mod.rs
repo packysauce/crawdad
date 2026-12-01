@@ -3,10 +3,10 @@
 //! [`tree`] is the page — a header and three sections, each marked with the tab it belongs to.
 //! [`render`] wraps it in the stylesheet for the published document; `views/json.rs` hands the
 //! same tree to the webview, which draws it with the same stylesheet. Neither target knows a
-//! fact: addresses, sizes and frequencies were formatted in [`soc::report`], where the table is.
+//! fact: addresses, sizes and frequencies were formatted in [`crate::report`], where the table is.
 //!
 //! This is a *document* seam, and it is worth saying what it is not. The other two renderers do
-//! not walk this tree and should not: `sim/ui` reads [`soc::Report`] and draws gpui elements, and
+//! not walk this tree and should not: `sim/ui` reads [`crate::Report`] and draws gpui elements, and
 //! the Spade views render tables (`views/isa.rs`, `alu.rs`, `exec.rs`) straight to text. What all
 //! of them share is `spec.rs` / [`Facts`] and the [`crate::views::View`] registry — the tree is
 //! only what a document or a DOM can use.
@@ -21,12 +21,12 @@
 //! - **No tags, no escapes, no facts.** `to_html` is the only escape, and a number arrives here
 //!   already formatted.
 
-use soc::facts::Facts;
-use soc::report::{mhz, size, PlanRow, RegionRow, Report};
-use soc::{Kind, Layout};
+use crate::facts::Facts;
+use crate::report::{mhz, size, PlanRow, RegionRow, Report};
+use crate::{Kind, Layout};
 
 use crate::html::{to_html, Attr, Class, Element, Node, Tag, Widget};
-use crate::views::hex32;
+use crate::html::hex32;
 
 /// The stylesheet, inlined into the published page and shipped with the model.
 pub const STYLE: &str = include_str!("style.css");
@@ -78,7 +78,7 @@ pub fn tree(report: &Report) -> Node {
 pub fn render<M: Layout>(facts: &Facts) -> String {
     let report = Report::of::<M>(facts);
     let mut out = String::from("<style>\n");
-    out.push_str(&soc::roles::variables(":root"));
+    out.push_str(&crate::roles::variables(":root"));
     out.push_str(STYLE);
     out.push_str("</style>\n");
     out.push_str(&to_html(tree(&report)));
@@ -577,7 +577,7 @@ fn range(region: &RegionRow) -> String {
 mod tests {
     use super::*;
     use crate::html::to_json;
-    use soc::Crawdad;
+    use crate::Crawdad;
 
     fn report() -> Report {
         let facts = Facts::collect(

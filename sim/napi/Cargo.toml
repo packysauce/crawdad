@@ -1,0 +1,17 @@
+[package]
+name = "crawdad-napi"
+version = "0.1.0"
+edition = "2021"
+description = "The table, in the extension's process: a Node-API binding over the soc crate."
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+napi = { version = "2", default-features = false }
+napi-derive = "2"
+soc = { path = "../../riscv/soc", features = ["std"] }
+
+[build-dependencies]
+napi-build = "2"

@@ -405,6 +405,11 @@ fn write_json(node: &Node, out: &mut String) {
     }
 }
 
+/// `0x8000_0FFF` in the shape every page prints: eight digits, upper case.
+pub fn hex32(v: u32) -> String {
+    format!("0x{v:08X}")
+}
+
 /// A JSON string. The characters that make one invalid are quotes, backslashes and controls.
 pub fn json_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);

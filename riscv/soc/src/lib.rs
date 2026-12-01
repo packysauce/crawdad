@@ -13,6 +13,14 @@ pub mod consts;
 #[cfg(feature = "std")]
 pub mod facts;
 #[cfg(feature = "std")]
+pub mod html;
+#[cfg(feature = "std")]
+#[path = "views/json.rs"]
+pub mod json;
+#[cfg(feature = "std")]
+#[path = "views/page/mod.rs"]
+pub mod page;
+#[cfg(feature = "std")]
 pub mod report;
 #[cfg(feature = "std")]
 pub mod roles;

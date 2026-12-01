@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 import { resolveCargo } from "./cargo";
+import { native } from "./native";
 
 const run = promisify(execFile);
 
@@ -94,6 +95,8 @@ export interface Model {
 }
 
 export class Source {
+  /** How the last load reached the table: in-process, or through `cargo run`. */
+  mode?: "native" | "cargo";
   private cached?: { raw: string; model: Model };
 
   constructor(private readonly root: string) {}
@@ -103,6 +106,17 @@ export class Source {
     if (this.cached !== undefined && !refresh) {
       return this.cached;
     }
+    // In-process when the binding is built; a subprocess when it is not.
+    const inProcess = native();
+    if (inProcess !== undefined) {
+      const stdout = inProcess.modelJson(this.root);
+      const model = JSON.parse(stdout) as Model;
+      this.mode = "native";
+      this.cached = { raw: stdout, model };
+      return this.cached;
+    }
+    this.mode = "cargo";
+
     const { stdout } = await run(
       resolveCargo(),
       ["run", "--quiet", "--manifest-path", CRATE, "--", "--json"],

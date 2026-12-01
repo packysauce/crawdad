@@ -25,3 +25,4 @@ sim/vscode/out/
 sim/vscode/preview*.html
 riscv/isa/target/
 sim/dap/target/
+sim/napi/target/

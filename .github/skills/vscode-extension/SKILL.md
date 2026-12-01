@@ -118,6 +118,11 @@ be the client. This is the only way to prove a debugger works in CI.
   regions, clocks, registers, recent instructions — a tree is the native view: collapsible,
   keyboard-navigable, theme icons, a description column, an editable variables pane. Reach for a
   webview when the content is a canvas (a waveform, a map drawn to scale) and not before.
+- **A model that lives in Rust does not need a subprocess.** `cargo run` per refresh is a process
+  launch, a PATH assumption, and a second build of the same model. A Node-API binding
+  (`#[napi]`, `crate-type = ["cdylib"]`, rename the artifact to `.node`) is a function call —
+  keep the subprocess only as the fallback for a fresh clone. The renderer has to live in the
+  library for this: a `--json` mode implemented in `main.rs` cannot be called in-process.
 - **A GUI-launched editor has no shell PATH.** `spawn("cargo")` works from a terminal and fails
   from the Dock, because `~/.cargo/bin` is added by a shell profile; the failure shows up as
   silently empty trees. Resolve the binary (`$CARGO`, then `~/.cargo/bin`, then PATH).

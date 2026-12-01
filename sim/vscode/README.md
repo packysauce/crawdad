@@ -4,7 +4,9 @@ The machine, in the editor: a container where the memory map, the clocks and the
 **native trees** — three in the activity bar, and the trace in the panel beside the Debug Console,
 where a wide run wants the width. The report lives in a tab. Every view is redrawn from the one
 `Report` the adapter publishes on each stop, so the trace, the registers and the map are never
-looking at different steps.
+looking at different steps. The model itself is built **in this process**: `sim/napi` compiles the
+crate that owns the table into a Node-API binding, so a refresh is a function call rather than a
+`cargo run`.
 
 ```sh
 npm install     # once: typescript, the vscode types, the debug adapter library
@@ -22,6 +24,7 @@ SoC Report` opens the page in a tab, and the container's refresh icon regenerate
 | --- | --- |
 | the container, the views, the commands, the debugger | [src/extension.ts](src/extension.ts) |
 | the model, once per refresh | [src/model.ts](src/model.ts) |
+| the binding, when it is built | [src/native.ts](src/native.ts) + [../napi](../napi) |
 | the live value the views and the bar share | [src/workbench.ts](src/workbench.ts) |
 | memory map tree (regions → registers, pc marked) | [src/layout-tree.ts](src/layout-tree.ts) |
 | clocks and interrupts tree | [src/clocks-tree.ts](src/clocks-tree.ts) |
@@ -40,6 +43,22 @@ SoC Report` opens the page in a tab, and the container's refresh icon regenerate
 | activation without the editor | [scripts/activate.mjs](scripts/activate.mjs) + [scripts/vscode-stub.cjs](scripts/vscode-stub.cjs) |
 | a real DAP conversation | [scripts/dap-check.mjs](scripts/dap-check.mjs) |
 | the report page, outside the editor | [scripts/preview.mjs](scripts/preview.mjs) |
+
+## The model is in this process
+
+`cargo run -- --json` was the obvious way to get the table into the editor, and it cost three
+things: a process launch per refresh, a PATH assumption (a Dock-launched editor has no
+`~/.cargo/bin`, so every tree came up empty), and a second place where "the model" could be
+built differently.
+
+`sim/napi` is a Node-API binding over `soc` — the renderer moved into the library precisely so
+another process could call it. `node scripts/native.mjs` builds it and drops `out/model.node`;
+`src/native.ts` loads it; `src/model.ts` reports which path it took. The subprocess is still there
+as the fallback, because a fresh clone should open without a native build.
+
+The old template this came from (`packysauce/vscode-ext`, 2023) compiled Rust to WebAssembly and
+bundled it with webpack. Node-API does the same job without the bundler, the wasm boundary, or the
+plugin: `cargo build`, rename the artifact, `require` it.
 
 ## One tree, for the document targets
 

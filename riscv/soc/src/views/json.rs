@@ -10,13 +10,13 @@
 
 use std::fmt::Write as _;
 
-use soc::facts::Facts;
-use soc::report::{mhz, size};
-use soc::roles::variables;
-use soc::{ClockRow, Layout, RegionRow, Report};
+use crate::facts::Facts;
+use crate::report::{mhz, size};
+use crate::roles::variables;
+use crate::{ClockRow, Layout, RegionRow, Report};
 
 use crate::html::{json_string as quote, to_json};
-use crate::views::page;
+use crate::page;
 
 /// `0x8000_0FFF` in the shape the page prints: eight digits, lower case.
 fn hex(v: u32) -> String {
@@ -38,7 +38,7 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
         "css",
         &quote(&format!("{}\n{}", variables(":root"), page::STYLE)),
     );
-    field(&mut out, "space", &(soc::ADDR_SPACE - 1).to_string());
+    field(&mut out, "space", &(crate::ADDR_SPACE - 1).to_string());
     field(&mut out, "busBits", &report.bus_bits.to_string());
 
     field(
@@ -190,7 +190,7 @@ fn array(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soc::Crawdad;
+    use crate::Crawdad;
 
     fn facts() -> Facts {
         Facts::collect(

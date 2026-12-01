@@ -72,8 +72,15 @@ export function activate(context: vscode.ExtensionContext): void {
     }
   };
 
+  let saidHow = false;
   const refresh = async (regenerate: boolean): Promise<void> => {
     const { model } = await source.load(regenerate);
+    if (!saidHow) {
+      saidHow = true;
+      output.appendLine(
+        `model: ${source.mode === "native" ? "in-process" : "cargo run"} · ${model.regions.length} regions`,
+      );
+    }
     apply(model);
     plan.refresh(model.plan);
     layout.refresh();

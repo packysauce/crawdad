@@ -7,7 +7,6 @@
 //! ```
 
 mod emit;
-mod html;
 mod image;
 mod plans;
 mod text;
@@ -146,7 +145,7 @@ fn main() -> ExitCode {
 
     if json {
         let facts = Facts::collect(&root);
-        print!("{}", views::json::render::<Crawdad>(&facts));
+        print!("{}", soc::json::render::<Crawdad>(&facts));
         return ExitCode::SUCCESS;
     }
 

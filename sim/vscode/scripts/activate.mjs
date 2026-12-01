@@ -58,8 +58,10 @@ assert.deepEqual(record.factories.map(([id]) => id), [type], "one adapter factor
 assert.deepEqual(record.configs, [type], "one configuration provider, for the debug type");
 
 // The model the windows draw comes from the crate; if that runs, the pages have something to say.
-const { model } = await new Source(root).load();
+const source = new Source(root);
+const { model } = await source.load();
 assert.ok(model.regions.length > 0, "the model loaded");
+assert.equal(source.mode, "native", "the model came from the binding, not a subprocess");
 
 // The editor asks the factory for a session the moment F5 is pressed.
 const descriptor = await record.factories[0][1].createDebugAdapterDescriptor();

@@ -8,16 +8,15 @@
 use soc::Layout;
 
 use soc::facts::Facts;
+use soc::page;
 
 pub mod alu;
 pub mod bench;
 pub mod docs;
 pub mod exec;
 pub mod isa;
-pub mod json;
 pub mod kernel;
 pub mod manual;
-pub mod page;
 pub mod ports;
 pub mod ram;
 pub mod spade;
@@ -106,7 +105,7 @@ pub fn all<M: Layout>() -> [View; 14] {
 }
 
 pub fn hex32(v: u32) -> String {
-    format!("0x{v:08X}")
+    soc::html::hex32(v)
 }
 
 /// Rust's version of the same number, in the 0x0000_0000 shape rustfmt leaves alone.
