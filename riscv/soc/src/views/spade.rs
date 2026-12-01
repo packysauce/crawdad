@@ -40,9 +40,11 @@ pub fn render<M: Layout>() -> String {
     for r in M::REGIONS {
         let _ = writeln!(out, "mod {};", r.name);
     }
-    let _ = writeln!(out, "mod alu;");
-    let _ = writeln!(out, "mod decode;");
-    let _ = writeln!(out, "mod exec;");
+    // The datapath is `pub` so the core, which is a sibling of this module, can read it: the
+    // bus and the core are two users of the same generated decode and arithmetic.
+    let _ = writeln!(out, "pub mod alu;");
+    let _ = writeln!(out, "pub mod decode;");
+    let _ = writeln!(out, "pub mod exec;");
     out.push('\n');
 
     let _ = writeln!(

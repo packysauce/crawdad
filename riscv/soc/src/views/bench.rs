@@ -62,6 +62,53 @@ pub fn render<M: Layout>() -> String {
     out
 }
 
+/// The core's output struct, in packing order, most significant first: `CoreOut` in
+/// `riscv/src/core.spade`. Data, because a bench that slices `output__` by hand is the bug this
+/// repo keeps re-learning.
+pub const CORE_OUT: &[(&str, u32)] = &[
+    ("valid", 1),
+    ("write", 1),
+    ("addr", 32),
+    ("wdata", 32),
+    ("strb", 4),
+    ("trap", 1),
+    ("halted", 1),
+    ("dbg", 32),
+];
+
+/// Where the core's fields sit, for the bench that drives it.
+pub fn core_io() -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "// Generated from riscv/soc/src/views/bench.rs by the `machine` crate — do not edit."
+    );
+    let _ = writeln!(out, "//");
+    let _ = writeln!(
+        out,
+        "// Where each field of the core's output sits. The struct it describes is `CoreOut` in"
+    );
+    let _ = writeln!(
+        out,
+        "// `riscv/src/core.spade`; a field added there is a field added here and to the bench."
+    );
+    out.push('\n');
+
+    let total: u32 = CORE_OUT.iter().map(|(_, bits)| *bits).sum();
+    let _ = writeln!(out, "localparam CORE_BITS = {total};");
+    let _ = writeln!(out);
+
+    let mut offset = total;
+    for (name, bits) in CORE_OUT {
+        let hi = offset - 1;
+        let lo = offset - bits;
+        let _ = writeln!(out, "localparam CORE_{}_MSB = {hi};", upper(name));
+        let _ = writeln!(out, "localparam CORE_{}_LSB = {lo};", upper(name));
+        offset = lo;
+    }
+    out
+}
+
 fn upper(name: &str) -> String {
     name.to_ascii_uppercase()
 }

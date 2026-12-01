@@ -8,10 +8,39 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 IMG="${QUARTUS_IMAGE:-didiermalenfant/quartus:22.1-apple-silicon}"
 
+# Native where Quartus exists (Linux), a container everywhere else (macOS). `docker` and
+# `podman` are the same command line; QUARTUS_RUNTIME overrides the choice.
+if command -v quartus_sh >/dev/null 2>&1; then
+  RT=""
+else
+  RT="${QUARTUS_RUNTIME:-}"
+  if [ -z "$RT" ]; then
+    for candidate in docker podman; do
+      if command -v "$candidate" >/dev/null 2>&1 && "$candidate" info >/dev/null 2>&1; then
+        RT="$candidate"
+        break
+      fi
+    done
+  fi
+  if [ -z "$RT" ]; then
+    echo "error: no quartus_sh on PATH and no docker/podman daemon answering" >&2
+    echo "       install one, or run this on a Linux box with Quartus. See \`make tools\`" >&2
+    exit 1
+  fi
+  "$RT" image inspect "$IMG" >/dev/null 2>&1 || {
+    echo "error: $RT does not have $IMG; run \`make quartus-image\` (about 19 GB)" >&2
+    exit 1
+  }
+fi
+
 ./platform/build.sh
 
 cd platform/pocket/src/fpga
-q() { docker run --rm --platform linux/amd64 -e HOME=/tmp -v "$PWD:/work" -w /work "$IMG" "$@"; }
+q() {
+  if [ -z "$RT" ]; then "$@"; else
+    "$RT" run --rm --platform linux/amd64 -e HOME=/tmp -v "$PWD:/work" -w /work "$IMG" "$@"
+  fi
+}
 
 q quartus_sh --flow compile ap_core
 q quartus_cpf -c -o bitstream_compression=on \

@@ -12,16 +12,17 @@ KERNEL_TARGET := riscv32i-unknown-none-elf
 KERNEL_CRATE := os/kernel/Cargo.toml
 OBJCOPY := $(shell ls $(HOME)/.rustup/toolchains/*/lib/rustlib/*/bin/llvm-objcopy 2>/dev/null | head -1)
 
-.PHONY: help machine kernel isa report build verify sim vsim ui bitstream pkg clean
+.PHONY: help machine kernel isa report build verify sim vsim ui bitstream quartus-image quartus-image tools pkg clean
 
 help:
 	@echo "  make machine    regenerate the SoC views from riscv/soc/src/spec.rs"
 	@echo "  make report     regenerate only docs/11-progress.html (counts files on disk)"
 	@echo "  make build      Spade -> Verilog -> Quartus project sources"
-	@echo "  make verify     unit sims: HAL seam, SoC layout, devices, generated bus, video, SDRAM"
+	@echo "  make verify     unit sims: HAL seam, SoC layout, devices, generated bus, the core, video, SDRAM"
 	@echo "  make sim        whole-core sim (APF + core_top), writes platform/sim/frame.png"
 	@echo "  make vsim       the machine as a C++ model (Verilator); runs the kernel in ms"
 	@echo "  make bitstream  Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r"
+	@echo "  make tools      what this box can build, and with which tool"
 	@echo "  make pkg        SD-card zip"
 	@echo "  make clean"
 
@@ -56,6 +57,7 @@ verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SD
 	./riscv/verify/run.sh
 	./riscv/verify/run_sdram.sh
 	./riscv/verify/run_isa.sh
+	./riscv/verify/run_core.sh
 	./riscv/verify/run_alu.sh
 	./riscv/verify/run_exec.sh
 	./riscv/verify/run_cpu.sh
@@ -80,8 +82,14 @@ vscode:     ## the extension: compile, check the manifest, drive the debugger, r
 	  && cargo build --quiet --manifest-path ../dap/Cargo.toml && node scripts/dap-check.mjs \
 	  && node scripts/preview.mjs --dark
 
+tools:      ## what this box can build, and with which tool
+	./platform/tools.sh
+
 bitstream:  ## Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r
 	./platform/quartus.sh
+
+quartus-image: ## fetch the Quartus container (about 19 GB, once)
+	"$${QUARTUS_RUNTIME:-docker}" pull "$${QUARTUS_IMAGE:-didiermalenfant/quartus:22.1-apple-silicon}"
 
 pkg:        ## SD-card zip
 	./platform/package.sh
