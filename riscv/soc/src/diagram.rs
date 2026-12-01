@@ -169,3 +169,71 @@ pub fn mermaid(model: &Diagram) -> String {
     }
     out
 }
+
+/// A machine's clock tree, as Mermaid: where each edge comes from, what runs on it, and the
+/// divisors a reader would otherwise have to infer.
+///
+/// The tree is the table's own `Source`, so a clock with no declared parent shows up as one — and
+/// two domains claiming the same pin at different rates shows up as exactly that, which is how a
+/// gap in the model gets noticed rather than shipped.
+pub fn clocks<M: Layout>() -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "%% {}", M::NAME);
+    let _ = writeln!(out, "flowchart LR");
+    let _ = writeln!(out, "  subgraph edges[\"edge\"]");
+    let mut seen: Vec<String> = Vec::new();
+    for clock in M::CLOCKS {
+        let (id, label) = match clock.source {
+            soc::Source::Pin(pin) => (format!("pin_{}", slug(pin)), pin.to_string()),
+            soc::Source::Pll { from, .. } => {
+                (format!("pll_{}", slug(from)), format!("{from} × PLL"))
+            }
+        };
+        if !seen.contains(&id) {
+            let _ = writeln!(out, "    {id}([\"{label}\"])");
+            seen.push(id);
+        }
+    }
+    let _ = writeln!(out, "  end");
+    let _ = writeln!(out, "  subgraph domains[\"domain · rate · what runs on it\"]");
+    for clock in M::CLOCKS {
+        // The load lives in the label rather than in its own column: a tree is about where the
+        // edge comes from, and six device boxes made it unreadable.
+        let mut load: Vec<&str> = M::REGIONS
+            .iter()
+            .filter(|r| r.clock.unwrap_or(M::CLOCKS[0].name) == clock.name)
+            .map(|r| r.name)
+            .collect();
+        load.sort_unstable();
+        let mut label = format!("{} · {} MHz", clock.name, mhz(clock.hz));
+        if !load.is_empty() {
+            label.push_str(&format!("<br/>{}", load.join(" · ")));
+        }
+        let _ = writeln!(out, "    clk_{}[\"{label}\"]", slug(clock.name));
+    }
+    let _ = writeln!(out, "  end");
+    for clock in M::CLOCKS {
+        let (from, how) = match clock.source {
+            soc::Source::Pin(pin) => (format!("pin_{}", slug(pin)), "direct".to_string()),
+            soc::Source::Pll { from, mult, div } => (
+                format!("pll_{}", slug(from)),
+                format!("×{mult} ÷{div}"),
+            ),
+        };
+        let _ = writeln!(out, "  {from} -->|\"{how}\"| clk_{}", slug(clock.name));
+    }
+    out
+}
+
+/// MHz with three decimals: `74_250_000` is 74.250, not 74.
+fn mhz(hz: u32) -> String {
+    format!("{}.{:03}", hz / 1_000_000, (hz / 1_000) % 1_000)
+}
+
+/// A Mermaid identifier for a name that may contain anything: the table's names are kebab and
+/// snake today, and this keeps working when one is not.
+fn slug(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}

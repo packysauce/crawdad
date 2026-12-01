@@ -170,6 +170,27 @@ fn main() -> ExitCode {
         }
     }
 
+    // `soc clocks [machine]` — the clock tree of a machine, or of all three, as Mermaid. Fenced,
+    // because the file it is written to is a document.
+    if args.first().map(String::as_str) == Some("clocks") {
+        let want = args.get(1).map(String::as_str);
+        let mut out = String::new();
+        for (name, text) in [
+            ("crawdad", diagram::clocks::<Crawdad>()),
+            ("hifive", diagram::clocks::<soc::Hifive>()),
+            ("mos", diagram::clocks::<soc::Mos>()),
+        ] {
+            if want.is_some_and(|w| w != name) {
+                continue;
+            }
+            out.push_str("```mermaid\n");
+            out.push_str(&text);
+            out.push_str("```\n\n");
+        }
+        print!("{out}");
+        return ExitCode::SUCCESS;
+    }
+
     // `soc alu <op> <a> <b>` — the two readings of one operator, for a UI that must not
     // reimplement either of them. Field-per-line, because a caller parsing this should not need a
     // JSON parser and the values are hex.
