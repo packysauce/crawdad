@@ -155,6 +155,12 @@ assert.equal(new Set(commands).size, commands.length, "command ids are unique");
 const panels = views.filter((view) => view.type !== undefined).map((view) => view.id);
 assert.deepEqual(panels, [], `the container has webview views: ${panels}`);
 
+// A view's icon is required by the schema, and a path that does not exist is an invisible view.
+for (const view of views) {
+  assert.ok(typeof view.icon === "string", `${view.id} has no icon; the schema requires one`);
+  await access(join(extension, view.icon));
+}
+
 // Every view belongs to a container, and every container has views: the activity bar holds the
 // container, the panel holds the trace (it wants the width, and it sits beside the console).
 const containers = Object.values(pkg.contributes.viewsContainers)
@@ -193,11 +199,17 @@ for (const walkthrough of walkthroughs) {
     // Welcome page — which is exactly how this shipped broken once.
     const media = step.media?.svg ?? step.media?.image;
     assert.ok(media !== undefined, `${step.id} has no media; the walkthrough would be dropped`);
+    // The schema spells it `altText`; `alt` validates as an unknown property and is ignored.
+    assert.ok(typeof step.media?.altText === "string", `${step.id}: media needs altText`);
     await access(join(extension, media));
     assert.ok(step.completionEvents?.length > 0, `${step.id} can be finished`);
+    // `markdown` is an **array of blocks**. A single string validates and then renders as
+    // nothing at all, which is how the walkthrough shipped as an empty page.
+    assert.ok(Array.isArray(step.markdown), `${step.id}: markdown must be an array of blocks`);
+    assert.ok(step.markdown.every((block) => typeof block === "string"), `${step.id}: blocks are strings`);
 
     const named = [
-      ...[...step.markdown.matchAll(/command:([\w.-]+)/g)].map((m) => m[1]),
+      ...[...step.markdown.join("\n").matchAll(/command:([\w.-]+)/g)].map((m) => m[1]),
       ...(step.completionEvents ?? [])
         .filter((event) => event.startsWith("onCommand:"))
         .map((event) => event.slice("onCommand:".length)),

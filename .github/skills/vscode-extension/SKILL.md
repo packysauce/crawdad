@@ -112,6 +112,15 @@ be the client. This is the only way to prove a debugger works in CI.
   previously opened in a dev container gives you an extension host inside the container, where
   host paths do not exist.
 
+## The manifest is a schema, and the editor validates it
+
+Open `package.json` in the dev host and read the Problems pane: VS Code ships the extension
+manifest schema, so it will tell you about a missing `icon` on a view, `altText` spelled `alt`,
+or `markdown` given as a string where an array of blocks is required. None of those are errors the
+editor reports at runtime — an invalid walkthrough is silently *dropped*, and
+`openWalkthrough` then falls back to the plain Welcome page, which looks like the command is
+wrong. Read the Problems pane before debugging behaviour.
+
 ## Traps that cost the most time
 
 - **A panel is the answer to "nothing here can say this".** If the content is a list with columns —
