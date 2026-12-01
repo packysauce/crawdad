@@ -43,5 +43,5 @@ pub use spec::{
     shamt_mask, space, xlen, Access, Addr, Crawdad, Field, Irq, KiB, Kind, Layout, MiB, Region,
     Register, Repr, Scale, Word, DEVICE_OUT,
 };
-pub use validate::{check, check_parts, Invalid, Space};
+pub use validate::{check, check_parts, Align, Invalid, Space};
 pub use wire::READY;

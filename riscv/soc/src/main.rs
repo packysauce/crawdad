@@ -194,6 +194,9 @@ fn main() -> ExitCode {
 /// cannot format, which is why the library checks the table but cannot explain it.
 fn describe(bad: Invalid, regions: &[Region], irqs: &[Irq]) -> String {
     let mut out = String::from(bad.what);
+    if let Some(align) = bad.align {
+        out.push_str(&format!(" ({} alignment)", align.as_str()));
+    }
     if let Some(i) = bad.region {
         let r = regions[i];
         out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base));

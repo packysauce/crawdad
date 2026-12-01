@@ -10,9 +10,39 @@
 
 use crate::spec::{fetch, lanes, space, Clock, Irq, Kind, Layout, Region, Source};
 
+/// One of the four alignments a machine has at once, named so a message can say which one.
+///
+/// They are not interchangeable numbers: a page boundary is not a region boundary, and a
+/// register's width is not the width of the bus. Spelling them out is what makes `not aligned`
+/// a bug report rather than a shrug.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Align {
+    /// Where an instruction may begin: the width of an instruction.
+    Fetch,
+    /// Where a register of a given width may sit.
+    Data,
+    /// Where a page ends: no region may cross it.
+    Page,
+    /// Where a region may begin: aligned to its own size.
+    Region,
+}
+
+impl Align {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Align::Fetch => "fetch",
+            Align::Data => "data",
+            Align::Page => "page",
+            Align::Region => "region",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Invalid {
     pub what: &'static str,
+    /// Which alignment the machine got wrong, when the failure is an alignment.
+    pub align: Option<Align>,
     pub region: Option<usize>,
     pub irq: Option<usize>,
 }
@@ -21,6 +51,27 @@ impl Invalid {
     const fn at_region(what: &'static str, region: usize) -> Invalid {
         Invalid {
             what,
+            align: None,
+            region: Some(region),
+            irq: None,
+        }
+    }
+
+    /// A failure about the page, which is not one region's fault.
+    const fn at_page(what: &'static str) -> Invalid {
+        Invalid {
+            what,
+            align: Some(Align::Page),
+            region: None,
+            irq: None,
+        }
+    }
+
+    /// A failure that is about one of the machine's four alignments.
+    const fn unaligned(align: Align, what: &'static str, region: usize) -> Invalid {
+        Invalid {
+            what,
+            align: Some(align),
             region: Some(region),
             irq: None,
         }
@@ -29,6 +80,7 @@ impl Invalid {
     const fn at_irq(what: &'static str, irq: usize) -> Invalid {
         Invalid {
             what,
+            align: None,
             region: None,
             irq: Some(irq),
         }
@@ -37,6 +89,7 @@ impl Invalid {
     const fn whole(what: &'static str) -> Invalid {
         Invalid {
             what,
+            align: None,
             region: None,
             irq: None,
         }
@@ -52,6 +105,8 @@ pub struct Space {
     pub lanes: u32,
     /// Bytes in an instruction: the alignment of a fetch.
     pub fetch: u32,
+    /// Bytes in a page: no region may cross one of these boundaries.
+    pub page: u32,
     /// The highest address plus one.
     pub addr_space: u64,
 }
@@ -63,6 +118,7 @@ impl Space {
             xlen: M::XLEN,
             lanes: lanes::<M>(),
             fetch: fetch::<M>(),
+            page: M::PAGE,
             addr_space: space::<M>(),
         }
     }
@@ -82,6 +138,9 @@ pub const fn check_parts(
     if regions.is_empty() {
         return Err(Invalid::whole("no regions"));
     }
+    if let Err(bad) = check_page(space.page, space.lanes) {
+        return Err(bad);
+    }
 
     let mut i = 0;
     while i < regions.len() {
@@ -91,7 +150,19 @@ pub const fn check_parts(
             return Err(Invalid::at_region("size is not a power of two", i));
         }
         if !r.base.is_multiple_of(r.size) {
-            return Err(Invalid::at_region("base is not aligned to its size", i));
+            return Err(Invalid::unaligned(
+                Align::Region,
+                "base is not aligned to its size: a region begins where a region can begin",
+                i,
+            ));
+        }
+        // A core may fetch from any byte of RAM, so RAM begins where an instruction may begin.
+        if matches!(r.kind, Kind::Ram) && !r.base.is_multiple_of(space.fetch) {
+            return Err(Invalid::unaligned(
+                Align::Fetch,
+                "base is not aligned to the instruction width: code cannot be fetched from here",
+                i,
+            ));
         }
         // Unreachable while bases are aligned to sizes (the sum can only reach 2^32);
         // kept as a guard for the day that rule is relaxed.
@@ -130,8 +201,9 @@ pub const fn check_parts(
                 return Err(Invalid::at_region("register falls outside the region", i));
             }
             if !reg.offset.is_multiple_of(bytes) {
-                return Err(Invalid::at_region(
-                    "register is not aligned to its width",
+                return Err(Invalid::unaligned(
+                    Align::Data,
+                    "register is not aligned to its data width",
                     i,
                 ));
             }
@@ -248,6 +320,19 @@ pub const fn check_parts(
     Ok(())
 }
 
+/// A page is a power of two so it can be indexed by a mask, and it holds a word so no access
+/// straddles a boundary. The number is declared; this is what it has to be for the rest of the
+/// machine to mean what it says.
+const fn check_page(page: u32, lanes: u32) -> Result<(), Invalid> {
+    if page == 0 || !page.is_power_of_two() {
+        return Err(Invalid::at_page("the page is not a power of two"));
+    }
+    if page < lanes {
+        return Err(Invalid::at_page("the page is smaller than a word"));
+    }
+    Ok(())
+}
+
 /// Names are generated as identifiers in Spade and Rust, so they have to be identifiers.
 const fn is_ident(name: &str) -> bool {
     ident_from(name.as_bytes(), 0, name.len())
@@ -321,6 +406,9 @@ mod tests {
     /// tests build their own here.
     fn describe(bad: Invalid, regions: &[Region], irqs: &[Irq]) -> String {
         let mut out = String::from(bad.what);
+        if let Some(align) = bad.align {
+            out.push_str(&format!(" ({} alignment)", align.as_str()));
+        }
         if let Some(i) = bad.region {
             let r = regions[i];
             out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base));
@@ -439,6 +527,55 @@ mod tests {
             "{}",
             why(&regions, &[])
         );
+    }
+
+    #[test]
+    fn rejects_a_ram_that_cannot_be_fetched_from() {
+        // Base aligned to its size, and still not where an instruction may begin.
+        let regions = [region("a").at(0x2).size(0x2)];
+        let why = why(&regions, &[]);
+        assert!(why.contains("(fetch alignment)"), "{why}");
+    }
+
+    #[test]
+    fn rejects_a_register_that_straddles_its_own_width() {
+        const REGS: &[Register] = &[register("r").at(0x2).width(32)];
+        let regions = [region("a").at(0x0000_0000).size(0x1000).registers(REGS)];
+        let why = why(&regions, &[]);
+        assert!(why.contains("(data alignment)"), "{why}");
+    }
+
+    #[test]
+    fn rejects_a_page_that_is_not_a_power_of_two() {
+        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let space = Space {
+            page: 3000,
+            ..Space::of::<Crawdad>()
+        };
+        let bad = check_parts(&regions, &[], CLOCKS, space).unwrap_err();
+        assert_eq!(bad.align, Some(Align::Page));
+    }
+
+    #[test]
+    fn rejects_a_page_smaller_than_a_word() {
+        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let space = Space {
+            page: 2,
+            ..Space::of::<Crawdad>()
+        };
+        let bad = check_parts(&regions, &[], CLOCKS, space).unwrap_err();
+        assert_eq!(bad.align, Some(Align::Page));
+    }
+
+    /// The four alignments have four names, because a reader has to know which one failed.
+    #[test]
+    fn every_alignment_has_its_own_name() {
+        let names = [Align::Fetch, Align::Data, Align::Page, Align::Region];
+        for (i, a) in names.iter().enumerate() {
+            for b in &names[i + 1..] {
+                assert_ne!(a.as_str(), b.as_str());
+            }
+        }
     }
 
     #[test]
