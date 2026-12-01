@@ -47,8 +47,8 @@ An address, an encoding, a device is written **once**. Everything else is a rend
   header, and the diagram.
 - The ISA table produces the decoder, the disassembler, the simulator, the Spade decode, and the
   vectors that check the Spade decode.
-- Views are **stable** (reproducible from the table alone) or **unstable** (read the world: the jj
-  log, the file tree). `make machine --check` compares the stable ones; an unstable view is
+- Views are **stable** (reproducible from the table alone) or **unstable** (read the world: the
+  file tree). `make machine --check` compares the stable ones; an unstable view is
   regenerated, never verified.
 - Generated output is not committed when it can be reproduced. `spade.sv` left git; the report left
   git and became a CI artifact. What stays in git is what a human wrote or what cannot be rebuilt.
@@ -104,8 +104,7 @@ An address, an encoding, a device is written **once**. Everything else is a rend
 - The progress page draws a dashed card for a region with no device instead of hiding it.
 - Commit messages record what was **not** verified: "the CPU never ran" was a bench bug, and the
   message said the SoC bench only proved elaboration.
-- A plan is a stack of empty commits with descriptions. The roadmap is `jj log`, not a document
-  that ages.
+- The roadmap is GitHub issues. Nothing in the tree restates it, so nothing in the tree ages.
 
 ## The one-line version
 

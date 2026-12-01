@@ -16,7 +16,7 @@ OBJCOPY := $(shell ls $(HOME)/.rustup/toolchains/*/lib/rustlib/*/bin/llvm-objcop
 
 help:
 	@echo "  make machine    regenerate the SoC views from riscv/soc/src/spec.rs"
-	@echo "  make report     regenerate only docs/11-progress.html (reads jj)"
+	@echo "  make report     regenerate only docs/11-progress.html (counts files on disk)"
 	@echo "  make build      Spade -> Verilog -> Quartus project sources"
 	@echo "  make verify     unit sims: HAL seam, SoC layout, devices, generated bus, video, SDRAM"
 	@echo "  make sim        whole-core sim (APF + core_top), writes platform/sim/frame.png"
@@ -35,7 +35,7 @@ kernel:     ## build os/kernel to riscv/build/kernel.bin (RV32I, our own _start)
 machine:    ## regenerate the Spade decode, the kernel constants and the docs page
 	$(SOC) run --quiet --manifest-path $(SOC_CRATE)
 
-report:     ## regenerate only the report page (reads jj and the tree, so it moves every commit)
+report:     ## regenerate only the report page (it counts files, so it moves with the tree)
 	$(SOC) run --quiet --manifest-path $(SOC_CRATE) -- --report
 
 build: machine  ## Spade -> Verilog -> Quartus project sources

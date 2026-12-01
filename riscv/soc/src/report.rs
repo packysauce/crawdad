@@ -10,9 +10,6 @@
 use crate::facts::Facts;
 use crate::spec::{Clock, Kind, Layout, Region, Source, DEVICE_OUT};
 
-/// How many finished slices the plan lists before the ones still ahead.
-const RECENT_BUILT: usize = 10;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     /// The SoC's own name, from its `Layout`.
@@ -24,8 +21,6 @@ pub struct Report {
     pub fields: Vec<FieldRow>,
     /// Bits in the packed device interface, summed from `fields`.
     pub bus_bits: u32,
-    /// The plan, oldest first: finished slices then the ones still ahead.
-    pub plan: Vec<PlanRow>,
     /// Spade files and lines under `riscv/src`.
     pub spade_files: usize,
     pub spade_lines: usize,
@@ -71,17 +66,6 @@ pub struct FieldRow {
     pub note: &'static str,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PlanRow {
-    pub title: String,
-    pub change: String,
-    /// False for a slice that is described but not built.
-    pub built: bool,
-    pub files: usize,
-    pub added: usize,
-    pub removed: usize,
-}
-
 impl Report {
     /// Read the model out of the layout and the repository.
     pub fn of<M: Layout>(facts: &Facts) -> Report {
@@ -107,28 +91,6 @@ impl Report {
             if clocks.len() == 1 { "" } else { "s" }
         );
 
-        // What is built first, then what is planned: a journey rather than a log. Within each,
-        // the order jj reports it, which is the order the stack was written in.
-        let rows: Vec<PlanRow> = facts
-            .stack
-            .iter()
-            .filter(|c| !c.title.starts_with("(no description)"))
-            .map(|c| PlanRow {
-                title: c.title.clone(),
-                change: c.change.clone(),
-                built: !c.empty,
-                files: c.files,
-                added: c.added,
-                removed: c.removed,
-            })
-            .collect();
-        // A page, not an archive: the recent built slices, then everything ahead.
-        let mut built: Vec<PlanRow> = rows.iter().filter(|p| p.built).cloned().collect();
-        built.reverse();
-        let recent = built.len().saturating_sub(RECENT_BUILT);
-        let mut plan: Vec<PlanRow> = built.split_off(recent);
-        plan.extend(rows.into_iter().filter(|p| !p.built));
-
         Report {
             name: M::NAME,
             tagline,
@@ -143,18 +105,9 @@ impl Report {
             clocks,
             fields,
             bus_bits,
-            plan,
             spade_files: spade.files,
             spade_lines: spade.lines,
         }
-    }
-
-    pub fn built(&self) -> usize {
-        self.plan.iter().filter(|p| p.built).count()
-    }
-
-    pub fn ahead(&self) -> usize {
-        self.plan.iter().filter(|p| !p.built).count()
     }
 }
 

@@ -59,25 +59,13 @@ export interface Irq {
   code: number;
 }
 
-export interface Slice {
-  title: string;
-  change: string;
-  built: boolean;
-  files: number;
-  added: number;
-  removed: number;
-}
-
 export interface Counts {
   regions: number;
   devices: number;
   clocks: number;
   interrupts: number;
-  built: number;
-  ahead: number;
   spadeFiles: number;
   spadeLines: number;
-  drift: number;
 }
 
 export interface Model {
@@ -91,7 +79,6 @@ export interface Model {
   clocks: Clock[];
   interrupts: Irq[];
   fields: Field[];
-  plan: Slice[];
 }
 
 export class Source {

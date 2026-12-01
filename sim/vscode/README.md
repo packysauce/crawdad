@@ -1,6 +1,6 @@
 # sim/vscode
 
-The machine, in the editor: a container where the memory map, the clocks and the roadmap are
+The machine, in the editor: a container where the memory map and the clocks are
 **native trees** — three in the activity bar, and the trace in the panel beside the Debug Console,
 where a wide run wants the width. The report lives in a tab. Every view is redrawn from the one
 `Report` the adapter publishes on each stop, so the trace, the registers and the map are never
@@ -28,7 +28,6 @@ SoC Report` opens the page in a tab, and the container's refresh icon regenerate
 | the live value the views and the bar share | [src/workbench.ts](src/workbench.ts) |
 | memory map tree (regions → registers, pc marked) | [src/layout-tree.ts](src/layout-tree.ts) |
 | clocks and interrupts tree | [src/clocks-tree.ts](src/clocks-tree.ts) |
-| roadmap tree (recent / upcoming) | [src/plan-tree.ts](src/plan-tree.ts) |
 | the report, as a tab | [src/report.ts](src/report.ts) |
 | the IR renderer every page shares | [src/ir-app.ts](src/ir-app.ts) |
 | the IR as the host sees it (types, walks) | [src/ir.ts](src/ir.ts) |

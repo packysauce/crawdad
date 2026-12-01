@@ -22,7 +22,6 @@ body {
 
 .mono,
 .row-range,
-.slice-facts,
 .registers td.mono,
 .block-range {
   font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
@@ -435,71 +434,11 @@ table.regions td {
   font-size: 11px;
 }
 
-/* Roadmap: two columns of slices. */
-.plan {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 18px;
-  margin-top: 14px;
-}
-
-.column-head {
-  margin-bottom: 8px;
-}
-
+/* Small print under a card's title: the sentence that says what the drawing means. */
 .note {
   margin: 0;
   color: var(--text-muted);
   font-size: 11.5px;
-}
-
-.slice {
-  padding: 7px 10px;
-  margin-bottom: 5px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--cat-3);
-  border-radius: 6px;
-  background: var(--raised);
-}
-
-.slice.built {
-  border-left-color: var(--cat-3);
-}
-
-.slice.ahead {
-  border-left-style: dashed;
-  border-left-color: var(--cat-4);
-}
-
-.slice-top {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-}
-
-.slice-kind {
-  color: var(--text-muted);
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-
-.slice-title {
-  font-weight: 550;
-}
-
-.slice-facts {
-  display: flex;
-  gap: 10px;
-  color: var(--text-muted);
-}
-
-.plus {
-  color: var(--cat-3);
-}
-
-.minus {
-  color: var(--cat-1);
 }
 
 /* Reference: the packed word, then the table. */

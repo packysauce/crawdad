@@ -135,39 +135,6 @@ impl Render for ReportView {
             );
         }
 
-        let heaviest = report
-            .plan
-            .iter()
-            .map(|p| p.added + p.removed)
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        let mut plan = div().flex().flex_col().gap_1();
-        for stop in &report.plan {
-            let churn = (stop.added + stop.removed) as f32 / heaviest as f32;
-            plan = plan.child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(if stop.built { t.accent } else { t.text_muted })
-                            .child(if stop.built { "●" } else { "○" }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_xs()
-                            .truncate()
-                            .child(SharedString::from(stop.title.clone())),
-                    )
-                    .child(bar(&t, churn)),
-            );
-        }
-
         div()
             .id("report")
             .flex()
@@ -175,7 +142,7 @@ impl Render for ReportView {
             .gap_3()
             .p_4()
             .size_full()
-            // The page is longer than the window; it scrolls rather than clipping the plan.
+            // The page is longer than the window; it scrolls rather than clipping a panel.
             .overflow_y_scroll()
             .bg(t.surface)
             .text_color(t.text)
@@ -217,7 +184,6 @@ impl Render for ReportView {
                             )),
                     ),
             )
-            .child(panel(&t, "plan", plan))
     }
 }
 
@@ -354,16 +320,6 @@ fn muted(t: &Tokens, text: String) -> Div {
         .text_xs()
         .text_color(t.text_muted)
         .child(SharedString::from(text))
-}
-
-fn bar(t: &Tokens, fraction: f32) -> Div {
-    let width = px(4.0 + 70.0 * fraction.clamp(0.0, 1.0));
-    div()
-        .w(px(74.0))
-        .h(px(8.0))
-        .rounded_sm()
-        .bg(t.border)
-        .child(div().w(width).h(px(8.0)).rounded_sm().bg(t.accent))
 }
 
 /// One collapsed line: what it is on the left, the detail on the right.

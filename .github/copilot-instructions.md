@@ -31,19 +31,18 @@
 
 ## jj
 
-- `@` is the slice being worked; the empty changes above it are the plan, so amend descriptions
-  rather than inventing new ones. `jj describe -r <rev>` rebases descendants safely.
+- `@` is the slice being worked; amend its description rather than inventing a new change.
+  `jj describe -r <rev>` rebases descendants safely.
 - Move a stray file into an earlier commit with
   `jj squash --from @ --into <rev> <paths>`; it keeps the current slice about one idea.
 - A red build is fine during a slice, but a committed slice should end green.
 
-## Branches
+## Branches and the roadmap
 
-- `main` is real work only. `plans` is the stack of empty, described changes — the roadmap,
-  kept as commits.
-- When a slice is finished it is rebased onto `main` and the bookmark follows; `plans` is
-  rebased onto the new tip. Both push together: `jj git push -b main -b plans`.
-- `base` is the imported template, so `base..` is the whole journey the report draws.
+- `main` is real work, and work lands as commits on it. There is no plan branch: the roadmap
+  is **GitHub issues**, and an issue is where a slice is described, discussed and closed.
+- A slice in progress is a commit on `main` that ends green (`make verify`).
+- `base` is the imported template, so `base..` is the whole journey.
 
 ## The window (sim/ui)
 
@@ -58,9 +57,8 @@
 
 - **Core lane** owns behaviour: `riscv/src/machine/*.spade`, `riscv/src/cpu.spade`, `os/`,
   and `spec.rs` as the data.
-- **Docs lane** owns presentation: `html.rs`, `widgets.rs`, `views/*` (except `spec.rs`),
-  `docs/*.html`.
+- **Docs lane** owns presentation: `html.rs`, `views/page/*`, `docs/*.html`.
 - They meet at `spec.rs`: a region or field added there becomes a card on the map for free.
 - The docs lane may only render what the table or `facts.rs` knows — never a hand-typed number.
-- `make machine` writes the table's views; `make report` writes only the page that reads the
-  jj log, so core work does not drag report churn into every commit.
+- `make machine` writes the table's views; `make report` writes only the page that counts
+  files on disk, so core work does not drag that churn into every commit.

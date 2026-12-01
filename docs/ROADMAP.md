@@ -1,13 +1,11 @@
 # ROADMAP
 
-The plan lives in the repository, not in a document: it is the stack of empty `jj` changes above
-this one. Look at it with
+The roadmap is **GitHub issues** — one per slice, closed when it lands. Nothing in the tree
+restates it, so nothing in the tree can disagree with it:
 
-    jj log -r 'trunk()..@'
+    gh issue list --state open
 
-and drop into any slice with `jj edit <change-id>`. Each change is a control plane: it should be
-usable without knowing how the one below works, and it should have a harness that does not need the
-one above it.
+What follows is the record of what is built, and what each slice proved when it landed.
 
 ## where we are
 
@@ -28,7 +26,7 @@ The kernel is ours, written from first principles in Rust against the machine we
 HAL crates, no RTOS, no Linux. What the kernel needs from the hardware is written down in one table
 that also generates the RTL and the docs.
 
-## the stack
+## built, in order
 
 | # | change | proves |
 |---|---|---|

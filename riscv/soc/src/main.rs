@@ -8,7 +8,7 @@
 
 mod emit;
 mod image;
-mod plans;
+
 mod text;
 mod trace;
 mod views;
@@ -98,19 +98,6 @@ fn main() -> ExitCode {
         }
     }
 
-    // The plan stack, mirrored to issues. `--check` reports drift and changes nothing.
-    if args.first().map(String::as_str) == Some("plans") {
-        let check = args.iter().any(|a| a == "--check");
-        let dry = args.iter().any(|a| a == "--dry-run");
-        return match plans::mirror(check, dry) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("plans: {e}");
-                ExitCode::FAILURE
-            }
-        };
-    }
-
     // A bench trace is a file the benches write; this is the only thing that reads it.
     if args.first().map(String::as_str) == Some("trace") {
         let Some(path) = args.get(1) else {
@@ -129,7 +116,7 @@ fn main() -> ExitCode {
     let check = args.iter().any(|a| a == "--check");
     // `--json` prints the report for a renderer that is not Rust: a webview reads stdout.
     let json = args.iter().any(|a| a == "--json");
-    // `--report` writes only the page that reads the world (the jj log, the tree).
+    // `--report` writes only the page that reads the world (the file tree).
     let report_only = args.iter().any(|a| a == "--report");
 
     if let Err(invalid) = soc::check(Crawdad::REGIONS, Crawdad::IRQS, Crawdad::CLOCKS) {
@@ -149,7 +136,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    // The progress page reads the jj log, so it is regenerated but never compared.
+    // The progress page counts files on disk, so it is regenerated but never compared.
     let facts = if check && views.iter().all(|v| v.stable) {
         Facts::empty()
     } else {

@@ -22,7 +22,7 @@
 //!   already formatted.
 
 use crate::facts::Facts;
-use crate::report::{mhz, size, PlanRow, RegionRow, Report};
+use crate::report::{mhz, size, RegionRow, Report};
 use crate::{Kind, Layout};
 
 use crate::html::{to_html, Attr, Class, Element, Node, Tag};
@@ -42,17 +42,15 @@ pub fn stylesheet() -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Layout,
-    Roadmap,
     Reference,
 }
 
 impl Tab {
-    pub const ALL: &'static [Tab] = &[Tab::Layout, Tab::Roadmap, Tab::Reference];
+    pub const ALL: &'static [Tab] = &[Tab::Layout, Tab::Reference];
 
     pub const fn key(self) -> &'static str {
         match self {
             Tab::Layout => "layout",
-            Tab::Roadmap => "roadmap",
             Tab::Reference => "reference",
         }
     }
@@ -60,7 +58,6 @@ impl Tab {
     pub const fn label(self) -> &'static str {
         match self {
             Tab::Layout => "Layout",
-            Tab::Roadmap => "Roadmap",
             Tab::Reference => "Reference",
         }
     }
@@ -93,7 +90,6 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
 fn body(tab: Tab, report: &Report) -> Element {
     match tab {
         Tab::Layout => layout(report),
-        Tab::Roadmap => roadmap(report),
         Tab::Reference => reference(report),
     }
 }
@@ -400,80 +396,6 @@ fn interrupts(report: &Report) -> Node {
     box_.into_node()
 }
 
-fn roadmap(report: &Report) -> Element {
-    let built: Vec<&PlanRow> = report.plan.iter().filter(|p| p.built).collect();
-    let ahead: Vec<&PlanRow> = report.plan.iter().filter(|p| !p.built).collect();
-    Element::new(Tag::Section)
-        .class(Class::Plan)
-        .child(column(
-            "Recent",
-            "Newest last; the older stops are in the log.",
-            &built,
-        ))
-        .child(column(
-            "Upcoming",
-            "Empty slices, described and waiting. Each one is a commit on the plans bookmark.",
-            &ahead,
-        ))
-}
-
-fn column(title: &'static str, note: &'static str, slices: &[&PlanRow]) -> Node {
-    let mut column = Element::new(Tag::Section)
-        .class(Class::Column)
-        .child(
-            Element::new(Tag::Div)
-                .class(Class::ColumnHead)
-                .child(Element::new(Tag::Heading).child(title))
-                .child(Element::new(Tag::Paragraph).class(Class::Note).child(note)),
-        );
-
-    for slice in slices {
-        let kind = slice.title.split(':').next().unwrap_or(&slice.title);
-        let top = Element::new(Tag::Div)
-            .class(Class::SliceTop)
-            .child(
-                Element::new(Tag::Span)
-                    .class(Class::SliceKind)
-                    .child(kind),
-            )
-            .child(
-                Element::new(Tag::Span)
-                    .class(Class::SliceTitle)
-                    .child(slice.title.clone()),
-            );
-        let mut facts = Element::new(Tag::Div)
-            .class(Class::SliceFacts)
-            .child(
-                Element::new(Tag::Span)
-                    .class(Class::Mono)
-                    .child(slice.change.clone()),
-            );
-        if slice.built {
-            facts = facts
-                .child(Element::new(Tag::Span).child(format!("{} files", slice.files)))
-                .child(
-                    Element::new(Tag::Span)
-                        .class(Class::Plus)
-                        .child(format!("+{}", slice.added)),
-                )
-                .child(
-                    Element::new(Tag::Span)
-                        .class(Class::Minus)
-                        .child(format!("−{}", slice.removed)),
-                );
-        }
-        column = column.child(
-            Element::new(Tag::Div)
-                .class(Class::Slice)
-                .class_if(Class::Built, slice.built)
-                .class_if(Class::Ahead, !slice.built)
-                .child(top)
-                .child(facts),
-        );
-    }
-    column.into_node()
-}
-
 fn reference(report: &Report) -> Element {
     Element::new(Tag::Section)
         .class(Class::Reference)
@@ -631,20 +553,6 @@ mod tests {
                 "{} is not on both the map and the rows",
                 region.name
             );
-        }
-    }
-
-    #[test]
-    fn a_slice_is_a_slice_only_once_there_is_one() {
-        // The roadmap's classes (`slice`, `built`, `ahead`, …) are emitted only when the plan
-        // has entries, which is a jj checkout and not a git worktree. The vocabulary stays
-        // whole either way; this says so rather than pretending today's data is the contract.
-        let report = report();
-        let html = to_html(&tree(&report));
-        if report.plan.is_empty() {
-            assert!(!html.contains("class=\"slice"), "a slice appeared from nowhere");
-        } else {
-            assert!(html.contains("class=\"slice"), "a plan with no slices on the page");
         }
     }
 }

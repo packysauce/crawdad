@@ -27,7 +27,7 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
         ("css", Json::text(page::stylesheet())),
         ("space", Json::Number(u64::from(crate::ADDR_SPACE) - 1)),
         ("busBits", Json::Number(u64::from(report.bus_bits))),
-        ("counts", counts(facts, &report)),
+        ("counts", counts(&report)),
         (
             "regions",
             Json::Array(report.regions.iter().map(region).collect()),
@@ -67,25 +67,6 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
                     .collect(),
             ),
         ),
-        (
-            "plan",
-            Json::Array(
-                report
-                    .plan
-                    .iter()
-                    .map(|row| {
-                        Json::object(vec![
-                            ("title", Json::text(row.title.clone())),
-                            ("change", Json::text(row.change.clone())),
-                            ("built", Json::Bool(row.built)),
-                            ("files", Json::Number(row.files as u64)),
-                            ("added", Json::Number(row.added as u64)),
-                            ("removed", Json::Number(row.removed as u64)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
         // The page as a tree: the same nodes the document renders, with every fact already
         // spelled by this crate.
         ("ir", tree_to_json(&page::tree(&report))),
@@ -97,21 +78,15 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
     .render()
 }
 
-fn counts(facts: &Facts, report: &Report) -> Json {
+fn counts(report: &Report) -> Json {
     let devices = report.regions.iter().filter(|r| r.device.is_some()).count();
     Json::object(vec![
         ("regions", Json::Number(report.regions.len() as u64)),
         ("devices", Json::Number(devices as u64)),
         ("clocks", Json::Number(report.clocks.len() as u64)),
         ("interrupts", Json::Number(report.interrupts.len() as u64)),
-        ("built", Json::Number(report.built() as u64)),
-        ("ahead", Json::Number(report.ahead() as u64)),
         ("spadeFiles", Json::Number(report.spade_files as u64)),
         ("spadeLines", Json::Number(report.spade_lines as u64)),
-        (
-            "drift",
-            Json::Number(facts.stack.iter().filter(|c| !c.empty).count() as u64),
-        ),
     ])
 }
 

@@ -114,7 +114,7 @@ fn the_report_renders_to_pixels() {
     let facts = soc::facts::Facts::collect(&repo_root());
     let report = soc::Report::of::<soc::Crawdad>(&facts);
     let regions = report.regions.len();
-    let plan = report.plan.len();
+    let clocks = report.clocks.len();
 
     let handle = cx
         .open_window(size(px(900.), px(700.)), |_window, cx| {
@@ -140,8 +140,8 @@ fn the_report_renders_to_pixels() {
         "only {dark} dark pixels: the report did not paint text"
     );
     assert!(
-        regions >= 6 && plan > 0,
-        "the model should carry the SoC and its plan"
+        regions >= 6 && clocks > 0,
+        "the model should carry the SoC and its clocks"
     );
 }
 

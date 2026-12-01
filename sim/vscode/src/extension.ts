@@ -1,6 +1,6 @@
 // The extension: one container, the manifest's worth of commands, one debugger.
 //
-// The container is native — memory map, clocks, trace and roadmap are all trees the editor draws
+// The container is native — memory map, clocks and trace are all trees the editor draws
 // itself — because a panel is the answer to "nothing here can say this", and everything here is a
 // list with columns. The debugger is the ROM under the ISA simulator: the variables, the
 // disassembly, the hex viewer and the console come from the editor's own debug UI, driven by the
@@ -16,7 +16,6 @@ import { ClockTree } from "./clocks-tree";
 import { CrawdadSession, type Report } from "./debug";
 import { LayoutTree } from "./layout-tree";
 import { Source, type Model } from "./model";
-import { PlanTree } from "./plan-tree";
 import { registerAll } from "./registry";
 import { openReport, ReportPanel } from "./report";
 import { TraceTree } from "./trace-tree";
@@ -42,7 +41,6 @@ export function activate(context: vscode.ExtensionContext): void {
   const layout = new LayoutTree(async () => (await source.load()).model.regions);
   const clockTree = new ClockTree();
   const trace = new TraceTree();
-  const plan = new PlanTree();
 
   /** The last thing the debugger published, so a model refresh does not blank the views. */
   let last: Report | undefined;
@@ -83,7 +81,6 @@ export function activate(context: vscode.ExtensionContext): void {
       );
     }
     apply(model);
-    plan.refresh(model.plan);
     layout.refresh();
     await push(last);
   };
@@ -126,7 +123,6 @@ export function activate(context: vscode.ExtensionContext): void {
       "crawdad.regions": layout,
       "crawdad.clocks": clockTree,
       "crawdad.trace": trace,
-      "crawdad.plan": plan,
     },
     webviews: {},
   });

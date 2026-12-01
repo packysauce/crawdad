@@ -1,6 +1,6 @@
 // The report, as an editor tab.
 //
-// The container's sidebar is native now — the memory map, the clocks and the roadmap are trees —
+// The container's sidebar is native now — the memory map and the clocks are trees —
 // so the page has one home: a tab, where a wide page belongs. While a debug session runs the tab
 // also takes the live value, and later stops are a message rather than a rebuild, so the open
 // region and the chosen tab survive.

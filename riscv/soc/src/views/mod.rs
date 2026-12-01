@@ -2,7 +2,7 @@
 //!
 //! A view is generic over the machine type, so adding a machine does not touch them. Adding a
 //! view is one entry in [`all`]. Views marked `stable` are byte-for-byte reproducible from the
-//! table alone, which is what `machine --check` compares; the progress page reads the jj log and
+//! table alone, which is what `machine --check` compares; the progress page counts files and
 //! the file tree, so it is regenerated rather than verified.
 
 use soc::Layout;

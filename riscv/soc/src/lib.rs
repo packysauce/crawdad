@@ -32,7 +32,7 @@ mod wire;
 
 pub use consts::*;
 #[cfg(feature = "std")]
-pub use report::{ClockRow, FieldRow, IrqRow, PlanRow, RegionRow, Report};
+pub use report::{ClockRow, FieldRow, IrqRow, RegionRow, Report};
 #[cfg(feature = "std")]
 pub use roles::{Category, Role};
 #[cfg(feature = "std")]

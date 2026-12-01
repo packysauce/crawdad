@@ -1,41 +1,25 @@
-//! What the repository knows about itself: the jj stack, and what is on disk.
+//! What the repository knows about itself: what is on disk.
 //!
-//! This is the only part of the generator that reads the outside world, and it is why the
-//! progress page is not covered by `--check`: the jj log changes with every commit.
+//! This is the only part of the generator that reads the outside world, and it reads the file
+//! tree — not the history. The roadmap is GitHub issues; nothing here asks git or jj anything.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 pub struct Facts {
-    pub stack: Vec<Commit>,
     root: PathBuf,
 }
 
 impl Facts {
     pub fn collect(root: &Path) -> Facts {
         Facts {
-            stack: stack(root),
             root: root.to_path_buf(),
         }
     }
 
     pub fn empty() -> Facts {
         Facts {
-            stack: Vec::new(),
             root: PathBuf::new(),
         }
-    }
-
-    /// Slices that carry work, newest first. The working copy is not one of them.
-    pub fn built(&self) -> Vec<&Commit> {
-        self.stack.iter().filter(|c| c.is_work()).collect()
-    }
-
-    /// The plan, in the order it would be travelled: the stop just above the fork first.
-    pub fn planned(&self) -> Vec<&Commit> {
-        let mut planned: Vec<&Commit> = self.stack.iter().filter(|c| c.is_planned()).collect();
-        planned.reverse();
-        planned
     }
 
     /// Does the repository contain this path?
@@ -233,126 +217,10 @@ fn after_key<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     Some(&rest[colon + 1..])
 }
 
-pub struct Commit {
-    pub change: String,
-    pub title: String,
-    pub bookmarks: String,
-    pub empty: bool,
-    pub when: String,
-    pub files: usize,
-    pub added: usize,
-    pub removed: usize,
-}
-
-impl Commit {
-    /// A commit with a change in it.
-    pub fn is_work(&self) -> bool {
-        !self.empty && !self.title.starts_with("(no description)")
-    }
-
-    /// A slice of the plan: described, and waiting for its content.
-    pub fn is_planned(&self) -> bool {
-        self.empty && !self.title.starts_with("(no description)")
-    }
-
-    /// The slice's own lane, from the `docs:` / `repo:` / `soc:` / `kernel:` prefix.
-    ///
-    /// A prefix is a short lowercase word before the first colon; anything else in a title
-    /// (a colon in prose) is not a lane and yields `None`.
-    pub fn tag(&self) -> Option<&str> {
-        let (tag, rest) = self.title.split_once(':')?;
-        let looks_like_a_lane = !tag.is_empty()
-            && tag.len() <= 12
-            && tag.chars().all(|c| c.is_ascii_lowercase())
-            && rest.starts_with(' ');
-        looks_like_a_lane.then_some(tag)
-    }
-}
-
 #[derive(Default)]
 pub struct Count {
     pub files: usize,
     pub lines: usize,
-}
-
-/// The stack above the main bookmark, newest first.
-pub fn stack(root: &Path) -> Vec<Commit> {
-    // Six lines per commit: the template language has no record separator.
-    const FORMAT: &str = concat!(
-        r#"change_id.short() ++ "\n""#,
-        r#" ++ description.first_line() ++ "\n""#,
-        r#" ++ if(empty, "empty", "work") ++ "\n""#,
-        r#" ++ committer.timestamp().format("%Y-%m-%d") ++ "\n""#,
-        r#" ++ self.diff().files().len() ++ "\n""#,
-        r#" ++ bookmarks ++ "\n""#,
-    );
-    // `trunk()` is the root commit in a repo with no remote, so `main` is the baseline.
-    // `main..` is everything above the baseline, including the plan changes stacked above @.
-    // `base` is the imported template; a fresh checkout may not have it, so fall back to
-    // main and then to a window, rather than reporting an empty roadmap.
-    let mut out = String::new();
-    for revset in ["base..", "main..", "152720..@"] {
-        out = run(root, &["log", "-r", revset, "--no-graph", "-T", FORMAT]);
-        if !out.trim().is_empty() {
-            break;
-        }
-    }
-    let mut commits: Vec<Commit> = out
-        .lines()
-        .collect::<Vec<&str>>()
-        .chunks(6)
-        .filter_map(|f| {
-            if f.len() < 6 {
-                return None;
-            }
-            Some(Commit {
-                change: f[0].to_string(),
-                title: if f[1].is_empty() {
-                    "(no description)".into()
-                } else {
-                    f[1].to_string()
-                },
-                empty: f[2] == "empty",
-                when: f[3].to_string(),
-                files: f[4].parse().unwrap_or(0),
-                added: 0,
-                removed: 0,
-                bookmarks: f[5].trim().to_string(),
-            })
-        })
-        .collect();
-
-    for c in &mut commits {
-        let stat = run(root, &["diff", "--stat", "-r", &c.change]);
-        if let Some(last) = stat.lines().last() {
-            c.added = between(last, "changed, ", " insertion");
-            c.removed = between(last, ", ", " deletion");
-        }
-    }
-    commits
-}
-
-fn run(root: &Path, args: &[&str]) -> String {
-    Command::new("jj")
-        .args(args)
-        .current_dir(root)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-        .unwrap_or_default()
-}
-
-/// The number in "... 1825 insertions(+)" and friends. 0 if it is not there.
-fn between(line: &str, after: &str, until: &str) -> usize {
-    let Some(start) = line.find(after) else {
-        return 0;
-    };
-    let rest = &line[start + after.len()..];
-    let Some(end) = rest.find(until) else {
-        return 0;
-    };
-    rest[..end].trim().parse().unwrap_or(0)
 }
 
 /// The same walk, for one subtree and a set of extensions.

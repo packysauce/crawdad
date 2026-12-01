@@ -1,7 +1,7 @@
-# Regenerate docs/11-progress.html where the jj log lives.
+# Regenerate docs/11-progress.html.
 #
-# The report reads `jj log` for the plan and the changelog, so the drift check alone cannot
-# rebuild it. This job does it on push and publishes the page as an artifact.
+# The page counts files on disk, so `machine --check` cannot cover it: the check builds with
+# empty facts. This job generates it on push and publishes the page as an artifact.
 #
 # It deliberately does not commit. The page is generated output (the same call the repo already
 # made about the Quartus Verilog), and a bot writing `main` while someone else is working on
@@ -11,7 +11,7 @@ name: report
 
 on:
   push:
-    branches: [main, plans]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -26,29 +26,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          # the plan lives above `main`; a shallow clone has no history to draw
-          fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@stable
-
-      # Pinned, not "latest": the releases API is unauthenticated on a shared runner and
-      # rate-limits (403), and a floating version makes this job fail for reasons that have
-      # nothing to do with the report. Bump this line to upgrade jj.
-      - name: install jj
-        env:
-          JJ_VERSION: v0.47.1
-        run: |
-          asset="https://github.com/jj-vcs/jj/releases/download/${JJ_VERSION}/jj-${JJ_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-          echo "jj asset: $asset"
-          curl -fsSL -o /tmp/jj.tar.gz "$asset"
-          mkdir -p /tmp/jjbin
-          tar -xzf /tmp/jj.tar.gz -C /tmp/jjbin --no-same-owner --no-same-permissions
-          sudo install -m 0755 /tmp/jjbin/jj /usr/local/bin/jj
-          jj --version
-
-      - name: adopt the checkout
-        run: jj git init --colocate
 
       - name: regenerate
         run: make report

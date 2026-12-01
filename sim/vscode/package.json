@@ -43,11 +43,6 @@
           "id": "crawdad.clocks",
           "name": "Clocks & interrupts",
           "icon": "media/mark.svg"
-        },
-        {
-          "id": "crawdad.plan",
-          "name": "Roadmap",
-          "icon": "media/mark.svg"
         }
       ],
       "crawdad-panel": [
@@ -92,7 +87,7 @@
       "view/title": [
         {
           "command": "crawdad.refresh",
-          "when": "view == crawdad.regions || view == crawdad.clocks || view == crawdad.plan || view == crawdad.trace",
+          "when": "view == crawdad.regions || view == crawdad.clocks || view == crawdad.trace",
           "group": "navigation"
         },
         {
