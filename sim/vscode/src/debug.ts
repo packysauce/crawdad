@@ -85,6 +85,8 @@ export class CrawdadSession extends LoggingDebugSession {
   private emitted = 0;
   /** The exit is announced once; a halted machine answers every step with the same state. */
   private exited = false;
+  /** The last stop line written to the console, so a re-publish does not repeat it. */
+  private announced?: string;
 
   constructor(private readonly hooks: SessionHooks) {
     super("crawdad-dap.log");
@@ -128,6 +130,8 @@ export class CrawdadSession extends LoggingDebugSession {
       this.previous = [...this.state.regs];
       this.emitted = 0;
       this.exited = false;
+      this.announced = undefined;
+      this.banner();
       await this.publish();
       this.sendResponse(response);
       if (args.stopOnEntry ?? true) {
@@ -151,7 +155,9 @@ export class CrawdadSession extends LoggingDebugSession {
       this.previous = [...this.state.regs];
       this.emitted = 0;
       this.exited = false;
+      this.announced = undefined;
       this.stopRequested = false;
+      this.banner();
       await this.publish();
       this.sendResponse(response);
       this.stopped("restart");
@@ -365,9 +371,44 @@ export class CrawdadSession extends LoggingDebugSession {
       return;
     }
 
+    // `help` and the two verbs that are easier to type than to click.
+    if (text === "help") {
+      this.say(
+        response,
+        "xN · pc · mem[0xADDR] · <device register> · regs · disasm [n]",
+      );
+      return;
+    }
+    if (text === "regs") {
+      const rows: string[] = [];
+      for (let at = 0; at < 32; at += 4) {
+        rows.push(
+          state.regs
+            .slice(at, at + 4)
+            .map((value, i) => `x${at + i}=${hex32(value)}`)
+            .join(" "),
+        );
+      }
+      this.say(response, rows.join("\n"));
+      return;
+    }
+    if (text === "disasm" || text.startsWith("disasm ")) {
+      const asked = Number(text.slice("disasm".length).trim() || "8");
+      const count = Number.isFinite(asked) ? asked : 8;
+      try {
+        const { instructions } = await engine.disassemble(state.pc, count);
+        this.say(
+          response,
+          instructions.map((word) => `${word.addrHex}  ${word.text}`).join("\n"),
+        );
+      } catch (error) {
+        this.sendErrorResponse(response, 1003, String(error));
+      }
+      return;
+    }
+
     // `mem[0x8000_0000]`, `*0x80000000`, or a bare address.
-    const address = /^(?:mem\[|\\*)?\s*(0x[0-9a-fA-F_]+|\d+)\s*\]?$/.exec(text);
-    if (address !== null) {
+    const address = /^(?:mem\[|\\*)?\s*(0x[0-9a-fA-F_]+|\d+)\s*\]?$/.exec(text);    if (address !== null) {
       const at = Number(address[1].replaceAll("_", ""));
       try {
         const { word, wordHex } = await engine.peek(at);
@@ -527,8 +568,23 @@ export class CrawdadSession extends LoggingDebugSession {
     }
   }
 
-  private stopped(reason: string): void {
-    // The machine stopping *is* the exit: tell the editor the code before the stop, so the
+  /** What the Debug Console accepts, said once when the machine starts. */
+  private banner(): void {
+    this.sendEvent(
+      new OutputEvent(
+        "Crawdad: xN · pc · mem[0x80000000] · mtime · regs · disasm [n]\n",
+        "console",
+      ),
+    );
+  }
+
+  /** An answer that is text, not a word: `help`, `regs`, a disassembly. */
+  private say(response: DebugProtocol.EvaluateResponse, text: string): void {
+    response.body = { result: text, type: "text", variablesReference: 0 };
+    this.sendResponse(response);
+  }
+
+  private stopped(reason: string): void {    // The machine stopping *is* the exit: tell the editor the code before the stop, so the
     // console and the toolbar say "exited with 0" instead of "paused".
     if (reason === "exited" && this.state?.halted !== null && this.state?.halted !== undefined) {
       if (!this.exited) {
@@ -577,6 +633,13 @@ export class CrawdadSession extends LoggingDebugSession {
     if (state.console.length > this.emitted) {
       this.sendEvent(new OutputEvent(state.console.slice(this.emitted), "console"));
       this.emitted = state.console.length;
+    }
+    // …and the console is also the run log: one line per stop, so the console reads as a
+    // history of where the machine has been. A re-publish of the same stop says nothing.
+    const line = `${state.pcHex}  ${state.instr}   · ${state.retired} retired`;
+    if (line !== this.announced) {
+      this.announced = line;
+      this.sendEvent(new OutputEvent(`${line}\n`, "console"));
     }
     try {
       this.steps = (await this.engine.trace()).steps;

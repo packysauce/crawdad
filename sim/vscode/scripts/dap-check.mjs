@@ -115,6 +115,18 @@ await response("launch");
 const entry = await event("stopped");
 assert.equal(entry.body.reason, "entry");
 
+// The console says what it accepts, and then one line per stop.
+const banner = await expect(
+  (m) => m.event === "output" && m.body.output.startsWith("Crawdad:"),
+  "the console banner",
+);
+assert.ok(banner.body.output.includes("mem["), banner.body.output);
+const entryLine = await expect(
+  (m) => m.event === "output" && m.body.output.includes("0x00000000"),
+  "the entry stop line",
+);
+assert.ok(entryLine.body.output.includes("retired"), entryLine.body.output);
+
 send("threads");
 const threads = await response("threads");
 assert.equal(threads.body.threads[0].name, "crawdad");
@@ -148,6 +160,20 @@ assert.deepEqual(
 assert.equal(devices.body.variables[0].value, "0x0000000000000000", "64 bits, at reset");
 
 // A device register by name, so the Watch pane reads the machine and not a copy of it.
+send("evaluate", { expression: "help", frameId: 1, context: "repl" });
+const help = await response("evaluate");
+assert.ok(help.body.result.includes("mem["), help.body.result);
+
+send("evaluate", { expression: "regs", frameId: 1, context: "repl" });
+const regs = await response("evaluate");
+assert.ok(regs.body.result.includes("x31="), regs.body.result);
+assert.equal(regs.body.result.split("\n").length, 8, "four registers a row");
+
+send("evaluate", { expression: "disasm 2", frameId: 1, context: "repl" });
+const lines = await response("evaluate");
+assert.equal(lines.body.result.split("\n").length, 2);
+assert.ok(lines.body.result.startsWith("0x00000000"), lines.body.result);
+
 send("evaluate", { expression: "mtime", frameId: 1, context: "repl" });
 const mtime = await response("evaluate");
 assert.equal(mtime.body.result, "0x0000000000000000", "64 bits, at reset");
@@ -194,6 +220,11 @@ const stepped = await event("stopped");
 assert.equal(stepped.body.reason, "step");
 assert.ok(reports.length >= 2, "the windows are told about every stop");
 assert.equal(reports.at(-1).state.pc, 4);
+const steppedLine = await expect(
+  (m) => m.event === "output" && m.body.output.includes("0x00000004"),
+  "the stop line for the new pc",
+);
+assert.ok(steppedLine.body.output.includes("retired"), steppedLine.body.output);
 assert.ok(reports.at(-1).changed.includes(1), "x1 changed: that is what the last step wrote");
 assert.equal(reports.at(-1).code[0].addrHex, "0x00000004", "the code window starts at the pc");
 
@@ -201,9 +232,11 @@ assert.equal(reports.at(-1).code[0].addrHex, "0x00000004", "the code window star
 send("continue", { threadId: 1 });
 await response("continue");
 // The program\x27s console writes come out as output, and the halt is an exit with a code.
-const printed = await event("output");
+const printed = await expect(
+  (m) => m.event === "output" && m.body.output.includes("Hi"),
+  "the program\x27s own output",
+);
 assert.equal(printed.body.category, "console");
-assert.ok(printed.body.output.includes("Hi"), printed.body.output);
 const exited = await event("exited");
 assert.equal(exited.body.exitCode, 0);
 const exit = await event("stopped");
