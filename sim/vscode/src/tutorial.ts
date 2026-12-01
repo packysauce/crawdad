@@ -4,13 +4,18 @@
 // tracks which steps you have done (`onView:`, `onCommand:` events), and reopens it from the
 // command palette. The prose lives in `package.json` with the steps, so this file is only the
 // command that opens it and the id it needs.
+//
+// Two things make the id: the extension's own id, and the walkthrough id from the manifest. The
+// extension id comes from the editor rather than the publisher field, because that is the id the
+// editor keys every contribution by — and an id it does not know makes `openWalkthrough` fall
+// back to the plain Welcome page, which looks like "the command opened the welcome" rather than
+// "the walkthrough is missing".
 
 import * as vscode from "vscode";
 
-/** The walkthrough this extension contributes. The id is `<publisher>.<name>#<step set>`. */
+/** The walkthrough this extension contributes: `<extension id>#<walkthrough id>`. */
 export function walkthroughId(context: vscode.ExtensionContext): string {
-  const pkg = context.extension.packageJSON as { publisher?: string; name?: string };
-  return `${pkg.publisher ?? "packysauce"}.${pkg.name ?? "crawdad"}#crawdad.start`;
+  return `${context.extension.id}#crawdad.start`;
 }
 
 /** Open it at the first step, or show where you got to. */

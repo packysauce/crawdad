@@ -34,7 +34,7 @@ const context = {
   subscriptions: [],
   extensionPath: extension,
   extensionMode: 1,
-  extension: { packageJSON: pkg },
+  extension: { id: "packysauce.crawdad", packageJSON: pkg },
   workspaceState: { get: () => undefined, update: async () => {} },
 };
 activate(context);

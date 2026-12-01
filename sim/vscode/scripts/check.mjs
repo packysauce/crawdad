@@ -188,12 +188,12 @@ for (const walkthrough of walkthroughs) {
 
   for (const step of walkthrough.steps) {
     assert.ok(step.title && step.description, `${step.id} has a title and a description`);
-    // Media is optional — a step that has nothing to show should not show a placeholder — but
-    // a path that does not exist renders as a broken image, which is worse than none.
+    // `media` is **required** by the walkthrough schema: a step without it makes the whole
+    // walkthrough invalid, VS Code drops it, and `openWalkthrough` then falls back to the
+    // Welcome page — which is exactly how this shipped broken once.
     const media = step.media?.svg ?? step.media?.image;
-    if (media !== undefined) {
-      await access(join(extension, media));
-    }
+    assert.ok(media !== undefined, `${step.id} has no media; the walkthrough would be dropped`);
+    await access(join(extension, media));
     assert.ok(step.completionEvents?.length > 0, `${step.id} can be finished`);
 
     const named = [
