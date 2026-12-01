@@ -51,6 +51,130 @@ impl<'a> Domain<'a> {
     }
 }
 
+impl<'a> Domain<'a> {
+    /// Drive `future` on this clock, and say how many edges it took.
+    ///
+    /// Every `Poll::Pending` costs a whole edge, so a bus that is not ready yet is a *latency*
+    /// rather than a missing feature: the interpreter that runs here measures the same stalls the
+    /// hardware would, and nothing has to keep a cycle counter beside it.
+    ///
+    /// The waker is never consulted because this executor polls every edge, which is what a
+    /// clock does. That is why this is `core` and allocator-free: a CPU does not need a reactor.
+    ///
+    /// What it cannot do is tell two clocks apart *at compile time*: a domain carries the lifetime
+    /// of the clock it branched from, and two clocks alive at once have the same lifetime. Making
+    /// a cross-clock await a type error needs clocks to be types rather than the table of names in
+    /// `spec.rs` — data cannot do it.
+    pub fn block_on<F: core::future::Future>(&self, future: F) -> (F::Output, u64) {
+        match self.block_on_within(future, u64::MAX) {
+            Ok(done) => done,
+            Err(over) => unreachable!("u64::MAX edges: {over:?}"),
+        }
+    }
+
+    /// The same, with a watchdog: a future that has not finished inside `edges` edges is a
+    /// failure rather than a hang.
+    ///
+    /// This is not only about tests. A generated program with a loop in it, run through the
+    /// interpreter to produce the vectors a bench will be diffed against, hangs the *generator* —
+    /// so the machine never gets as far as failing. A bounded run turns that into a named error.
+    /// Like [`Domain::block_on_within`], but it polls only when the future has been woken.
+    ///
+    /// The difference is the one that matters once more than the bus is async: an edge with
+    /// nothing woken costs a counter and no work, so a future waiting on something that is not
+    /// the clock — a transaction, another task — does not get polled until it says so.
+    #[cfg(feature = "std")]
+    pub fn block_on_woken<F: core::future::Future>(
+        &self,
+        future: F,
+        edges: u64,
+    ) -> Result<(F::Output, u64), Overrun> {
+        let mut future = core::pin::pin!(future);
+        let signal = Signal::new(true);
+        let waker = Signal::waker(&signal);
+        let mut cx = core::task::Context::from_waker(&waker);
+        let mut taken = 0u64;
+        while taken < edges {
+            taken += 1;
+            if signal.take() {
+                if let core::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+                    return Ok((out, taken));
+                }
+            }
+        }
+        Err(Overrun { edges })
+    }
+
+    pub fn block_on_within<F: core::future::Future>(
+        &self,
+        future: F,
+        edges: u64,
+    ) -> Result<(F::Output, u64), Overrun> {
+        let mut future = core::pin::pin!(future);
+        let waker = core::task::Waker::noop();
+        let mut cx = core::task::Context::from_waker(waker);
+        let mut taken = 0u64;
+        while taken < edges {
+            taken += 1;
+            if let core::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+                return Ok((out, taken));
+            }
+        }
+        Err(Overrun { edges })
+    }
+}
+
+/// A waker that records that it was woken.
+///
+/// Every async thing on this machine will eventually want one: the bus today, and whatever else
+/// stops being synchronous tomorrow. What it means here is narrow and exact — "something wants to
+/// be polled again" — and the executor is the thing that decides *when* that is, because the
+/// clock decides. A waker is a note to the runtime, not a thread.
+#[cfg(feature = "std")]
+mod waker {
+    use std::sync::Arc;
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use std::task::{Wake, Waker};
+
+    /// A single flag, because a woken future is woken: the count does not matter, only that the
+    /// next edge should poll it.
+    pub struct Signal(AtomicBool);
+
+    impl Signal {
+        pub fn new(woken: bool) -> Arc<Self> {
+            Arc::new(Signal(AtomicBool::new(woken)))
+        }
+
+        /// Take the wake, if there was one. Polling without a wake is work a clock does not need.
+        pub fn take(&self) -> bool {
+            self.0.swap(false, Ordering::Relaxed)
+        }
+
+        pub fn waker(signal: &Arc<Signal>) -> Waker {
+            Waker::from(Arc::clone(signal))
+        }
+    }
+
+    impl Wake for Signal {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+        fn wake_by_ref(self: &Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+pub use waker::Signal;
+
+/// A future that ran out of clock edges before it was done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Overrun {
+    /// How many edges it was given.
+    pub edges: u64,
+}
+
 /// The clock view of the borrow rule: a domain *is* its clock, but only for as long as the
 /// borrow lives.
 impl<'a> core::borrow::Borrow<Clock> for Domain<'a> {
@@ -144,6 +268,92 @@ mod tests {
         assert_eq!(taken, [("core", 0), ("pixel", 1), ("core", 2)]);
         clear_edges();
         assert!(edges().is_empty());
+    }
+
+    /// A future that is not ready costs edges, which is the whole claim of the executor.
+    struct Yields(u32);
+
+    impl core::future::Future for Yields {
+        type Output = u32;
+        fn poll(
+            mut self: core::pin::Pin<&mut Self>,
+            cx: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<u32> {
+            if self.0 == 0 {
+                core::task::Poll::Ready(7)
+            } else {
+                self.0 -= 1;
+                cx.waker().wake_by_ref();
+                core::task::Poll::Pending
+            }
+        }
+    }
+
+    /// One poll per edge: four polls is four cycles, and the count is returned rather than kept
+    /// beside the future.
+    #[test]
+    fn a_pending_future_costs_edges() {
+        let clock = Clock::new("core", 74_250_000);
+        let domain = clock.branch();
+        assert_eq!(domain.block_on(Yields(3)), (7, 4));
+        assert_eq!(domain.block_on(Yields(0)), (7, 1), "ready on the first edge");
+    }
+
+    /// A future that never finishes is an error, not a hang — and the error says how long we
+    /// waited.
+    #[test]
+    fn a_watchdog_turns_a_hang_into_an_error() {
+        let clock = Clock::new("core", 74_250_000);
+        let domain = clock.branch();
+        assert_eq!(
+            domain.block_on_within(Yields(u32::MAX), 20),
+            Err(Overrun { edges: 20 })
+        );
+        // And a future that does finish inside its budget still reports its cycles.
+        assert_eq!(domain.block_on_within(Yields(3), 20), Ok((7, 4)));
+        assert_eq!(domain.block_on_within(Yields(3), 3), Err(Overrun { edges: 3 }));
+    }
+
+    /// A future that asks to be woken every poll gets polled every edge …
+    struct Wakes(u32);
+
+    impl core::future::Future for Wakes {
+        type Output = u32;
+        fn poll(
+            mut self: core::pin::Pin<&mut Self>,
+            cx: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<u32> {
+            if self.0 == 0 {
+                core::task::Poll::Ready(9)
+            } else {
+                self.0 -= 1;
+                cx.waker().wake_by_ref();
+                core::task::Poll::Pending
+            }
+        }
+    }
+
+    /// … and one that never wakes is polled once and then left alone, which is the whole point of
+    /// having a waker: an edge with nothing woken costs a counter and no work.
+    struct Silent;
+
+    impl core::future::Future for Silent {
+        type Output = u32;
+        fn poll(
+            self: core::pin::Pin<&mut Self>,
+            _cx: &mut core::task::Context<'_>,
+        ) -> core::task::Poll<u32> {
+            core::task::Poll::Pending
+        }
+    }
+
+    #[test]
+    fn a_woken_future_is_polled_on_its_edges() {
+        let clock = Clock::new("core", 74_250_000);
+        let domain = clock.branch();
+        assert_eq!(domain.block_on_woken(Wakes(3), 20), Ok((9, 4)));
+        // Nothing ever wakes this one, so the watchdog is what ends it — not a poll per edge.
+        assert_eq!(domain.block_on_woken(Silent, 20), Err(Overrun { edges: 20 }));
     }
 
     #[test]
