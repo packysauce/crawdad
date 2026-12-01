@@ -71,7 +71,6 @@ pub fn program() -> Vec<Instr> {
 
     // x13 counts down from three; x14 accumulates five each time round; then a taken branch,
     // a skipped instruction, a `jal` that skips one more and links into x16.
-    let loop_start = instrs.len();
     instrs.push(addi(13, 3));
     instrs.push(addi(14, 0));
     let body = instrs.len();
@@ -102,19 +101,16 @@ pub fn program() -> Vec<Instr> {
         target: Offset(((here as i32 + 2) - here as i32) * 4),
     });
     instrs.push(addi(15, 99)); // skipped by the branch above
-    let here = instrs.len();
     instrs.push(Instr::Jump {
         rd: Xreg::new(16),
         target: Offset(8),
     });
     instrs.push(addi(17, 99)); // skipped by the jump
 
-    let _ = loop_start;
     instrs.push(addi(18, 42));
 
     // `auipc` then `jalr`: the second way to reach an address, and the one that depends on the
     // program counter being readable as a value.
-    let at = instrs.len();
     instrs.push(Instr::Upper {
         k: isa::Upper::Auipc,
         rd: Xreg::new(20),
@@ -242,7 +238,6 @@ pub fn program() -> Vec<Instr> {
     });
     instrs.push(addi(0, 0)); // the instruction the interrupt lands on, and skips
     instrs.push(addi(31, 7));
-    let _ = at;
     instrs
 }
 

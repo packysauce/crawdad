@@ -14,14 +14,14 @@ cd "$(dirname "$0")/.."
 FPGA=pocket/src/fpga
 mkdir -p sim/build
 
-cargo run --quiet --manifest-path ../soc/Cargo.toml -- hoist "$FPGA/apf/apf_top.v" sim/build/apf_top.v
-cargo run --quiet --manifest-path ../soc/Cargo.toml -- hoist "$FPGA/core/core_top.v" sim/build/core_top.v
-cargo run --quiet --manifest-path ../soc/Cargo.toml -- hoist "$FPGA/core/core_bridge_cmd.v" sim/build/core_bridge_cmd.v
-cargo run --quiet --manifest-path ../soc/Cargo.toml -- hoist "$FPGA/apf/io_bridge_peripheral.v" sim/build/io_bridge_peripheral.v
-cargo run --quiet --manifest-path ../soc/Cargo.toml -- hoist "$FPGA/apf/io_pad_controller.v" sim/build/io_pad_controller.v
+cargo run --quiet --manifest-path ../riscv/soc/Cargo.toml -- hoist "$FPGA/apf/apf_top.v" sim/build/apf_top.v
+cargo run --quiet --manifest-path ../riscv/soc/Cargo.toml -- hoist "$FPGA/core/core_top.v" sim/build/core_top.v
+cargo run --quiet --manifest-path ../riscv/soc/Cargo.toml -- hoist "$FPGA/core/core_bridge_cmd.v" sim/build/core_bridge_cmd.v
+cargo run --quiet --manifest-path ../riscv/soc/Cargo.toml -- hoist "$FPGA/apf/io_bridge_peripheral.v" sim/build/io_bridge_peripheral.v
+cargo run --quiet --manifest-path ../riscv/soc/Cargo.toml -- hoist "$FPGA/apf/io_pad_controller.v" sim/build/io_pad_controller.v
 # iverilog (like the LRM) rejects procedural assignments to an inout reg; the bridge is idle
 # in this testbench, so model those three pads as outputs.
-cargo run --quiet --manifest-path ../soc/Cargo.toml -- pads \
+cargo run --quiet --manifest-path ../riscv/soc/Cargo.toml -- pads \
   sim/build/io_bridge_peripheral.v sim/build/io_pad_controller.v
 
 iverilog -g2005-sv -o sim/build/pocketsim \
@@ -35,4 +35,4 @@ iverilog -g2005-sv -o sim/build/pocketsim \
   "$FPGA/core/mf_pllbase/mf_pllbase_0002.v" "$FPGA/spade/spade.sv" 2>&1 | \
   grep -vE "warning:|Pruning|coerced" || true
 
-cd sim && vvp build/pocketsim && cargo run --quiet --manifest-path ../soc/Cargo.toml -- ppm2png frame.ppm frame.png
+cd sim && vvp build/pocketsim && cargo run --quiet --manifest-path ../../riscv/soc/Cargo.toml -- ppm2png frame.ppm frame.png
