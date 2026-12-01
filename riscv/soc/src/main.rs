@@ -170,6 +170,22 @@ fn main() -> ExitCode {
         }
     }
 
+    // `soc alu <op> <a> <b>` — the two readings of one operator, for a UI that must not
+    // reimplement either of them. Field-per-line, because a caller parsing this should not need a
+    // JSON parser and the values are hex.
+    if args.first().map(String::as_str) == Some("alu") {
+        return match alu_report(&args[1..]) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("alu: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     // A bench trace is a file the benches write; this is the only thing that reads it.
     if args.first().map(String::as_str) == Some("trace") {
         let Some(path) = args.get(1) else {
@@ -280,6 +296,43 @@ fn help() -> ExitCode {
     println!("  trace <file>    read a bench trace written with +TRACEFILE=");
     println!("  sanitize|hoist|pads|ppm2png|field   the text tools the platform scripts call");
     ExitCode::SUCCESS
+}
+
+/// One operator, evaluated and printed.
+fn alu_report(args: &[String]) -> Result<String, String> {
+    use isa::word::{Arena, Sym};
+    use std::fmt::Write as _;
+
+    let [op, a, b] = args else {
+        return Err("usage: soc alu <op> <a> <b>  (operands as hex or decimal)".into());
+    };
+    let k = views::alu::members()
+        .into_iter()
+        .find(|k| k.name() == op.as_str())
+        .ok_or_else(|| format!("no operator {op:?}"))?;
+    let hex = |s: &str| -> Result<u32, String> {
+        let s = s.trim_start_matches("0x").replace('_', "");
+        u32::from_str_radix(&s, 16).map_err(|_| format!("{s:?} is not a 32-bit hex operand"))
+    };
+    let (a, b) = (hex(a)?, hex(b)?);
+
+    let arena = Arena::default();
+    let x = Sym::<isa::Riscv<32>>::new(&arena, arena.var("a"));
+    let y = Sym::<isa::Riscv<32>>::new(&arena, arena.var("b"));
+    let body = crate::expr::body(&arena, isa::alu(k, x, y).id(), "uint<32>");
+
+    let mut out = String::new();
+    let _ = writeln!(out, "op\t{}", k.name());
+    let _ = writeln!(out, "a\t0x{a:08X}");
+    let _ = writeln!(out, "b\t0x{b:08X}");
+    let _ = writeln!(out, "val\t0x{:08X}", isa::alu32(k, a, b));
+    for line in body.lines() {
+        let line = line.trim();
+        if !line.is_empty() {
+            let _ = writeln!(out, "spade\t{line}");
+        }
+    }
+    Ok(out)
 }
 
 /// The problem spelled out with the names the table uses. Runtime only: the const evaluator
