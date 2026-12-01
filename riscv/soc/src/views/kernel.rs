@@ -14,7 +14,7 @@ pub fn render<M: Layout>() -> String {
     for r in M::REGIONS {
         let name = upper(r.name);
         let _ = writeln!(out, "/// {}", r.doc);
-        let _ = writeln!(out, "pub const {name}_BASE: u32 = {};", rust_hex(r.base));
+        let _ = writeln!(out, "pub const {name}_BASE: u32 = {};", rust_hex(r.base.word()));
         let _ = writeln!(out, "pub const {name}_SIZE: u32 = {};", rust_hex(r.size));
         for reg in r.registers {
             out.push('\n');

@@ -20,6 +20,10 @@ pub const MiB: u32 = 1024 * 1024;
 pub const GiB: u32 = 1024 * MiB;
 
 // region: scale
+/// The address itself, from the ISA crate: an address is a value, and `AddrWidth` is how wide a
+/// machine numbers them. A word is a width first because arithmetic is sized by it.
+pub use isa::Addr;
+
 /// A width, as a type.
 ///
 /// The one question a width answers is how many bits it is, and it answers it as an
@@ -37,26 +41,26 @@ pub trait Scale {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Word<const BITS: u32 = 32>;
 
-/// The machine's address: the unit memory is numbered at.
+/// How wide a machine numbers its addresses.
 ///
 /// The same shape as [`Word`], and deliberately a different type: a pointer and a word are the
-/// same width on this machine and are not the same thing.
+/// same width on this machine and are not the same thing. The address *value* is [`Addr`].
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Addr<const BITS: u32 = 32>;
+pub struct AddrWidth<const BITS: u32 = 32>;
 
 impl<const BITS: u32> Scale for Word<BITS> {
     const BITS: u32 = BITS;
 }
 
-impl<const BITS: u32> Scale for Addr<BITS> {
+impl<const BITS: u32> Scale for AddrWidth<BITS> {
     const BITS: u32 = BITS;
 }
 // endregion: scale
 
-// The two widths a machine declares, under the names its table reads: `Word<32>` is this
-// machine's word, and a machine that is not this one says a different number.
+// The widths a machine declares, under the names its table reads: `Word<32>` is this machine's
+// word, `AddrWidth<32>` how wide its addresses are, and a machine that is not this one says a
+// different number for either.
 use Word as WordWidth;
-use Addr as AddrWidth;
 
 /// The address space a machine with `bits` address bits numbers.
 ///
@@ -148,6 +152,8 @@ pub trait Layout: Sized {
     const FETCH: u32 = fetch::<Self>();
     /// Derived: the alignment an instruction fetch needs.
     const FETCH_ALIGN: u32 = fetch_align::<Self>();
+    /// Derived: how many bits an address is in this machine.
+    const ADDR_BITS: u32 = <Self::Addr as Scale>::BITS;
     /// Derived: the highest address plus one.
     const ADDR_SPACE: u64 = space::<Self>();
 
@@ -202,7 +208,7 @@ impl Clock {
 #[derive(Clone, Copy)]
 pub struct Region {
     pub name: &'static str,
-    pub base: u32,
+    pub base: isa::Addr,
     pub size: u32,
     pub kind: Kind,
     pub doc: &'static str,
@@ -218,7 +224,7 @@ pub struct Region {
 impl Region {
     const EMPTY: Region = Region {
         name: "",
-        base: 0,
+        base: isa::Addr(0),
         size: 0,
         kind: Kind::Ram,
         doc: "",
@@ -227,8 +233,10 @@ impl Region {
         clock: None,
     };
 
-    pub const fn at(mut self, base: u32) -> Self {
-        self.base = base;
+    /// Where the region begins. A literal, so a 56-bit address is written the way a 32-bit one
+    /// is and the type decides how wide it is.
+    pub const fn at(mut self, base: u64) -> Self {
+        self.base = isa::Addr(base);
         self
     }
 
@@ -265,9 +273,9 @@ impl Region {
     }
 
     /// Last address inside the region.
-    pub const fn end(&self) -> u32 {
-        // `base + size` may be exactly 2^32, so subtract first.
-        self.base + (self.size - 1)
+    pub const fn end(&self) -> isa::Addr {
+        // `base + size` may be exactly the top of the address space, so subtract first.
+        isa::Addr(self.base.get() + (self.size as u64 - 1))
     }
 }
 
@@ -667,7 +675,7 @@ mod tests {
     fn a_width_carries_its_bits() {
         assert_eq!(<Word<32> as Scale>::BITS, 32);
         assert_eq!(<Word<64> as Scale>::BITS, 64);
-        assert_eq!(<Addr<16> as Scale>::BITS, 16);
+        assert_eq!(<AddrWidth<16> as Scale>::BITS, 16);
     }
 
     /// The two are the same width and are still different types — which is why the address and
@@ -675,7 +683,7 @@ mod tests {
     #[test]
     fn a_word_is_not_an_address() {
         const WORD: u32 = <Word as Scale>::BITS;
-        const ADDR: u32 = <Addr as Scale>::BITS;
+        const ADDR: u32 = <AddrWidth as Scale>::BITS;
         assert_eq!(WORD, ADDR);
         // Compile-time proof that the two are distinct types rather than one alias.
         fn takes_word(_: Word) {}
@@ -727,7 +735,7 @@ mod tests {
         assert!(Hifive::ADDR_SPACE > Crawdad::ADDR_SPACE);
         for r in Hifive::REGIONS {
             assert!(
-                r.base as u64 + r.size as u64 <= Hifive::ADDR_SPACE,
+                r.base.get() + r.size as u64 <= Hifive::ADDR_SPACE,
                 "{} escapes the address space",
                 r.name
             );
@@ -747,6 +755,16 @@ mod tests {
         assert_eq!(Mos::ADDR_SPACE, 1 << 16);
         assert_ne!(Mos::XLEN, Mos::ADDR_SPACE.trailing_zeros());
         crate::validate::check::<Mos>().expect("the second machine is a valid table");
+    }
+
+    /// An address is a value, not a word: a region may begin above 4 GiB, which is the thing a
+    /// `u32` base could not have described.
+    #[test]
+    fn an_address_is_not_a_word() {
+        let above = region("ddr").at(0x1_0000_0000).size(0x1000);
+        assert!(above.base.get() > u32::MAX as u64, "the base is wider than a word");
+        assert_eq!(above.base.get(), 1 << 32);
+        assert_eq!(above.end().get(), (1 << 32) + 0xfff);
     }
 
     #[test]

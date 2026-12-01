@@ -199,7 +199,7 @@ fn describe(bad: Invalid, regions: &[Region], irqs: &[Irq]) -> String {
     }
     if let Some(i) = bad.region {
         let r = regions[i];
-        out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base));
+        out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base.get()));
     }
     if let Some(i) = bad.irq {
         out.push_str(&format!(" in interrupt {}", irqs[i].name));

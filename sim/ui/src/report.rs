@@ -204,7 +204,7 @@ impl ReportView {
             let accent = if answered { t.accent } else { t.text_muted };
 
             // Position by address, size by proportion, floored so a page is still visible in 4 GiB.
-            let top = (region.base as f32 / SPACE * MINIMAP_H).min(MINIMAP_H - MIN_TICK);
+            let top = (region.base.get() as f32 / SPACE * MINIMAP_H).min(MINIMAP_H - MIN_TICK);
             let height = ((region.size as f32 / SPACE) * MINIMAP_H).max(MIN_TICK);
             let mut tick = div()
                 .absolute()

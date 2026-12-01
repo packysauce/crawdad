@@ -30,7 +30,7 @@ pub struct Report {
 pub struct RegionRow {
     pub name: &'static str,
     pub kind: Kind,
-    pub base: u32,
+    pub base: crate::Addr,
     pub size: u32,
     /// `Some` when a device answers for the region on the bus.
     pub device: Option<&'static str>,
@@ -39,8 +39,8 @@ pub struct RegionRow {
 }
 
 impl RegionRow {
-    pub fn end(&self) -> u32 {
-        self.base + (self.size - 1)
+    pub fn end(&self) -> crate::Addr {
+        crate::Addr(self.base.get() + (self.size as u64 - 1))
     }
 }
 
@@ -202,7 +202,7 @@ mod tests {
     fn a_region_ends_where_it_says() {
         let report = Report::of::<Crawdad>(&facts());
         for (row, region) in report.regions.iter().zip(Crawdad::REGIONS) {
-            assert_eq!(row.end(), region.base + region.size - 1);
+            assert_eq!(row.end(), region.end());
             assert_eq!(row.device, region.device);
         }
     }

@@ -45,9 +45,9 @@ pub fn render<M: Layout>() -> String {
             "    <tr><td class=\"mono\">{}</td><td class=\"addr\">{}</td><td class=\"addr\">{}</td>\
              <td class=\"addr\">{}</td><td class=\"kind\">{}</td><td>{}</td></tr>",
             r.name,
-            hex32(r.base),
+            hex32(r.base.word()),
             human_size(r.size),
-            hex32(r.end()),
+            hex32(r.end().word()),
             r.kind.as_str(),
             escape(r.doc)
         );
@@ -67,7 +67,7 @@ pub fn render<M: Layout>() -> String {
                 out,
                 "    <tr><th colspan=\"5\" class=\"mono\">{} <span class=\"note\">at {}</span></th></tr>",
                 r.name,
-                hex32(r.base)
+                hex32(r.base.word())
             );
             let _ = writeln!(
                 out,
@@ -210,8 +210,8 @@ fn diagram<M: Layout>() -> String {
             "    <text x=\"{}\" y=\"{}\" font-size=\"10\" fill=\"#5b616e\">{} .. {}  ·  {}</text>",
             card_x + 12,
             y + 27,
-            hex32(r.base),
-            hex32(r.end()),
+            hex32(r.base.word()),
+            hex32(r.end().word()),
             human_size(r.size)
         );
         let right = match r.device {
@@ -248,7 +248,7 @@ fn diagram<M: Layout>() -> String {
         "    <line x1=\"{x0}\" y1=\"{axis_y}\" x2=\"{x1}\" y2=\"{axis_y}\" stroke=\"#d3d6dd\"/>"
     );
     for r in M::REGIONS {
-        let x = at(r.base);
+        let x = at(r.base.word());
         let w = (span * (r.size as f64 / 4_294_967_296.0)).max(2.0);
         let _ = writeln!(
             out,
@@ -260,7 +260,7 @@ fn diagram<M: Layout>() -> String {
     // one tick per cluster, labelled with every region that lands on it
     let mut cluster: Vec<(f64, Vec<&str>)> = Vec::new();
     for r in M::REGIONS {
-        let x = at(r.base);
+        let x = at(r.base.word());
         match cluster.last_mut() {
             Some((last, names)) if (x - *last).abs() < 96.0 => names.push(r.name),
             _ => cluster.push((x, vec![r.name])),

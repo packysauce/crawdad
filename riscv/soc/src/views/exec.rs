@@ -234,23 +234,28 @@ pub fn vectors() -> String {
 fn simulate(words: &[u32]) -> [u32; 32] {
     struct Words(Vec<u8>);
     impl isa::Bus for Words {
-        fn read8(&mut self, a: u32) -> u32 {
-            self.0[a as usize] as u32
+        fn read8(&mut self, a: isa::Addr) -> u32 {
+            let a = a.get() as usize;
+            self.0[a] as u32
         }
-        fn read16(&mut self, a: u32) -> u32 {
-            u16::from_le_bytes([self.0[a as usize], self.0[a as usize + 1]]) as u32
+        fn read16(&mut self, a: isa::Addr) -> u32 {
+            let a = a.get() as usize;
+            u16::from_le_bytes([self.0[a], self.0[a + 1]]) as u32
         }
-        fn read32(&mut self, a: u32) -> u32 {
-            u32::from_le_bytes(self.0[a as usize..a as usize + 4].try_into().unwrap())
+        fn read32(&mut self, a: isa::Addr) -> u32 {
+            let a = a.get() as usize;
+            u32::from_le_bytes(self.0[a..a + 4].try_into().unwrap())
         }
-        fn write8(&mut self, a: u32, v: u32) {
-            self.0[a as usize] = v as u8;
+        fn write8(&mut self, a: isa::Addr, v: u32) {
+            self.0[a.get() as usize] = v as u8;
         }
-        fn write16(&mut self, a: u32, v: u32) {
-            self.0[a as usize..a as usize + 2].copy_from_slice(&(v as u16).to_le_bytes());
+        fn write16(&mut self, a: isa::Addr, v: u32) {
+            let a = a.get() as usize;
+            self.0[a..a + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
-        fn write32(&mut self, a: u32, v: u32) {
-            self.0[a as usize..a as usize + 4].copy_from_slice(&v.to_le_bytes());
+        fn write32(&mut self, a: isa::Addr, v: u32) {
+            let a = a.get() as usize;
+            self.0[a..a + 4].copy_from_slice(&v.to_le_bytes());
         }
     }
 

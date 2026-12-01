@@ -149,7 +149,7 @@ pub const fn check_parts(
         if r.size == 0 || !r.size.is_power_of_two() {
             return Err(Invalid::at_region("size is not a power of two", i));
         }
-        if !r.base.is_multiple_of(r.size) {
+        if !r.base.get().is_multiple_of(r.size as u64) {
             return Err(Invalid::unaligned(
                 Align::Region,
                 "base is not aligned to its size: a region begins where a region can begin",
@@ -157,7 +157,7 @@ pub const fn check_parts(
             ));
         }
         // A core may fetch from any byte of RAM, so RAM begins where an instruction may begin.
-        if matches!(r.kind, Kind::Ram) && !r.base.is_multiple_of(space.fetch) {
+        if matches!(r.kind, Kind::Ram) && !r.base.get().is_multiple_of(space.fetch as u64) {
             return Err(Invalid::unaligned(
                 Align::Fetch,
                 "base is not aligned to the instruction width: code cannot be fetched from here",
@@ -166,7 +166,7 @@ pub const fn check_parts(
         }
         // Unreachable while bases are aligned to sizes (the sum can only reach 2^32);
         // kept as a guard for the day that rule is relaxed.
-        if r.base as u64 + r.size as u64 > space.addr_space {
+        if r.base.get() + r.size as u64 > space.addr_space {
             return Err(Invalid::at_region("ends past the 32-bit address space", i));
         }
         if !is_ident(r.name) {
@@ -227,8 +227,8 @@ pub const fn check_parts(
             if str_eq(other.name, r.name) {
                 return Err(Invalid::at_region("two regions share a name", i));
             }
-            let (a0, a1) = (other.base as u64, other.base as u64 + other.size as u64);
-            let (b0, b1) = (r.base as u64, r.base as u64 + r.size as u64);
+            let (a0, a1) = (other.base.get(), other.base.get() + other.size as u64);
+            let (b0, b1) = (r.base.get(), r.base.get() + r.size as u64);
             if a0 < b1 && b0 < a1 {
                 return Err(Invalid::at_region("region overlaps another", i));
             }
@@ -411,7 +411,7 @@ mod tests {
         }
         if let Some(i) = bad.region {
             let r = regions[i];
-            out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base));
+            out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base.get()));
         }
         if let Some(i) = bad.irq {
             out.push_str(&format!(" in interrupt {}", irqs[i].name));
@@ -485,7 +485,7 @@ mod tests {
             "{}",
             why(&regions, &[])
         );
-        assert_eq!(regions[0].end(), u32::MAX);
+        assert_eq!(regions[0].end().get(), u32::MAX as u64);
     }
 
     #[test]

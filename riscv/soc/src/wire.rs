@@ -25,9 +25,9 @@ pub const fn wire<M: Layout>(hal: &mut Hal) {
     while i < M::REGIONS.len() {
         let region = M::REGIONS[i];
         if str_eq(region.name, "console") {
-            hal.region::<Console>(region.base);
+            hal.region::<Console>(region.base.word());
         } else if str_eq(region.name, "timer") {
-            hal.region::<Timer>(region.base);
+            hal.region::<Timer>(region.base.word());
             hal.irq::<Timer>(irq_code::<M>("timer"));
         }
         i += 1;
@@ -87,7 +87,7 @@ mod tests {
         const NAME: &'static str = "tiny";
         const DOC: &'static str = "";
         type Word = crate::Word<32>;
-        type Addr = crate::Addr<32>;
+        type Addr = crate::AddrWidth<32>;
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
@@ -117,7 +117,7 @@ mod tests {
         const NAME: &'static str = "undriven";
         const DOC: &'static str = "";
         type Word = crate::Word<32>;
-        type Addr = crate::Addr<32>;
+        type Addr = crate::AddrWidth<32>;
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),

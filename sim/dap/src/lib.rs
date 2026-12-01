@@ -82,7 +82,7 @@ impl Machine {
             return Ok(());
         }
         let pc = self.cpu.pc;
-        let word = self.read32(pc);
+        let word = self.read32_at(pc.get() as u32);
         let before = self.cycles;
         self.cycles += 1;
 
@@ -90,9 +90,9 @@ impl Machine {
         let mut cpu = std::mem::replace(&mut self.cpu, Cpu::new());
         let result = cpu.step(self);
         self.cpu = cpu;
-        let jumped = self.cpu.pc != pc.wrapping_add(4);
+        let jumped = self.cpu.pc != pc.add(4);
         self.record(Step {
-            pc,
+            pc: pc.get() as u32,
             word,
             cycle: before,
             wrote: false,
@@ -110,7 +110,7 @@ impl Machine {
     pub fn run(&mut self, budget: u64, breakpoints: &[u32]) -> u64 {
         let mut done = 0;
         while done < budget && !self.done() {
-            if breakpoints.contains(&self.cpu.pc) {
+            if breakpoints.contains(&(self.cpu.pc.get() as u32)) {
                 break;
             }
             let before = self.cpu.pc;
@@ -135,7 +135,7 @@ impl Machine {
 
     /// The word at `addr`, for the memory panel.
     pub fn peek(&mut self, addr: u32) -> u32 {
-        self.read32(addr)
+        self.read32_at(addr)
     }
 
     /// What the console has said, as text.
@@ -145,16 +145,45 @@ impl Machine {
 }
 
 impl Bus for Machine {
-    fn read8(&mut self, addr: u32) -> u32 {
-        self.read32(addr & !3) >> (8 * (addr & 3)) & 0xff
+    fn read8(&mut self, addr: isa::Addr) -> u32 {
+        self.read8_at(addr.get() as u32)
     }
 
-    fn read16(&mut self, addr: u32) -> u32 {
-        let word = self.read32(addr & !3);
+    fn read16(&mut self, addr: isa::Addr) -> u32 {
+        self.read16_at(addr.get() as u32)
+    }
+
+    fn read32(&mut self, addr: isa::Addr) -> u32 {
+        self.read32_at(addr.get() as u32)
+    }
+
+    fn write8(&mut self, addr: isa::Addr, value: u32) {
+        self.write8_at(addr.get() as u32, value)
+    }
+
+    fn write16(&mut self, addr: isa::Addr, value: u32) {
+        self.write16_at(addr.get() as u32, value)
+    }
+
+    fn write32(&mut self, addr: isa::Addr, value: u32) {
+        self.write32_at(addr.get() as u32, value)
+    }
+}
+
+/// The machine's own memory map, in the plain numbers a bus impl is written in. The ISA's
+/// `Bus` is the same three widths behind an [`isa::Addr`]; this is where the address becomes an
+/// offset into a `Vec`.
+impl Machine {
+    fn read8_at(&mut self, addr: u32) -> u32 {
+        self.read32_at(addr & !3) >> (8 * (addr & 3)) & 0xff
+    }
+
+    fn read16_at(&mut self, addr: u32) -> u32 {
+        let word = self.read32_at(addr & !3);
         (word >> (8 * (addr & 2))) & 0xffff
     }
 
-    fn read32(&mut self, addr: u32) -> u32 {
+    fn read32_at(&mut self, addr: u32) -> u32 {
         let in_ram = (addr as usize) < self.ram.len();
         if in_ram {
             let at = addr as usize;
@@ -177,7 +206,7 @@ impl Bus for Machine {
         0
     }
 
-    fn write8(&mut self, addr: u32, value: u32) {
+    fn write8_at(&mut self, addr: u32, value: u32) {
         let byte = (value & 0xff) as u8;
         if (addr as usize) < self.ram.len() {
             self.ram[addr as usize] = byte;
@@ -189,12 +218,12 @@ impl Bus for Machine {
         }
     }
 
-    fn write16(&mut self, addr: u32, value: u32) {
-        self.write8(addr, value);
-        self.write8(addr + 1, value >> 8);
+    fn write16_at(&mut self, addr: u32, value: u32) {
+        self.write8_at(addr, value);
+        self.write8_at(addr + 1, value >> 8);
     }
 
-    fn write32(&mut self, addr: u32, value: u32) {
+    fn write32_at(&mut self, addr: u32, value: u32) {
         if (addr as usize) < self.ram.len() {
             self.ram[addr as usize..addr as usize + 4].copy_from_slice(&value.to_le_bytes());
         } else if addr >= MAILBOX_BASE && addr < MAILBOX_BASE + 64 {
@@ -204,10 +233,10 @@ impl Bus for Machine {
                 self.mtimecmp = (self.mtimecmp & !0xffff_ffff) | value as u64;
             }
         } else {
-            self.write8(addr, value);
-            self.write8(addr + 1, value >> 8);
-            self.write8(addr + 2, value >> 16);
-            self.write8(addr + 3, value >> 24);
+            self.write8_at(addr, value);
+            self.write8_at(addr + 1, value >> 8);
+            self.write8_at(addr + 2, value >> 16);
+            self.write8_at(addr + 3, value >> 24);
         }
     }
 }
@@ -274,7 +303,11 @@ pub fn command(machine: &mut Machine, line: &str) -> String {
 fn state(machine: &mut Machine, ran: Option<u64>) -> String {
     let mut out = String::with_capacity(1024);
     out.push('{');
-    out.push_str(&format!("\"pc\":{},\"pcHex\":\"0x{:08x}\"", machine.cpu.pc, machine.cpu.pc));
+    out.push_str(&format!(
+        "\"pc\":{},\"pcHex\":\"0x{:08x}\"",
+        machine.cpu.pc.get(),
+        machine.cpu.pc.get()
+    ));
     out.push_str(",\"regs\":[");
     for (i, value) in machine.cpu.regs.iter().enumerate() {
         if i > 0 {
@@ -298,7 +331,7 @@ fn state(machine: &mut Machine, ran: Option<u64>) -> String {
     }
     out.push_str(",\"console\":");
     out.push_str(&quote(&machine.console()));
-    let instr = disassemble(machine.peek(machine.cpu.pc));
+    let instr = disassemble(machine.peek(machine.cpu.pc.get() as u32));
     out.push_str(",\"instr\":");
     out.push_str(&quote(&instr));
     out.push_str(",\"breakpoint\":false");
@@ -396,7 +429,7 @@ mod tests {
         // The third instruction is the first store: `sb x2, 0(x1)`.
         let target = 2 * 4;
         let ran = machine.run(10_000, &[target]);
-        assert_eq!(machine.cpu.pc, target);
+        assert_eq!(machine.cpu.pc.get(), target as u64);
         assert_eq!(ran, 2, "the two instructions before it");
         assert!(machine.console().is_empty(), "nothing has been written yet");
     }
@@ -406,7 +439,7 @@ mod tests {
         let mut machine = Machine::new();
         machine.run(10_000, &[]);
         machine.reset();
-        assert_eq!(machine.cpu.pc, 0);
+        assert_eq!(machine.cpu.pc.get(), 0);
         assert_eq!(machine.cpu.regs, [0; 32]);
         assert_eq!(machine.console(), "");
         assert_eq!(machine.halted, None);
@@ -434,8 +467,8 @@ mod tests {
     #[test]
     fn a_mailbox_word_survives_a_round_trip() {
         let mut machine = Machine::new();
-        machine.write32(MAILBOX_BASE + 8, 0xdead_beef);
-        assert_eq!(machine.read32(MAILBOX_BASE + 8), 0xdead_beef);
+        machine.write32(isa::Addr((MAILBOX_BASE + 8) as u64), 0xdead_beef);
+        assert_eq!(machine.read32(isa::Addr((MAILBOX_BASE + 8) as u64)), 0xdead_beef);
     }
 
     #[test]

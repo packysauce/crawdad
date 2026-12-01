@@ -12,11 +12,15 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
-// `disassemble` returns a `String`, which is alloc, not std — so the crate builds for the
-// bare-metal kernel target too, which is why the generator can depend on it.
+// `disassemble` returns a `String`, which needs an allocator. It is the crate's only text path
+// and it is behind `std`, so a kernel that links this crate for its types does not link `alloc`
+// with it. Everything else here — the tables, the decoder, the ALU, the simulator — is `core`.
+#[cfg(feature = "std")]
 extern crate alloc;
 
+#[cfg(feature = "std")]
 use alloc::format;
+#[cfg(feature = "std")]
 use alloc::string::{String, ToString};
 
 /// The width the crate is instantiated at.
@@ -25,6 +29,56 @@ use alloc::string::{String, ToString};
 /// register file and the bus are all this type. An instruction encoding is one word here, so
 /// the decoder reads and writes it too.
 pub type Word = u32;
+
+/// An address: the unit memory is numbered at.
+///
+/// The payload is wide enough for any machine this table can describe — a 56-bit physical
+/// address is a `u64` with bits to spare — and how many bits a *particular* machine uses is the
+/// machine's to declare. A word and an address are the same width on this machine and are still
+/// not the same thing: one is what arithmetic runs at, the other is where memory is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Debug)]
+pub struct Addr(pub u64);
+
+impl Addr {
+    pub const ZERO: Addr = Addr(0);
+
+    /// The address a word names. An RV32 pointer is a word that happens to be an address.
+    pub const fn from_word(word: Word) -> Addr {
+        Addr(word as u64)
+    }
+
+    /// The word an address fits in. Not the same as the address: a machine wider than its word
+    /// loses the top bits here, which is why the conversion is written at each site.
+    pub const fn word(self) -> Word {
+        self.0 as Word
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// The next address after `n` bytes, wrapping the way an address register does.
+    pub const fn add(self, n: Word) -> Addr {
+        Addr::from_word(self.word().wrapping_add(n))
+    }
+
+    /// The same address aligned down to `bits` bytes, which is what a trap vector needs.
+    pub const fn align_down(self, bits: Word) -> Addr {
+        Addr::from_word(self.word() & !(bits - 1))
+    }
+}
+
+impl core::fmt::Display for Addr {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl core::fmt::LowerHex for Addr {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::LowerHex::fmt(&self.0, f)
+    }
+}
 
 /// The instruction formats: how the immediate is spread through the word.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1307,14 +1361,14 @@ impl core::fmt::Display for Instr {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trap {
     Illegal(Word),
-    LoadMisaligned(Word),
-    StoreMisaligned(Word),
+    LoadMisaligned(Addr),
+    StoreMisaligned(Addr),
     Ecall,
     Ebreak,
     Interrupt(Interrupt),
     /// A jump to an odd address. With sixteen-bit instructions, two is the alignment that
     /// matters, and the bus no longer catches this for us.
-    InstructionMisaligned(Word),
+    InstructionMisaligned(Addr),
 }
 
 impl Trap {
@@ -1337,7 +1391,7 @@ impl Trap {
             Trap::Illegal(word) => word,
             Trap::LoadMisaligned(addr)
             | Trap::StoreMisaligned(addr)
-            | Trap::InstructionMisaligned(addr) => addr,
+            | Trap::InstructionMisaligned(addr) => addr.word(),
             Trap::Ebreak | Trap::Ecall | Trap::Interrupt(_) => 0,
         }
     }
@@ -2159,6 +2213,7 @@ const fn matches_opt(got: Option<Word>, want: Word) -> bool {
 }
 
 /// A disassembly, for traces and tests. Wrong is better than silent, so unknown words say so.
+#[cfg(feature = "std")]
 pub fn disassemble(word: Word) -> String {
     match decode(word) {
         Ok(instr) => instr.to_string(),
@@ -2167,21 +2222,21 @@ pub fn disassemble(word: Word) -> String {
 }
 
 pub trait Bus {
-    fn read8(&mut self, addr: Word) -> Word;
-    fn read16(&mut self, addr: Word) -> Word;
-    fn read32(&mut self, addr: Word) -> Word;
-    fn write8(&mut self, addr: Word, value: Word);
-    fn write16(&mut self, addr: Word, value: Word);
-    fn write32(&mut self, addr: Word, value: Word);
+    fn read8(&mut self, addr: Addr) -> Word;
+    fn read16(&mut self, addr: Addr) -> Word;
+    fn read32(&mut self, addr: Addr) -> Word;
+    fn write8(&mut self, addr: Addr, value: Word);
+    fn write16(&mut self, addr: Addr, value: Word);
+    fn write32(&mut self, addr: Addr, value: Word);
 }
 
 /// The architectural state: the register file and the program counter.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cpu {
     pub regs: [Word; 32],
-    pub pc: Word,
+    pub pc: Addr,
     /// The address `lr.w` reserved, if any. `sc.w` succeeds only for this address.
-    pub reservation: Option<Word>,
+    pub reservation: Option<Addr>,
     /// The machine-mode CSRs. Trap entry writes them; the CSR instructions are the only other
     /// way in.
     pub csrs: Csrs,
@@ -2199,7 +2254,7 @@ impl Cpu {
     pub const fn new() -> Self {
         Cpu {
             regs: [0; 32],
-            pc: 0,
+            pc: Addr::ZERO,
             reservation: None,
             csrs: Csrs {
                 mstatus: Mstatus(0),
@@ -2243,7 +2298,7 @@ impl Cpu {
     /// The two decoders are told apart by two bits, and that is the only place in the core that
     /// knows a compressed instruction is shorter: everything downstream sees an `Instr`.
     pub fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, Word), Trap> {
-        if self.pc & 1 != 0 {
+        if self.pc.get() & 1 != 0 {
             return Err(Trap::InstructionMisaligned(self.pc));
         }
         let half = bus.read16(self.pc) as u16;
@@ -2267,11 +2322,11 @@ impl Cpu {
         if self.csrs.mtvec == 0 {
             return Err(trap);
         }
-        self.csrs.mepc = self.pc;
+        self.csrs.mepc = self.pc.word();
         self.csrs.mcause = trap.cause();
         self.csrs.mtval = trap.value();
         self.csrs.mstatus = self.csrs.mstatus.enter_trap();
-        self.pc = self.csrs.mtvec & !3;
+        self.pc = Addr::from_word(self.csrs.mtvec).align_down(4);
         Ok(())
     }
 
@@ -2287,7 +2342,7 @@ impl Cpu {
             Err(trap) => return self.enter(trap),
         };
 
-        let mut next = self.pc.wrapping_add(len);
+        let mut next = self.pc.add(len);
 
         // One arm per node, and the operands are already the ones the node has. No field is
         // read that the instruction does not own.
@@ -2295,17 +2350,18 @@ impl Cpu {
             Instr::Upper { k, rd, imm } => {
                 let value = match k {
                     Upper::Lui => imm.0,
-                    Upper::Auipc => self.pc.wrapping_add(imm.0),
+                    Upper::Auipc => self.pc.add(imm.0).word(),
                 };
                 self.set(rd, value);
             }
             Instr::Jump { rd, target } => {
-                self.set(rd, next);
-                next = self.pc.wrapping_add(target.0 as Word);
+                self.set(rd, next.word());
+                next = self.pc.add(target.0 as Word);
             }
             Instr::Jalr { rd, base, offset } => {
-                let target = self.get(base).wrapping_add(offset.0 as Word) & !1;
-                self.set(rd, next);
+                let target = Addr::from_word(self.get(base).wrapping_add(offset.0 as Word))
+                    .align_down(2);
+                self.set(rd, next.word());
                 next = target;
             }
             Instr::Branch {
@@ -2324,7 +2380,7 @@ impl Cpu {
                     Branch::Geu => a >= b,
                 };
                 if taken {
-                    next = self.pc.wrapping_add(target.0 as Word);
+                    next = self.pc.add(target.0 as Word);
                 }
             }
             Instr::Load {
@@ -2333,13 +2389,13 @@ impl Cpu {
                 base,
                 offset,
             } => {
-                let addr = self.get(base).wrapping_add(offset.0 as Word);
+                let addr = Addr::from_word(self.get(base).wrapping_add(offset.0 as Word));
                 // Width and sign belong to the member, and so does the alignment it requires.
                 let value = match k {
                     Load::B => sext(bus.read8(addr), 8),
                     Load::Bu => bus.read8(addr) & 0xff,
                     Load::H | Load::Hu => {
-                        if addr & 1 != 0 {
+                        if addr.get() & 1 != 0 {
                             return self.enter(Trap::LoadMisaligned(addr));
                         }
                         let half = bus.read16(addr);
@@ -2349,7 +2405,7 @@ impl Cpu {
                         }
                     }
                     Load::W => {
-                        if addr & 3 != 0 {
+                        if addr.get() & 3 != 0 {
                             return self.enter(Trap::LoadMisaligned(addr));
                         }
                         bus.read32(addr)
@@ -2363,18 +2419,18 @@ impl Cpu {
                 src,
                 offset,
             } => {
-                let addr = self.get(base).wrapping_add(offset.0 as Word);
+                let addr = Addr::from_word(self.get(base).wrapping_add(offset.0 as Word));
                 let value = self.get(src);
                 match k {
                     Store::B => bus.write8(addr, value & 0xff),
                     Store::H => {
-                        if addr & 1 != 0 {
+                        if addr.get() & 1 != 0 {
                             return self.enter(Trap::StoreMisaligned(addr));
                         }
                         bus.write16(addr, value & 0xffff);
                     }
                     Store::W => {
-                        if addr & 3 != 0 {
+                        if addr.get() & 3 != 0 {
                             return self.enter(Trap::StoreMisaligned(addr));
                         }
                         bus.write32(addr, value);
@@ -2405,7 +2461,7 @@ impl Cpu {
                 self.set(rd, value);
             }
             Instr::Amo { k, rd, rs1, rs2 } => {
-                let addr = self.get(rs1);
+                let addr = Addr::from_word(self.get(rs1));
                 // The reservation is the whole of lr/sc's machinery, and it is one word of state.
                 let reserved = self.reservation == Some(addr);
                 let value = match k {
@@ -2468,7 +2524,7 @@ impl Cpu {
                 // Privilege levels arrive with the privilege model; until then `mret` returns to
                 // the machine mode it never left, and only the enable bits move.
                 self.csrs.mstatus = self.csrs.mstatus.leave_trap();
-                next = self.csrs.mepc;
+                next = Addr::from_word(self.csrs.mepc);
             }
             Instr::Fence { .. } => {}
             Instr::Ecall => return self.enter(Trap::Ecall),
@@ -2528,26 +2584,30 @@ mod tests {
     }
 
     impl Bus for Ram {
-        fn read8(&mut self, a: Word) -> Word {
-            self.bytes[a as usize] as Word
+        fn read8(&mut self, a: Addr) -> Word {
+            self.bytes[a.get() as usize] as Word
         }
-        fn read16(&mut self, a: Word) -> Word {
-            u16::from_le_bytes([self.bytes[a as usize], self.bytes[a as usize + 1]]) as Word
+        fn read16(&mut self, a: Addr) -> Word {
+            let a = a.get() as usize;
+            u16::from_le_bytes([self.bytes[a], self.bytes[a + 1]]) as Word
         }
-        fn read32(&mut self, a: Word) -> Word {
-            Word::from_le_bytes(self.bytes[a as usize..a as usize + 4].try_into().unwrap())
+        fn read32(&mut self, a: Addr) -> Word {
+            let a = a.get() as usize;
+            Word::from_le_bytes(self.bytes[a..a + 4].try_into().unwrap())
         }
-        fn write8(&mut self, a: Word, v: Word) {
-            self.bytes[a as usize] = v as u8;
-            if (0x1000..0x2000).contains(&a) {
+        fn write8(&mut self, a: Addr, v: Word) {
+            self.bytes[a.get() as usize] = v as u8;
+            if (0x1000..0x2000).contains(&a.get()) {
                 self.out.push(v as u8);
             }
         }
-        fn write16(&mut self, a: Word, v: Word) {
-            self.bytes[a as usize..a as usize + 2].copy_from_slice(&(v as u16).to_le_bytes());
+        fn write16(&mut self, a: Addr, v: Word) {
+            let a = a.get() as usize;
+            self.bytes[a..a + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
-        fn write32(&mut self, a: Word, v: Word) {
-            self.bytes[a as usize..a as usize + 4].copy_from_slice(&v.to_le_bytes());
+        fn write32(&mut self, a: Addr, v: Word) {
+            let a = a.get() as usize;
+            self.bytes[a..a + 4].copy_from_slice(&v.to_le_bytes());
         }
     }
 
@@ -2691,7 +2751,7 @@ mod tests {
             let _ = cpu.step(&mut ram);
         }
         assert_eq!(ram.out, b"Hi\n");
-        assert_eq!(cpu.pc, 36, "spinning on the last instruction");
+        assert_eq!(cpu.pc.word(), 36, "spinning on the last instruction");
         assert_eq!(cpu.regs[0], 0, "x0 stays zero");
     }
 
@@ -2725,7 +2785,7 @@ mod tests {
         ram.load_words(&program);
         let mut cpu = Cpu::new();
         cpu.step(&mut ram).unwrap();
-        assert_eq!(cpu.step(&mut ram), Err(Trap::LoadMisaligned(2)));
+        assert_eq!(cpu.step(&mut ram), Err(Trap::LoadMisaligned(Addr(2))));
     }
 }
 
@@ -3067,13 +3127,13 @@ mod system {
         );
         let mut cpu = Cpu::new();
         cpu.csrs.mtvec = 0x40;
-        cpu.pc = 0x100;
+        cpu.pc = Addr(0x100);
 
         // An illegal word at 0x100.
-        ram.write32(0x100, 0x0000_0000);
+        ram.write32(Addr(0x100), 0x0000_0000);
         cpu.step(&mut ram).expect("handled, not fatal");
 
-        assert_eq!(cpu.pc, 0x40, "jumped to mtvec");
+        assert_eq!(cpu.pc.word(), 0x40, "jumped to mtvec");
         assert_eq!(cpu.csrs.mepc, 0x100, "recorded where we were");
         assert_eq!(cpu.csrs.mcause, 2, "illegal instruction");
         assert_eq!(cpu.csrs.mtval, 0, "the offending word");
@@ -3140,7 +3200,7 @@ mod system {
         // c.addi a0, 3
         ram.bytes[2..4].copy_from_slice(&0x050du16.to_le_bytes());
         ram.write32(
-            4,
+            Addr(4),
             Instr::Upper {
                 k: Upper::Lui,
                 rd: Xreg::new(11),
@@ -3152,15 +3212,15 @@ mod system {
         let mut cpu = Cpu::new();
         cpu.step(&mut ram).expect("c.li");
         assert_eq!(cpu.regs[10], 5);
-        assert_eq!(cpu.pc, 2, "stepped two bytes");
+        assert_eq!(cpu.pc.word(), 2, "stepped two bytes");
 
         cpu.step(&mut ram).expect("c.addi");
         assert_eq!(cpu.regs[10], 8);
-        assert_eq!(cpu.pc, 4);
+        assert_eq!(cpu.pc.word(), 4);
 
         cpu.step(&mut ram).expect("lui");
         assert_eq!(cpu.regs[11], 0x1_0000);
-        assert_eq!(cpu.pc, 8, "stepped four");
+        assert_eq!(cpu.pc.word(), 8, "stepped four");
     }
 
     /// Halfwords that mean nothing here are illegal instructions, not silence.
@@ -3182,8 +3242,8 @@ mod system {
     fn an_odd_pc_is_an_aligned_fault() {
         let mut ram = crate::tests::Ram::new(0x100);
         let mut cpu = Cpu::new();
-        cpu.pc = 3;
-        assert_eq!(cpu.step(&mut ram), Err(Trap::InstructionMisaligned(3)));
+        cpu.pc = Addr(3);
+        assert_eq!(cpu.step(&mut ram), Err(Trap::InstructionMisaligned(Addr(3))));
     }
 
     /// The operands the AST reports and the operands the word carries are the same operands.
@@ -3279,13 +3339,13 @@ mod system {
         cpu.raise(Interrupt::MachineTimer);
 
         cpu.step(&mut ram).expect("handled");
-        assert_eq!(cpu.pc, 0x40, "jumped to the handler");
+        assert_eq!(cpu.pc.word(), 0x40, "jumped to the handler");
         assert_eq!(cpu.csrs.mepc, 0, "at the instruction that did not run");
         assert_eq!(cpu.csrs.mcause, 0x8000_0007, "timer, flagged as an interrupt");
         assert_eq!(cpu.regs[1], 0, "and that instruction did not run");
 
         cpu.step(&mut ram).expect("mret");
-        assert_eq!(cpu.pc, 0, "back to the instruction that was interrupted");
+        assert_eq!(cpu.pc.word(), 0, "back to the instruction that was interrupted");
     }
 
     /// `mret` has to put the enable back, or the core handles exactly one interrupt and then
@@ -3306,7 +3366,7 @@ mod system {
         cpu.clear(Interrupt::MachineTimer);
         cpu.raise(Interrupt::MachineTimer);
         cpu.step(&mut ram).expect("handled");
-        assert_eq!(cpu.pc, 0x40, "the second interrupt is taken too");
+        assert_eq!(cpu.pc.word(), 0x40, "the second interrupt is taken too");
     }
 
     /// Pending is not enough: the enable and the global enable are both gates.
@@ -3316,14 +3376,14 @@ mod system {
         cpu.csrs.mie = 0;
         cpu.raise(Interrupt::MachineTimer);
         cpu.step(&mut ram).expect("no trap");
-        assert_eq!(cpu.pc, 4, "the instruction ran");
+        assert_eq!(cpu.pc.word(), 4, "the instruction ran");
         assert_eq!(cpu.regs[1], 0x1_0000, "and did its work");
 
         let (mut cpu, mut ram) = interruptible();
         cpu.csrs.mstatus = Mstatus(0);
         cpu.raise(Interrupt::MachineTimer);
         cpu.step(&mut ram).expect("no trap");
-        assert_eq!(cpu.pc, 4, "the global enable gates it on its own");
+        assert_eq!(cpu.pc.word(), 4, "the global enable gates it on its own");
     }
 
     /// With several ready, the spec's ranking decides, and the table says what that ranking is.
@@ -3364,7 +3424,7 @@ mod system {
     #[test]
     fn a_trap_without_a_handler_is_reported() {
         let mut ram = crate::tests::Ram::new(0x1000);
-        ram.write32(0x0, 0x0000_0000);
+        ram.write32(Addr(0x0), 0x0000_0000);
         let mut cpu = Cpu::new();
         assert_eq!(cpu.step(&mut ram), Err(Trap::Illegal(0)));
     }
@@ -3420,7 +3480,7 @@ mod system {
         let mut cpu = Cpu::new();
         cpu.csrs.mepc = 0x88;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(cpu.pc, 0x88);
+        assert_eq!(cpu.pc.word(), 0x88);
     }
 
     #[test]
@@ -3470,30 +3530,30 @@ mod extension_a {
     #[test]
     fn lr_and_sc_are_a_reservation() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Lr, 1, 2, 0), amo(Amo::Sc, 3, 2, 4)]);
-        ram.write32(0x200, 0xabcd_ef01);
+        ram.write32(Addr(0x200), 0xabcd_ef01);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 0x1234;
 
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[1], 0xabcd_ef01, "lr read the word");
-        assert_eq!(cpu.reservation, Some(0x200));
+        assert_eq!(cpu.reservation, Some(Addr(0x200)));
 
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[3], 1, "sc succeeded");
-        assert_eq!(ram.read32(0x200), 0x1234, "and wrote");
+        assert_eq!(ram.read32(Addr(0x200)), 0x1234, "and wrote");
         assert_eq!(cpu.reservation, None, "and cleared the reservation");
     }
 
     #[test]
     fn sc_fails_when_the_reservation_is_gone() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Sc, 3, 2, 4)]);
-        ram.write32(0x200, 0xabcd_ef01);
+        ram.write32(Addr(0x200), 0xabcd_ef01);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 0x1234;
 
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[3], 0, "no reservation, no store");
-        assert_eq!(ram.read32(0x200), 0xabcd_ef01, "memory untouched");
+        assert_eq!(ram.read32(Addr(0x200)), 0xabcd_ef01, "memory untouched");
     }
 
     /// The atomics are read-modify-write: the old value comes back in `rd`.
@@ -3511,12 +3571,12 @@ mod extension_a {
             (Amo::Maxu, 7, 3, 7),
         ] {
             let (mut ram, mut cpu) = machine(&[amo(k, 1, 2, 4)]);
-            ram.write32(0x200, start);
+            ram.write32(Addr(0x200), start);
             cpu.regs[2] = 0x200;
             cpu.regs[4] = operand;
             cpu.step(&mut ram).unwrap();
             assert_eq!(cpu.regs[1], start, "{} returns the old value", k.name());
-            assert_eq!(ram.read32(0x200), want, "{} wrote the new one", k.name());
+            assert_eq!(ram.read32(Addr(0x200)), want, "{} wrote the new one", k.name());
         }
     }
 
@@ -3524,18 +3584,18 @@ mod extension_a {
     #[test]
     fn min_and_max_are_signed_or_not() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Min, 1, 2, 4)]);
-        ram.write32(0x200, (-1i32) as Word);
+        ram.write32(Addr(0x200), (-1i32) as Word);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(ram.read32(0x200), (-1i32) as Word, "signed min: -1 < 1");
+        assert_eq!(ram.read32(Addr(0x200)), (-1i32) as Word, "signed min: -1 < 1");
 
         let (mut ram, mut cpu) = machine(&[amo(Amo::Minu, 1, 2, 4)]);
-        ram.write32(0x200, (-1i32) as Word);
+        ram.write32(Addr(0x200), (-1i32) as Word);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(ram.read32(0x200), 1, "unsigned min: 1 < 0xffff_ffff");
+        assert_eq!(ram.read32(Addr(0x200)), 1, "unsigned min: 1 < 0xffff_ffff");
     }
 
     /// Aq/rl are set by the program, not by us: the row must not care.
@@ -3552,10 +3612,10 @@ mod extension_a {
         ram.load_words(&[word]);
         let mut cpu = Cpu::new();
         cpu.regs[2] = 0x200;
-        ram.write32(0x200, 5);
+        ram.write32(Addr(0x200), 5);
         cpu.regs[4] = 6;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(ram.read32(0x200), 11, "amoadd with aq/rl set still adds");
+        assert_eq!(ram.read32(Addr(0x200)), 11, "amoadd with aq/rl set still adds");
     }
 }
 

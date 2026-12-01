@@ -7,4 +7,10 @@ publish = false
 # PolyForm Noncommercial 1.0.0; there is no SPDX identifier for it, so the file is the licence.
 license-file = "../../LICENSE"
 
+[features]
+# The text path (`disassemble`) needs an allocator. It is off for a kernel, which links this
+# crate for the types and the tables and has no heap.
+std = []
+default = ["std"]
+
 [dependencies]

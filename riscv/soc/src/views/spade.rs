@@ -61,7 +61,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(out, "#[no_mangle]");
     let _ = writeln!(out, "entity bus_decode(addr: {}) -> Decode {{", crate::views::addr::<M>());
     for r in M::REGIONS {
-        let _ = writeln!(out, "    let {}: bool = {};", r.name, span::<M>(r.base, r.size));
+        let _ = writeln!(out, "    let {}: bool = {};", r.name, span::<M>(r.base.get(), r.size));
     }
     let mapped: Vec<&str> = M::REGIONS.iter().map(|r| r.name).collect();
     let _ = writeln!(out, "    let mapped: bool = {};", mapped.join(" || "));
@@ -92,7 +92,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(out, "fn region_bases() -> RegionBases {{");
     let _ = writeln!(out, "    RegionBases {{");
     for r in M::REGIONS {
-        let _ = writeln!(out, "        {}: {},", r.name, hex32(r.base));
+        let _ = writeln!(out, "        {}: {},", r.name, hex32(r.base.word()));
     }
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out, "}}");
@@ -219,12 +219,26 @@ fn bus<M: Layout>(out: &mut String) {
 }
 
 /// The comparison that is true for an address inside `[base, base + size)`.
-fn span<M: Layout>(base: u32, size: u32) -> String {
-    let end = base as u64 + size as u64;
+fn span<M: Layout>(base: u64, size: u32) -> String {
+    let end = base + size as u64;
     match (base, end == M::ADDR_SPACE) {
         (0, true) => "true".to_string(),
-        (0, false) => format!("addr < {}", hex32(end as u32)),
-        (lo, true) => format!("addr >= {}", hex32(lo)),
-        (lo, false) => format!("(addr >= {}) && (addr < {})", hex32(lo), hex32(end as u32)),
+        (0, false) => format!("addr < {}", hex_addr::<M>(end)),
+        (lo, true) => format!("addr >= {}", hex_addr::<M>(lo)),
+        (lo, false) => format!(
+            "(addr >= {}) && (addr < {})",
+            hex_addr::<M>(lo),
+            hex_addr::<M>(end)
+        ),
+    }
+}
+
+/// An address constant, in as many hex digits as this machine's address space needs: eight for
+/// the machine we build, sixteen once an address does not fit in eight.
+fn hex_addr<M: Layout>(v: u64) -> String {
+    if M::ADDR_BITS > 32 {
+        format!("0x{v:016X}")
+    } else {
+        hex32(v as u32)
     }
 }
