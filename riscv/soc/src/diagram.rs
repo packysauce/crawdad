@@ -180,26 +180,26 @@ pub fn clocks<M: Layout>() -> String {
     let mut out = String::new();
     let _ = writeln!(out, "%% {}", M::NAME);
     let _ = writeln!(out, "flowchart LR");
-    let _ = writeln!(out, "  subgraph edges[\"edge\"]");
+
+    // Only pins are roots. A derived clock hangs off its *parent clock*, which is what makes the
+    // picture a tree rather than a set of sources with things beside them.
     let mut seen: Vec<String> = Vec::new();
+    let mut roots = String::new();
     for clock in M::CLOCKS {
-        let (id, label) = match clock.source {
-            soc::Source::Pin { name, .. } => (format!("pin_{}", slug(name)), name.to_string()),
-            soc::Source::Pll { from, .. } => {
-                let parent = M::CLOCKS[from].name;
-                (format!("pll_{}", slug(parent)), format!("{parent} × PLL"))
+        if let soc::Source::Pin { name, hz } = clock.source {
+            let id = format!("pin_{}", slug(name));
+            if !seen.contains(&id) {
+                let _ = writeln!(roots, "    {id}([\"{name} · {} MHz\"])", mhz(hz));
+                seen.push(id);
             }
-        };
-        if !seen.contains(&id) {
-            let _ = writeln!(out, "    {id}([\"{label}\"])");
-            seen.push(id);
         }
     }
+    let _ = writeln!(out, "  subgraph edges[\"pins\"]");
+    out.push_str(&roots);
     let _ = writeln!(out, "  end");
+
     let _ = writeln!(out, "  subgraph domains[\"domain · rate · what runs on it\"]");
     for clock in M::CLOCKS {
-        // The load lives in the label rather than in its own column: a tree is about where the
-        // edge comes from, and six device boxes made it unreadable.
         let mut load: Vec<&str> = M::REGIONS
             .iter()
             .filter(|r| r.clock.unwrap_or(M::CLOCKS[0].name) == clock.name)
@@ -213,15 +213,16 @@ pub fn clocks<M: Layout>() -> String {
         let _ = writeln!(out, "    clk_{}[\"{label}\"]", slug(clock.name));
     }
     let _ = writeln!(out, "  end");
+
     for clock in M::CLOCKS {
-        let (from, how) = match clock.source {
+        let (parent, how) = match clock.source {
             soc::Source::Pin { name, .. } => (format!("pin_{}", slug(name)), "direct".to_string()),
             soc::Source::Pll { from, mult, div } => (
-                format!("pll_{}", slug(M::CLOCKS[from].name)),
+                format!("clk_{}", slug(M::CLOCKS[from].name)),
                 format!("×{mult} ÷{div}"),
             ),
         };
-        let _ = writeln!(out, "  {from} -->|\"{how}\"| clk_{}", slug(clock.name));
+        let _ = writeln!(out, "  {parent} -->|\"{how}\"| clk_{}", slug(clock.name));
     }
     out
 }
@@ -237,4 +238,45 @@ fn slug(name: &str) -> String {
     name.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soc::{clock, pin, Clock, Irq, Region, Source};
+
+    /// A machine whose clocks are chained, which no shipping table is yet: this is the shape the
+    /// renderer has to draw the day one arrives.
+    struct Chain;
+
+    impl Layout for Chain {
+        type Shape = soc::Riscv<32>;
+        const NAME: &'static str = "chain";
+        const DOC: &'static str = "";
+        const REGIONS: &'static [Region] = &[];
+        const IRQS: &'static [Irq] = &[];
+        const CLOCKS: &'static [Clock] = &[
+            clock("core", pin("clk", 74_250_000)),
+            clock("half", Source::Pll { from: 0, mult: 1, div: 2 }),
+            clock("third", Source::Pll { from: 1, mult: 2, div: 3 }),
+        ];
+    }
+
+    /// A derived clock hangs off its parent *clock*. It used to hang off a second `pll_` node
+    /// with no parent of its own, so the first PLL anyone added would have broken the picture.
+    #[test]
+    fn a_derived_clock_hangs_off_its_parent() {
+        let m = clocks::<Chain>();
+        assert!(m.contains("pin_clk -->|\"direct\"| clk_core"), "{m}");
+        assert!(m.contains("clk_core -->|\"×1 ÷2\"| clk_half"), "{m}");
+        assert!(m.contains("clk_half -->|\"×2 ÷3\"| clk_third"), "{m}");
+        assert!(!m.contains("pll_"), "no floating PLL nodes: {m}");
+    }
+
+    /// And a chain of ratios is a chain of rates.
+    #[test]
+    fn a_chain_of_ratios_is_a_chain_of_rates() {
+        assert_eq!(Chain::CLOCKS[1].hz(Chain::CLOCKS), 37_125_000);
+        assert_eq!(Chain::CLOCKS[2].hz(Chain::CLOCKS), 24_750_000);
+    }
 }
