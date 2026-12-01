@@ -18,6 +18,8 @@
 #[cfg(feature = "std")]
 extern crate alloc;
 
+pub mod word;
+
 #[cfg(feature = "std")]
 use alloc::format;
 #[cfg(feature = "std")]
@@ -29,6 +31,32 @@ use alloc::string::{String, ToString};
 /// register file and the bus are all this type. An instruction encoding is one word here, so
 /// the decoder reads and writes it too.
 pub type Word = u32;
+
+/// One machine's shape: how wide its word is, and how wide its addresses are.
+///
+/// The second number defaults to the first, so a machine whose pointers are its words writes
+/// `Riscv<32>` and one whose pointers are narrower writes `Riscv<64, 56>`. The number is a type
+/// parameter rather than a bare const because a width is part of what a machine *is*: two boards
+/// that differ only in width are two types, and a view that forgets which one it was given does
+/// not compile.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Riscv<const WORD: u32, const ADDR: u32 = WORD>;
+
+/// What a shape answers.
+///
+/// Consts rather than methods because the machine's derived numbers are computed in a `const`
+/// context, and a trait method cannot be called from a `const fn` on stable. This is the one place
+/// the widths are *stored*: a generic view cannot read a type parameter off a type, so it reads it
+/// here instead of naming it a second time.
+pub trait Shape {
+    const WORD: u32;
+    const ADDR: u32;
+}
+
+impl<const WORD: u32, const ADDR: u32> Shape for Riscv<WORD, ADDR> {
+    const WORD: u32 = WORD;
+    const ADDR: u32 = ADDR;
+}
 
 /// An address: the unit memory is numbered at.
 ///
@@ -953,11 +981,13 @@ pub enum Instr {
 /// the two numbers that name its boundary change. That is what makes `RV64IM` a second
 /// instantiation rather than a second file: `rv32` and `rv64` are one source, compiled twice.
 ///
-/// A macro rather than a generic because the specification is checked in a `const` context, and
-/// a trait method cannot be called from a `const fn` on stable. The width parameter is the price
-/// of a build-failed ALU, and it is paid here rather than at every call site.
+/// `alu_imm`, `mul` and `shift` are macro bodies because their specifications are checked in a
+/// `const` context, and a trait method cannot be called from a `const fn` on stable: the width
+/// parameter is the price of a build-failed table, and it is paid here rather than at every call
+/// site. `alu` is the exception, and deliberately: it is written once over [`word::Word`], so it
+/// is the simulator at every width *and* the graph the hardware is printed from.
 macro_rules! arithmetic {
-    ($module:ident, $word:ty, $signed:ty, $bits:literal, $doc:literal) => {
+    ($module:ident, $word:ty, $bits:literal, $doc:literal) => {
         #[doc = $doc]
         pub mod $module {
             // The families are the crate's: a width changes how wide a word is, not what an
@@ -966,8 +996,6 @@ macro_rules! arithmetic {
 
             /// The width's word.
             pub type Word = $word;
-            /// The same bits, read as a number.
-            type Signed = $signed;
 
             /// How many bits a word is.
             pub const BITS: u32 = $bits;
@@ -978,144 +1006,39 @@ macro_rules! arithmetic {
             pub const MAX: Word = Word::MAX;
             /// The bit that makes a word negative.
             pub const SIGN: Word = 1 << (BITS - 1);
-            /// The low half of a word, which is the operand of a word form.
-            const fn half(v: Word) -> u32 {
-                v as u32
+
+            /// A width's word as the algebra's value, and back. The one conversion that lets
+            /// this module name the shared body.
+            const fn from_word(v: Word) -> super::word::Val<$bits> {
+                super::word::Val::<$bits>::new(v as u64)
             }
 
-            /// A thirty-two-bit answer, sign-extended back to the word. At thirty-two bits the
-            /// truncation and the extension are both the identity, so this is the truth at
-            /// either width and the word forms are one body rather than two.
-            const fn widen(v: u32) -> Word {
-                v as i32 as Word
+            const fn to_word(v: super::word::Val<$bits>) -> Word {
+                v.get() as Word
             }
 
-            /// The ten register-register operators, in one place.
+            /// The register-register operators at this width.
             ///
-            /// The simulator calls this, and the hardware's generated ALU is checked against it —
-            /// so an operator has exactly one meaning and the two implementations are diffed
-            /// rather than trusted.
-            pub const fn alu(k: Alu, a: Word, b: Word) -> Word {
-                match k {
-                    Alu::Add => a.wrapping_add(b),
-                    Alu::Sub => a.wrapping_sub(b),
-                    Alu::Sll => a << (b & SHIFT_MASK),
-                    Alu::Slt => ((a as Signed) < (b as Signed)) as Word,
-                    Alu::Sltu => (a < b) as Word,
-                    Alu::Xor => a ^ b,
-                    Alu::Srl => a >> (b & SHIFT_MASK),
-                    Alu::Sra => ((a as Signed) >> (b & SHIFT_MASK)) as Word,
-                    Alu::Or => a | b,
-                    Alu::And => a & b,
-                    // The word forms: thirty-two bits of arithmetic, five bits of amount, and the
-                    // answer sign-extended back to the word.
-                    Alu::Addw => widen(half(a).wrapping_add(half(b))),
-                    Alu::Subw => widen(half(a).wrapping_sub(half(b))),
-                    Alu::Sllw => widen(half(a) << (half(b) & 0x1f)),
-                    Alu::Srlw => widen(half(a) >> (half(b) & 0x1f)),
-                    Alu::Sraw => widen(((half(a) as i32) >> (half(b) & 0x1f)) as u32),
-                }
+            /// Not a `const fn`, and not a body: the meaning is [`super::alu`], written once over
+            /// [`super::word::Word`]. This is the width's name for it, so a call site that says
+            /// `rv32::alu` gets thirty-two-bit arithmetic without a cast at the call site.
+            pub fn alu(k: Alu, a: Word, b: Word) -> Word {
+                to_word(super::alu(k, from_word(a), from_word(b)))
             }
 
-            /// The register-immediate forms. `slti` compares against the signed immediate and
-            /// `sltiu` against its bit pattern, which is the ISA's own inconsistency and not a
-            /// typo here.
-            pub const fn alu_imm(k: AluImm, a: Word, imm: i32) -> Word {
-                match k {
-                    AluImm::Add => a.wrapping_add(imm as Word),
-                    AluImm::Slt => ((a as Signed) < imm as Signed) as Word,
-                    AluImm::Sltu => (a < imm as Word) as Word,
-                    AluImm::Xor => a ^ (imm as Word),
-                    AluImm::Or => a | (imm as Word),
-                    AluImm::And => a & (imm as Word),
-                    AluImm::Addw => widen(half(a).wrapping_add(imm as u32)),
-                }
+            /// The register-immediate forms at this width: the name for [`super::alu_imm`].
+            pub fn alu_imm(k: AluImm, a: Word, imm: i32) -> Word {
+                to_word(super::alu_imm(k, from_word(a), imm))
             }
 
-            /// The three shifts, whose amount is a field rather than a register.
-            pub const fn shift(k: Shift, a: Word, shamt: Word) -> Word {
-                match k {
-                    Shift::Sll => a << (shamt & SHIFT_MASK),
-                    Shift::Srl => a >> (shamt & SHIFT_MASK),
-                    Shift::Sra => ((a as Signed) >> (shamt & SHIFT_MASK)) as Word,
-                    // The word forms take a five-bit amount at either width.
-                    Shift::Sllw => widen(half(a) << (half(shamt) & 0x1f)),
-                    Shift::Srlw => widen(half(a) >> (half(shamt) & 0x1f)),
-                    Shift::Sraw => widen(((half(a) as i32) >> (half(shamt) & 0x1f)) as u32),
-                }
+            /// The three shifts at this width: the name for [`super::shift`].
+            pub fn shift(k: Shift, a: Word, shamt: Word) -> Word {
+                to_word(super::shift(k, from_word(a), from_word(shamt)))
             }
 
-            /// The M extension. Division is total in RISC-V: dividing by zero has a defined
-            /// answer and signed overflow does not trap. Those two rules written once is how a
-            /// simulator gets them right; the arms only say which of them applies.
-            #[allow(clippy::manual_checked_ops)]
-            pub const fn mul(k: Mul, a: Word, b: Word) -> Word {
-                let (sa, sb) = (a as Signed, b as Signed);
-                match k {
-                    // The high half is the whole operand pair, so the product is taken wide
-                    // enough for either width's answer and shifted down by one width.
-                    Mul::Mul => a.wrapping_mul(b),
-                    Mul::Mulh => ((sa as i128 * sb as i128) >> BITS) as Word,
-                    Mul::Mulhsu => ((sa as i128 * b as i128) >> BITS) as Word,
-                    Mul::Mulhu => ((a as u128 * b as u128) >> BITS) as Word,
-                    Mul::Div => match (a, b) {
-                        (_, 0) => MAX,
-                        (x, y) if x == SIGN && y == MAX => SIGN,
-                        (x, y) => (x as Signed / y as Signed) as Word,
-                    },
-                    Mul::Divu => {
-                        if b == 0 {
-                            MAX
-                        } else {
-                            a / b
-                        }
-                    }
-                    Mul::Rem => match (a, b) {
-                        (x, 0) => x,
-                        (x, y) if x == SIGN && y == MAX => 0,
-                        (x, y) => (x as Signed % y as Signed) as Word,
-                    },
-                    Mul::Remu => {
-                        if b == 0 {
-                            a
-                        } else {
-                            a % b
-                        }
-                    }
-                    // The word forms, at thirty-two bits with the same two rules of totality.
-                    Mul::Mulw => widen(half(a).wrapping_mul(half(b))),
-                    Mul::Divw => widen(div32(half(a), half(b))),
-                    Mul::Divuw => widen(if half(b) == 0 {
-                        u32::MAX
-                    } else {
-                        half(a) / half(b)
-                    }),
-                    Mul::Remw => widen(rem32(half(a), half(b))),
-                    Mul::Remuw => widen(if half(b) == 0 {
-                        half(a)
-                    } else {
-                        half(a) % half(b)
-                    }),
-                }
-            }
-
-            /// Division at thirty-two bits, for the word forms: MIN / -1 wraps and x / 0 is -1.
-            const fn div32(a: u32, b: u32) -> u32 {
-                match (a, b) {
-                    (_, 0) => u32::MAX,
-                    (x, y) if x == 0x8000_0000 && y == u32::MAX => 0x8000_0000,
-                    (x, y) => ((x as i32) / (y as i32)) as u32,
-                }
-            }
-
-            /// And the remainder, which follows the dividend and is the dividend when dividing
-            /// by zero.
-            const fn rem32(a: u32, b: u32) -> u32 {
-                match (a, b) {
-                    (x, 0) => x,
-                    (x, y) if x == 0x8000_0000 && y == u32::MAX => 0,
-                    (x, y) => ((x as i32) % (y as i32)) as u32,
-                }
+            /// The M extension at this width: the name for [`super::word::Val::mul`].
+            pub fn mul(k: Mul, a: Word, b: Word) -> Word {
+                to_word(super::word::Val::<$bits>::mul(k, from_word(a), from_word(b)))
             }
 
             /// The ALU's specification: answers written from the RISC-V manual, not computed by
@@ -1176,35 +1099,9 @@ macro_rules! arithmetic {
                 (AluImm::Xor, 0, -1, MAX),
             ];
 
-            /// The table, as a build failure — at this width, so a width that lands wrong is a
-            /// build failure too. `panic!` cannot format in a const context, so this names the
-            /// table; `cargo test` names the case.
-            const _: () = {
-                let mut i = 0;
-                while i < ALU_SPEC.len() {
-                    let (k, a, b, want) = ALU_SPEC[i];
-                    if alu(k, a, b) != want {
-                        panic!(concat!(
-                            "the ALU disagrees with ALU_SPEC at this width: see `isa::",
-                            stringify!($module),
-                            "::alu`"
-                        ));
-                    }
-                    i += 1;
-                }
-                let mut i = 0;
-                while i < ALU_IMM_SPEC.len() {
-                    let (k, a, imm, want) = ALU_IMM_SPEC[i];
-                    if alu_imm(k, a, imm) != want {
-                        panic!(concat!(
-                            "the ALU disagrees with ALU_IMM_SPEC at this width: see `isa::",
-                            stringify!($module),
-                            "::alu_imm`"
-                        ));
-                    }
-                    i += 1;
-                }
-            };
+            // Both tables were checked here, in a `const` context, until the arithmetic became
+            // one body over `Word`: a trait method cannot be called from a `const fn` on stable.
+            // `cargo test`'s `the_alu_matches_its_specification` now names the offending case.
         }
     };
 }
@@ -1212,7 +1109,6 @@ macro_rules! arithmetic {
 arithmetic!(
     rv32,
     u32,
-    i32,
     32,
     "The arithmetic at thirty-two bits: the width this crate instantiates, and the one the \
      machine in `spec.rs` builds."
@@ -1221,14 +1117,116 @@ arithmetic!(
 arithmetic!(
     rv64,
     u64,
-    i64,
     64,
     "The arithmetic at sixty-four bits: the same source as [`rv32`], compiled for `RV64IM`. \
      Nothing above this module knows which one it got."
 );
 
+/// The immediate forms are the operator forms with a constant operand, and nothing else: the
+/// family exists because the *encoding* differs, not because the arithmetic does.
+impl From<AluImm> for Alu {
+    fn from(k: AluImm) -> Alu {
+        match k {
+            AluImm::Add => Alu::Add,
+            AluImm::Slt => Alu::Slt,
+            AluImm::Sltu => Alu::Sltu,
+            AluImm::Xor => Alu::Xor,
+            AluImm::Or => Alu::Or,
+            AluImm::And => Alu::And,
+            AluImm::Addw => Alu::Addw,
+        }
+    }
+}
+
+/// The shifts are the operator forms whose second operand is a field: `sll` *is* `Alu::Sll`.
+impl From<Shift> for Alu {
+    fn from(k: Shift) -> Alu {
+        match k {
+            Shift::Sll => Alu::Sll,
+            Shift::Srl => Alu::Srl,
+            Shift::Sra => Alu::Sra,
+            Shift::Sllw => Alu::Sllw,
+            Shift::Srlw => Alu::Srlw,
+            Shift::Sraw => Alu::Sraw,
+        }
+    }
+}
+
+/// The register-register operators, in one place — and in one language.
+///
+/// Written over [`word::Word`], so it is every width at once and two things at once: [`Val`]
+/// makes it the answer the simulator executes, `Sym` makes it a graph of gates that `riscv/soc`
+/// prints as Spade. The ALU is therefore not *checked against* the hardware — it *is* the
+/// hardware, in both readings.
+///
+/// What it costs is the `if`. A symbolic word has no value to branch on, so the sign of `sra` is
+/// copied down with `mux` rather than by casting to a signed type, and signedness never appears:
+/// `slt` flips the sign bit, which the compiler would have to synthesise anyway.
+pub fn alu<W: word::Word>(k: Alu, a: W, b: W) -> W {
+    // The amount is the low bits that can index a word: five at thirty-two, six at sixty-four.
+    let s = b & b.lit(W::BITS as u64 - 1);
+    match k {
+        Alu::Add => a + b,
+        Alu::Sub => a - b,
+        Alu::Sll => a << s,
+        Alu::Slt => a.slt(b),
+        Alu::Sltu => a.ltu(b),
+        Alu::Xor => a ^ b,
+        Alu::Srl => a >> s,
+        Alu::Sra => a.sra(s),
+        Alu::Or => a | b,
+        Alu::And => a & b,
+        // The word forms: thirty-two bits of arithmetic, five bits of amount, and the answer
+        // sign-extended back to the word. `half` and `widen` are the identity at thirty-two bits,
+        // which is why this is one body and not two.
+        Alu::Addw => (a.half() + b.half()).widen(),
+        Alu::Subw => (a.half() - b.half()).widen(),
+        Alu::Sllw => (a.half() << (b.half() & b.lit(0x1f))).widen(),
+        Alu::Srlw => (a.half() >> (b.half() & b.lit(0x1f))).widen(),
+        Alu::Sraw => a.half().widen().sra(b.half() & b.lit(0x1f)).widen(),
+    }
+}
+
+/// The register-immediate forms. `slti` compares against the signed immediate and `sltiu` against
+/// its bit pattern — the same twelve bits read two ways, which is the ISA's own inconsistency and
+/// not one of ours. Neither is a second arithmetic: the immediate is a constant word, and the
+/// operator is one [`alu`] already has.
+pub fn alu_imm<W: word::Word>(k: AluImm, a: W, imm: i32) -> W {
+    alu(k.into(), a, a.lit(imm as i64 as u64))
+}
+
+/// The three shifts, whose amount is a field rather than a register.
+pub fn shift<W: word::Word>(k: Shift, a: W, shamt: W) -> W {
+    alu(k.into(), a, shamt)
+}
+
+/// The operators at thirty-two bits, which is the width the machine in `spec.rs` builds, and at
+/// sixty-four, for the second table. Names for the same body; neither is a second implementation.
+pub use rv32::alu as alu32;
+pub use rv64::alu as alu64;
+pub use rv64::mul as mul64;
+
+// The register pairs every operator is tried against. They are part of the specification because
+// the rendered hardware is diffed over them: a shift past the width's end, an overflow into the
+// sign bit, an operand that is nothing but the sign bit, and two patterns with nothing in common
+// so a mask that drops bits shows up.
+//
+// `riscv/soc` builds the iverilog vectors from this list and `the_rendered_alu_is_the_same_function`
+// evaluates the rendered graph over it, so the bench and the check cannot try different corners.
+pub const ALU_PAIRS: [(u32, u32); 8] = [
+    (0, 0),
+    (7, 33),
+    (1, 31),
+    (0xffff_ffff, 1),
+    (0x8000_0000, 0xffff_ffff),
+    (0x7fff_ffff, 0xffff_ffff),
+    (0x8000_0000, 0x8000_0000),
+    (0xdead_beef, 0x0f0f_0f0f),
+];
+
 /// The crate's instantiation, so a call site says `isa::alu` and never names a width.
-pub use rv32::{alu, alu_imm, mul, shift, ALU_IMM_SPEC, ALU_SPEC};
+pub use rv32::{alu_imm as alu_imm32, mul as mul32, shift as shift32};
+pub use rv32::{ALU_IMM_SPEC, ALU_SPEC};
 // endregion: arithmetic
 
 /// What an instruction takes, in the three places an encoding keeps it.
@@ -2611,13 +2609,43 @@ pub fn disassemble(word: Word) -> String {
     }
 }
 
+/// Drive a future to completion on this thread.
+///
+/// This is the entire runtime, and its size is the point: an interpreter whose only suspension
+/// points are bus transactions needs nothing but a poll loop. In the machine model that loop *is*
+/// the clock — one poll per cycle — which is why the CPU and this function are the same idea.
+///
+/// A bus that stalls returns `Poll::Pending` and the caller re-polls, so a memory latency is
+/// modelled by not being ready rather than by a cycle counter bolted onto the interpreter.
+#[cfg(feature = "std")]
+pub fn block_on<F: core::future::Future>(future: F) -> F::Output {
+    drive(future).0
+}
+
+/// The same loop, saying how many edges it took.
+///
+/// The CPU is the driver here — [`Cpu::step`] calls this — so the count belongs to the
+/// instruction that spent it, not to a counter beside the interpreter.
+fn drive<F: core::future::Future>(future: F) -> (F::Output, u64) {
+    let mut future = core::pin::pin!(future);
+    let waker = core::task::Waker::noop();
+    let mut cx = core::task::Context::from_waker(waker);
+    let mut edges = 0u64;
+    loop {
+        edges += 1;
+        if let core::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+            return (out, edges);
+        }
+    }
+}
+
 pub trait Bus {
-    fn read8(&mut self, addr: Addr) -> Word;
-    fn read16(&mut self, addr: Addr) -> Word;
-    fn read32(&mut self, addr: Addr) -> Word;
-    fn write8(&mut self, addr: Addr, value: Word);
-    fn write16(&mut self, addr: Addr, value: Word);
-    fn write32(&mut self, addr: Addr, value: Word);
+    fn read8(&mut self, addr: Addr) -> impl core::future::Future<Output = Word>;
+    fn read16(&mut self, addr: Addr) -> impl core::future::Future<Output = Word>;
+    fn read32(&mut self, addr: Addr) -> impl core::future::Future<Output = Word>;
+    fn write8(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
+    fn write16(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
+    fn write32(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
 }
 
 /// The architectural state: the register file and the program counter.
@@ -2687,13 +2715,13 @@ impl Cpu {
     ///
     /// The two decoders are told apart by two bits, and that is the only place in the core that
     /// knows a compressed instruction is shorter: everything downstream sees an `Instr`.
-    pub fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, Word), Trap> {
-        self.fetch_in(RV32IM, bus)
+    pub async fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, Word), Trap> {
+        self.fetch_in(RV32IM, bus).await
     }
 
     /// Fetch against a named table, which is how a machine that is not this one decodes: the
     /// table is data, so an executor does not need a width to read it — only a table.
-    pub fn fetch_in(
+    pub async fn fetch_in(
         &mut self,
         table: &[Class],
         bus: &mut impl Bus,
@@ -2701,14 +2729,14 @@ impl Cpu {
         if self.pc.get() & 1 != 0 {
             return Err(Trap::InstructionMisaligned(self.pc));
         }
-        let half = bus.read16(self.pc) as u16;
+        let half = bus.read16(self.pc).await as u16;
         if half & 0b11 != 0b11 {
             return match expand(half) {
                 Some(instr) => Ok((instr, 2)),
                 None => Err(Trap::Illegal(half as Word)),
             };
         }
-        decode_in(table, bus.read32(self.pc)).map(|instr| (instr, 4))
+        decode_in(table, bus.read32(self.pc).await).map(|instr| (instr, 4))
     }
 
     /// Take a trap: record where we were, then jump to `mtvec`.
@@ -2728,8 +2756,23 @@ impl Cpu {
     }
 
     /// Execute one instruction. `Err` is a trap with no handler installed.
+    ///
+    /// The CPU drives its own bus: this is the loop, not a thing that needs a loop around it. There
+    /// is nothing for an outside executor to schedule — `&mut self` means two steps can never be in
+    /// flight — so the clock lives where the hardware puts it.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
-        self.step_in(RV32IM, bus)
+        self.step_cycles(bus).0
+    }
+
+    /// The same, saying how many clock edges the instruction took.
+    pub fn step_cycles(&mut self, bus: &mut impl Bus) -> (Result<(), Trap>, u64) {
+        drive(self.step_async(bus))
+    }
+
+    /// One instruction as a state machine: the composition, with its suspensions left to whoever
+    /// drives it. [`Cpu::step`] is that driver.
+    pub async fn step_async(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
+        self.step_in_async(RV32IM, bus).await
     }
 
     /// Execute one instruction of a named table.
@@ -2737,12 +2780,30 @@ impl Cpu {
     /// The table is a parameter because it is data: `RV64IM` decodes here too, and the arms that
     /// this register file cannot hold say so by name rather than by quietly keeping half.
     pub fn step_in(&mut self, table: &[Class], bus: &mut impl Bus) -> Result<(), Trap> {
+        self.step_in_cycles(table, bus).0
+    }
+
+    /// The same for a named table, saying how many edges it took.
+    pub fn step_in_cycles(
+        &mut self,
+        table: &[Class],
+        bus: &mut impl Bus,
+    ) -> (Result<(), Trap>, u64) {
+        drive(self.step_in_async(table, bus))
+    }
+
+    /// One instruction of a named table, as a state machine.
+    pub async fn step_in_async(
+        &mut self,
+        table: &[Class],
+        bus: &mut impl Bus,
+    ) -> Result<(), Trap> {
         // An interrupt lands between instructions, so `mepc` names the instruction that has not
         // run yet and a resume re-runs it.
         if let Some(irq) = self.csrs.taken() {
             return self.enter(Trap::Interrupt(irq));
         }
-        let (instr, len) = match self.fetch_in(table, bus) {
+        let (instr, len) = match self.fetch_in(table, bus).await {
             Ok(fetched) => fetched,
             Err(trap) => return self.enter(trap),
         };
@@ -2797,13 +2858,13 @@ impl Cpu {
                 let addr = Addr::from_word(self.get(base).wrapping_add(offset.0 as Word));
                 // Width and sign belong to the member, and so does the alignment it requires.
                 let value = match k {
-                    Load::B => sext(bus.read8(addr), 8),
-                    Load::Bu => bus.read8(addr) & 0xff,
+                    Load::B => sext(bus.read8(addr).await, 8),
+                    Load::Bu => bus.read8(addr).await & 0xff,
                     Load::H | Load::Hu => {
                         if addr.get() & 1 != 0 {
                             return self.enter(Trap::LoadMisaligned(addr));
                         }
-                        let half = bus.read16(addr);
+                        let half = bus.read16(addr).await;
                         match k {
                             Load::H => sext(half, 16),
                             _ => half & 0xffff,
@@ -2814,7 +2875,7 @@ impl Cpu {
                             return self.enter(Trap::LoadMisaligned(addr));
                         }
                         // `lwu` zero-extends to the word, which at thirty-two bits is the load.
-                        bus.read32(addr)
+                        bus.read32(addr).await
                     }
                     // Eight bytes do not fit this register file. The length is the machine's,
                     // not the table's: `RV64IM` decodes `ld`, and a thirty-two-bit `Cpu` cannot
@@ -2833,33 +2894,33 @@ impl Cpu {
                 let addr = Addr::from_word(self.get(base).wrapping_add(offset.0 as Word));
                 let value = self.get(src);
                 match k {
-                    Store::B => bus.write8(addr, value & 0xff),
+                    Store::B => bus.write8(addr, value & 0xff).await,
                     Store::H => {
                         if addr.get() & 1 != 0 {
                             return self.enter(Trap::StoreMisaligned(addr));
                         }
-                        bus.write16(addr, value & 0xffff);
+                        bus.write16(addr, value & 0xffff).await;
                     }
                     Store::W => {
                         if addr.get() & 3 != 0 {
                             return self.enter(Trap::StoreMisaligned(addr));
                         }
-                        bus.write32(addr, value);
+                        bus.write32(addr, value).await;
                     }
                     Store::D => needs_a_wider_machine_here(),
                 }
             }
             Instr::AluImm { k, rd, rs1, imm } => {
-                self.set(rd, alu_imm(k, self.get(rs1), imm.0));
+                self.set(rd, alu_imm32(k, self.get(rs1), imm.0));
             }
             Instr::Shift { k, rd, rs1, shamt } => {
-                self.set(rd, shift(k, self.get(rs1), shamt.0 as Word));
+                self.set(rd, shift32(k, self.get(rs1), shamt.0 as Word));
             }
             Instr::Alu { k, rd, rs1, rs2 } => {
-                self.set(rd, alu(k, self.get(rs1), self.get(rs2)));
+                self.set(rd, alu32(k, self.get(rs1), self.get(rs2)));
             }
             Instr::Mul { k, rd, rs1, rs2 } => {
-                self.set(rd, mul(k, self.get(rs1), self.get(rs2)));
+                self.set(rd, mul32(k, self.get(rs1), self.get(rs2)));
             }
             Instr::Amo { k, rd, rs1, rs2 } => {
                 let addr = Addr::from_word(self.get(rs1));
@@ -2868,14 +2929,14 @@ impl Cpu {
                 let value = match k {
                     Amo::Lr => {
                         self.reservation = Some(addr);
-                        bus.read32(addr)
+                        bus.read32(addr).await
                     }
                     Amo::Sc => {
                         // Success writes and clears; failure leaves memory alone and says so in
                         // `rd`, which is the only way a program finds out.
                         let ok = reserved;
                         if ok {
-                            bus.write32(addr, self.get(rs2));
+                            bus.write32(addr, self.get(rs2)).await;
                             self.reservation = None;
                         }
                         ok as Word
@@ -2893,7 +2954,7 @@ impl Cpu {
                     | Amo::MaxuD => needs_a_wider_machine(),
                     _ => {
                         // Read, combine, write — the read-modify-write the A extension exists for.
-                        let old = bus.read32(addr);
+                        let old = bus.read32(addr).await;
                         let other = self.get(rs2);
                         let new = match k {
                             Amo::Swap => other,
@@ -2908,7 +2969,7 @@ impl Cpu {
                             // `lr`/`sc` are above, and the doubleword forms never reach here.
                             _ => unreachable_is_a_table_bug(),
                         };
-                        bus.write32(addr, new);
+                        bus.write32(addr, new).await;
                         old
                     }
                 };
@@ -2997,28 +3058,28 @@ mod tests {
     }
 
     impl Bus for Ram {
-        fn read8(&mut self, a: Addr) -> Word {
+        async fn read8(&mut self, a: Addr) -> Word {
             self.bytes[a.get() as usize] as Word
         }
-        fn read16(&mut self, a: Addr) -> Word {
+        async fn read16(&mut self, a: Addr) -> Word {
             let a = a.get() as usize;
             u16::from_le_bytes([self.bytes[a], self.bytes[a + 1]]) as Word
         }
-        fn read32(&mut self, a: Addr) -> Word {
+        async fn read32(&mut self, a: Addr) -> Word {
             let a = a.get() as usize;
             Word::from_le_bytes(self.bytes[a..a + 4].try_into().unwrap())
         }
-        fn write8(&mut self, a: Addr, v: Word) {
+        async fn write8(&mut self, a: Addr, v: Word) {
             self.bytes[a.get() as usize] = v as u8;
             if (0x1000..0x2000).contains(&a.get()) {
                 self.out.push(v as u8);
             }
         }
-        fn write16(&mut self, a: Addr, v: Word) {
+        async fn write16(&mut self, a: Addr, v: Word) {
             let a = a.get() as usize;
             self.bytes[a..a + 2].copy_from_slice(&(v as u16).to_le_bytes());
         }
-        fn write32(&mut self, a: Addr, v: Word) {
+        async fn write32(&mut self, a: Addr, v: Word) {
             let a = a.get() as usize;
             self.bytes[a..a + 4].copy_from_slice(&v.to_le_bytes());
         }
@@ -3215,6 +3276,89 @@ mod compile_time {
     };
     const BEQ_NAME: &str = DECODED.op().name();
 
+    /// A bus that is not ready straight away.
+    ///
+    /// This is the whole reason the CPU drives: a latency is visible as *edges*, and the count
+    /// comes back from the instruction that spent it rather than from a counter beside it.
+    struct Slow {
+        bytes: [u8; 16],
+        latency: u32,
+        outstanding: u32,
+    }
+
+    impl Slow {
+        fn new(word: Word, latency: u32) -> Self {
+            let mut bytes = [0u8; 16];
+            bytes[..4].copy_from_slice(&word.to_le_bytes());
+            Slow {
+                bytes,
+                latency,
+                outstanding: 0,
+            }
+        }
+
+        /// One edge of the transaction, which is one `Pending`.
+        async fn stall(&mut self) {
+            core::future::poll_fn(|cx| {
+                if self.outstanding == 0 {
+                    core::task::Poll::Ready(())
+                } else {
+                    self.outstanding -= 1;
+                    cx.waker().wake_by_ref();
+                    core::task::Poll::Pending
+                }
+            })
+            .await
+        }
+
+        fn read(&self, a: usize, n: usize) -> Word {
+            let mut v = 0;
+            for i in 0..n {
+                v |= (self.bytes[a + i] as Word) << (8 * i);
+            }
+            v
+        }
+    }
+
+    impl Bus for Slow {
+        async fn read8(&mut self, a: Addr) -> Word {
+            self.outstanding = self.latency;
+            self.stall().await;
+            self.read(a.get() as usize, 1)
+        }
+        async fn read16(&mut self, a: Addr) -> Word {
+            self.outstanding = self.latency;
+            self.stall().await;
+            self.read(a.get() as usize, 2)
+        }
+        async fn read32(&mut self, a: Addr) -> Word {
+            self.outstanding = self.latency;
+            self.stall().await;
+            self.read(a.get() as usize, 4)
+        }
+        async fn write8(&mut self, _a: Addr, _v: Word) {}
+        async fn write16(&mut self, _a: Addr, _v: Word) {}
+        async fn write32(&mut self, _a: Addr, _v: Word) {}
+    }
+
+    /// The CPU is the driver, so an instruction's stalls are the instruction's cycles.
+    #[test]
+    fn a_stalling_bus_costs_the_instruction_edges() {
+        // `addi x1, x0, 1` — one fetch, no operands, so every edge is the fetch's.
+        let word = (1 << 20) | (0 << 15) | (0 << 12) | (1 << 7) | 0b0010011;
+        let edges = |latency| {
+            let mut bus = Slow::new(word, latency);
+            let mut cpu = Cpu::new();
+            let (result, cycles) = cpu.step_cycles(&mut bus);
+            result.expect("the instruction runs");
+            cycles
+        };
+        let (quick, slow) = (edges(0), edges(4));
+        assert!(slow > quick, "a slower bus must cost more edges: {slow} vs {quick}");
+        // The fetch reads a halfword and then the word, so a latency of four is eight edges.
+        assert_eq!(slow - quick, 8, "two fetches at four edges each");
+    }
+
     #[test]
     fn the_decoder_is_const() {
         assert_eq!(BEQ_NAME, "beq");
@@ -3368,10 +3512,10 @@ mod width {
     fn the_answers_are_the_stated_ones() {
         assert!(!ALU_SPEC.is_empty() && !ALU_IMM_SPEC.is_empty());
         for (k, a, b, want) in ALU_SPEC {
-            assert_eq!(alu(*k, *a, *b), *want, "{k:?} {a:#x} {b:#x}");
+            assert_eq!(alu32(*k, *a, *b), *want, "{k:?} {a:#x} {b:#x}");
         }
         for (k, a, imm, want) in ALU_IMM_SPEC {
-            assert_eq!(alu_imm(*k, *a, *imm), *want, "{k:?} {a:#x} {imm}");
+            assert_eq!(alu_imm32(*k, *a, *imm), *want, "{k:?} {a:#x} {imm}");
         }
     }
 }
@@ -3678,7 +3822,7 @@ mod system {
         cpu.pc = Addr(0x100);
 
         // An illegal word at 0x100.
-        ram.write32(Addr(0x100), 0x0000_0000);
+        block_on(ram.write32(Addr(0x100), 0x0000_0000));
         cpu.step(&mut ram).expect("handled, not fatal");
 
         assert_eq!(cpu.pc.word(), 0x40, "jumped to mtvec");
@@ -3747,7 +3891,7 @@ mod system {
         ram.bytes[0..2].copy_from_slice(&0x4515u16.to_le_bytes());
         // c.addi a0, 3
         ram.bytes[2..4].copy_from_slice(&0x050du16.to_le_bytes());
-        ram.write32(
+        block_on(ram.write32(
             Addr(4),
             Instr::Upper {
                 k: Upper::Lui,
@@ -3755,7 +3899,7 @@ mod system {
                 imm: UImm(0x1_0000),
             }
             .encode(),
-        );
+        ));
 
         let mut cpu = Cpu::new();
         cpu.step(&mut ram).expect("c.li");
@@ -3972,7 +4116,7 @@ mod system {
     #[test]
     fn a_trap_without_a_handler_is_reported() {
         let mut ram = crate::tests::Ram::new(0x1000);
-        ram.write32(Addr(0x0), 0x0000_0000);
+        block_on(ram.write32(Addr(0x0), 0x0000_0000));
         let mut cpu = Cpu::new();
         assert_eq!(cpu.step(&mut ram), Err(Trap::Illegal(0)));
     }
@@ -4078,7 +4222,7 @@ mod extension_a {
     #[test]
     fn lr_and_sc_are_a_reservation() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Lr, 1, 2, 0), amo(Amo::Sc, 3, 2, 4)]);
-        ram.write32(Addr(0x200), 0xabcd_ef01);
+        block_on(ram.write32(Addr(0x200), 0xabcd_ef01));
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 0x1234;
 
@@ -4088,20 +4232,20 @@ mod extension_a {
 
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[3], 1, "sc succeeded");
-        assert_eq!(ram.read32(Addr(0x200)), 0x1234, "and wrote");
+        assert_eq!(block_on(ram.read32(Addr(0x200))), 0x1234, "and wrote");
         assert_eq!(cpu.reservation, None, "and cleared the reservation");
     }
 
     #[test]
     fn sc_fails_when_the_reservation_is_gone() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Sc, 3, 2, 4)]);
-        ram.write32(Addr(0x200), 0xabcd_ef01);
+        block_on(ram.write32(Addr(0x200), 0xabcd_ef01));
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 0x1234;
 
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[3], 0, "no reservation, no store");
-        assert_eq!(ram.read32(Addr(0x200)), 0xabcd_ef01, "memory untouched");
+        assert_eq!(block_on(ram.read32(Addr(0x200))), 0xabcd_ef01, "memory untouched");
     }
 
     /// The atomics are read-modify-write: the old value comes back in `rd`.
@@ -4119,12 +4263,12 @@ mod extension_a {
             (Amo::Maxu, 7, 3, 7),
         ] {
             let (mut ram, mut cpu) = machine(&[amo(k, 1, 2, 4)]);
-            ram.write32(Addr(0x200), start);
+            block_on(ram.write32(Addr(0x200), start));
             cpu.regs[2] = 0x200;
             cpu.regs[4] = operand;
             cpu.step(&mut ram).unwrap();
             assert_eq!(cpu.regs[1], start, "{} returns the old value", k.name());
-            assert_eq!(ram.read32(Addr(0x200)), want, "{} wrote the new one", k.name());
+            assert_eq!(block_on(ram.read32(Addr(0x200))), want, "{} wrote the new one", k.name());
         }
     }
 
@@ -4132,18 +4276,18 @@ mod extension_a {
     #[test]
     fn min_and_max_are_signed_or_not() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Min, 1, 2, 4)]);
-        ram.write32(Addr(0x200), (-1i32) as Word);
+        block_on(ram.write32(Addr(0x200), (-1i32) as Word));
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(ram.read32(Addr(0x200)), (-1i32) as Word, "signed min: -1 < 1");
+        assert_eq!(block_on(ram.read32(Addr(0x200))), (-1i32) as Word, "signed min: -1 < 1");
 
         let (mut ram, mut cpu) = machine(&[amo(Amo::Minu, 1, 2, 4)]);
-        ram.write32(Addr(0x200), (-1i32) as Word);
+        block_on(ram.write32(Addr(0x200), (-1i32) as Word));
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(ram.read32(Addr(0x200)), 1, "unsigned min: 1 < 0xffff_ffff");
+        assert_eq!(block_on(ram.read32(Addr(0x200))), 1, "unsigned min: 1 < 0xffff_ffff");
     }
 
     /// Aq/rl are set by the program, not by us: the row must not care.
@@ -4160,10 +4304,10 @@ mod extension_a {
         ram.load_words(&[word]);
         let mut cpu = Cpu::new();
         cpu.regs[2] = 0x200;
-        ram.write32(Addr(0x200), 5);
+        block_on(ram.write32(Addr(0x200), 5));
         cpu.regs[4] = 6;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(ram.read32(Addr(0x200)), 11, "amoadd with aq/rl set still adds");
+        assert_eq!(block_on(ram.read32(Addr(0x200))), 11, "amoadd with aq/rl set still adds");
     }
 }
 
@@ -4179,7 +4323,7 @@ mod alu_spec {
     fn the_alu_matches_its_specification() {
         for &(k, a, b, want) in ALU_SPEC {
             assert_eq!(
-                alu(k, a, b),
+                alu32(k, a, b),
                 want,
                 "{} ({a:08x}, {b:08x})",
                 k.name()
@@ -4187,7 +4331,7 @@ mod alu_spec {
         }
         for &(k, a, imm, want) in ALU_IMM_SPEC {
             assert_eq!(
-                alu_imm(k, a, imm),
+                alu_imm32(k, a, imm),
                 want,
                 "{} ({a:08x}, {imm})",
                 k.name()
@@ -4216,6 +4360,84 @@ mod alu_spec {
             }
         }
         assert_eq!(seen.len(), 10, "ten register-register operators in RV32IM");
+    }
+
+    /// The graph `riscv/soc` prints as Spade is the same function, not merely the same text.
+    ///
+    /// Every operator is built symbolically, then evaluated with `word::eval` over the manual's
+    /// cases and the corner pairs and compared with [`alu32`]. Without this, "one source" would
+    /// mean "one source of text": a printer that dropped a bit, or a leaf op that disagreed with
+    /// `Val`, would still produce a file that looked plausible.
+    #[test]
+    fn the_rendered_alu_is_the_same_function() {
+        let mut tried = 0;
+        for class in RV32IM {
+            for row in class.rows {
+                let Op::Alu(k) = row.op else { continue };
+                let arena = word::Arena::default();
+                let a = word::Sym::<Riscv<32>>::new(&arena, arena.var("a"));
+                let b = word::Sym::<Riscv<32>>::new(&arena, arena.var("b"));
+                let tree = alu(k, a, b);
+
+                let stated = ALU_SPEC
+                    .iter()
+                    .filter(|(spec, ..)| *spec == k)
+                    .map(|&(_, a, b, _)| (a, b));
+                for (x, y) in stated.chain(ALU_PAIRS) {
+                    let got = word::eval(&arena, tree.id(), 32, &|name| {
+                        if name == "a" {
+                            x as u64
+                        } else {
+                            y as u64
+                        }
+                    });
+                    assert_eq!(got as u32, alu32(k, x, y), "{} ({x:08x}, {y:08x})", k.name());
+                    tried += 1;
+                }
+            }
+        }
+        assert!(tried > 0, "no operator was rendered");
+    }
+
+    /// The same claim at the other width — and the limit of what it can claim.
+    ///
+    /// This compares the graph against `Val` at sixty-four bits, over the same corner pairs
+    /// widened into both halves so the upper bits are not all zero. It catches the two readings
+    /// *disagreeing* there, which is how a symbolic word that forgot its own width fails: `sll`
+    /// masks the amount with five bits while `Val` uses six, and the two answers part company.
+    ///
+    /// What it cannot do is pin the semantics at this width, because both sides are built from
+    /// the same `widen` — a broken word form breaks both identically. That is
+    /// `second_table::the_word_forms_only_widen_at_sixty_four`'s job, whose answers are written
+    /// by hand. At thirty-two bits `ALU_SPEC` is the manual's, so the same test there is anchored
+    /// to something other than itself.
+    #[test]
+    fn the_rendered_alu_is_the_same_function_at_sixty_four() {
+        let mut tried = 0;
+        for class in RV32IM {
+            for row in class.rows {
+                let Op::Alu(k) = row.op else { continue };
+                let arena = word::Arena::default();
+                let a = word::Sym::<Riscv<64>>::new(&arena, arena.var("a"));
+                let b = word::Sym::<Riscv<64>>::new(&arena, arena.var("b"));
+                let tree = alu(k, a, b);
+
+                for (x, y) in ALU_PAIRS {
+                    let both = |v: u32| (v as u64) | ((v as u64) << 32);
+                    let (x, y) = (both(x), both(y));
+                    let got = word::eval(&arena, tree.id(), 64, &|name| {
+                        if name == "a" {
+                            x
+                        } else {
+                            y
+                        }
+                    });
+                    assert_eq!(got, alu64(k, x, y), "{} ({x:016x}, {y:016x})", k.name());
+                    tried += 1;
+                }
+            }
+        }
+        assert!(tried > 0, "no operator was rendered at sixty-four bits");
     }
 
     /// And the same for the immediate forms, whose two `slt`s are one letter apart.

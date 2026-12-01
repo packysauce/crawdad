@@ -1,19 +1,23 @@
-//! The ALU, rendered for the hardware.
+//! The ALU, rendered for the hardware — by printing the ALU.
 //!
-//! `isa::alu` is the reference: the simulator executes through it, so it is the meaning of the
-//! ten operators. This view turns the same ten into Spade — and into the vectors that prove the
-//! two implementations agree, operator by operator and corner by corner.
+//! There is no Spade string per operator here, and that is the point. `isa::alu` is written once
+//! over `isa::word::Word`; the simulator runs it on `Val` at any width, and this view runs the
+//! same function on `Sym`, builds the graph, and prints it. A wrong arm cannot exist because
+//! there are no arms.
 //!
-//! Nothing here is signed. A RISC-V immediate is a pattern, an adder adds patterns, and the two
-//! operators that care about sign (`slt`, `sra`) get it by flipping the sign bit and by filling
-//! with ones, which is what the compiler would have to synthesise anyway.
+//! What the printer can still get wrong is syntax, so `views::parse` checks the file against the
+//! Spade grammar the bitstream is built with; and what it can get wrong is *meaning*, so
+//! `riscv/verify/run_alu.sh` diffs the printed file against `ALU_SPEC` and `run_equiv.sh` miters
+//! it against the netlist it replaced.
 
 use std::fmt::Write as _;
 
+use isa::word::{Arena, Sym};
 use isa::{Alu, Op, RV32IM};
 use soc::Layout;
 
 use crate::emit::Spade;
+use crate::expr as spade_expr;
 
 /// The `Alu` members, in the order the table first mentions them. That order is the wire value
 /// the vectors encode, so it has to come from the table and not from a list kept by hand.
@@ -31,41 +35,22 @@ pub fn members() -> Vec<Alu> {
     out
 }
 
-/// How one operator is built out of unsigned pieces. `w` is the machine's word, spelled the way
-/// Spade spells it.
-fn expr(k: Alu, w: &str) -> String {
-    match k {
-        Alu::Add => format!("a +. b"),
-        Alu::Sub => format!("a -. b"),
-        Alu::Sll => format!("{{\n            let y: {w} = trunc(a << s);\n            y\n        }}"),
-        // Signed less-than: flipping the sign bit makes the unsigned compare agree with the
-        // signed one, which is the cheapest correct form.
-        Alu::Slt => "if (a ^ 0x8000_0000) < (b ^ 0x8000_0000) { 1 } else { 0 }".to_string(),
-        Alu::Sltu => "if a < b { 1 } else { 0 }".to_string(),
-        Alu::Xor => "a ^ b".to_string(),
-        Alu::Srl => format!("{{\n            let y: {w} = trunc(a >> s);\n            y\n        }}"),
-        // Arithmetic shift: copy the sign down. `0xFFFF_FFFF - (0xFFFF_FFFF >> s)` is the mask of
-        // the top `s` bits without a shift by thirty-two anywhere.
-        Alu::Sra => format!(
-            "{{\n            let fill: {w} = trunc(0xFFFF_FFFF >> s);\n            \
-             let down: {w} = trunc(a >> s);\n            let mask: {w} = 0xFFFF_FFFF -. fill;\n            \
-             if ((a >> 31) & 1) == 1 {{ down | mask }} else {{ down }}\n        }}"
-        ),
-        Alu::Or => "a | b".to_string(),
-        Alu::And => "a & b".to_string(),
-        // The word forms belong to `RV64IM`; the machine's ALU is rendered at its own width, and
-        // a thirty-two-bit body cannot be a sixty-four-bit one.
-        Alu::Addw | Alu::Subw | Alu::Sllw | Alu::Srlw | Alu::Sraw => {
-            panic!("{} is an RV64 form and this view renders RV32IM", k.name())
-        }
-    }
-}
-
 /// The ALU, as Spade.
 pub fn spade<M: Layout>() -> String {
     let mut s = Spade::new(
         "riscv/isa/src/lib.rs",
-        &["The ten register-register operators. `isa::alu` is the meaning; tb_alu checks this."],
+        &[
+            "The register-register operators, printed from `isa::alu` itself.",
+            "",
+            "The function is written once, over `isa::word::Word`. The simulator runs it on `Val`;",
+            "this file is the same function built on `Sym`, where each operator appends a node, so",
+            "the ALU is not a second opinion about the hardware — it is the hardware's source, with",
+            "the names kept. A per-operator Spade string cannot drift because there are none.",
+            "",
+            "Nothing is signed. An adder adds bit patterns, and the two operators that care about",
+            "sign get it by flipping the sign bit (`slt`) and by filling with ones (`sra`), which is",
+            "what the compiler would have to synthesise anyway.",
+        ],
     );
     s.open("pub enum AluOp");
     for k in members() {
@@ -76,14 +61,16 @@ pub fn spade<M: Layout>() -> String {
     s.line("#[no_mangle]");
     let w = crate::views::word::<M>();
     s.open(format!("pub fn alu(op: AluOp, a: {w}, b: {w}) -> {w}"));
-    s.comment(&[
-        "The amount is the low five bits of the operand, kept at full width so the shift",
-        "stays inside the word.",
-    ]);
-    s.line(format!("let s: {w} = b & 0x1F;"));
+    let arena = Arena::default();
+    let a = Sym::<M::Shape>::new(&arena, arena.var("a"));
+    let b = Sym::<M::Shape>::new(&arena, arena.var("b"));
     s.open("match op");
     for k in members() {
-        s.arm(format_args!("AluOp::{}", variant(k.name())), &expr(k, &w));
+        let root = isa::alu(k, a, b);
+        s.arm(
+            format_args!("AluOp::{}", variant(k.name())),
+            &spade_expr::body(&arena, root.id(), &w),
+        );
     }
     s.close("");
     s.close("");
@@ -162,7 +149,7 @@ pub fn vectors() -> String {
             which.push(format!("{width}'d{i}"));
             a.push(format!("32'h{x:08x}"));
             b.push(format!("32'h{y:08x}"));
-            want.push(format!("32'h{:08x}", isa::alu(*k, x, y)));
+            want.push(format!("32'h{:08x}", isa::alu32(*k, x, y)));
         }
     }
     let _ = writeln!(out, "localparam [{width}-1:0] ALU_OP [0:ALU_CASES-1] = '{{");

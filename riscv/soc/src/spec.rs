@@ -20,47 +20,14 @@ pub const MiB: u32 = 1024 * 1024;
 pub const GiB: u32 = 1024 * MiB;
 
 // region: scale
-/// The address itself, from the ISA crate: an address is a value, and `AddrWidth` is how wide a
-/// machine numbers them. A word is a width first because arithmetic is sized by it.
+/// The address itself, from the ISA crate: an address is a value, and [`Riscv`] is how wide a
+/// machine numbers them.
 pub use isa::Addr;
 
-/// A width, as a type.
-///
-/// The one question a width answers is how many bits it is, and it answers it as an
-/// associated const rather than a method: a trait method cannot be called from a `const fn` on
-/// stable, and the machine's derived numbers are computed in a `const` context.
-pub trait Scale {
-    const BITS: u32;
-}
-
-/// The machine's word: the unit arithmetic happens at.
-///
-/// Zero-sized. It carries `BITS` and nothing else, so `Word<32>` and `Word<64>` are two widths
-/// rather than two implementations. Nothing uses it yet: this is the vocabulary, and the rungs
-/// above it are what read it.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct Word<const BITS: u32 = 32>;
-
-/// How wide a machine numbers its addresses.
-///
-/// The same shape as [`Word`], and deliberately a different type: a pointer and a word are the
-/// same width on this machine and are not the same thing. The address *value* is [`Addr`].
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct AddrWidth<const BITS: u32 = 32>;
-
-impl<const BITS: u32> Scale for Word<BITS> {
-    const BITS: u32 = BITS;
-}
-
-impl<const BITS: u32> Scale for AddrWidth<BITS> {
-    const BITS: u32 = BITS;
-}
+/// The shape is an ISA fact, so it lives beside the arithmetic that reads it; this module
+/// re-exports it so a board's table names one vocabulary.
+pub use isa::{Riscv, Shape};
 // endregion: scale
-
-// The widths a machine declares, under the names its table reads: `Word<32>` is this machine's
-// word, `AddrWidth<32>` how wide its addresses are, and a machine that is not this one says a
-// different number for either.
-use Word as WordWidth;
 
 /// The address space a machine with `bits` address bits numbers.
 ///
@@ -75,9 +42,9 @@ pub const fn addr_space(bits: u32) -> u64 {
     }
 }
 
-/// The pointer width — `Xlen`. Derived from the word type, never declared.
+/// The pointer width — `Xlen`. Derived from the shape, never declared.
 pub const fn xlen<M: Layout>() -> u32 {
-    <M::Word as Scale>::BITS
+    M::Shape::WORD
 }
 
 /// Bits in the shift amount, which is however many bits it takes to index a word's bits.
@@ -112,22 +79,87 @@ pub const fn fetch_align<M: Layout>() -> u32 {
 
 /// The highest address in the machine, plus one.
 pub const fn space<M: Layout>() -> u64 {
-    addr_space(<M::Addr as Scale>::BITS)
+    addr_space(M::Shape::ADDR)
 }
 
 /// A machine: everything the layers above need to know about the hardware, as consts.
 ///
 /// Declared: the two types, the instruction width, the bus width, the page, the counter.
 /// Derived: everything else, and each derived number is a place where 64 bits lands for free.
+/// Every machine's clock domains, as types.
+///
+/// Each machine's table is built from these, so a name cannot drift from the type that carries it
+/// — and two domains are two types even if their rates ever coincide. The same move as
+/// `Riscv<WORD, ADDR>`: identity is the type, and the numbers are what you print.
+pub mod domains {
+    use super::{clock, Clock, Source};
+
+    pub mod crawdad {
+        use super::*;
+        /// The CPU, the bus and every device on it.
+        pub struct Core;
+        /// The video generator, and nothing else.
+        pub struct Pixel;
+
+        impl Core {
+            pub const CLOCK: Clock = clock("core", 74_250_000, Source::Pin("clk_74a"))
+                .doc("The CPU, the bus and every device on it run here.");
+        }
+        impl Pixel {
+            pub const CLOCK: Clock = clock("pixel", 12_288_000, Source::Pin("clk_74a")).doc(
+                "The video generator only. It talks to the CPU through the framebuffer.",
+            );
+        }
+    }
+
+    pub mod hifive {
+        use super::*;
+        pub struct Core;
+        impl Core {
+            pub const CLOCK: Clock = clock("core", 1_000_000_000, Source::Pin("coreclk"))
+                .doc("1 GHz from the on-board PLL; one domain for all four harts.");
+        }
+    }
+
+    pub mod mos {
+        use super::*;
+        pub struct Core;
+        impl Core {
+            pub const CLOCK: Clock = clock("core", 1_790_000, Source::Pin("clk"))
+                .doc("1.79 MHz, the 6502's clock.");
+        }
+    }
+}
+
+/// One impl per domain, and the numbers come from the clock the domain declares — so the type and
+/// the table are the same fact seen twice, not two facts.
+macro_rules! typed_domain {
+    ($($t:ty),* $(,)?) => {
+        $(
+            impl hal::ClockDomain for $t {
+                const NAME: &'static str = Self::CLOCK.name;
+                const HZ: u32 = Self::CLOCK.hz;
+            }
+        )*
+    };
+}
+
+typed_domain!(
+    domains::crawdad::Core,
+    domains::crawdad::Pixel,
+    domains::hifive::Core,
+    domains::mos::Core,
+);
+
 pub trait Layout: Sized {
     const NAME: &'static str;
     const DOC: &'static str;
 
     /// Declared: the word, as a type. `Word<32>` is this machine's.
-    type Word: Scale;
+    type Shape: Shape;
     /// Declared: the address, as a type. It may be a different width from the word — that is
     /// what a machine that is not this one is for.
-    type Addr: Scale;
+
 
     /// Declared: bits in an instruction.
     const INSTR: u32 = 32;
@@ -153,7 +185,7 @@ pub trait Layout: Sized {
     /// Derived: the alignment an instruction fetch needs.
     const FETCH_ALIGN: u32 = fetch_align::<Self>();
     /// Derived: how many bits an address is in this machine.
-    const ADDR_BITS: u32 = <Self::Addr as Scale>::BITS;
+    const ADDR_BITS: u32 = Self::Shape::ADDR;
     /// Derived: the highest address plus one.
     const ADDR_SPACE: u64 = space::<Self>();
 
@@ -407,8 +439,7 @@ pub struct Crawdad;
 impl Layout for Crawdad {
     const NAME: &'static str = "crawdad";
 
-    type Word = WordWidth<32>;
-    type Addr = AddrWidth<32>;
+    type Shape = Riscv<32>;
 
     const DOC: &'static str =
         "A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, \
@@ -479,10 +510,8 @@ impl Layout for Crawdad {
         .doc("Layout timer interrupt; mcause reads 0x8000_0007.")];
 
     const CLOCKS: &'static [Clock] = &[
-        clock("core", 74_250_000, Source::Pin("clk_74a"))
-            .doc("The CPU, the bus and every device on it run here."),
-        clock("pixel", 12_288_000, Source::Pin("clk_74a"))
-            .doc("The video generator only. It talks to the CPU through the framebuffer."),
+        domains::crawdad::Core::CLOCK,
+        domains::crawdad::Pixel::CLOCK,
     ];
 }
 
@@ -586,8 +615,7 @@ impl Layout for Hifive {
 
     // The two widths a HiFive has and this machine does not: a 64-bit word and a 56-bit
     // physical address. Both are a type parameter, and the derived numbers follow.
-    type Word = WordWidth<64>;
-    type Addr = AddrWidth<56>;
+    type Shape = Riscv<64, 56>;
 
     const DOC: &'static str =
         "A SiFive HiFive Unleashed: four RV64GC cores, 2 GiB of DDR, and the devices the \
@@ -662,8 +690,7 @@ impl Layout for Hifive {
             .doc("Machine timer, the same cause code our own machine uses."),
     ];
 
-    const CLOCKS: &'static [Clock] = &[clock("core", 1_000_000_000, Source::Pin("coreclk"))
-        .doc("1 GHz from the on-board PLL; one domain for all four harts.")];
+    const CLOCKS: &'static [Clock] = &[domains::hifive::Core::CLOCK];
 }
 
 #[cfg(test)]
@@ -673,21 +700,25 @@ mod tests {
     /// A width is a parameter, not a literal: the same code answers for any width.
     #[test]
     fn a_width_carries_its_bits() {
-        assert_eq!(<Word<32> as Scale>::BITS, 32);
-        assert_eq!(<Word<64> as Scale>::BITS, 64);
-        assert_eq!(<AddrWidth<16> as Scale>::BITS, 16);
+        assert_eq!(<Riscv<32> as Shape>::WORD, 32);
+        assert_eq!(<Riscv<32> as Shape>::ADDR, 32, "the address defaults to the word");
+        assert_eq!(<Riscv<64, 56> as Shape>::WORD, 64);
+        assert_eq!(<Riscv<64, 56> as Shape>::ADDR, 56, "a narrower pointer");
     }
 
-    /// The two are the same width and are still different types — which is why the address and
-    /// the word are numbered apart.
+    /// A word and an address are the same width here, and are still different things.
+    ///
+    /// The widths used to be two marker types, so the distinction could be drawn between them.
+    /// One shape means the numbers are two fields of one type — so the distinction is drawn where
+    /// it belongs: between the values. If `Addr` ever became an alias of the word, this stops
+    /// compiling.
     #[test]
     fn a_word_is_not_an_address() {
-        const WORD: u32 = <Word as Scale>::BITS;
-        const ADDR: u32 = <AddrWidth as Scale>::BITS;
-        assert_eq!(WORD, ADDR);
-        // Compile-time proof that the two are distinct types rather than one alias.
-        fn takes_word(_: Word) {}
-        takes_word(Word);
+        assert_eq!(<Riscv<32> as Shape>::WORD, <Riscv<32> as Shape>::ADDR);
+        fn takes_word(_: isa::Word) {}
+        takes_word(0);
+        fn takes_addr(_: Addr) {}
+        takes_addr(Addr(0));
     }
 
     /// A machine whose word and address are not this one's, to prove the derived numbers are
@@ -698,8 +729,7 @@ mod tests {
         const NAME: &'static str = "wide";
         const DOC: &'static str = "";
 
-        type Word = WordWidth<64>;
-        type Addr = AddrWidth<56>;
+        type Shape = Riscv<64, 56>;
 
         const REGIONS: &'static [Region] = &[];
         const IRQS: &'static [Irq] = &[];
@@ -793,8 +823,7 @@ impl Layout for Mos {
         "A 6502-shaped machine: an eight-bit word, a sixteen-bit address, and an opcode one \
          byte wide. Not our silicon; the scale is the point.";
 
-    type Word = WordWidth<8>;
-    type Addr = AddrWidth<16>;
+    type Shape = Riscv<8, 16>;
 
     /// The opcode is one byte, so a fetch is one byte and the fetch alignment is trivial.
     const INSTR: u32 = 8;
@@ -820,7 +849,6 @@ impl Layout for Mos {
 
     const IRQS: &'static [Irq] = &[];
 
-    const CLOCKS: &'static [Clock] =
-        &[clock("core", 1_790_000, Source::Pin("clk")).doc("1.79 MHz, the 6502's clock.")];
+    const CLOCKS: &'static [Clock] = &[domains::mos::Core::CLOCK];
 }
 // endregion: a-machine-that-is-not-this-one

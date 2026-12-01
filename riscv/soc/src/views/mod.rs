@@ -5,7 +5,7 @@
 //! table alone, which is what `machine --check` compares; the progress page counts files and
 //! the file tree, so it is regenerated rather than verified.
 
-use soc::{Layout, Scale};
+use soc::{Layout, Shape};
 
 use soc::facts::Facts;
 use soc::page;
@@ -131,12 +131,12 @@ pub fn all<M: Layout>() -> [View; 18] {
 /// says so. Asked of the type, so the width the RTL is built at and the width the table states
 /// cannot drift apart.
 pub fn word<M: Layout>() -> String {
-    format!("uint<{}>", <M::Word as Scale>::BITS)
+    format!("uint<{}>", M::Shape::WORD)
 }
 
 /// How this machine spells an address in Spade.
 pub fn addr<M: Layout>() -> String {
-    format!("uint<{}>", <M::Addr as Scale>::BITS)
+    format!("uint<{}>", M::Shape::ADDR)
 }
 
 pub fn hex32(v: u32) -> String {

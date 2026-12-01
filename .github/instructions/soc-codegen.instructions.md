@@ -8,7 +8,19 @@ applyTo: 'riscv/soc/**'
 `riscv/soc/src/spec.rs` is the single source: regions, registers, interrupts, and which
 device answers for each. Views in `riscv/soc/src/views/` turn it into
 `riscv/src/soc/main.spade`, `riscv/soc/src/consts.rs` and `docs/09-machine.html`.
-`make machine` regenerates; `make verify` fails if a view is stale.
+`soc machine` regenerates; `soc check` fails if a view is stale.
+
+## One entry point
+
+`soc` (`riscv/soc/src/main.rs`) is the front door for every job here: the generator, the gate, the
+builds and the sims. The job list is one array in `tasks.rs` and the gate's steps are one array in
+`verify.rs`; help, filtering (`soc verify alu`) and the step count all read those arrays, so a
+hand-typed list cannot drift from what runs.
+
+- `make <task>` is a one-line shim, kept for muscle memory. Do not put logic back in the Makefile.
+- `cargo soc <task>` works from the root via `.cargo/config.toml`; there is no root workspace, and
+  adding one would make the window's gpui build share a target dir with the kernel's.
+- `soc verify` keeps going after a failure and writes `riscv/build/verify/NN-tag.log` per step.
 
 ## const fn limits (stable Rust, measured)
 
@@ -22,6 +34,31 @@ device answers for each. Views in `riscv/soc/src/views/` turn it into
   (`validate::str_eq`, `validate::is_ident`).
 - Fixed capacities are unnecessary if the data is an associated const: `&'static [T]` in a
   const item is promoted, so regions may differ in shape.
+
+## Algorithms that render to hardware
+
+The ALU is not written twice. `riscv/isa/src/word.rs` is a word algebra — the arithmetic
+operators, `lit`, `ltu`, `mux` — with two implementations: `Val(u32)` for the simulator, and
+`Sym` for a node graph. A function written over `W: Word` is then both the reference
+implementation and the thing `riscv/soc/src/expr.rs` prints as Spade, so there is no
+per-operator view to drift and no `expr()` to keep in step.
+
+Two rules when writing one:
+
+- **No data-dependent `if`.** A symbolic word has no value to branch on. Static dispatch (`match`
+  on a tag) is fine; a choice on a value is `cond.mux(a, b)`. That is the whole difference
+  between code that describes a computation and code that describes a circuit.
+- **The algorithm owns the ISA's masking.** The leaf ops panic on a shift past the word, so a
+  forgotten `& 0x1f` is a test failure rather than silent agreement with a masking host.
+
+The cost is that `Word` is a trait: such a function cannot be a `const fn`, so its specification
+is checked by `cargo test` and by the rendered vectors, not by the compiler. Say so where the
+function lives rather than implying the build still refuses a wrong operator.
+
+Because the rendering is mechanical, a *rewrite* of one is provable rather than hopeful:
+`riscv/verify/run_equiv.sh` miters the built ALU against a frozen reference netlist and proves the
+difference unsatisfiable. When you print a piece that was hand-written before, keep a reference
+and do the same — vectors cannot rule out the case nobody thought of.
 
 ## Adding a device — the checklist
 
