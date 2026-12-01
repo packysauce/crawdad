@@ -126,6 +126,7 @@ module.exports = {
       return new Disposable();
     },
     startDebugging: async () => true,
+    onDidStartDebugSession: () => new Disposable(),
     onDidTerminateDebugSession: () => new Disposable(),
   },
   workspace: { workspaceFolders: [{ uri: { fsPath: process.env.CRAWDAD_ROOT } }] },

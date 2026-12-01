@@ -12,8 +12,9 @@ make vscode     # compile, check the manifest, drive the debugger, render the pa
 ```
 
 Then `F5` in this folder (or `code --extensionDevelopmentPath=sim/vscode .`). In the editor:
-`F5` with the "Crawdad: run the ROM" configuration to debug, `Crawdad: Show SoC Report` for the
-page in a tab, and the container's refresh icon to regenerate the model.
+`F5` with the "Crawdad: run the ROM" configuration to debug — which opens the **Run and Debug**
+view, because that is where the variables, the disassembly and the console live. `Crawdad: Show
+SoC Report` opens the page in a tab, and the container's refresh icon regenerates the model.
 
 ## What is where
 
@@ -21,24 +22,24 @@ page in a tab, and the container's refresh icon to regenerate the model.
 | --- | --- |
 | the container, the views, the commands, the debugger | [src/extension.ts](src/extension.ts) |
 | the model, once per refresh | [src/model.ts](src/model.ts) |
-| the live value and every window's payload | [src/workbench.ts](src/workbench.ts) |
+| the live value the views and the bar share | [src/workbench.ts](src/workbench.ts) |
 | memory map tree (regions → registers, pc marked) | [src/layout-tree.ts](src/layout-tree.ts) |
 | clocks and interrupts tree | [src/clocks-tree.ts](src/clocks-tree.ts) |
 | roadmap tree (recent / upcoming) | [src/plan-tree.ts](src/plan-tree.ts) |
 | the report, as a tab | [src/report.ts](src/report.ts) |
 | the IR renderer every page shares | [src/ir-app.ts](src/ir-app.ts) |
 | the IR as the host sees it (types, walks) | [src/ir.ts](src/ir.ts) |
-| the machine window | [src/machine.ts](src/machine.ts) + [src/machine-app.ts](src/machine-app.ts) |
-| the signal trace window | [src/trace.ts](src/trace.ts) + [src/trace-app.ts](src/trace-app.ts) |
+| the signal trace tree | [src/trace-tree.ts](src/trace-tree.ts) |
 | the report's navigation and live step | [src/app.ts](src/app.ts) |
 | DAP ↔ the engine | [src/debug.ts](src/debug.ts) |
 | the child process and its line protocol | [src/engine.ts](src/engine.ts) |
 | the webview document (CSP, nonce, payload) | [src/webview.ts](src/webview.ts) |
-| stylesheets — layout only, no colour | [media/](media) |
+| the activity-bar icon | [media/crawdad.svg](media/crawdad.svg) |
+| where `cargo` is, when the editor was opened from the Dock | [src/cargo.ts](src/cargo.ts) |
 | the manifest ↔ registration harness | [scripts/check.mjs](scripts/check.mjs) |
 | activation without the editor | [scripts/activate.mjs](scripts/activate.mjs) + [scripts/vscode-stub.cjs](scripts/vscode-stub.cjs) |
 | a real DAP conversation | [scripts/dap-check.mjs](scripts/dap-check.mjs) |
-| previews, outside the editor | [scripts/preview.mjs](scripts/preview.mjs), [scripts/machine.mjs](scripts/machine.mjs), [scripts/trace.mjs](scripts/trace.mjs) |
+| the report page, outside the editor | [scripts/preview.mjs](scripts/preview.mjs) |
 
 ## One tree, for the document targets
 
@@ -81,39 +82,46 @@ carries that block. No renderer names a colour.
 `soc` has a ROM and no loader, so a frame is an instruction and a breakpoint is an address. The
 engine is [sim/dap](../dap): the ROM under the ISA simulator from `riscv/isa`, with the console,
 exit, timer and mailbox at the addresses the table declares, behind a line protocol (`step 3`,
-`run 1000 0x10`, `trace`). [src/debug.ts](src/debug.ts) translates DAP to that.
+`run 1000 0x10`, `set 5 0x2a`, `trace`). [src/debug.ts](src/debug.ts) translates DAP to that.
 
-What works: stop on entry, single step (the debug toolbar), continue, pause, restart,
-instruction breakpoints (`setInstructionBreakpoints`), the variables pane (Core: pc, instruction,
-cycles, retired, halted, trap, console; Registers: x0..x31 with their ABI names; Devices: the
-registers the table declares, read from the bus on every stop), `evaluate` for `xN`, `pc` and
-`mem[0x…]`, `readMemory` for the editor's hex viewer, and `disassemble` for its disassembly view.
+The point of writing an adapter rather than a panel is that the editor's debug UI is the
+inspection UI: the toolbar, the variables pane, the watch pane, the disassembly view, the hex
+viewer and the Debug Console all work because the adapter answers for them, not because we drew
+them.
 
-What is not there: source mapping (there is no source in the ROM), memory writes from the
-debugger, and a cycle-accurate view — the engine steps instructions, not clocks.
+**What the editor gets from the adapter**
 
-## The machine window
+| capability | what it gives you |
+| --- | --- |
+| `variables` (Core, Registers, Devices) | pc/instruction/cycles/retired/halted/trap/console; x0..x31 with ABI names; the table's device registers, read from the bus on every stop |
+| `setVariable` | edit any register in the variables pane; `x0` is the number zero and stays zero |
+| `evaluate` | `xN`, `pc`, `mem[0x…]`, and device registers by name (`mtime`, `timer.mtime`) — so they work in **Watch** and in the Debug Console |
+| `readMemory` | the editor's hex viewer, any byte range |
+| `disassemble` | the editor's disassembly view, from the table's own decoder |
+| `setInstructionBreakpoints` | a breakpoint is an address, because there is nothing else to be |
+| `output` | console writes arrive as output events, live, instead of an array re-read on each stop |
+| `exited` | the toolbar and the console say `exit code 0`, not "paused" |
+| `exceptionInfo` | a trap describes itself in the exception pane |
+| `restart`, `terminate`, `pause` | the toolbar, with a budgeted continue so pause can interrupt it |
 
-The editor's panes are one column deep: the variables tree is a list and the disassembly view is
-a list. The machine window is the one place where they sit side by side — the register file with
-the changed values lit, the code at the pc, the device registers, and the console. It is the same
-document machinery as the report: a payload, a stylesheet that names no colour, an app that only
-lays out.
+What is not there: source mapping (there is no source in the ROM), memory writes from the hex
+editor, and a cycle-accurate view — the engine steps instructions, not clocks.
 
 ## The signal trace
 
-A waveform needs a scope; this window needs the shape of the last 256 instructions. One tick per
-instruction: the height is where the pc was, the colour is what it did (green wrote, orange
-jumped), and the last tick is outlined. Then the console and the last few instructions. The
-debugger pushes state in on every stop, so the window and the variables pane are looking at the
-same step.
+A waveform needs a scope and a clock; this is the shape of the last instructions instead. A tree:
+a **Console** group whose children are its lines, then the most recent instructions, newest
+first — the address and cycle in the description, an icon for wrote/jumped, and the newest one
+tinted. It is the debug view's companion: the variables and the disassembly are where you inspect,
+and this is where you see the run.
 
 ## The report follows the pc
 
-The report page and the tab both take the live value. The first paint folds it into the model the
-same way `--json` prints it; after that the host posts `{ type: "live", live }` and the app touches
-classes only — the region the pc is in is outlined on the map and on its row, and the badge in the
-bar says `pc · instruction`. Replacing the document would reset the tab and the open region.
+The report tab takes the live value. The first paint folds it into the model the same way `--json`
+prints it; after that the host posts `{ type: "live", live }` and the app touches classes only —
+the region the pc is in is outlined on the map and on its row, and the badge in the bar says
+`pc · instruction`. Replacing the document would reset the tab and the open region. The memory
+map tree marks the same region with a breakpoint icon, so the sidebar and the page agree.
 
 ## The traps this directory has paid for
 

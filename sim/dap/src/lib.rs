@@ -242,6 +242,16 @@ pub fn command(machine: &mut Machine, line: &str) -> String {
             let ran = machine.run(budget, &breakpoints);
             state(machine, Some(ran))
         }
+        "set" => {
+            // A register is written by the debugger, not by the program: `set 5 0x2a`. x0 is
+            // not a register, it is the number zero, and writing it is a no-op by definition.
+            let register = words.next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
+            let value = words.next().and_then(hex).unwrap_or(0);
+            if register < 32 && register != 0 {
+                machine.cpu.regs[register] = value;
+            }
+            state(machine, None)
+        }
         "mem" => {
             let addr = words.next().and_then(hex).unwrap_or(0);
             let word = machine.peek(addr);
@@ -413,6 +423,15 @@ mod tests {
     }
 
     #[test]
+    fn the_debugger_can_write_a_register_and_not_x0() {
+        let mut machine = Machine::new();
+        command(&mut machine, "set 5 0x2a");
+        assert_eq!(machine.cpu.regs[5], 42);
+        command(&mut machine, "set 0 0xffff_ffff");
+        assert_eq!(machine.cpu.regs[0], 0, "x0 is the number zero");
+    }
+
+    #[test]
     fn a_mailbox_word_survives_a_round_trip() {
         let mut machine = Machine::new();
         machine.write32(MAILBOX_BASE + 8, 0xdead_beef);
@@ -427,6 +446,7 @@ mod tests {
             "step 3",
             "run 100",
             "mem 0x0",
+            "set 5 0x2a",
             "trace",
             "disasm 0x0 3",
             "reset",

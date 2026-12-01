@@ -28,22 +28,16 @@
     "views": {
       "crawdad": [
         {
-          "id": "crawdad.machine",
-          "name": "Machine",
-          "type": "webview"
-        },
-        {
-          "id": "crawdad.signals",
-          "name": "Signal trace",
-          "type": "webview"
-        },
-        {
           "id": "crawdad.regions",
           "name": "Memory map"
         },
         {
           "id": "crawdad.clocks",
           "name": "Clocks & interrupts"
+        },
+        {
+          "id": "crawdad.trace",
+          "name": "Signal trace"
         },
         {
           "id": "crawdad.plan",
@@ -79,12 +73,12 @@
       "view/title": [
         {
           "command": "crawdad.refresh",
-          "when": "view == crawdad.regions || view == crawdad.clocks || view == crawdad.plan || view == crawdad.machine || view == crawdad.signals",
+          "when": "view == crawdad.regions || view == crawdad.clocks || view == crawdad.plan || view == crawdad.trace",
           "group": "navigation"
         },
         {
           "command": "crawdad.debug.start",
-          "when": "view == crawdad.signals || view == crawdad.machine",
+          "when": "view == crawdad.regions || view == crawdad.trace",
           "group": "navigation"
         }
       ],
@@ -148,10 +142,9 @@
     ]
   },
   "scripts": {
-    "compile": "tsc -p tsconfig.json && tsc -p tsconfig.app.json && tsc -p tsconfig.ir.json && tsc -p tsconfig.machine.json && tsc -p tsconfig.trace.json",
+    "compile": "tsc -p tsconfig.json && tsc -p tsconfig.app.json && tsc -p tsconfig.ir.json",
     "watch": "tsc -p tsconfig.json --watch",
     "preview": "node scripts/preview.mjs",
-    "machine": "node scripts/machine.mjs",
     "check": "node scripts/check.mjs",
     "activate": "node scripts/activate.mjs"
   },

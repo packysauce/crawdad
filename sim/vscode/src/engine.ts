@@ -126,6 +126,11 @@ export class Engine {
     return JSON.parse(await this.ask("trace")) as { steps: Step[] };
   }
 
+  /** Write a register; the machine answers with the whole state, as every command does. */
+  async set(register: number, value: number): Promise<State> {
+    return JSON.parse(await this.ask(`set ${register} 0x${value.toString(16)}`)) as State;
+  }
+
   async peek(address: number): Promise<{ word: number; wordHex: string }> {
     return JSON.parse(await this.ask(`mem 0x${address.toString(16)}`)) as {
       word: number;

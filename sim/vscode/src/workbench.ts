@@ -1,12 +1,11 @@
-// The workbench's one live value, and the payloads its windows are drawn from.
+// The debugger's state, named the way the views and the status bar want it.
 //
-// A debugger is three questions at once — where is the pc, what did it just do, and what is the
-// rest of the machine doing — and every window here answers one of them from the same `Report`
-// the adapter pushes on each stop. Keeping the payload builders in one place, free of `vscode`,
-// is also what lets `scripts/*.mjs` render the same windows outside the editor.
+// The adapter publishes one `Report` per stop; this turns it into the three things the editor
+// needs to know: where the pc is and in which region, what the table's device registers say, and
+// which registers the last step changed. It imports nothing from `vscode`, so the scripts that
+// render pages outside the editor use the same functions.
 
 import type { Report, Watch } from "./debug";
-import type { Step, Word } from "./engine";
 import type { Model, Region } from "./model";
 
 /** The architectural names of x0..x31, in the order the register file holds them. */
@@ -32,56 +31,9 @@ export interface Live {
   region: string | null;
 }
 
-/** The signal trace window's payload: the shape of the run, and the console. */
-export interface TracePayload {
-  css: string;
-  steps: Step[];
-  console: string;
-  pc: number;
-  pcHex: string;
-  instr: string;
-  cycles: number;
-  retired: number;
-  halted: number | null;
-  trap: string | null;
-}
-
-export interface RegisterRow {
-  name: string;
-  alias: string;
-  hex: string;
-  /** Different from the value at the previous stop. */
-  changed: boolean;
-}
-
-export interface DeviceRow {
-  region: string;
-  name: string;
-  addressHex: string;
-  hex: string;
-  width: number;
-}
-
-export interface CodeRow {
-  addrHex: string;
-  wordHex: string;
-  text: string;
-  here: boolean;
-}
-
-/** The machine window's payload: the state the editor's panes cannot show side by side. */
-export interface MachinePayload {
-  css: string;
-  live: Live;
-  registers: RegisterRow[];
-  devices: DeviceRow[];
-  code: CodeRow[];
-  console: string;
-}
-
 /**
  * The device registers the table declares. The adapter reads them after every stop, so the
- * editor's variables pane and the machine window show what the machine says, not a transcript.
+ * variables pane and the trace show what the machine says, not a transcript.
  */
 export function watchesOf(model: Model): Watch[] {
   const watches: Watch[] = [];
@@ -132,51 +84,6 @@ export function liveOf(model: Model, report?: Report): Live {
     halted: state.halted,
     trap: state.trap,
     region: regionAt(model, state.pc)?.name ?? null,
-  };
-}
-
-export function traceState(css: string, report?: Report): TracePayload {
-  const state = report?.state;
-  return {
-    css,
-    steps: report?.steps ?? [],
-    console: state?.console ?? "",
-    pc: state?.pc ?? 0,
-    pcHex: state?.pcHex ?? "0x00000000",
-    instr: state?.instr ?? "no session",
-    cycles: state?.cycles ?? 0,
-    retired: state?.retired ?? 0,
-    halted: state?.halted ?? null,
-    trap: state?.trap ?? null,
-  };
-}
-
-export function machinePayload(model: Model, report?: Report): MachinePayload {
-  const state = report?.state;
-  const changed = new Set(report?.changed ?? []);
-  return {
-    css: model.css,
-    live: liveOf(model, report),
-    registers: (state?.regs ?? []).map((value, index) => ({
-      name: `x${index}`,
-      alias: ABI[index] ?? "?",
-      hex: hex32(value),
-      changed: changed.has(index),
-    })),
-    devices: (report?.devices ?? []).map((reading) => ({
-      region: reading.region,
-      name: reading.name,
-      addressHex: reading.addressHex,
-      hex: reading.hex,
-      width: reading.width,
-    })),
-    code: (report?.code ?? []).map((word: Word) => ({
-      addrHex: word.addrHex,
-      wordHex: word.wordHex,
-      text: word.text,
-      here: word.addr === state?.pc,
-    })),
-    console: state?.console ?? "",
   };
 }
 

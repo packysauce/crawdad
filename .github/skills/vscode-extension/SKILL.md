@@ -114,6 +114,15 @@ be the client. This is the only way to prove a debugger works in CI.
 
 ## Traps that cost the most time
 
+- **A panel is the answer to "nothing here can say this".** If the content is a list with columns —
+  regions, clocks, registers, recent instructions — a tree is the native view: collapsible,
+  keyboard-navigable, theme icons, a description column, an editable variables pane. Reach for a
+  webview when the content is a canvas (a waveform, a map drawn to scale) and not before.
+- **A GUI-launched editor has no shell PATH.** `spawn("cargo")` works from a terminal and fails
+  from the Dock, because `~/.cargo/bin` is added by a shell profile; the failure shows up as
+  silently empty trees. Resolve the binary (`$CARGO`, then `~/.cargo/bin`, then PATH).
+- **Even an error page is a webview.** `<pre>${error}</pre>` makes the editor warn that the
+  extension created a webview without a CSP, and that warning is the only trace a reader gets.
 - Registering `<viewId>.focus` yourself: the editor already registers it, so "show the view"
   becomes infinite recursion.
 - Debugging an adapter with a hand-written DAP client that omits `pathFormat` — you will debug a
@@ -121,3 +130,7 @@ be the client. This is the only way to prove a debugger works in CI.
 - Forgetting `sendEvent(new InitializedEvent())`: the session starts and the toolbar never appears.
 - Treating `variablesReference` numbers loosely; they are yours to define, and a collision between
   a scope and a variable container silently returns the wrong pane.
+- **The debug UI is free once the adapter answers.** `output` events make the console live,
+  `exited` makes the toolbar say the exit code, `setVariable` makes the variables editable,
+  `evaluate` by name makes the watch pane work, and `supportsSteppingGranularity` stops "step
+  over" from being a lie on a machine with one kind of step.

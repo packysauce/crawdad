@@ -1,23 +1,22 @@
-// The extension: one container, five views, one debugger.
+// The extension: one container, four trees, one debugger.
 //
-// The container is native: the memory map, the clocks and the roadmap are trees the editor
-// already knows how to draw, and the two things that need a canvas — the machine window and the
-// signal trace — are webviews. The report is a tab, where a wide page belongs.
+// The container is native — the memory map, the clocks, the trace and the roadmap are all trees
+// the editor draws itself — because a panel is the answer to "nothing here can say this", and
+// almost everything here is a list with columns. The debugger is the ROM under the ISA
+// simulator: the variables, the disassembly, the hex viewer and the console come from the
+// editor's own debug UI, driven by the adapter in `debug.ts`.
 //
-// The debugger is the ROM under the ISA simulator, and every view is redrawn from the one
-// `Report` the adapter publishes on each stop, which is why the trace, the registers and the map
-// are never looking at different steps. Nothing here formats a fact or names a colour.
+// Nothing here formats a fact or names a colour.
 
 import * as vscode from "vscode";
 
 import { ClockTree } from "./clocks-tree";
 import { CrawdadSession, type Report } from "./debug";
 import { LayoutTree } from "./layout-tree";
-import { MachineView } from "./machine";
 import { Source, type Model } from "./model";
 import { PlanTree } from "./plan-tree";
 import { openReport, ReportPanel } from "./report";
-import { TraceView } from "./trace";
+import { TraceTree } from "./trace-tree";
 import { liveOf, watchesOf, type Live } from "./workbench";
 
 /** The launch configuration the debugger offers. */
@@ -37,11 +36,10 @@ export function activate(context: vscode.ExtensionContext): void {
   const source = new Source(root ?? process.cwd());
   const layout = new LayoutTree(async () => (await source.load()).model.regions);
   const clockTree = new ClockTree();
+  const trace = new TraceTree();
   const plan = new PlanTree();
-  const trace = new TraceView(context, source);
-  const machine = new MachineView(context, source);
 
-  // `createTreeView` rather than `registerTreeDataProvider` for the two that carry a summary:
+  // `createTreeView` rather than `registerTreeDataProvider` for the views that carry a summary:
   // the header is the page's own tagline, formatted in Rust, not a count assembled here.
   const regions = vscode.window.createTreeView("crawdad.regions", {
     treeDataProvider: layout,
@@ -49,6 +47,10 @@ export function activate(context: vscode.ExtensionContext): void {
   });
   const clocks = vscode.window.createTreeView("crawdad.clocks", {
     treeDataProvider: clockTree,
+    showCollapseAll: true,
+  });
+  const steps = vscode.window.createTreeView("crawdad.trace", {
+    treeDataProvider: trace,
     showCollapseAll: true,
   });
 
@@ -66,16 +68,15 @@ export function activate(context: vscode.ExtensionContext): void {
     const current = liveOf(model, update);
     live = current;
     layout.setLive(current.region ?? undefined);
-    await Promise.all([
-      trace.show(update),
-      machine.show(update),
-      ReportPanel.existing()?.update(current),
-    ]);
+    trace.show(update);
+    steps.description =
+      update === undefined ? undefined : `${update.steps.length} instructions seen`;
+    await ReportPanel.existing()?.update(current);
 
     if (current.active) {
-      status.text = `$(circuit-board) ${current.pcHex} · ${current.retired} instructions`;
+      status.text = `$(debug-alt) ${current.pcHex} · ${current.retired} instructions`;
       status.tooltip = `${current.instr}${current.region === null ? "" : ` · in ${current.region}`}`;
-      status.command = "crawdad.regions.focus";
+      status.command = "workbench.view.debug";
       status.show();
     } else {
       status.hide();
@@ -87,7 +88,6 @@ export function activate(context: vscode.ExtensionContext): void {
     apply(model);
     plan.refresh(model.plan);
     layout.refresh();
-    await ReportPanel.existing()?.refresh(regenerate);
     await push(last);
   };
 
@@ -106,11 +106,10 @@ export function activate(context: vscode.ExtensionContext): void {
     });
 
   context.subscriptions.push(
-    // The container: two canvases, three trees.
-    vscode.window.registerWebviewViewProvider("crawdad.machine", machine),
-    vscode.window.registerWebviewViewProvider("crawdad.signals", trace),
+    // The container: four trees, all native.
     regions,
     clocks,
+    steps,
     vscode.window.registerTreeDataProvider("crawdad.plan", plan),
 
     vscode.commands.registerCommand("crawdad.report", () => {
@@ -137,6 +136,14 @@ export function activate(context: vscode.ExtensionContext): void {
         const { model } = await source.load();
         return new vscode.DebugAdapterInlineImplementation(newSession(model));
       },
+    }),
+
+    // F5 opens the debug view: variables, disassembly and the console are the inspection UI,
+    // and the container is what you read between runs.
+    vscode.debug.onDidStartDebugSession((session) => {
+      if (session.type === "crawdad") {
+        void vscode.commands.executeCommand("workbench.view.debug");
+      }
     }),
 
     // A finished session leaves the views showing why it finished, and the bar empty.

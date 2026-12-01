@@ -105,6 +105,9 @@ assert.equal(initialize.body.supportsInstructionBreakpoints, true);
 assert.equal(initialize.body.supportsReadMemoryRequest, true);
 assert.equal(initialize.body.supportsDisassembleRequest, true);
 assert.equal(initialize.body.supportsRestartRequest, true);
+assert.equal(initialize.body.supportsSetVariable, true);
+assert.equal(initialize.body.supportsSteppingGranularity, true);
+assert.equal(initialize.body.supportsExceptionInfoRequest, true);
 await event("initialized");
 
 send("launch", { stopOnEntry: true });
@@ -144,6 +147,25 @@ assert.deepEqual(
 );
 assert.equal(devices.body.variables[0].value, "0x0000000000000000", "64 bits, at reset");
 
+// A device register by name, so the Watch pane reads the machine and not a copy of it.
+send("evaluate", { expression: "mtime", frameId: 1, context: "repl" });
+const mtime = await response("evaluate");
+assert.equal(mtime.body.result, "0x0000000000000000", "64 bits, at reset");
+
+// The variables pane writes, and x0 is not a register.
+send("setVariable", { variablesReference: registersScope.variablesReference, name: "x5 · t0", value: "0x2a" });
+const wrote = await response("setVariable");
+assert.equal(wrote.success, true, wrote.message);
+assert.equal(wrote.body.value, "0x0000002a");
+send("variables", { variablesReference: registersScope.variablesReference });
+const after = await response("variables");
+assert.equal(after.body.variables[5].value, "0x0000002a", "the machine took the write");
+
+// Not trapping, so there is nothing to describe.
+send("exceptionInfo", { threadId: 1 });
+const noTrap = await response("exceptionInfo");
+assert.equal(noTrap.success, false, "a running machine has no exception to describe");
+
 send("evaluate", { expression: "mem[0x0]", frameId: 1, context: "repl" });
 const peek = await response("evaluate");
 assert.equal(peek.body.result, "0x800000b7", "the first instruction word");
@@ -178,6 +200,12 @@ assert.equal(reports.at(-1).code[0].addrHex, "0x00000004", "the code window star
 // Continue to the halt: the ROM writes `Hi\n` and stops with zero.
 send("continue", { threadId: 1 });
 await response("continue");
+// The program\x27s console writes come out as output, and the halt is an exit with a code.
+const printed = await event("output");
+assert.equal(printed.body.category, "console");
+assert.ok(printed.body.output.includes("Hi"), printed.body.output);
+const exited = await event("exited");
+assert.equal(exited.body.exitCode, 0);
 const exit = await event("stopped");
 assert.equal(exit.body.reason, "exited");
 const final = reports.at(-1);

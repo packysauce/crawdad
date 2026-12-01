@@ -75,11 +75,9 @@ ui:         ## the window's components, headless: proves the machine view draws 
 
 vscode:     ## the extension: compile, check the manifest, drive the debugger, render the windows
 	cd sim/vscode && npx tsc -p tsconfig.json && npx tsc -p tsconfig.app.json \
-	  && npx tsc -p tsconfig.ir.json && npx tsc -p tsconfig.machine.json \
-	  && npx tsc -p tsconfig.trace.json \
+	  && npx tsc -p tsconfig.ir.json \
 	  && node scripts/check.mjs && node scripts/activate.mjs && node scripts/dap-check.mjs \
-	  && node scripts/preview.mjs --dark && node scripts/trace.mjs --dark \
-	  && node scripts/machine.mjs --dark
+	  && node scripts/preview.mjs --dark
 
 bitstream:  ## Quartus in a container -> .sof -> .rbf -> bitstream.rbf_r
 	./platform/quartus.sh

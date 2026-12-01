@@ -5,8 +5,10 @@
 // breakpoint is an address — which is exactly what a machine with a ROM and no loader has.
 
 import {
+  ExitedEvent,
   InitializedEvent,
   LoggingDebugSession,
+  OutputEvent,
   Scope,
   Source,
   StackFrame,
@@ -79,6 +81,10 @@ export class CrawdadSession extends LoggingDebugSession {
   private budget = 10_000;
   /** The register file at the previous stop, so a change is visible rather than inferred. */
   private previous: number[] = [];
+  /** Console characters already sent, so only the new ones are output again. */
+  private emitted = 0;
+  /** The exit is announced once; a halted machine answers every step with the same state. */
+  private exited = false;
 
   constructor(private readonly hooks: SessionHooks) {
     super("crawdad-dap.log");
@@ -98,6 +104,11 @@ export class CrawdadSession extends LoggingDebugSession {
       supportsInstructionBreakpoints: true,
       supportsReadMemoryRequest: true,
       supportsDisassembleRequest: true,
+      supportsSetVariable: true,
+      // The only granularity this machine has is the instruction; saying so puts the control in
+      // the toolbar and stops "step over" from being a lie.
+      supportsSteppingGranularity: true,
+      supportsExceptionInfoRequest: true,
       supportsSingleThreadExecutionRequests: false,
     };
     this.sendResponse(response);
@@ -113,8 +124,10 @@ export class CrawdadSession extends LoggingDebugSession {
       this.breakpoints = new Set(args.breakpoints ?? []);
       this.budget = args.budget ?? 10_000;
       this.state = await this.engine.reset();
-      // The entry state is the baseline: nothing has changed yet.
+      // The entry state is the baseline: nothing has changed, nothing said, not exited.
       this.previous = [...this.state.regs];
+      this.emitted = 0;
+      this.exited = false;
       await this.publish();
       this.sendResponse(response);
       if (args.stopOnEntry ?? true) {
@@ -136,6 +149,8 @@ export class CrawdadSession extends LoggingDebugSession {
     try {
       this.state = await engine.reset();
       this.previous = [...this.state.regs];
+      this.emitted = 0;
+      this.exited = false;
       this.stopRequested = false;
       await this.publish();
       this.sendResponse(response);
@@ -331,11 +346,22 @@ export class CrawdadSession extends LoggingDebugSession {
     const register = /^x(\d{1,2})$/.exec(text);
     if (register !== null) {
       const value = state.regs[Number(register[1])] ?? 0;
-      this.answer(response, `0x${value.toString(16).padStart(8, "0")}`, value);
+      this.answer(response, hex32(value), value);
       return;
     }
     if (text === "pc") {
       this.answer(response, state.pcHex, state.pc);
+      return;
+    }
+
+    // A device register the table declares, by name — so `mtime` in the Watch pane reads the
+    // machine instead of a copy of it. The value is the device's own formatting, not a number.
+    const watch = this.hooks.watches.find(
+      (candidate) => candidate.name === text || `${candidate.region}.${candidate.name}` === text,
+    );
+    if (watch !== undefined) {
+      response.body = { result: await this.reading(watch), type: "device", variablesReference: 0 };
+      this.sendResponse(response);
       return;
     }
 
@@ -392,6 +418,56 @@ export class CrawdadSession extends LoggingDebugSession {
     } catch (error) {
       this.sendErrorResponse(response, 1005, String(error));
     }
+  }
+
+  /** Write a register. The variables pane makes every name editable, so the write is honoured. */
+  protected async setVariableRequest(
+    response: DebugProtocol.SetVariableResponse,
+    args: DebugProtocol.SetVariableArguments,
+  ): Promise<void> {
+    const engine = this.engine;
+    if (engine === undefined) {
+      this.sendErrorResponse(response, 1002, "no session");
+      return;
+    }
+    if (args.variablesReference !== REGISTER) {
+      this.sendErrorResponse(response, 1007, "crawdad: only the register file can be written");
+      return;
+    }
+    const register = /^x(\d{1,2})/.exec(args.name);
+    const value = Number(args.value.trim());
+    if (register === null || !Number.isFinite(value)) {
+      this.sendErrorResponse(response, 1008, `crawdad: cannot write ${args.name} = ${args.value}`);
+      return;
+    }
+    const index = Number(register[1]);
+    try {
+      this.state = await engine.set(index, value >>> 0);
+      response.body = { value: hex32(this.state.regs[index] ?? 0) };
+      this.sendResponse(response);
+      await this.publish();
+    } catch (error) {
+      this.sendErrorResponse(response, 1005, String(error));
+    }
+  }
+
+  /** What trapped, for the editor's exception pane. There is exactly one kind: a trap. */
+  protected exceptionInfoRequest(
+    response: DebugProtocol.ExceptionInfoResponse,
+    _args: DebugProtocol.ExceptionInfoArguments,
+  ): void {
+    const trap = this.state?.trap;
+    if (trap === null || trap === undefined) {
+      this.sendErrorResponse(response, 1009, "crawdad: the machine is not trapping");
+      return;
+    }
+    response.body = {
+      exceptionId: "trap",
+      description: trap,
+      breakMode: "always",
+      details: { message: trap, typeName: "Trap" },
+    };
+    this.sendResponse(response);
   }
 
   protected pauseRequest(response: DebugProtocol.PauseResponse): void {
@@ -452,7 +528,17 @@ export class CrawdadSession extends LoggingDebugSession {
   }
 
   private stopped(reason: string): void {
-    this.sendEvent(new StoppedEvent(reason, 1));
+    // The machine stopping *is* the exit: tell the editor the code before the stop, so the
+    // console and the toolbar say "exited with 0" instead of "paused".
+    if (reason === "exited" && this.state?.halted !== null && this.state?.halted !== undefined) {
+      if (!this.exited) {
+        this.exited = true;
+        this.sendEvent(new ExitedEvent(this.state.halted));
+      }
+    }
+    const stopped = new StoppedEvent(reason, 1);
+    (stopped.body as DebugProtocol.StoppedEvent["body"]).allThreadsStopped = true;
+    this.sendEvent(stopped);
   }
 
   /** One device register, read the way the device answers: 32 bits, or two words for 64. */
@@ -486,6 +572,12 @@ export class CrawdadSession extends LoggingDebugSession {
       return;
     }
     const state = this.state;
+    // The console is output, so it leaves as output: the Debug Console shows a program print
+    // as it happens instead of an array re-read on every stop.
+    if (state.console.length > this.emitted) {
+      this.sendEvent(new OutputEvent(state.console.slice(this.emitted), "console"));
+      this.emitted = state.console.length;
+    }
     try {
       this.steps = (await this.engine.trace()).steps;
     } catch {
