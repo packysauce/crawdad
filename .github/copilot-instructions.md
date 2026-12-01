@@ -19,6 +19,12 @@
 - Every layer gets a harness that does not need the layer above it.
 - Prove claims with the smallest command: `make verify` for unit layers, `make sim` for the
   whole core.
+- Every bench includes `riscv/verify/trace.vh` and reports through it: `trace_begin`,
+  `trace_case(what, a, b, got, want)`, `trace_end`. `+VERBOSE` prints every case and
+  `+TRACEFILE=<path>` writes them for `soc trace <path>`. Field offsets come from a generated
+  include, never a hand-sliced range.
+- No Python. Host tools are subcommands of the generator (`soc sanitize|hoist|pads|ppm2png|field|
+  trace`), so the repository is one language; `riscv/soc/src/text.rs` says why each survives.
 - The kernel has no global allocator, so anything reachable from it must not pull in `isa`'s text
   path (`String`, `Display`). Gate such items behind `feature = "std"`, as `rom.rs` does: the
   failure is `no global memory allocator found` at kernel link time, not a warning.

@@ -43,8 +43,25 @@ A state machine is a `struct` of state + one pure `fn step(c) -> C` + one `reg(c
   `error: Type of expression is not fully known`.
 - **`#[no_mangle]` matters.** Without it a module is named `\pocket_spade::machine::region_bases`
   and Quartus 22.1 truncates at the `#`. `platform/build.sh` runs
-  `tools/sanitize_verilog.py` for the rest.
+  `soc sanitize` for the rest.
+- **Arithmetic widens.** `a + b` and `a - b` on `uint<32>` infer `uint<33>`; `+.` and `-.` stay
+  in the width. The same goes for `a << s` — the shift is one bit wider than the left operand, so
+  every shifted arm needs `trunc` back to the word.
+- **`as` does not change signedness.** `uint<32> as int<32>` is a type error, so signed operators
+  are built unsigned: `slt` flips the sign bit before comparing, `sra` shifts down and ORs
+  `0xFFFF_FFFF -. (0xFFFF_FFFF >> s)` — which also avoids a shift by thirty-two.
+- **`<<` wants both operands at one width.** Shift by `b & 0x1F` kept at `uint<32>`, not by a
+  `uint<5>` amount.
 - **Generic entities** use turbofish with `$`: `inst dp_bram::<13, uint<32>, 4096>$(clk, clk)`.
+
+## In the testbench, not the language
+
+- **`array[i][3:0]` on an unpacked array of parameters is silently zero in iverilog.** A bench that
+  part-selects a vector element gets zeros, every case takes the first arm, and the results look
+  like a broken module. Emit the column at its own width (`localparam [3:0] OP [...]`) or a
+  `reg`, rather than part-selecting.
+- **A trailing comma in an unpacked `'{...}` literal is a syntax error.** Build the list by
+  joining, so the comma belongs to the separator and not to the last element.
 
 ## Block RAM
 

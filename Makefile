@@ -50,7 +50,7 @@ verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SD
 	$(ISA) test --quiet --manifest-path $(ISA_CRATE)
 	$(HAL) test --quiet --manifest-path $(HAL_CRATE)
 	$(HAL) test --quiet --features clock-trace --manifest-path $(HAL_CRATE)
-	$(SOC) test --quiet --lib --manifest-path $(SOC_CRATE)
+	$(SOC) test --quiet --lib --bins --manifest-path $(SOC_CRATE)
 	$(SOC) run --quiet --manifest-path $(SOC_CRATE) -- --check
 	$(SOC) build --quiet --lib --no-default-features --target $(KERNEL_TARGET) --manifest-path $(SOC_CRATE)
 	./riscv/verify/run.sh

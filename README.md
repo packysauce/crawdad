@@ -47,11 +47,7 @@ Inside them:
 | `platform/build.sh` | `swim build` + copy generated Verilog into the Quartus project |
 | `platform/quartus.sh` | Quartus in an amd64 container, then `.sof` -> `.rbf` -> `bitstream.rbf_r` |
 | `platform/package.sh` | assemble the SD card folder and zip it |
-| `tools/sanitize_verilog.py` | flattens Spade's escaped Verilog identifiers — Quartus 22.1 truncates them at the `#` |
-| `tools/export_placement.tcl` | dump `name -> chip coordinates` from Quartus' chip database |
-| `tools/export_wires.py` | rebuild the net graph from the post-fit VQM |
-| `tools/parse_routes.py` | turn a Mistral `.bt` decompile into routable paths |
-| `tools/build_mistral.sh` | build `mistral-cv` in a Linux container (it does not build on macOS) |
+| `riscv/soc/src/text.rs` | the host tools: `sanitize` (Spade's escaped identifiers, flattened for Quartus 22.1), `hoist` and `pads` (vendor RTL, made palatable to iverilog), `ppm2png` |
 
 ## Scripts
 
@@ -112,8 +108,8 @@ Three things make this work without hardware:
 
 - `platform/sim/quartus_stubs.v` — behavioural stand-ins for `altera_pll`, `altsyncram`,
   `altddio_bidir` and `altddio_out`. Not vendor models, no timing meaning.
-- `platform/sim/hoist_decls.py` — Quartus accepts signals used before they are declared, iverilog does
-  not, so patched copies are generated under `platform/sim/build/` instead of editing vendor RTL.
+- `soc hoist` — Quartus accepts signals used before they are declared, iverilog does not, so patched
+  copies are generated under `platform/sim/build/` instead of editing vendor RTL.
 - `force top.ic.reset_n` — the core's reset is released by a host command over the bridge, and
   there is no host in a testbench, so the harness asserts it directly.
 
@@ -145,37 +141,29 @@ real synthesizable RTL, not just simulatable.
   0 errors.
 - **Spade's escaped identifiers break Quartus**: it emits modules named
   `\core::ops::impl#76::wrapping_add[1539]`, and Quartus truncates the name at the `#`,
-  producing "instantiates undefined entity core" errors. `tools/sanitize_verilog.py`
-  rewrites every escaped identifier to a plain `sp_*` name in both definitions and
-  references; `platform/build.sh` always runs it. Simulation still passes after sanitising.
+  producing "instantiates undefined entity core" errors. `soc sanitize` rewrites every escaped
+  identifier to a plain `sp_*` name in both definitions and references; `platform/build.sh` always
+  runs it. Simulation still passes after sanitising.
 - Spade emits `(* src = ... *)` attributes Quartus ignores (warning 10335, harmless).
 - The Pocket needs the bitstream bit-reversed — that's the `pf reverse` step producing
   `bitstream.rbf_r`.
 
-## 3D views of the placed design
+## What the fit and the bitstream showed
 
-`docs/04-floorplan.html` and `docs/05-wires.html` render the real fit as a 3D skyline: one column
-per placement site, height = how many cells landed there, orange = cells generated from
-`riscv/src/main.spade`. `05-wires.html` adds the net graph as arcs.
+Two experiments, run once with throwaway scripts that have since been deleted; the findings are
+what survived, because they are the part worth keeping.
 
-Data comes straight out of Quartus' chip database, no bitstream reverse engineering:
+**The placed design.** `docs/04-floorplan.html` and `docs/05-wires.html` draw the real fit as a
+3D skyline — one column per placement site, height = how many cells landed there, orange = cells
+generated from Spade. The data came straight from Quartus' chip database (`quartus_cdb -t
+<export.tcl>` for `name -> chip coordinates`, `quartus_cdb ap_core --vqm=ap_core.vqm` for the
+post-fit netlist), joined on cell name. VQM names cells with Quartus' suffixes (`~I`,
+`~feeder_I`, `~DUPLICATE_I`) and a hierarchy prefix while Chip Planner reports bare short names;
+peeling both until the name resolves took the join from 55% to 100% of logic cells.
 
-```sh
-cd platform/pocket/src/fpga && ROOT=../../../..   # the scripts live at the repo root
-# placement: name -> chip coordinates (read_netlist must run before get_nodes)
-quartus_cdb -t $ROOT/tools/export_placement.tcl      # -> nodes.csv
-# connectivity: post-fit netlist, cell -> net
-quartus_cdb ap_core --vqm=ap_core.vqm
-python3 $ROOT/tools/export_wires.py nodes.csv ap_core.vqm wires.json
-```
-
-The VQM names cells with Quartus' suffixes (`~I`, `~feeder_I`, `~DUPLICATE_I`) plus a hierarchy
-prefix, while Chip Planner reports bare short names — `tools/export_wires.py` peels both until the
-name resolves, which takes the join from 55% to 100% of logic cells.
-
-What these views are not: the arcs are **logical nets** (cell to cell), drawn as idealized curves.
-The physical routing — which wire segments and muxes actually carry them — is not in the netlist,
-and there is no public routing model for this chip, so a true routing view needs Mistral to grow up.
+The arcs there are **logical nets** (cell to cell), drawn as idealized curves. Physical routing —
+which wire segments and muxes actually carry them — is not in the netlist, and there is no public
+routing model for this chip.
 
 ## Decoding the bitstream (Mistral)
 
@@ -187,13 +175,15 @@ model table.
 git clone https://github.com/Ravenslofty/mistral
 # build in Linux: libmistral embeds generated blobs with `ld -r -b binary`, which macOS ld rejects
 docker run --rm -v "$PWD:/src" -w /src debian:bookworm-slim bash -lc \
-  "apt-get update -qq && apt-get install -y -qq build-essential cmake python3 liblzma-dev && \
+  "apt-get update -qq && apt-get install -y -qq build-essential cmake liblzma-dev && \
    cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8"
 
 ./build/mistral-cv/mistral-cv models                      # find your part
 ./build/mistral-cv/mistral-cv decomp 5CEBA4F23C8 ap_core.rbf ap_core.bt
-python3 tools/parse_routes.py ap_core.bt routes.json      # chains -> paths
 ```
+
+The `r` chains in that `.bt` are the routing resources; walking them gives complete block-to-block
+paths at real tile coordinates.
 
 What comes back from this design (788,224 byte bitstream):
 
@@ -203,8 +193,8 @@ What comes back from this design (788,224 byte bitstream):
 | `s` | 7,088 | block mux / clock-select settings |
 | `i` | 484 | programmable inverters |
 
-Chained, the `r` lines become **2,608 complete block-to-block paths totalling 6,381 hops** — the
-real wire resources, at real tile coordinates. `docs/06-routing.html` draws them.
+Chained, the `r` lines become **2,608 complete block-to-block paths totalling 6,381 hops**.
+`docs/06-routing.html` draws them.
 
 Mistral is honest about its gaps: LAB clock/enable/clear routing, MLAB ram/rom modes, and the DSP
 and M10K port mapping are still unknown, so this is a good map, not a complete one.

@@ -21,3 +21,9 @@ default = ["std"]
 [dependencies]
 hal = { path = "../../os/hal" }
 isa = { path = "../isa" }
+
+# The Spade parser, at the revision `riscv/swim.lock` builds the hardware with — so the generated
+# Spade is checked by the same grammar the compiler uses. Dev-only: nothing a kernel links against
+# depends on a compiler. `tests::the_revision_matches_swim_lock` keeps the two in step.
+[dev-dependencies]
+spade-parser = { git = "https://gitlab.com/spade-lang/spade.git", rev = "177e5c46058a50d51659a487916ffefae8ac23c9" }

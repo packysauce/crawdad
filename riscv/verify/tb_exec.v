@@ -9,8 +9,9 @@
 // The register file lives here for now — it is the harness's, not the core's — and it keeps x0
 // at zero the way the hardware will.
 //
-// +VERBOSE prints a line per instruction.
+// +VERBOSE prints a line per instruction; +TRACEFILE=<path> records every check.
 `include "../bench/exec_vectors.vh"
+`include "trace.vh"
 
 module tb_exec;
     reg  [31:0] word = 0;
@@ -27,12 +28,10 @@ module tb_exec;
     reg        writes;
     reg [31:0] value;
 
-    integer errors = 0;
     integer i;
-    reg verbose;
 
     initial begin
-        verbose = $test$plusargs("VERBOSE");
+        trace_begin("exec");
         for (i = 0; i < 32; i = i + 1) regs[i] = 32'h0;
 
         for (i = 0; i < EXEC_WORDS; i = i + 1) begin
@@ -47,34 +46,21 @@ module tb_exec;
             rd_index = out[EXEC_RD_MSB:EXEC_RD_LSB];
             value   = out[EXEC_VALUE_MSB:EXEC_VALUE_LSB];
 
-            if (verbose)
+            if (trace_verbose)
                 $display("  %08x pc=%0d rd=x%0d <= %08x next=%0d %s",
                          word, pc, rd_index, value, next_pc, writes ? "writes" : "retires");
 
-            if (next_pc !== pc + 4) begin
-                errors = errors + 1;
-                $display("FAIL word %0d: next was %0d, expected %0d", i, next_pc, pc + 4);
-            end
+            trace_case("next", i, pc, next_pc, pc + 4);
             if (writes) begin
                 if (rd_index != 0) regs[rd_index] = value;
             end
             regs[0] = 32'h0;
         end
 
-        for (i = 0; i < 32; i = i + 1) begin
-            if (regs[i] !== EXEC_WANT[i]) begin
-                errors = errors + 1;
-                $display("FAIL x%0d = %08x, the simulator ends with %08x",
-                         i, regs[i], EXEC_WANT[i]);
-            end
-        end
+        for (i = 0; i < 32; i = i + 1)
+            trace_case("reg", i, 0, regs[i], EXEC_WANT[i]);
 
-        if (errors == 0) begin
-            $display("--- %0d instructions, 32 registers", EXEC_WORDS);
-            $display("RESULT: PASS - the generated core ends where the simulator does");
-        end else begin
-            $display("RESULT: FAIL - %0d disagreements", errors);
-        end
+        trace_end("the generated core ends where the simulator does");
         $finish;
     end
 endmodule

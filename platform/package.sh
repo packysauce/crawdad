@@ -9,8 +9,9 @@ cd "$(dirname "$0")/.."
 CORE=platform/pocket
 
 NAME="Packy.SpadeTest"
-VERSION="$(python3 -c "import json;print(json.load(open('$CORE/core.json'))['core']['metadata']['version'])")"
-DATE="$(python3 -c "import json;print(json.load(open('$CORE/core.json'))['core']['metadata']['date_release'])")"
+SOC="cargo run --quiet --manifest-path riscv/soc/Cargo.toml --"
+VERSION="$($SOC field "$CORE/core.json" version)"
+DATE="$($SOC field "$CORE/core.json" date_release)"
 ZIP="${NAME}_${VERSION}_${DATE}.zip"
 
 rm -rf pkg && mkdir -p "pkg/Cores/$NAME" "pkg/Cores/$NAME/assets" pkg/Platforms/_images
