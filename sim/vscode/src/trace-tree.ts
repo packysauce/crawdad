@@ -13,8 +13,8 @@ import * as vscode from "vscode";
 import type { Report } from "./debug";
 import type { Step } from "./engine";
 
-/** How many instructions the window keeps. A window, not a log. */
-const RECENT = 16;
+/** How many instructions the window keeps. The panel is wide, so the window is wider. */
+const RECENT = 40;
 
 type Entry =
   | { kind: "console"; lines: string[] }

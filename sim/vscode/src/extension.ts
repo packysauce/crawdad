@@ -1,12 +1,14 @@
-// The extension: one container, four trees, one debugger.
+// The extension: one container, the manifest's worth of commands, one debugger.
 //
-// The container is native — the memory map, the clocks, the trace and the roadmap are all trees
-// the editor draws itself — because a panel is the answer to "nothing here can say this", and
-// almost everything here is a list with columns. The debugger is the ROM under the ISA
-// simulator: the variables, the disassembly, the hex viewer and the console come from the
-// editor's own debug UI, driven by the adapter in `debug.ts`.
+// The container is native — memory map, clocks, trace and roadmap are all trees the editor draws
+// itself — because a panel is the answer to "nothing here can say this", and everything here is a
+// list with columns. The debugger is the ROM under the ISA simulator: the variables, the
+// disassembly, the hex viewer and the console come from the editor's own debug UI, driven by the
+// adapter in `debug.ts`.
 //
-// Nothing here formats a fact or names a colour.
+// Registration goes through `registry.ts`, which walks `package.json` and refuses to start when
+// the manifest and the implementations disagree. So this file names what exists once, next to the
+// thing that implements it, and nothing here formats a fact or names a colour.
 
 import * as vscode from "vscode";
 
@@ -15,6 +17,7 @@ import { CrawdadSession, type Report } from "./debug";
 import { LayoutTree } from "./layout-tree";
 import { Source, type Model } from "./model";
 import { PlanTree } from "./plan-tree";
+import { registerAll } from "./registry";
 import { openReport, ReportPanel } from "./report";
 import { TraceTree } from "./trace-tree";
 import { openTutorial } from "./tutorial";
@@ -40,21 +43,6 @@ export function activate(context: vscode.ExtensionContext): void {
   const trace = new TraceTree();
   const plan = new PlanTree();
 
-  // `createTreeView` rather than `registerTreeDataProvider` for the views that carry a summary:
-  // the header is the page's own tagline, formatted in Rust, not a count assembled here.
-  const regions = vscode.window.createTreeView("crawdad.regions", {
-    treeDataProvider: layout,
-    showCollapseAll: true,
-  });
-  const clocks = vscode.window.createTreeView("crawdad.clocks", {
-    treeDataProvider: clockTree,
-    showCollapseAll: true,
-  });
-  const steps = vscode.window.createTreeView("crawdad.trace", {
-    treeDataProvider: trace,
-    showCollapseAll: true,
-  });
-
   /** The last thing the debugger published, so a model refresh does not blank the views. */
   let last: Report | undefined;
   let live: Live | undefined;
@@ -70,7 +58,7 @@ export function activate(context: vscode.ExtensionContext): void {
     live = current;
     layout.setLive(current.region ?? undefined);
     trace.show(update);
-    steps.description =
+    tree("crawdad.trace").description =
       update === undefined ? undefined : `${update.steps.length} instructions seen`;
     await ReportPanel.existing()?.update(current);
 
@@ -94,7 +82,8 @@ export function activate(context: vscode.ExtensionContext): void {
 
   /** The static side of the container: what the table says, before anything runs. */
   const apply = (model: Model): void => {
-    regions.description = model.tagline;
+    // The header is the page's own tagline, formatted in Rust, not a count assembled here.
+    tree("crawdad.regions").description = model.tagline;
     clockTree.refresh(model.clocks, model.interrupts);
   };
 
@@ -106,30 +95,46 @@ export function activate(context: vscode.ExtensionContext): void {
       watches: watchesOf(model),
     });
 
+  // Everything the manifest promises, and the one place each promise is kept.
+  const registered = registerAll(context, {
+    commands: {
+      "crawdad.report": () => {
+        openReport(context, source, live);
+      },
+      "crawdad.refresh": () => refresh(true),
+      "crawdad.region.copy": async (address?: string) => {
+        if (address !== undefined) {
+          await vscode.env.clipboard.writeText(address);
+          void vscode.window.setStatusBarMessage(`Crawdad: copied ${address}`, 2000);
+        }
+      },
+      "crawdad.debug.start": async () => {
+        const folder = vscode.workspace.workspaceFolders?.[0];
+        await vscode.debug.startDebugging(folder, LAUNCH);
+      },
+      "crawdad.tutorial": () => openTutorial(context),
+    },
+    trees: {
+      "crawdad.regions": layout,
+      "crawdad.clocks": clockTree,
+      "crawdad.trace": trace,
+      "crawdad.plan": plan,
+    },
+    webviews: {},
+  });
+
+  const tree = (id: string): vscode.TreeView<unknown> => {
+    const view = registered.trees.get(id);
+    if (view === undefined) {
+      throw new Error(`crawdad: no tree view ${id}`);
+    }
+    return view;
+  };
+
   context.subscriptions.push(
-    // The container: four trees, all native.
-    regions,
-    clocks,
-    steps,
-    vscode.window.registerTreeDataProvider("crawdad.plan", plan),
+    ...registered.disposables,
 
-    vscode.commands.registerCommand("crawdad.report", () => {
-      openReport(context, source, live);
-    }),
-    vscode.commands.registerCommand("crawdad.refresh", () => refresh(true)),
-    vscode.commands.registerCommand("crawdad.tutorial", () => openTutorial(context)),
-    vscode.commands.registerCommand("crawdad.region.copy", async (address?: string) => {
-      if (address !== undefined) {
-        await vscode.env.clipboard.writeText(address);
-        void vscode.window.setStatusBarMessage(`Crawdad: copied ${address}`, 2000);
-      }
-    }),
-    vscode.commands.registerCommand("crawdad.debug.start", async () => {
-      const folder = vscode.workspace.workspaceFolders?.[0];
-      await vscode.debug.startDebugging(folder, LAUNCH);
-    }),
-
-    // The debugger: a type, a launch config, and an adapter that lives in this process.
+    // The debugger is not a contribution: a type, a launch config, and an adapter in-process.
     vscode.debug.registerDebugConfigurationProvider("crawdad", {
       provideDebugConfigurations: () => [LAUNCH],
     }),

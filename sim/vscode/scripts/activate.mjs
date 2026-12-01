@@ -68,5 +68,28 @@ assert.ok(descriptor.implementation !== undefined, "the descriptor carries a ses
 descriptor.implementation.dispose();
 
 assert.ok(context.subscriptions.length >= 10, "every disposable is owned by the extension");
-console.log(`activate: ok (${record.commands.length} commands, ${record.views.length + record.trees.length} views)`);
+
+// Count before the drift simulation below registers a few throwaway views.
+const contributedCount = record.views.length + record.trees.length;
+
+// The inventory runs both ways, so neither half can drift quietly.
+const { registerAll } = await import(join(extension, "out", "registry.js"));
+assert.throws(
+  () => registerAll(context, { commands: {}, trees: {}, webviews: {} }),
+  /crawdad\.regions is contributed as a tree with no provider/,
+  "refuses a contribution with no implementation",
+);
+
+const noop = () => {};
+const viewIds = Object.values(contributed.views).flat().map((view) => view.id);
+const handlers = Object.fromEntries(contributed.commands.map((command) => [command.command, noop]));
+const providers = Object.fromEntries(viewIds.map((id) => [id, { getChildren: () => [], getTreeItem: () => ({}) }]));
+providers["crawdad.ghost"] = { getChildren: () => [], getTreeItem: () => ({}) };
+assert.throws(
+  () => registerAll(context, { commands: handlers, trees: providers, webviews: {} }),
+  /crawdad\.ghost has a provider but is not contributed/,
+  "refuses an implementation nothing asked for",
+);
+
+console.log(`activate: ok (${record.commands.length} commands, ${contributedCount} views)`);
 process.exit(0);

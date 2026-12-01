@@ -141,16 +141,15 @@ assert.ok(
 const pkg = JSON.parse(await read("package.json"));
 const entry = await read("src/extension.ts");
 
-const contributedCommands = pkg.contributes.commands.map((command) => command.command).sort();
-const registered = [...entry.matchAll(/registerCommand\("([^"]+)"/g)].map((m) => m[1]).sort();
-assert.deepEqual(registered, contributedCommands, "contributed commands match the registered ones");
-
+// Who registers what is no longer a text question: `registry.ts` walks this manifest at
+// activation and throws if a contribution has no implementation (or the reverse), and
+// `activate.mjs` runs it. What is left here is the manifest itself: unique ids, real containers,
+// and no webview where a tree belongs.
 const views = Object.values(pkg.contributes.views).flat();
-const registeredViews = [
-  ...[...entry.matchAll(/register(?:WebviewViewProvider|TreeDataProvider)\("([^"]+)"/g)].map((m) => m[1]),
-  ...[...entry.matchAll(/createTreeView\("([^"]+)"/g)].map((m) => m[1]),
-].sort();
-assert.deepEqual(registeredViews, views.map((view) => view.id).sort(), "contributed views match the providers");
+const ids = views.map((view) => view.id);
+assert.equal(new Set(ids).size, ids.length, "view ids are unique");
+const commands = pkg.contributes.commands.map((command) => command.command);
+assert.equal(new Set(commands).size, commands.length, "command ids are unique");
 
 // The container is native: a view with a `type` is a webview, and the sidebar is trees.
 const panels = views.filter((view) => view.type !== undefined).map((view) => view.id);
@@ -178,7 +177,7 @@ const walkthroughs = pkg.contributes.walkthroughs ?? [];
 assert.ok(walkthroughs.length > 0, "the tutorial is contributed");
 
 const known = (command) =>
-  contributedCommands.includes(command) ||
+  commands.includes(command) ||
   command.startsWith("workbench.") ||
   command.startsWith("editor.");
 
