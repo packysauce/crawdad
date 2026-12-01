@@ -40,7 +40,7 @@ Inside them:
 | `os/hal/` | the seam between kernel and machine: the slots a machine fills and the platform it seals |
 | `riscv/soc/src/consts.rs` | generated: the same table as constants, which the kernel links against (`soc::CONSOLE_BASE`) |
 | `riscv/swim.toml` | Spade build config |
-| `riscv/vendor/picorv32/` | the CPU, to be imported as a black box into the Spade top |
+| `riscv/src/core.spade` | the CPU: RV32IM with Zicsr and traps, in Spade, diffed against `riscv/isa` |
 | `riscv/verify/` | iverilog testbenches: video timing diff, SDRAM timing model |
 | `platform/pocket/` | Analogue `open-fpga/core-template` @ `da3a021` (core JSONs, APF framework, Quartus project) |
 | `platform/sim/` | whole-core simulation: APF + `core_top` + the Spade blocks |
@@ -208,9 +208,9 @@ see `LICENSE-COMMERCIAL.md` for the tiers, which include a small-business rate a
 contributors.
 
 Not OSI open source, and deliberately so: the noncommercial field-of-use restriction is the point.
-Two pieces are vendored rather than mine and keep their own terms — `riscv/vendor/picorv32/` is
-ISC, and the Spade toolchain that compiles `riscv/src` is EUPL-1.2 (the generated Verilog is
-output, not a derivative of the compiler).
+The Spade toolchain that compiles `riscv/src` is vendored and keeps its own terms: EUPL-1.2 (the
+generated Verilog is output, not a derivative of the compiler). Nothing else is vendored — the CPU
+used to be, and now it is `riscv/src/core.spade`.
 
 ## Installing on the Pocket
 

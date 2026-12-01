@@ -6,5 +6,5 @@ cd "$(dirname "$0")/.."
   export PATH="$HOME/.local/share/swim/bin/oss-cad-suite/bin:$PATH"
 swim build
 cd verify
-iverilog -g2012 -I ../hdl -o sim_isa tb_isa.v ../hdl/picorv32_core.v ../vendor/picorv32/picorv32.v ../build/spade.sv
+iverilog -g2012 -I ../hdl -o sim_isa tb_isa.v ../build/spade.sv
 vvp sim_isa

@@ -11,7 +11,7 @@ What follows is the record of what is built, and what each slice proved when it 
 
 - Spade video generator, cycle-identical to Analogue's timing; `make verify` passes
 - full pipeline: Spade → Verilog → Quartus (container) → `.rbf` → `pf reverse` → SD zip
-- 483 / 18,480 ALMs, 785 registers, timing closed with 5.9 ns slack
+- 507 / 18,480 ALMs, 799 registers, timing closed with 5.85 ns slack — on our own core
 - placed core, nets and real routed wires visible in `docs/`
 - devcontainer: rust + riscv target, spade, oss-cad-suite, qemu, pf — `make build|verify|sim`
 
@@ -49,17 +49,12 @@ that also generates the RTL and the docs.
 ## risks, in the order they will bite
 
 1. **No console until slice 2** — every bug before that is invisible.
-2. **The seam with vendor Verilog** — picorv32's memory protocol is ready/valid, our bus is not;
-   match one to the other before adding a second master.
+2. ~~**The seam with vendor Verilog**~~ — closed: the vendor core is gone, and the seam it taught
+   us is now the core's own `valid/ready` request.
 3. **SDRAM under real traffic** — refresh plus bank timing under a CPU's access pattern.
-4. **The core's traps are not the ISA's traps** — `riscv/hdl/picorv32_core.v` fixes
-   `PROGADDR_IRQ` at `0x10` and returns with `retirq` and the Q-register masks
-   (`getq`/`setq`/`maskirq`), which are picorv32's own extension rather than Zicsr. There is no
-   `mtvec`, no `mstatus`, no `mret` in the core, and `COMPRESSED_ISA(0)` means it does not decode
-   `C` either. The table and the ISA simulator model the standard side, so the two disagree below
-   the kernel: the trap rung cannot be written as "mtvec and mie in assembly" against the machine
-   as built. Either the kernel is written to the vendor's model (and the simulator grows that
-   extension as rows), or the core gains a standard trap path, or the translation becomes a few
-   lines of our own Spade between the two. Decide before writing the handler, not during.
+4. ~~**The core's traps are not the ISA's traps**~~ — closed by replacing the core. The old one
+   fixed `PROGADDR_IRQ` at `0x10`, returned with `retirq`, had no Zicsr and no `mret`; ours has
+   `mtvec`, `mstatus`, `mie`, `mepc`, `mcause`, `mtval` and `mret`, and traps the way the table
+   says. A trap rung can now be written as "mtvec and mie in assembly" and be true.
 5. **APF boot** — the framework decides when the core starts; there is no reset vector we own.
 6. **Video must never stall** — a CPU spending 200 ms in a memcpy still owes the scaler 60 fps.

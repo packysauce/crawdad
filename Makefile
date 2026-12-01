@@ -60,7 +60,6 @@ verify: kernel  ## unit sims: HAL seam, machine table + wiring, video timing, SD
 	./riscv/verify/run_core.sh
 	./riscv/verify/run_alu.sh
 	./riscv/verify/run_exec.sh
-	./riscv/verify/run_cpu.sh
 	./riscv/verify/run_soc.sh
 	./riscv/verify/run_bus.sh
 	./riscv/verify/run_devices.sh

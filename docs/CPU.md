@@ -1,9 +1,10 @@
 # CPU — our own RISC-V, in Rust
 
-The SoC runs on picorv32 today. It is a black box we cannot see into, its parameters cost us
-twice already (no `M`, no `C`, no `A`; a 25-bit address on a 26-bit part), and every fault inside
-it looks like a fault in our logic. This is the plan to replace it with a core we describe
-ourselves.
+The SoC ran on picorv32 until this change. It was a black box we could not see into, its
+parameters cost us twice already (no `M`, no `C`, no `A`; a 25-bit address on a 26-bit part, and a
+trap model that halts instead of vectoring), and every fault inside it looked like a fault in our
+logic. The machine now runs on `riscv/src/core.spade` — a core we describe ourselves, and the
+document you are reading is that core's.
 
 The shape is the one that has worked all session: **one table, several views**.
 
@@ -29,12 +30,13 @@ The shape is the one that has worked all session: **one table, several views**.
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
 | ALU | `riscv/src/soc/alu.spade` | yes, from the table, and diffed against the simulator |
 | Execute (one instruction) | `riscv/src/soc/exec.spade` | yes, and diffed against the simulator |
-| Register file, LSU, control | not written yet | no |
-| Pipeline control | not written yet | no |
+| Register file, memory, CSRs, traps, control | `riscv/src/core.spade` | hand-written, and diffed against the simulator |
+| Pipeline control | not written | — |
 
-**Status.** The ISS has M0, M1, M2, M3 and M4. The hardware has the decoder and nothing else: the
-machine still runs on picorv32, and the decode is checked against the table for all 66 encodings
-without being wired to a datapath.
+**Status.** The ISS has M0, M1, M2, M3 and M4, and the hardware has all of it: `core.spade` is a
+five-phase multicycle RV32IM with Zicsr and the standard trap model, and `tb_core` runs one program
+through it and through the simulator, comparing all thirty-two registers and the words the program
+stored. It fits the Cyclone V at 507 ALMs with 5.85 ns of slack, and the kernel boots on it.
 
 The ALU is the first piece of the datapath, and it is the shape the rest will take: ten
 operators whose meaning lives once, in `isa::alu`, which the simulator executes; the Spade is
@@ -238,8 +240,8 @@ S-mode, MMU, caches, a floating-point unit.
 - **Bus master.** The `valid/write/addr/wdata/strb → ready/rdata` handshake we already generate for.
   A stalled bus must never wedge the core: a bus-error path exists from day one.
 - **Clock.** One domain, `core`, from the table. No CDC in the CPU.
-- **Debug.** PC and a retire counter on the SoC output struct, as the picorv32 bring-up already
-  proved useful.
+- **Debug.** `pc`, `trap` and a register-read port on the core's output struct, which is what
+  `tb_core` uses and what the debugger will read.
 - **Halt.** The `exit` device stays the way a program says "done, with this code". No halt instruction.
 
 ## Verification

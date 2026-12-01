@@ -1,6 +1,4 @@
 name = "crawdad"
 
-verilog.sources = [
-  "hdl/picorv32_core.v",
-  "vendor/picorv32/picorv32.v",
-]
+# Nothing: the machine is Spade. The vendor core and its shim were the last Verilog here.
+verilog.sources = []
