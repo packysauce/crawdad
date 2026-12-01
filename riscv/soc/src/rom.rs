@@ -1,42 +1,81 @@
 //! The program the machine runs first.
 //!
-//! Hand-assembled RV32I, because the machine has no loaders yet and the ROM is baked into the
-//! bitstream. It writes a greeting to the console and then halts with an exit code, which is
-//! the smallest thing that proves the CPU, the bus and two devices agree.
-
-/// RV32I encodings, spelled out so the program below reads like assembly.
-const fn lui(rd: u32, imm20: u32) -> u32 {
-    (imm20 << 12) | (rd << 7) | 0x37
-}
-
-const fn addi(rd: u32, rs1: u32, imm: i32) -> u32 {
-    ((imm as u32 & 0xfff) << 20) | (rs1 << 15) | (rd << 7) | 0x13
-}
-
-const fn sb(rs2: u32, rs1: u32, imm: i32) -> u32 {
-    let imm = imm as u32 & 0xfff;
-    ((imm >> 5) << 25) | (rs2 << 20) | (rs1 << 15) | ((imm & 0x1f) << 7) | 0x23
-}
-
-/// Branch to self: the program's last resort when nothing halted it.
-const SPIN: u32 = 0x0000_0063;
-
-/// Console at 0x8000_0000, exit at 0x8000_1000 — the table's addresses, spelled once in code.
-const CONSOLE: u32 = 0x8000_0000 >> 12;
-const EXIT: u32 = 0x8000_1000 >> 12;
-
-pub const PROGRAM: &[u32] = &[
-    lui(1, CONSOLE),
-    addi(2, 0, b'H' as i32),
-    sb(2, 1, 0),
-    addi(2, 0, b'i' as i32),
-    sb(2, 1, 0),
-    addi(2, 0, b'\n' as i32),
-    sb(2, 1, 0),
-    lui(1, EXIT),
-    sb(0, 1, 0),
-    SPIN,
-];
+//! It is a table of `Instr` values, not of hand-assembled words: the ISA crate is the one encoder,
+//! so this program cannot disagree with the decoder the hardware is built from.
+//!
+//! The words are host-side. The generator bakes them into the block RAM's initial values, which
+//! the kernel links as a size rather than as code — and that keeps the kernel from pulling in the
+//! ISA's text machinery it has no allocator for.
 
 /// Words of a 16 KiB block RAM.
 pub const WORDS: usize = 4096;
+
+#[cfg(feature = "std")]
+pub use program::PROGRAM;
+
+#[cfg(feature = "std")]
+mod program {
+    use isa::{AluImm, Branch, Instr, Offset, Simm, Store, UImm, Upper, Xreg};
+
+    /// Console at 0x8000_0000, exit at 0x8000_1000 — the table's addresses, spelled once in code.
+    const CONSOLE: u32 = 0x8000_0000;
+    const EXIT: u32 = 0x8000_1000;
+
+    /// `a0` carries the byte for the console; `t0` holds the device base.
+    const A0: Xreg = Xreg::new(2);
+    const T0: Xreg = Xreg::new(1);
+
+    /// `li rd, imm`, which the assembler spells as an `addi` from zero.
+    const fn li(byte: u8) -> Instr {
+        Instr::AluImm {
+            k: AluImm::Add,
+            rd: A0,
+            rs1: Xreg::ZERO,
+            imm: Simm(byte as i32),
+        }
+    }
+
+    const fn put() -> Instr {
+        Instr::Store {
+            k: Store::B,
+            base: T0,
+            src: A0,
+            offset: Simm(0),
+        }
+    }
+
+    const fn base(region: u32) -> Instr {
+        Instr::Upper {
+            k: Upper::Lui,
+            rd: T0,
+            imm: UImm(region),
+        }
+    }
+
+    pub const PROGRAM: &[u32] = &[
+        base(CONSOLE).encode(),
+        li(b'H').encode(),
+        put().encode(),
+        li(b'i').encode(),
+        put().encode(),
+        li(b'\n').encode(),
+        put().encode(),
+        base(EXIT).encode(),
+        // A store of zero to the exit device: the halt the bench looks for.
+        Instr::Store {
+            k: Store::B,
+            base: T0,
+            src: Xreg::ZERO,
+            offset: Simm(0),
+        }
+        .encode(),
+        // Branch to self: the program's last resort when nothing halted it.
+        Instr::Branch {
+            k: Branch::Eq,
+            rs1: Xreg::ZERO,
+            rs2: Xreg::ZERO,
+            target: Offset(0),
+        }
+        .encode(),
+    ];
+}

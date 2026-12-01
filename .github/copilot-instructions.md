@@ -19,6 +19,9 @@
 - Every layer gets a harness that does not need the layer above it.
 - Prove claims with the smallest command: `make verify` for unit layers, `make sim` for the
   whole core.
+- The kernel has no global allocator, so anything reachable from it must not pull in `isa`'s text
+  path (`String`, `Display`). Gate such items behind `feature = "std"`, as `rom.rs` does: the
+  failure is `no global memory allocator found` at kernel link time, not a warning.
 
 ## jj
 

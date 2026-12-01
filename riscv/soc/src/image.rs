@@ -1,7 +1,7 @@
 //! The program image: what the block RAM starts with.
 //!
 //! Built by `make kernel` (os/kernel, no_std, our own `_start`) into `riscv/build/kernel.bin`.
-//! If it has not been built, the hand-assembled [`soc::PROGRAM`] stands in, so `make machine`
+//! If it has not been built, the built-in [`soc::PROGRAM`] stands in, so `make machine`
 //! works on a box without the riscv target — the image is just older.
 
 use std::path::Path;
@@ -41,6 +41,6 @@ pub fn source() -> &'static str {
     if path.exists() {
         "riscv/build/kernel.bin, built from os/kernel by rustc"
     } else {
-        "riscv/soc/src/rom.rs, hand-assembled"
+        "riscv/soc/src/rom.rs, the built-in program"
     }
 }
