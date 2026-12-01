@@ -12,7 +12,8 @@
     "Other"
   ],
   "activationEvents": [
-    "onStartupFinished"
+    "onStartupFinished",
+    "onWalkthrough:crawdad.start"
   ],
   "main": "./out/extension.js",
   "contributes": {
@@ -67,6 +68,12 @@
         "command": "crawdad.region.copy",
         "title": "Crawdad: Copy Address",
         "category": "Crawdad"
+      },
+      {
+        "command": "crawdad.tutorial",
+        "title": "Crawdad: Show the Tutorial",
+        "category": "Crawdad",
+        "icon": "$(book)"
       }
     ],
     "menus": {
@@ -89,6 +96,73 @@
         }
       ]
     },
+    "walkthroughs": [
+      {
+        "id": "crawdad.start",
+        "title": "Load, debug, break, watch",
+        "description": "The whole loop on a real machine: a ROM, a debugger, a breakpoint, and the trace.",
+        "steps": [
+          {
+            "id": "load",
+            "title": "Load the program",
+            "description": "What is running, and where it lives",
+            "media": {
+              "svg": "media/crawdad.svg",
+              "alt": "Crawdad"
+            },
+            "completionEvents": [
+              "onView:crawdad.regions"
+            ],
+            "markdown": "The ROM is baked into the bitstream — no disk, no loader, no relocation. `riscv/soc/src/rom.rs` hand-assembles it, and the machine starts at address 0.\n\nThe **Memory map** is the same table the hardware is built from, so it cannot lie about where the program is or where it prints:\n\n- `bram` — 16 KiB of block RAM, the program and its stacks.\n- `console` — write a byte, the testbench prints it.\n- `exit` — write a byte, the machine halts with it as the exit code.\n\n`make machine` regenerates the model from the table; `make verify` fails if a generated file drifts."
+          },
+          {
+            "id": "debug",
+            "title": "Debug it",
+            "description": "Press F5 and open the machine's insides",
+            "media": {
+              "svg": "media/crawdad.svg",
+              "alt": "Crawdad"
+            },
+            "completionEvents": [
+              "onCommand:crawdad.debug.start"
+            ],
+            "markdown": "The engine is `sim/dap`: the ROM on the ISA simulator, behind a line protocol, with a debug adapter in front of it. The editor brings the UI.\n\n[Debug the ROM](command:crawdad.debug.start)\n\n**Run and Debug** opens because that is where the live things are:\n\n- **Variables** — `Core` (pc, instruction, cycles, retired, trap), `Registers` (x0..x31, ABI names), `Devices` (the timer's registers, read from the bus at every stop). Every register is editable; `x0` refuses because it is the number zero.\n- **Watch** — `mtime` or `timer.mtimecmp`, evaluated by name.\n- **Disassembly** — from the decoder the hardware is built from.\n- **Debug Console** — `x5`, `pc`, `mem[0x80000000]`, and the program's own writes as it prints."
+          },
+          {
+            "id": "break",
+            "title": "Break it",
+            "description": "A breakpoint is an address",
+            "media": {
+              "svg": "media/crawdad.svg",
+              "alt": "Crawdad"
+            },
+            "completionEvents": [
+              "onCommand:workbench.view.debug"
+            ],
+            "markdown": "There is no source, so a frame is an instruction and a breakpoint is an address — the one thing a ROM without a loader can offer.\n\nWhile stopped, open the **Disassembly** view and click the gutter beside an instruction, then continue with **F5**. Or pin it in `launch.json`:\n\n```json\n{\n  \"type\": \"crawdad\",\n  \"request\": \"launch\",\n  \"name\": \"Crawdad: run the ROM\",\n  \"breakpoints\": [8]\n}\n```\n\nThe session stops *before* the instruction at that address, the memory map marks the region it is in, and the variables are the machine's, not a copy."
+          },
+          {
+            "id": "wiggles",
+            "title": "Look at the wiggles",
+            "description": "The trace, and the page",
+            "media": {
+              "svg": "media/crawdad.svg",
+              "alt": "Crawdad"
+            },
+            "completionEvents": [
+              "onView:crawdad.trace"
+            ],
+            "markdown": "A waveform needs a scope and a clock; the shape of a run needs a list.\n\n**Signal trace** shows the console's lines and then the last instructions newest-first — address and cycle in the description, an icon for wrote and jumped, the newest tinted. Step with **F10** and watch it fill.\n\nFor the whole picture — the map, the clocks, the plan and the address space, and the region the pc is in — open the report in a tab:\n\n[Show the report](command:crawdad.report)"
+          }
+        ]
+      }
+    ],
+    "viewsWelcome": [
+      {
+        "view": "crawdad.regions",
+        "contents": "The model is loading, or the generator could not run.\n[Reload](command:crawdad.refresh)\n[Show the tutorial](command:crawdad.tutorial)"
+      }
+    ],
     "debuggers": [
       {
         "type": "crawdad",

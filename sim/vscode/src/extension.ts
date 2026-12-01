@@ -17,6 +17,7 @@ import { Source, type Model } from "./model";
 import { PlanTree } from "./plan-tree";
 import { openReport, ReportPanel } from "./report";
 import { TraceTree } from "./trace-tree";
+import { openTutorial } from "./tutorial";
 import { liveOf, watchesOf, type Live } from "./workbench";
 
 /** The launch configuration the debugger offers. */
@@ -116,6 +117,7 @@ export function activate(context: vscode.ExtensionContext): void {
       openReport(context, source, live);
     }),
     vscode.commands.registerCommand("crawdad.refresh", () => refresh(true)),
+    vscode.commands.registerCommand("crawdad.tutorial", () => openTutorial(context)),
     vscode.commands.registerCommand("crawdad.region.copy", async (address?: string) => {
       if (address !== undefined) {
         await vscode.env.clipboard.writeText(address);
@@ -157,9 +159,18 @@ export function activate(context: vscode.ExtensionContext): void {
   // The trees have something to say before a debug session exists.
   void refresh(false).catch((error: unknown) => output.appendLine(String(error)));
 
-  // F5 should land on the machine, not on an empty window hunting the palette.
+  // A dev host is a first run: the tutorial opens once per folder, then the container does.
+  // (An installed extension gets this from the editor's own "first install" behaviour.)
   if (context.extensionMode === vscode.ExtensionMode.Development) {
-    void vscode.commands.executeCommand("crawdad.regions.focus");
+    void (async () => {
+      if (context.workspaceState.get("crawdad.tutorialShown") !== true) {
+        await context.workspaceState.update("crawdad.tutorialShown", true);
+        await openTutorial(context);
+      } else {
+        // F5 should land on the machine, not on an empty window hunting the palette.
+        await vscode.commands.executeCommand("crawdad.regions.focus");
+      }
+    })();
   }
 }
 

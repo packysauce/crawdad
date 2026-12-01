@@ -165,4 +165,44 @@ const providers = [...entry.matchAll(/registerDebugConfigurationProvider\("([^"]
 assert.deepEqual(factories, [debugType], "the contributed debug type has an adapter factory");
 assert.deepEqual(providers, [debugType], "and a configuration provider");
 
+// --- the tutorial ----------------------------------------------------------------------------
+// A walkthrough is markdown with commands in it, and the editor will happily render a link to a
+// command that does not exist. Every step must have something to show, something to read, and a
+// way to be finished; every command it names must be one we contribute or one the editor owns.
+const walkthroughs = pkg.contributes.walkthroughs ?? [];
+assert.ok(walkthroughs.length > 0, "the tutorial is contributed");
+
+const known = (command) =>
+  contributedCommands.includes(command) ||
+  command.startsWith("workbench.") ||
+  command.startsWith("editor.");
+
+for (const walkthrough of walkthroughs) {
+  const ids = walkthrough.steps.map((step) => step.id);
+  assert.equal(new Set(ids).size, ids.length, `${walkthrough.id} has unique step ids`);
+  assert.ok(walkthrough.steps.length >= 4, "load, debug, break, watch");
+
+  for (const step of walkthrough.steps) {
+    assert.ok(step.title && step.description, `${step.id} has a title and a description`);
+    assert.ok((step.media?.svg ?? step.media?.image) !== undefined, `${step.id} has media`);
+    assert.ok(step.completionEvents?.length > 0, `${step.id} can be finished`);
+
+    const named = [
+      ...[...step.markdown.matchAll(/command:([\w.-]+)/g)].map((m) => m[1]),
+      ...(step.completionEvents ?? [])
+        .filter((event) => event.startsWith("onCommand:"))
+        .map((event) => event.slice("onCommand:".length)),
+    ];
+    const unknown = named.filter((command) => !known(command));
+    assert.deepEqual(unknown, [], `${step.id} names commands that do not exist: ${unknown}`);
+  }
+}
+
+// Welcome content is the same promise in a smaller box: an empty view must offer a way out.
+for (const welcome of pkg.contributes.viewsWelcome ?? []) {
+  const named = [...welcome.contents.matchAll(/command:([\w.-]+)/g)].map((m) => m[1]);
+  const unknown = named.filter((command) => !known(command));
+  assert.deepEqual(unknown, [], `viewsWelcome for ${welcome.view} names: ${unknown}`);
+}
+
 console.log("extension checks: ok");

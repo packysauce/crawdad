@@ -30,7 +30,13 @@ const { activate } = await import(join(extension, "out", "extension.js"));
 const { Source } = await import(join(extension, "out", "model.js"));
 const pkg = JSON.parse(await readFile(join(extension, "package.json"), "utf8"));
 
-const context = { subscriptions: [], extensionPath: extension, extensionMode: 1 };
+const context = {
+  subscriptions: [],
+  extensionPath: extension,
+  extensionMode: 1,
+  extension: { packageJSON: pkg },
+  workspaceState: { get: () => undefined, update: async () => {} },
+};
 activate(context);
 
 const record = vscode.default.record;
