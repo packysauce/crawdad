@@ -1,4 +1,0 @@
-Spade Test - pocket-spade
-
-Video generator written in Spade (spade-lang.org) running on an Analogue Pocket
-openFPGA core. Scrolling RGB gradient, 320x240 @ 60Hz.

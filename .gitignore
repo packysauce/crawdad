@@ -26,3 +26,14 @@ sim/vscode/preview*.html
 riscv/isa/target/
 sim/dap/target/
 sim/napi/target/
+
+# The carrier's files are generated from the machine by `soc platform`, like the bitstream they
+# sit beside. Docs are checked in so a reader does not have to build; configs are not.
+platform/pocket/core.json
+platform/pocket/video.json
+platform/pocket/audio.json
+platform/pocket/data.json
+platform/pocket/input.json
+platform/pocket/interact.json
+platform/pocket/variants.json
+platform/pocket/info.txt

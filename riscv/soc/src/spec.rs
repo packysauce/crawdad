@@ -197,9 +197,33 @@ pub trait Layout: Sized {
     /// The units of bus decode, in the order the docs and the decode present them.
     const REGIONS: &'static [Region];
     const IRQS: &'static [Irq];
+    /// The picture this machine produces, if it produces one.
+    ///
+    /// A resolution is a machine fact, not a packaging one: the counters in the Spade and the
+    /// scaler mode the platform reports are the same two numbers, and nothing was tying them.
+    const VIDEO: Option<Video> = None;
+
     /// Every clock the machine runs on. A region names one; nothing runs on a clock that is
     /// not here.
     const CLOCKS: &'static [Clock];
+}
+
+/// The picture a machine draws: the visible area, and the shape it is presented at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Video {
+    pub width: u16,
+    pub height: u16,
+    pub aspect_w: u8,
+    pub aspect_h: u8,
+}
+
+pub const fn video(width: u16, height: u16, aspect: (u8, u8)) -> Video {
+    Video {
+        width,
+        height,
+        aspect_w: aspect.0,
+        aspect_h: aspect.1,
+    }
 }
 
 /// A clock domain: where the edge comes from, and how fast.
@@ -542,6 +566,8 @@ impl Layout for Crawdad {
         domains::crawdad::Core::CLOCK,
         domains::crawdad::Pixel::CLOCK,
     ];
+
+    const VIDEO: Option<Video> = Some(video(320, 240, (4, 3)));
 }
 
 // A machine that cannot exist does not compile. The const evaluator cannot format, so the
