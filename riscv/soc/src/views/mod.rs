@@ -5,21 +5,24 @@
 //! table alone, which is what `machine --check` compares; the progress page counts files and
 //! the file tree, so it is regenerated rather than verified.
 
-use soc::Layout;
+use soc::{Layout, Scale};
 
 use soc::facts::Facts;
 use soc::page;
 
 pub mod alu;
 pub mod bench;
+pub mod core;
 pub mod docs;
 pub mod exec;
 pub mod isa;
 pub mod kernel;
 pub mod manual;
-pub mod ports;
 pub mod ram;
+pub mod gates;
 pub mod spade;
+pub mod traps;
+pub mod zoom;
 
 pub struct View {
     /// Path relative to the repository root.
@@ -29,7 +32,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Layout>() -> [View; 14] {
+pub fn all<M: Layout>() -> [View; 18] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -47,18 +50,38 @@ pub fn all<M: Layout>() -> [View; 14] {
             stable: true,
         },
         View {
+            path: "riscv/bench/core_io.vh",
+            render: |_| bench::core_io(),
+            stable: true,
+        },
+        View {
+            path: "riscv/bench/core_vectors.vh",
+            render: |_| core::vectors(),
+            stable: true,
+        },
+        View {
+            path: "docs/12-gates.html",
+            render: |_| gates::render::<M>(),
+            stable: true,
+        },
+        View {
+            path: "docs/13-traps.html",
+            render: |_| traps::render(),
+            stable: true,
+        },
+        View {
+            path: "docs/14-zoom.html",
+            render: |_| zoom::render::<M>(),
+            stable: true,
+        },
+        View {
             path: "riscv/bench/device_io.vh",
-            render: |_| bench::render(),
+            render: |_| bench::render::<M>(),
             stable: true,
         },
         View {
             path: "riscv/src/soc/bram.spade",
-            render: |_| ram::render(),
-            stable: true,
-        },
-        View {
-            path: "riscv/hdl/extern_ports.vh",
-            render: |_| ports::render(),
+            render: |_| ram::render::<M>(),
             stable: true,
         },
         View {
@@ -73,7 +96,7 @@ pub fn all<M: Layout>() -> [View; 14] {
         },
         View {
             path: "riscv/src/soc/alu.spade",
-            render: |_| alu::spade(),
+            render: |_| alu::spade::<M>(),
             stable: true,
         },
         View {
@@ -83,7 +106,7 @@ pub fn all<M: Layout>() -> [View; 14] {
         },
         View {
             path: "riscv/src/soc/exec.spade",
-            render: |_| exec::spade(),
+            render: |_| exec::spade::<M>(),
             stable: true,
         },
         View {
@@ -102,6 +125,18 @@ pub fn all<M: Layout>() -> [View; 14] {
             stable: false,
         },
     ]
+}
+
+/// How this machine spells its word in Spade: `uint<32>` here, `uint<64>` the day the table
+/// says so. Asked of the type, so the width the RTL is built at and the width the table states
+/// cannot drift apart.
+pub fn word<M: Layout>() -> String {
+    format!("uint<{}>", <M::Word as Scale>::BITS)
+}
+
+/// How this machine spells an address in Spade.
+pub fn addr<M: Layout>() -> String {
+    format!("uint<{}>", <M::Addr as Scale>::BITS)
 }
 
 pub fn hex32(v: u32) -> String {

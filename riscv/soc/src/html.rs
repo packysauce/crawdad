@@ -438,8 +438,8 @@ pub fn tree_to_json(node: &Node) -> Json {
 }
 
 /// `0x8000_0FFF` in the shape every page prints: eight digits, upper case.
-pub fn hex32(v: u32) -> String {
-    format!("0x{v:08X}")
+pub fn hex32(v: impl Into<u64>) -> String {
+    format!("0x{:08X}", v.into())
 }
 
 /// A JSON string. The characters that make one invalid are quotes, backslashes and controls.

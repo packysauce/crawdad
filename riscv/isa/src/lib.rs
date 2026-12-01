@@ -68,6 +68,31 @@ impl Addr {
     }
 }
 
+impl From<Addr> for u64 {
+    fn from(a: Addr) -> u64 {
+        a.0
+    }
+}
+
+impl core::ops::Sub for Addr {
+    type Output = u32;
+
+    /// The distance between two addresses, which is a size — the one thing a subtraction of two
+    /// pointers is allowed to mean.
+    fn sub(self, other: Addr) -> u32 {
+        self.word().wrapping_sub(other.word())
+    }
+}
+
+impl core::ops::Add<u32> for Addr {
+    type Output = Addr;
+
+    /// A byte offset from an address. Wraps in the word, like every other address sum.
+    fn add(self, n: u32) -> Addr {
+        Addr::from_word(self.word().wrapping_add(n))
+    }
+}
+
 impl core::fmt::Display for Addr {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "{}", self.0)

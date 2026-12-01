@@ -25,7 +25,7 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
         // The palette and the rules travel together, so a webview draws the same page the
         // published document does instead of reading a second stylesheet from somewhere else.
         ("css", Json::text(page::stylesheet())),
-        ("space", Json::Number(u64::from(crate::ADDR_SPACE) - 1)),
+        ("space", Json::Number(M::ADDR_SPACE - 1)),
         ("busBits", Json::Number(u64::from(report.bus_bits))),
         ("counts", counts(&report)),
         (
@@ -204,7 +204,7 @@ mod tests {
             );
             assert!(json.contains(&format!(
                 "\"endHex\":\"{}\"",
-                hex32(region.base + region.size - 1)
+                hex32(region.end())
             )));
         }
     }
