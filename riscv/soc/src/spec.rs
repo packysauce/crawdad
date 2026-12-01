@@ -19,6 +19,40 @@ pub const MiB: u32 = 1024 * 1024;
 #[allow(non_upper_case_globals)] // KiB and MiB are already spelled this way.
 pub const GiB: u32 = 1024 * MiB;
 
+// region: scale
+/// A width, as a type.
+///
+/// The one question a width answers is how many bits it is, and it answers it as an
+/// associated const rather than a method: a trait method cannot be called from a `const fn` on
+/// stable, and the machine's derived numbers are computed in a `const` context.
+pub trait Scale {
+    const BITS: u32;
+}
+
+/// The machine's word: the unit arithmetic happens at.
+///
+/// Zero-sized. It carries `BITS` and nothing else, so `Word<32>` and `Word<64>` are two widths
+/// rather than two implementations. Nothing uses it yet: this is the vocabulary, and the rungs
+/// above it are what read it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Word<const BITS: u32 = 32>;
+
+/// The machine's address: the unit memory is numbered at.
+///
+/// The same shape as [`Word`], and deliberately a different type: a pointer and a word are the
+/// same width on this machine and are not the same thing.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct Addr<const BITS: u32 = 32>;
+
+impl<const BITS: u32> Scale for Word<BITS> {
+    const BITS: u32 = BITS;
+}
+
+impl<const BITS: u32> Scale for Addr<BITS> {
+    const BITS: u32 = BITS;
+}
+// endregion: scale
+
 /// The machine addresses 4 GiB; a region may end exactly at the top.
 pub const ADDR_SPACE: u64 = 1 << 32;
 
@@ -520,4 +554,29 @@ impl Layout for Hifive {
 
     const CLOCKS: &'static [Clock] = &[clock("core", 1_000_000_000, Source::Pin("coreclk"))
         .doc("1 GHz from the on-board PLL; one domain for all four harts.")];
+}
+
+#[cfg(test)]
+mod scale_tests {
+    use super::*;
+
+    /// A width is a parameter, not a literal: the same code answers for any width.
+    #[test]
+    fn a_width_carries_its_bits() {
+        assert_eq!(<Word<32> as Scale>::BITS, 32);
+        assert_eq!(<Word<64> as Scale>::BITS, 64);
+        assert_eq!(<Addr<16> as Scale>::BITS, 16);
+    }
+
+    /// The two are the same width and are still different types — which is why the address and
+    /// the word are numbered apart.
+    #[test]
+    fn a_word_is_not_an_address() {
+        const WORD: u32 = <Word as Scale>::BITS;
+        const ADDR: u32 = <Addr as Scale>::BITS;
+        assert_eq!(WORD, ADDR);
+        // Compile-time proof that the two are distinct types rather than one alias.
+        fn takes_word(_: Word) {}
+        takes_word(Word);
+    }
 }

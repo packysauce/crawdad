@@ -39,8 +39,8 @@ pub use roles::{Category, Role};
 pub use rom::PROGRAM;
 pub use rom::WORDS;
 pub use spec::{
-    bus_bits, irq, region, register, Access, Crawdad, Field, Irq, KiB, Kind, Layout, MiB, Region,
-    Register, Repr, ADDR_SPACE, DEVICE_OUT,
+    bus_bits, irq, region, register, Access, Addr, Crawdad, Field, Irq, KiB, Kind, Layout, MiB,
+    Region, Register, Repr, Scale, Word, ADDR_SPACE, DEVICE_OUT,
 };
 pub use validate::{check, Invalid};
 pub use wire::READY;
