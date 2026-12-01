@@ -92,7 +92,7 @@ pub const fn space<M: Layout>() -> u64 {
 /// — and two domains are two types even if their rates ever coincide. The same move as
 /// `Riscv<WORD, ADDR>`: identity is the type, and the numbers are what you print.
 pub mod domains {
-    use super::{clock, Clock, Source};
+    use super::{clock, pin, Clock};
 
     pub mod crawdad {
         use super::*;
@@ -102,11 +102,15 @@ pub mod domains {
         pub struct Pixel;
 
         impl Core {
-            pub const CLOCK: Clock = clock("core", 74_250_000, Source::Pin("clk_74a"))
+            pub const CLOCK: Clock = clock("core", pin("clk_74a", 74_250_000))
                 .doc("The CPU, the bus and every device on it run here.");
         }
         impl Pixel {
-            pub const CLOCK: Clock = clock("pixel", 12_288_000, Source::Pin("clk_74a")).doc(
+            pub const CLOCK: Clock = // Its own pin, not a division of `clk_74a`: the video entity is clocked by the carrier's
+            // video bus, and 74.25/12.288 is 6.04 — no integer ratio could produce it. Declaring
+            // it as a second `Pin` used to be indistinguishable from a mistake; now the checker
+            // reads the rates.
+            clock("pixel", pin("clk_video", 12_288_000)).doc(
                 "The video generator only. It talks to the CPU through the framebuffer.",
             );
         }
@@ -116,7 +120,7 @@ pub mod domains {
         use super::*;
         pub struct Core;
         impl Core {
-            pub const CLOCK: Clock = clock("core", 1_000_000_000, Source::Pin("coreclk"))
+            pub const CLOCK: Clock = clock("core", pin("coreclk", 1_000_000_000))
                 .doc("1 GHz from the on-board PLL; one domain for all four harts.");
         }
     }
@@ -125,7 +129,7 @@ pub mod domains {
         use super::*;
         pub struct Core;
         impl Core {
-            pub const CLOCK: Clock = clock("core", 1_790_000, Source::Pin("clk"))
+            pub const CLOCK: Clock = clock("core", pin("clk", 1_790_000))
                 .doc("1.79 MHz, the 6502's clock.");
         }
     }
@@ -134,21 +138,22 @@ pub mod domains {
 /// One impl per domain, and the numbers come from the clock the domain declares — so the type and
 /// the table are the same fact seen twice, not two facts.
 macro_rules! typed_domain {
-    ($($t:ty),* $(,)?) => {
+    ($(($machine:ty, $t:ty, $i:expr)),* $(,)?) => {
         $(
             impl hal::ClockDomain for $t {
                 const NAME: &'static str = Self::CLOCK.name;
-                const HZ: u32 = Self::CLOCK.hz;
+                // Derived from the table, so a domain and its table entry cannot disagree.
+                const HZ: u32 = <$machine as Layout>::CLOCKS[$i].hz(<$machine as Layout>::CLOCKS);
             }
         )*
     };
 }
 
 typed_domain!(
-    domains::crawdad::Core,
-    domains::crawdad::Pixel,
-    domains::hifive::Core,
-    domains::mos::Core,
+    (Crawdad, domains::crawdad::Core, 0),
+    (Crawdad, domains::crawdad::Pixel, 1),
+    (Hifive, domains::hifive::Core, 0),
+    (Mos, domains::mos::Core, 0),
 );
 
 pub trait Layout: Sized {
@@ -197,37 +202,61 @@ pub trait Layout: Sized {
     const CLOCKS: &'static [Clock];
 }
 
-/// A clock domain: where the edge comes from and how fast it is.
+/// A clock domain: where the edge comes from, and how fast.
+///
+/// `hz` is not a field. A rate is a *consequence* of the source — a pin's own rate, or a parent's
+/// rate through a ratio — so storing it twice is how a table comes to disagree with itself. Two
+/// clocks claiming one pin at two rates becomes a contradiction the checker can see, instead of
+/// two lines that look fine.
 #[derive(Clone, Copy)]
 pub struct Clock {
     pub name: &'static str,
-    pub hz: u32,
     pub source: Source,
     pub doc: &'static str,
 }
 
+/// Where an edge comes from.
 #[derive(Clone, Copy)]
 pub enum Source {
-    /// Straight from a pin.
-    Pin(&'static str),
-    /// From a PLL fed by another clock: out = in * mult / div.
+    /// Straight from a pin, which has a rate: a pin is not a free parameter, and two clocks that
+    /// name the same pin have to agree about it.
+    Pin { name: &'static str, hz: u32 },
+    /// From an earlier clock in the same table: out = in * mult / div.
+    ///
+    /// The parent is an index rather than a name because a name can dangle or close a cycle, and
+    /// an index that must point backwards cannot.
     Pll {
-        from: &'static str,
+        from: usize,
         mult: u32,
         div: u32,
     },
 }
 
-pub const fn clock(name: &'static str, hz: u32, source: Source) -> Clock {
+pub const fn clock(name: &'static str, source: Source) -> Clock {
     Clock {
         name,
-        hz,
         source,
         doc: "",
     }
 }
 
+/// A source that is a pin at a rate, which is most of them.
+pub const fn pin(name: &'static str, hz: u32) -> Source {
+    Source::Pin { name, hz }
+}
+
 impl Clock {
+    /// The rate, derived all the way back to a pin.
+    ///
+    /// A `Pll` names its parent by index, and the checker requires every parent to come earlier in
+    /// the table, so this terminates and a cycle cannot be written down.
+    pub const fn hz(&self, clocks: &[Clock]) -> u32 {
+        match self.source {
+            Source::Pin { hz, .. } => hz,
+            Source::Pll { from, mult, div } => clocks[from].hz(clocks) * mult / div,
+        }
+    }
+
     pub const fn doc(mut self, doc: &'static str) -> Self {
         self.doc = doc;
         self

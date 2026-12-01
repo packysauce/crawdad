@@ -184,9 +184,10 @@ pub fn clocks<M: Layout>() -> String {
     let mut seen: Vec<String> = Vec::new();
     for clock in M::CLOCKS {
         let (id, label) = match clock.source {
-            soc::Source::Pin(pin) => (format!("pin_{}", slug(pin)), pin.to_string()),
+            soc::Source::Pin { name, .. } => (format!("pin_{}", slug(name)), name.to_string()),
             soc::Source::Pll { from, .. } => {
-                (format!("pll_{}", slug(from)), format!("{from} × PLL"))
+                let parent = M::CLOCKS[from].name;
+                (format!("pll_{}", slug(parent)), format!("{parent} × PLL"))
             }
         };
         if !seen.contains(&id) {
@@ -205,7 +206,7 @@ pub fn clocks<M: Layout>() -> String {
             .map(|r| r.name)
             .collect();
         load.sort_unstable();
-        let mut label = format!("{} · {} MHz", clock.name, mhz(clock.hz));
+        let mut label = format!("{} · {} MHz", clock.name, mhz(clock.hz(M::CLOCKS)));
         if !load.is_empty() {
             label.push_str(&format!("<br/>{}", load.join(" · ")));
         }
@@ -214,9 +215,9 @@ pub fn clocks<M: Layout>() -> String {
     let _ = writeln!(out, "  end");
     for clock in M::CLOCKS {
         let (from, how) = match clock.source {
-            soc::Source::Pin(pin) => (format!("pin_{}", slug(pin)), "direct".to_string()),
+            soc::Source::Pin { name, .. } => (format!("pin_{}", slug(name)), "direct".to_string()),
             soc::Source::Pll { from, mult, div } => (
-                format!("pll_{}", slug(from)),
+                format!("pll_{}", slug(M::CLOCKS[from].name)),
                 format!("×{mult} ÷{div}"),
             ),
         };
