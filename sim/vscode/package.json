@@ -24,6 +24,13 @@
           "title": "Crawdad",
           "icon": "media/crawdad.svg"
         }
+      ],
+      "panel": [
+        {
+          "id": "crawdad-panel",
+          "title": "Crawdad",
+          "icon": "media/crawdad.svg"
+        }
       ]
     },
     "views": {
@@ -37,12 +44,14 @@
           "name": "Clocks & interrupts"
         },
         {
-          "id": "crawdad.trace",
-          "name": "Signal trace"
-        },
-        {
           "id": "crawdad.plan",
           "name": "Roadmap"
+        }
+      ],
+      "crawdad-panel": [
+        {
+          "id": "crawdad.trace",
+          "name": "Signal trace"
         }
       ]
     },
@@ -106,10 +115,6 @@
             "id": "load",
             "title": "Load the program",
             "description": "What is running, and where it lives",
-            "media": {
-              "svg": "media/tutorial.svg",
-              "alt": "Crawdad"
-            },
             "completionEvents": [
               "onView:crawdad.regions"
             ],
@@ -119,10 +124,6 @@
             "id": "debug",
             "title": "Debug it",
             "description": "Press F5 and open the machine's insides",
-            "media": {
-              "svg": "media/tutorial.svg",
-              "alt": "Crawdad"
-            },
             "completionEvents": [
               "onCommand:crawdad.debug.start"
             ],
@@ -132,10 +133,6 @@
             "id": "break",
             "title": "Break it",
             "description": "A breakpoint is an address",
-            "media": {
-              "svg": "media/tutorial.svg",
-              "alt": "Crawdad"
-            },
             "completionEvents": [
               "onCommand:workbench.view.debug"
             ],
@@ -145,14 +142,10 @@
             "id": "wiggles",
             "title": "Look at the wiggles",
             "description": "The trace, and the page",
-            "media": {
-              "svg": "media/tutorial.svg",
-              "alt": "Crawdad"
-            },
             "completionEvents": [
               "onView:crawdad.trace"
             ],
-            "markdown": "A waveform needs a scope and a clock; the shape of a run needs a list.\n\n**Signal trace** shows the console's lines and then the last instructions newest-first — address and cycle in the description, an icon for wrote and jumped, the newest tinted. Step with **F10** and watch it fill.\n\nFor the whole picture — the map, the clocks, the plan and the address space, and the region the pc is in — open the report in a tab:\n\n[Show the report](command:crawdad.report)"
+            "markdown": "A waveform needs a scope and a clock; the shape of a run needs a list.\n\n**Signal trace**, in the panel beside the Debug Console — it wants the width — shows the console's lines and then the last instructions newest-first — address and cycle in the description, an icon for wrote and jumped, the newest tinted. Step with **F10** and watch it fill.\n\nFor the whole picture — the map, the clocks, the plan and the address space, and the region the pc is in — open the report in a tab:\n\n[Show the report](command:crawdad.report)"
           }
         ]
       }

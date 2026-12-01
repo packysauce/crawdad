@@ -1,10 +1,10 @@
 # sim/vscode
 
 The machine, in the editor: a container where the memory map, the clocks and the roadmap are
-**native trees**, and the two things that need a canvas — the machine window and the signal trace
-— are webviews. The report lives in a tab, where a wide page belongs. Every view is redrawn from
-the one `Report` the adapter publishes on each stop, so the trace, the registers and the map are
-never looking at different steps.
+**native trees** — three in the activity bar, and the trace in the panel beside the Debug Console,
+where a wide run wants the width. The report lives in a tab. Every view is redrawn from the one
+`Report` the adapter publishes on each stop, so the trace, the registers and the map are never
+looking at different steps.
 
 ```sh
 npm install     # once: typescript, the vscode types, the debug adapter library

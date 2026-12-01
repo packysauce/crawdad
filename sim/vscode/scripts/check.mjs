@@ -145,7 +145,7 @@ const contributedCommands = pkg.contributes.commands.map((command) => command.co
 const registered = [...entry.matchAll(/registerCommand\("([^"]+)"/g)].map((m) => m[1]).sort();
 assert.deepEqual(registered, contributedCommands, "contributed commands match the registered ones");
 
-const views = pkg.contributes.views.crawdad;
+const views = Object.values(pkg.contributes.views).flat();
 const registeredViews = [
   ...[...entry.matchAll(/register(?:WebviewViewProvider|TreeDataProvider)\("([^"]+)"/g)].map((m) => m[1]),
   ...[...entry.matchAll(/createTreeView\("([^"]+)"/g)].map((m) => m[1]),
@@ -156,8 +156,13 @@ assert.deepEqual(registeredViews, views.map((view) => view.id).sort(), "contribu
 const panels = views.filter((view) => view.type !== undefined).map((view) => view.id);
 assert.deepEqual(panels, [], `the container has webview views: ${panels}`);
 
-const container = pkg.contributes.viewsContainers.activitybar.map((item) => item.id);
-assert.deepEqual(Object.keys(pkg.contributes.views), container, "every view belongs to the container");
+// Every view belongs to a container, and every container has views: the activity bar holds the
+// container, the panel holds the trace (it wants the width, and it sits beside the console).
+const containers = Object.values(pkg.contributes.viewsContainers)
+  .flat()
+  .map((item) => item.id)
+  .sort();
+assert.deepEqual(Object.keys(pkg.contributes.views).sort(), containers, "every view belongs to a container");
 
 const debugType = pkg.contributes.debuggers[0].type;
 const factories = [...entry.matchAll(/registerDebugAdapterDescriptorFactory\("([^"]+)"/g)].map((m) => m[1]);
@@ -184,10 +189,12 @@ for (const walkthrough of walkthroughs) {
 
   for (const step of walkthrough.steps) {
     assert.ok(step.title && step.description, `${step.id} has a title and a description`);
+    // Media is optional — a step that has nothing to show should not show a placeholder — but
+    // a path that does not exist renders as a broken image, which is worse than none.
     const media = step.media?.svg ?? step.media?.image;
-    assert.ok(media !== undefined, `${step.id} has media`);
-    // A path that does not exist renders as a broken image, which is worse than no image.
-    await access(join(extension, media));
+    if (media !== undefined) {
+      await access(join(extension, media));
+    }
     assert.ok(step.completionEvents?.length > 0, `${step.id} can be finished`);
 
     const named = [

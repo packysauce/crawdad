@@ -49,7 +49,7 @@ assert.deepEqual(
 );
 assert.deepEqual(
   [...record.views.map(([id]) => id), ...record.trees.map(([id]) => id)].sort(),
-  contributed.views.crawdad.map((view) => view.id).sort(),
+  Object.values(contributed.views).flat().map((view) => view.id).sort(),
   "every contributed view has a provider",
 );
 
