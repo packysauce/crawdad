@@ -116,6 +116,11 @@ impl Spade {
 
     /// `} else if cond {`, staying inside the same chain: the block above closes and the next
     /// one opens, so an `if`/`else if` ladder never has a brace of its own to lose.
+    ///
+    /// Used *instead of* a [`Spade::close`], never after one — the caller is still inside the
+    /// previous body when it calls this. `decode.spade`'s ladder is the consumer that will prove
+    /// it, which is why it is converted separately.
+    #[allow(dead_code)]
     pub fn alt(&mut self, header: impl Display) {
         debug_assert!(self.depth > 0, "else without an if");
         self.depth -= 1;
