@@ -53,6 +53,13 @@ pub enum Op {
     Fence, // fence
     Ecall, // ecall
     Ebreak, // ebreak
+    Mret, // mret
+    Csrrw, // csrrw
+    Csrrs, // csrrs
+    Csrrc, // csrrc
+    Csrrwi, // csrrwi
+    Csrrsi, // csrrsi
+    Csrrci, // csrrci
     Illegal, // an encoding the table does not describe
 }
 
@@ -130,6 +137,13 @@ pub fn decode(word: uint<32>) -> Op {
     } else if opcode == 0b1110011 {
         if funct3 == 0 && funct7 == 0b0 && imm5 == 0 { Op::Ecall }
         else if funct3 == 0 && funct7 == 0b0 && imm5 == 1 { Op::Ebreak }
+        else if funct3 == 0 && funct7 == 0b11000 && imm5 == 2 { Op::Mret }
+        else if funct3 == 1 { Op::Csrrw }
+        else if funct3 == 2 { Op::Csrrs }
+        else if funct3 == 3 { Op::Csrrc }
+        else if funct3 == 5 { Op::Csrrwi }
+        else if funct3 == 6 { Op::Csrrsi }
+        else if funct3 == 7 { Op::Csrrci }
         else { Op::Illegal }
     }
     else { Op::Illegal }

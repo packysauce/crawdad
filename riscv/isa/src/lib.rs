@@ -134,12 +134,25 @@ pub enum Mul {
     Remu,
 }
 
-/// What remains: a hint, and the two environment calls.
+/// The six CSR instructions. `i` on the end means the source is a five-bit immediate rather than
+/// a register — the one place in RV32I where an operand can be either.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CsrOp {
+    Rw,
+    Rs,
+    Rc,
+    Rwi,
+    Rsi,
+    Rci,
+}
+
+/// What remains: a hint, the two environment calls, and the return from a trap.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Misc {
     Fence,
     Ecall,
     Ebreak,
+    Mret,
 }
 
 impl Upper {
@@ -259,6 +272,123 @@ impl Mul {
     }
 }
 
+impl CsrOp {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            CsrOp::Rw => "csrrw",
+            CsrOp::Rs => "csrrs",
+            CsrOp::Rc => "csrrc",
+            CsrOp::Rwi => "csrrwi",
+            CsrOp::Rsi => "csrrsi",
+            CsrOp::Rci => "csrrci",
+        }
+    }
+
+    /// The `i` forms take a `zimm` where the others take a register.
+    pub const fn immediate(self) -> bool {
+        matches!(self, CsrOp::Rwi | CsrOp::Rsi | CsrOp::Rci)
+    }
+}
+
+/// A control and status register, by the address the encoding carries.
+///
+/// The set is the one this machine has. An address outside it is an illegal instruction, which is
+/// how the missing CSRs stay missing instead of silently reading zero.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Csr {
+    Mstatus,
+    Mie,
+    Mtvec,
+    Mscratch,
+    Mepc,
+    Mcause,
+    Mtval,
+}
+
+impl Csr {
+    pub const fn address(self) -> u32 {
+        match self {
+            Csr::Mstatus => 0x300,
+            Csr::Mie => 0x304,
+            Csr::Mtvec => 0x305,
+            Csr::Mscratch => 0x340,
+            Csr::Mepc => 0x341,
+            Csr::Mcause => 0x342,
+            Csr::Mtval => 0x343,
+        }
+    }
+
+    pub const fn from_address(address: u32) -> Option<Csr> {
+        match address {
+            0x300 => Some(Csr::Mstatus),
+            0x304 => Some(Csr::Mie),
+            0x305 => Some(Csr::Mtvec),
+            0x340 => Some(Csr::Mscratch),
+            0x341 => Some(Csr::Mepc),
+            0x342 => Some(Csr::Mcause),
+            0x343 => Some(Csr::Mtval),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Csr::Mstatus => "mstatus",
+            Csr::Mie => "mie",
+            Csr::Mtvec => "mtvec",
+            Csr::Mscratch => "mscratch",
+            Csr::Mepc => "mepc",
+            Csr::Mcause => "mcause",
+            Csr::Mtval => "mtval",
+        }
+    }
+}
+
+/// The M-mode CSRs, as one value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Csrs {
+    pub mstatus: u32,
+    pub mie: u32,
+    pub mtvec: u32,
+    pub mscratch: u32,
+    pub mepc: u32,
+    pub mcause: u32,
+    pub mtval: u32,
+}
+
+impl Csrs {
+    pub const fn read(&self, csr: Csr) -> u32 {
+        match csr {
+            Csr::Mstatus => self.mstatus,
+            Csr::Mie => self.mie,
+            Csr::Mtvec => self.mtvec,
+            Csr::Mscratch => self.mscratch,
+            Csr::Mepc => self.mepc,
+            Csr::Mcause => self.mcause,
+            Csr::Mtval => self.mtval,
+        }
+    }
+
+    pub const fn write(&mut self, csr: Csr, value: u32) {
+        match csr {
+            Csr::Mstatus => self.mstatus = value,
+            Csr::Mie => self.mie = value,
+            Csr::Mtvec => self.mtvec = value,
+            Csr::Mscratch => self.mscratch = value,
+            Csr::Mepc => self.mepc = value,
+            Csr::Mcause => self.mcause = value,
+            Csr::Mtval => self.mtval = value,
+        }
+    }
+
+    /// Is anything ready to interrupt, given the enables?
+    pub const fn pending(&self) -> bool {
+        // Only the machine timer exists so far: bit 7 of `mie` and of the pending set.
+        (self.mie & 0x80) != 0 && (self.mstatus & 0x8) != 0
+    }
+}
+
 impl Misc {
     /// The mnemonic the ISA gives this member.
     pub const fn name(self) -> &'static str {
@@ -266,6 +396,7 @@ impl Misc {
             Misc::Fence => "fence",
             Misc::Ecall => "ecall",
             Misc::Ebreak => "ebreak",
+            Misc::Mret => "mret",
         }
     }
 }
@@ -285,6 +416,7 @@ pub enum Op {
     Shift(Shift),
     Alu(Alu),
     Mul(Mul),
+    Csr(CsrOp),
     Misc(Misc),
 }
 
@@ -302,6 +434,7 @@ impl Op {
             Op::Shift(k) => k.name(),
             Op::Alu(k) => k.name(),
             Op::Mul(k) => k.name(),
+            Op::Csr(k) => k.name(),
             Op::Misc(k) => k.name(),
         }
     }
@@ -421,11 +554,26 @@ pub enum Instr {
     },
     /// `fence`. The immediate encodes the predecessor and successor sets; nothing on this
     /// machine reorders memory yet, so it is carried rather than interpreted.
+    /// `csrrw` / `csrrs` / `csrrc`: read, modify, write, with the source in a register.
+    Csr {
+        k: CsrOp,
+        rd: Xreg,
+        csr: Csr,
+        src: Xreg,
+    },
+    /// `csrrwi` / `csrrsi` / `csrrci`: same, with the source as a five-bit immediate.
+    CsrImm {
+        k: CsrOp,
+        rd: Xreg,
+        csr: Csr,
+        zimm: u8,
+    },
     Fence {
         imm: u32,
     },
     Ecall,
     Ebreak,
+    Mret,
 }
 
 impl Instr {
@@ -443,8 +591,10 @@ impl Instr {
             Instr::Shift { k, .. } => Op::Shift(k),
             Instr::Alu { k, .. } => Op::Alu(k),
             Instr::Mul { k, .. } => Op::Mul(k),
+            Instr::Csr { k, .. } | Instr::CsrImm { k, .. } => Op::Csr(k),
             Instr::Fence { .. } => Op::Misc(Misc::Fence),
             Instr::Ecall => Op::Misc(Misc::Ecall),
+            Instr::Mret => Op::Misc(Misc::Mret),
             Instr::Ebreak => Op::Misc(Misc::Ebreak),
         }
     }
@@ -497,10 +647,17 @@ impl Instr {
                 rs2.number() as u32,
                 0,
             ),
+            // The CSR address rides in the immediate field, which is where the encoding puts it.
+            Instr::Csr { rd, csr, src, .. } => {
+                (rd.number() as u32, src.number() as u32, 0, csr.address())
+            }
+            Instr::CsrImm { rd, csr, zimm, .. } => {
+                (rd.number() as u32, zimm as u32, 0, csr.address())
+            }
             Instr::Fence { imm } => (0, 0, 0, imm),
             // `ecall` and `ebreak` are told apart by the immediate field, and the table is
             // where that fact lives.
-            Instr::Ecall | Instr::Ebreak => (0, 0, 0, discriminator),
+            Instr::Ecall | Instr::Ebreak | Instr::Mret => (0, 0, 0, discriminator),
         };
         pack(opcode, format, funct3, funct7, rd, rs1, rs2, imm)
     }
@@ -534,6 +691,16 @@ const fn encoding(op: Op) -> Option<(u32, Format, u32, u32, u32)> {
         c += 1;
     }
     None
+}
+
+/// What a CSR instruction writes: `csrrw` replaces, `csrrs` sets the given bits, `csrrc` clears
+/// them. The immediate forms are the same three rules with an immediate instead of a register.
+const fn csr_write(k: CsrOp, old: u32, value: u32) -> u32 {
+    match k {
+        CsrOp::Rw | CsrOp::Rwi => value,
+        CsrOp::Rs | CsrOp::Rsi => old | value,
+        CsrOp::Rc | CsrOp::Rci => old & !value,
+    }
 }
 
 // Division in RISC-V is total: dividing by zero has a defined answer and signed overflow does not
@@ -595,6 +762,7 @@ const fn same_op(a: Op, b: Op) -> bool {
         (Op::Shift(x), Op::Shift(y)) => x as u8 == y as u8,
         (Op::Alu(x), Op::Alu(y)) => x as u8 == y as u8,
         (Op::Mul(x), Op::Mul(y)) => x as u8 == y as u8,
+        (Op::Csr(x), Op::Csr(y)) => x as u8 == y as u8,
         (Op::Misc(x), Op::Misc(y)) => x as u8 == y as u8,
         _ => false,
     }
@@ -713,14 +881,23 @@ impl core::fmt::Display for Instr {
             Instr::Mul { k, rd, rs1, rs2 } => {
                 write!(f, "{} {}, {}, {}", k.name(), rd, rs1, rs2)
             }
+            Instr::Csr { k, rd, csr, src } => {
+                write!(f, "{} {}, {}, {}", k.name(), rd, csr.name(), src)
+            }
+            Instr::CsrImm { k, rd, csr, zimm } => {
+                write!(f, "{} {}, {}, {}", k.name(), rd, csr.name(), zimm)
+            }
             Instr::Fence { .. } => f.write_str("fence"),
             Instr::Ecall => f.write_str("ecall"),
             Instr::Ebreak => f.write_str("ebreak"),
+            Instr::Mret => f.write_str("mret"),
         }
     }
 }
 
-/// A trap the core can raise.
+/// A trap the core can raise, and the cause code that records it.
+///
+/// The numbers are the ISA's (`mcause` values), written once here rather than at each raise site.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trap {
     Illegal(u32),
@@ -728,6 +905,28 @@ pub enum Trap {
     StoreMisaligned(u32),
     Ecall,
     Ebreak,
+}
+
+impl Trap {
+    /// What `mcause` says.
+    pub const fn cause(self) -> u32 {
+        match self {
+            Trap::Illegal(_) => 2,
+            Trap::Ebreak => 3,
+            Trap::LoadMisaligned(_) => 4,
+            Trap::StoreMisaligned(_) => 6,
+            Trap::Ecall => 11, // from machine mode, which is the only mode there is
+        }
+    }
+
+    /// What `mtval` says: the offending word or address where there is one.
+    pub const fn value(self) -> u32 {
+        match self {
+            Trap::Illegal(word) => word,
+            Trap::LoadMisaligned(addr) | Trap::StoreMisaligned(addr) => addr,
+            Trap::Ebreak | Trap::Ecall => 0,
+        }
+    }
 }
 
 /// One opcode: its format, and every instruction that shares it.
@@ -903,6 +1102,15 @@ pub const RV32IM: &[Class] = &[
         &[
             imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
             imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
+            imm(Op::Misc(Misc::Mret), 0, 0b0011000, 2),
+            // Zicsr: funct3 alone decides — funct7 is part of the CSR address, so these rows
+            // must not constrain it.
+            f3(Op::Csr(CsrOp::Rw), 1),
+            f3(Op::Csr(CsrOp::Rs), 2),
+            f3(Op::Csr(CsrOp::Rc), 3),
+            f3(Op::Csr(CsrOp::Rwi), 5),
+            f3(Op::Csr(CsrOp::Rsi), 6),
+            f3(Op::Csr(CsrOp::Rci), 7),
         ],
     ),
 ];
@@ -973,7 +1181,10 @@ pub const fn decode_in(table: &[Class], word: u32) -> Result<Instr, Trap> {
                     && matches_opt(row.funct7, funct7)
                     && matches_opt(row.imm, imm_field)
                 {
-                    return Ok(build(row.op, word, rd, rs1, rs2));
+                    return match build(row.op, word, rd, rs1, rs2) {
+                        Some(instr) => Ok(instr),
+                        None => Err(Trap::Illegal(word)),
+                    };
                 }
                 r += 1;
             }
@@ -989,57 +1200,83 @@ pub const fn decode(word: u32) -> Result<Instr, Trap> {
 }
 
 /// Turn a matched row into the node its family needs, with the operands that family has.
-const fn build(op: Op, word: u32, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Instr {
+/// `None` is an encoding the table's row cannot turn into an instruction: a CSR address this
+/// machine does not have.
+const fn build(op: Op, word: u32, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Option<Instr> {
     match op {
-        Op::Upper(k) => Instr::Upper {
+        Op::Upper(k) => Some(Instr::Upper {
             k,
             rd,
             imm: UImm(imm_u(word)),
-        },
-        Op::Jump(Jump::Jal) => Instr::Jump {
+        }),
+        Op::Jump(Jump::Jal) => Some(Instr::Jump {
             rd,
             target: Offset(imm_j(word) as i32),
-        },
-        Op::Jump(Jump::Jalr) => Instr::Jalr {
+        }),
+        Op::Jump(Jump::Jalr) => Some(Instr::Jalr {
             rd,
             base: rs1,
             offset: Simm(imm_i(word) as i32),
-        },
-        Op::Branch(k) => Instr::Branch {
+        }),
+        Op::Branch(k) => Some(Instr::Branch {
             k,
             rs1,
             rs2,
             target: Offset(imm_b(word) as i32),
-        },
-        Op::Load(k) => Instr::Load {
+        }),
+        Op::Load(k) => Some(Instr::Load {
             k,
             rd,
             base: rs1,
             offset: Simm(imm_i(word) as i32),
-        },
-        Op::Store(k) => Instr::Store {
+        }),
+        Op::Store(k) => Some(Instr::Store {
             k,
             base: rs1,
             src: rs2,
             offset: Simm(imm_s(word) as i32),
-        },
-        Op::AluImm(k) => Instr::AluImm {
+        }),
+        Op::AluImm(k) => Some(Instr::AluImm {
             k,
             rd,
             rs1,
             imm: Simm(imm_i(word) as i32),
-        },
-        Op::Shift(k) => Instr::Shift {
+        }),
+        Op::Shift(k) => Some(Instr::Shift {
             k,
             rd,
             rs1,
             shamt: Shamt(((word >> 20) & 0x1f) as u8),
-        },
-        Op::Alu(k) => Instr::Alu { k, rd, rs1, rs2 },
-        Op::Mul(k) => Instr::Mul { k, rd, rs1, rs2 },
-        Op::Misc(Misc::Fence) => Instr::Fence { imm: imm_i(word) },
-        Op::Misc(Misc::Ecall) => Instr::Ecall,
-        Op::Misc(Misc::Ebreak) => Instr::Ebreak,
+        }),
+        Op::Alu(k) => Some(Instr::Alu { k, rd, rs1, rs2 }),
+        Op::Mul(k) => Some(Instr::Mul { k, rd, rs1, rs2 }),
+        Op::Csr(k) => {
+            // The row matched on funct3; the CSR address is the rest of the word, and this
+            // machine only has the ones in `Csr`.
+            let csr = match Csr::from_address(word >> 20) {
+                Some(csr) => csr,
+                None => return None,
+            };
+            if k.immediate() {
+                Some(Instr::CsrImm {
+                    k,
+                    rd,
+                    csr,
+                    zimm: rs1.number(),
+                })
+            } else {
+                Some(Instr::Csr {
+                    k,
+                    rd,
+                    csr,
+                    src: rs1,
+                })
+            }
+        }
+        Op::Misc(Misc::Fence) => Some(Instr::Fence { imm: imm_i(word) }),
+        Op::Misc(Misc::Ecall) => Some(Instr::Ecall),
+        Op::Misc(Misc::Ebreak) => Some(Instr::Ebreak),
+        Op::Misc(Misc::Mret) => Some(Instr::Mret),
     }
 }
 
@@ -1072,6 +1309,9 @@ pub trait Bus {
 pub struct Cpu {
     pub regs: [u32; 32],
     pub pc: u32,
+    /// The machine-mode CSRs. Trap entry writes them; the CSR instructions are the only other
+    /// way in.
+    pub csrs: Csrs,
     /// Instructions retired, for traces and for the differential harness.
     pub retired: u64,
 }
@@ -1087,6 +1327,15 @@ impl Cpu {
         Cpu {
             regs: [0; 32],
             pc: 0,
+            csrs: Csrs {
+                mstatus: 0,
+                mie: 0,
+                mtvec: 0,
+                mscratch: 0,
+                mepc: 0,
+                mcause: 0,
+                mtval: 0,
+            },
             retired: 0,
         }
     }
@@ -1103,10 +1352,28 @@ impl Cpu {
         }
     }
 
-    /// Execute one instruction. `Err` is a trap; the caller decides what a trap means.
+    /// Take a trap: record where we were, then jump to `mtvec`.
+    ///
+    /// With `mtvec` unset there is no handler, and a trap is reported to the caller instead — which
+    /// is what a boot program wants, because a trap before the handler exists is a bug.
+    pub fn enter(&mut self, trap: Trap) -> Result<(), Trap> {
+        if self.csrs.mtvec == 0 {
+            return Err(trap);
+        }
+        self.csrs.mepc = self.pc;
+        self.csrs.mcause = trap.cause();
+        self.csrs.mtval = trap.value();
+        self.pc = self.csrs.mtvec & !3;
+        Ok(())
+    }
+
+    /// Execute one instruction. `Err` is a trap with no handler installed.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
         let word = bus.read32(self.pc);
-        let instr = decode(word)?;
+        let instr = match decode(word) {
+            Ok(instr) => instr,
+            Err(trap) => return self.enter(trap),
+        };
 
         let mut next = self.pc.wrapping_add(4);
 
@@ -1161,7 +1428,7 @@ impl Cpu {
                     Load::Bu => bus.read8(addr) & 0xff,
                     Load::H | Load::Hu => {
                         if addr & 1 != 0 {
-                            return Err(Trap::LoadMisaligned(addr));
+                            return self.enter(Trap::LoadMisaligned(addr));
                         }
                         let half = bus.read16(addr);
                         match k {
@@ -1171,7 +1438,7 @@ impl Cpu {
                     }
                     Load::W => {
                         if addr & 3 != 0 {
-                            return Err(Trap::LoadMisaligned(addr));
+                            return self.enter(Trap::LoadMisaligned(addr));
                         }
                         bus.read32(addr)
                     }
@@ -1190,13 +1457,13 @@ impl Cpu {
                     Store::B => bus.write8(addr, value & 0xff),
                     Store::H => {
                         if addr & 1 != 0 {
-                            return Err(Trap::StoreMisaligned(addr));
+                            return self.enter(Trap::StoreMisaligned(addr));
                         }
                         bus.write16(addr, value & 0xffff);
                     }
                     Store::W => {
                         if addr & 3 != 0 {
-                            return Err(Trap::StoreMisaligned(addr));
+                            return self.enter(Trap::StoreMisaligned(addr));
                         }
                         bus.write32(addr, value);
                     }
@@ -1255,9 +1522,33 @@ impl Cpu {
                 };
                 self.set(rd, value);
             }
+            Instr::Csr { k, rd, csr, src } => {
+                let old = self.csrs.read(csr);
+                let value = self.get(src);
+                self.csrs.write(csr, csr_write(k, old, value));
+                // csrrw always writes rd; the other two write it only when rs1 is not x0, which
+                // is how the ISA spells "read without modifying".
+                if k != CsrOp::Rw || rd != Xreg::ZERO {
+                    self.set(rd, old);
+                }
+            }
+            Instr::CsrImm { k, rd, csr, zimm } => {
+                let old = self.csrs.read(csr);
+                // The immediate forms zero-extend the five-bit field, and csrrwi treats a zero
+                // zimm as "do not write", exactly as rs1 = x0 does for csrrw.
+                self.csrs.write(csr, csr_write(k, old, zimm as u32));
+                if k != CsrOp::Rwi || rd != Xreg::ZERO {
+                    self.set(rd, old);
+                }
+            }
+            Instr::Mret => {
+                // Enough of mret to return from a trap. mstatus's MPP/MPIE restoration and
+                // privilege levels arrive with the privilege model.
+                next = self.csrs.mepc;
+            }
             Instr::Fence { .. } => {}
-            Instr::Ecall => return Err(Trap::Ecall),
-            Instr::Ebreak => return Err(Trap::Ebreak),
+            Instr::Ecall => return self.enter(Trap::Ecall),
+            Instr::Ebreak => return self.enter(Trap::Ebreak),
         }
 
         self.pc = next;
@@ -1271,6 +1562,20 @@ mod tests {
     use super::*;
 
     /// A flat memory: enough for a program, and an oracle for what was written.
+    /// A word for a row, built from the row's own discriminators.
+    ///
+    /// The exception is the CSR family: its "immediate" is a CSR address, and only the addresses
+    /// the machine has will decode, so the sample uses `mscratch`.
+    pub fn sample_word(class: &Class, row: &Row) -> u32 {
+        let funct7 = row.funct7.unwrap_or(0);
+        let funct3 = row.funct3.unwrap_or(0);
+        let high = match row.op {
+            Op::Csr(_) => Csr::Mscratch.address(),
+            _ => (funct7 << 5) | row.imm.unwrap_or(3),
+        };
+        (high << 20) | (2 << 15) | (funct3 << 12) | (1 << 7) | class.opcode
+    }
+
     pub struct Ram {
         pub bytes: Vec<u8>,
         pub out: Vec<u8>,
@@ -1281,6 +1586,14 @@ mod tests {
             Ram {
                 bytes: vec![0; size],
                 out: Vec::new(),
+            }
+        }
+
+        /// Load words starting at a word index, for placing a handler away from the entry.
+        pub fn load_words_at(&mut self, index: usize, words: &[u32]) {
+            for (i, w) in words.iter().enumerate() {
+                let at = (index + i) * 4;
+                self.bytes[at..at + 4].copy_from_slice(&w.to_le_bytes());
             }
         }
 
@@ -1365,11 +1678,7 @@ mod tests {
     fn every_row_decodes_to_itself() {
         for class in RV32IM {
             for row in class.rows {
-                let funct7 = row.funct7.unwrap_or(0);
-                let funct3 = row.funct3.unwrap_or(0);
-                let rs2 = row.imm.unwrap_or(3);
-                let word =
-                    funct7 << 25 | rs2 << 20 | 2 << 15 | funct3 << 12 | 1 << 7 | class.opcode;
+                let word = sample_word(class, row);
                 let d = decode(word)
                     .unwrap_or_else(|e| panic!("{} did not decode: {e:?}", row.op.name()));
                 assert_eq!(d.op(), row.op, "{} decoded as {d:?}", row.op.name());
@@ -1538,11 +1847,7 @@ mod ast {
     fn every_row_round_trips() {
         for class in RV32IM {
             for row in class.rows {
-                let funct7 = row.funct7.unwrap_or(0);
-                let funct3 = row.funct3.unwrap_or(0);
-                let rs2 = row.imm.unwrap_or(3);
-                let word =
-                    funct7 << 25 | rs2 << 20 | 2 << 15 | funct3 << 12 | 1 << 7 | class.opcode;
+                let word = crate::tests::sample_word(class, row);
                 let instr = decode(word).unwrap_or_else(|e| panic!("{}: {e:?}", row.op.name()));
                 // The instruction must survive storage. The *word* need not: fields the ISA
                 // reserves (fence's rd and rs1) are dropped by the model and re-encoded as
@@ -1744,5 +2049,156 @@ mod extension_m {
         assert_eq!(rem(i32::MIN, -1), 0);
         assert_eq!(divu(1, 0), u32::MAX);
         assert_eq!(remu(1, 0), 1);
+    }
+}
+
+#[cfg(test)]
+mod system {
+    use super::*;
+
+    fn csrrw(rd: u8, csr: Csr, rs1: u8) -> Instr {
+        Instr::Csr {
+            k: CsrOp::Rw,
+            rd: Xreg::new(rd),
+            csr,
+            src: Xreg::new(rs1),
+        }
+    }
+
+    fn csrrs(rd: u8, csr: Csr, rs1: u8) -> Instr {
+        Instr::Csr {
+            k: CsrOp::Rs,
+            rd: Xreg::new(rd),
+            csr,
+            src: Xreg::new(rs1),
+        }
+    }
+
+    fn csrrc(rd: u8, csr: Csr, rs1: u8) -> Instr {
+        Instr::Csr {
+            k: CsrOp::Rc,
+            rd: Xreg::new(rd),
+            csr,
+            src: Xreg::new(rs1),
+        }
+    }
+
+    #[test]
+    fn the_csr_instructions_are_in_the_table() {
+        let rows = RV32IM
+            .iter()
+            .flat_map(|class| class.rows.iter())
+            .filter(|row| matches!(row.op, Op::Csr(_)))
+            .count();
+        assert_eq!(rows, 6, "csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci");
+    }
+
+    /// csrrw replaces, csrrs sets, csrrc clears — and all three hand back the old value.
+    #[test]
+    fn the_three_rules() {
+        assert_eq!(csr_write(CsrOp::Rw, 0b1010, 0b0100), 0b0100);
+        assert_eq!(csr_write(CsrOp::Rs, 0b1010, 0b0100), 0b1110);
+        assert_eq!(csr_write(CsrOp::Rc, 0b1010, 0b0010), 0b1000);
+    }
+
+    /// A trap with no handler is fatal; with one, it lands in `mtvec` and records why.
+    #[test]
+    fn a_trap_with_a_handler_enters_it() {
+        let mut ram = crate::tests::Ram::new(0x1000);
+        // At 0x40: the handler, which is a jump to itself.
+        ram.load_words_at(
+            0x40 / 4,
+            &[Instr::Branch {
+                k: Branch::Eq,
+                rs1: Xreg::ZERO,
+                rs2: Xreg::ZERO,
+                target: Offset(0),
+            }
+            .encode()],
+        );
+        let mut cpu = Cpu::new();
+        cpu.csrs.mtvec = 0x40;
+        cpu.pc = 0x100;
+
+        // An illegal word at 0x100.
+        ram.write32(0x100, 0x0000_0000);
+        cpu.step(&mut ram).expect("handled, not fatal");
+
+        assert_eq!(cpu.pc, 0x40, "jumped to mtvec");
+        assert_eq!(cpu.csrs.mepc, 0x100, "recorded where we were");
+        assert_eq!(cpu.csrs.mcause, 2, "illegal instruction");
+        assert_eq!(cpu.csrs.mtval, 0, "the offending word");
+    }
+
+    #[test]
+    fn a_trap_without_a_handler_is_reported() {
+        let mut ram = crate::tests::Ram::new(0x1000);
+        ram.write32(0x0, 0x0000_0000);
+        let mut cpu = Cpu::new();
+        assert_eq!(cpu.step(&mut ram), Err(Trap::Illegal(0)));
+    }
+
+    /// CSR instructions read the old value and write the new one, in one instruction.
+    #[test]
+    fn csr_instructions_round_trip() {
+        let mut ram = crate::tests::Ram::new(0x100);
+        let program = [
+            csrrw(1, Csr::Mscratch, 2).encode(),
+            csrrs(3, Csr::Mscratch, 4).encode(),
+            csrrc(5, Csr::Mscratch, 4).encode(),
+        ];
+        ram.load_words(&program);
+        let mut cpu = Cpu::new();
+        cpu.regs[2] = 0b1010;
+
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.csrs.mscratch, 0b1010, "csrrw replaced");
+        assert_eq!(cpu.regs[1], 0, "and handed back the old value");
+
+        cpu.regs[4] = 0b0100;
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.csrs.mscratch, 0b1110, "csrrs set");
+        assert_eq!(cpu.regs[3], 0b1010, "and handed back what was there");
+
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.csrs.mscratch, 0b1010, "csrrc cleared");
+        assert_eq!(cpu.regs[5], 0b1110);
+    }
+
+    /// `csrrs rd, csr, x0` reads without writing, and `csrrw x0, csr, rs` writes without reading.
+    #[test]
+    fn zero_is_the_escape_hatch() {
+        let mut ram = crate::tests::Ram::new(0x100);
+        let program = [
+            csrrw(0, Csr::Mscratch, 1).encode(), // write only
+            csrrs(2, Csr::Mscratch, 0).encode(), // read only
+        ];
+        ram.load_words(&program);
+        let mut cpu = Cpu::new();
+        cpu.regs[1] = 42;
+        cpu.step(&mut ram).unwrap();
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.csrs.mscratch, 42);
+        assert_eq!(cpu.regs[2], 42, "a read that did not modify");
+    }
+
+    #[test]
+    fn mret_returns_to_mepc() {
+        let mut ram = crate::tests::Ram::new(0x100);
+        ram.load_words(&[Instr::Mret.encode()]);
+        let mut cpu = Cpu::new();
+        cpu.csrs.mepc = 0x88;
+        cpu.step(&mut ram).unwrap();
+        assert_eq!(cpu.pc, 0x88);
+    }
+
+    #[test]
+    fn an_unknown_csr_address_is_illegal() {
+        // csrrw x1, 0x999, x2 — a CSR this machine does not have.
+        let word = (0x999 << 20) | (2 << 15) | (1 << 12) | (1 << 7) | 0b1110011;
+        let mut ram = crate::tests::Ram::new(0x100);
+        ram.load_words(&[word]);
+        let mut cpu = Cpu::new();
+        assert_eq!(cpu.step(&mut ram), Err(Trap::Illegal(word)));
     }
 }

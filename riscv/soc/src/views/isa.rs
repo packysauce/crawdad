@@ -197,8 +197,13 @@ fn bits(v: u32) -> String {
 fn word_of(class: &Class, row: &Row) -> String {
     let f3 = row.funct3.unwrap_or(0);
     let f7 = row.funct7.unwrap_or(0);
-    let rs2 = row.imm.unwrap_or(1);
-    let word = (f7 << 25) | (rs2 << 20) | (2 << 15) | (f3 << 12) | (1 << 7) | class.opcode;
+    // A CSR row's "immediate" is a CSR address, and only the addresses the machine has will
+    // decode — so the sample uses `mscratch`, the same choice the Rust tests make.
+    let high = match row.op {
+        isa::Op::Csr(_) => 0x340,
+        _ => (f7 << 5) | row.imm.unwrap_or(1),
+    };
+    let word = (high << 20) | (2 << 15) | (f3 << 12) | (1 << 7) | class.opcode;
     // The instruction the word decodes to, so the vector builder is checked by the table too.
     match isa::decode(word) {
         Ok(_) => format!("{word:08x}"),

@@ -225,12 +225,25 @@ pub enum Mul {
     Remu,
 }
 
-/// What remains: a hint, and the two environment calls.
+/// The six CSR instructions. `i` on the end means the source is a five-bit immediate rather than
+/// a register — the one place in RV32I where an operand can be either.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CsrOp {
+    Rw,
+    Rs,
+    Rc,
+    Rwi,
+    Rsi,
+    Rci,
+}
+
+/// What remains: a hint, the two environment calls, and the return from a trap.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Misc {
     Fence,
     Ecall,
     Ebreak,
+    Mret,
 }
 
 impl Upper {
@@ -350,6 +363,123 @@ impl Mul {
     }
 }
 
+impl CsrOp {
+    /// The mnemonic the ISA gives this member.
+    pub const fn name(self) -> &'static str {
+        match self {
+            CsrOp::Rw => "csrrw",
+            CsrOp::Rs => "csrrs",
+            CsrOp::Rc => "csrrc",
+            CsrOp::Rwi => "csrrwi",
+            CsrOp::Rsi => "csrrsi",
+            CsrOp::Rci => "csrrci",
+        }
+    }
+
+    /// The `i` forms take a `zimm` where the others take a register.
+    pub const fn immediate(self) -> bool {
+        matches!(self, CsrOp::Rwi | CsrOp::Rsi | CsrOp::Rci)
+    }
+}
+
+/// A control and status register, by the address the encoding carries.
+///
+/// The set is the one this machine has. An address outside it is an illegal instruction, which is
+/// how the missing CSRs stay missing instead of silently reading zero.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Csr {
+    Mstatus,
+    Mie,
+    Mtvec,
+    Mscratch,
+    Mepc,
+    Mcause,
+    Mtval,
+}
+
+impl Csr {
+    pub const fn address(self) -> u32 {
+        match self {
+            Csr::Mstatus => 0x300,
+            Csr::Mie => 0x304,
+            Csr::Mtvec => 0x305,
+            Csr::Mscratch => 0x340,
+            Csr::Mepc => 0x341,
+            Csr::Mcause => 0x342,
+            Csr::Mtval => 0x343,
+        }
+    }
+
+    pub const fn from_address(address: u32) -> Option<Csr> {
+        match address {
+            0x300 => Some(Csr::Mstatus),
+            0x304 => Some(Csr::Mie),
+            0x305 => Some(Csr::Mtvec),
+            0x340 => Some(Csr::Mscratch),
+            0x341 => Some(Csr::Mepc),
+            0x342 => Some(Csr::Mcause),
+            0x343 => Some(Csr::Mtval),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Csr::Mstatus => "mstatus",
+            Csr::Mie => "mie",
+            Csr::Mtvec => "mtvec",
+            Csr::Mscratch => "mscratch",
+            Csr::Mepc => "mepc",
+            Csr::Mcause => "mcause",
+            Csr::Mtval => "mtval",
+        }
+    }
+}
+
+/// The M-mode CSRs, as one value.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Csrs {
+    pub mstatus: u32,
+    pub mie: u32,
+    pub mtvec: u32,
+    pub mscratch: u32,
+    pub mepc: u32,
+    pub mcause: u32,
+    pub mtval: u32,
+}
+
+impl Csrs {
+    pub const fn read(&self, csr: Csr) -> u32 {
+        match csr {
+            Csr::Mstatus => self.mstatus,
+            Csr::Mie => self.mie,
+            Csr::Mtvec => self.mtvec,
+            Csr::Mscratch => self.mscratch,
+            Csr::Mepc => self.mepc,
+            Csr::Mcause => self.mcause,
+            Csr::Mtval => self.mtval,
+        }
+    }
+
+    pub const fn write(&mut self, csr: Csr, value: u32) {
+        match csr {
+            Csr::Mstatus => self.mstatus = value,
+            Csr::Mie => self.mie = value,
+            Csr::Mtvec => self.mtvec = value,
+            Csr::Mscratch => self.mscratch = value,
+            Csr::Mepc => self.mepc = value,
+            Csr::Mcause => self.mcause = value,
+            Csr::Mtval => self.mtval = value,
+        }
+    }
+
+    /// Is anything ready to interrupt, given the enables?
+    pub const fn pending(&self) -> bool {
+        // Only the machine timer exists so far: bit 7 of `mie` and of the pending set.
+        (self.mie & 0x80) != 0 && (self.mstatus & 0x8) != 0
+    }
+}
+
 impl Misc {
     /// The mnemonic the ISA gives this member.
     pub const fn name(self) -> &'static str {
@@ -357,6 +487,7 @@ impl Misc {
             Misc::Fence => "fence",
             Misc::Ecall => "ecall",
             Misc::Ebreak => "ebreak",
+            Misc::Mret => "mret",
         }
     }
 }
@@ -376,6 +507,7 @@ pub enum Op {
     Shift(Shift),
     Alu(Alu),
     Mul(Mul),
+    Csr(CsrOp),
     Misc(Misc),
 }
 
@@ -393,6 +525,7 @@ impl Op {
             Op::Shift(k) => k.name(),
             Op::Alu(k) => k.name(),
             Op::Mul(k) => k.name(),
+            Op::Csr(k) => k.name(),
             Op::Misc(k) => k.name(),
         }
     }
@@ -495,6 +628,15 @@ pub const RV32IM: &[Class] = &[
         &[
             imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
             imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
+            imm(Op::Misc(Misc::Mret), 0, 0b0011000, 2),
+            // Zicsr: funct3 alone decides — funct7 is part of the CSR address, so these rows
+            // must not constrain it.
+            f3(Op::Csr(CsrOp::Rw), 1),
+            f3(Op::Csr(CsrOp::Rs), 2),
+            f3(Op::Csr(CsrOp::Rc), 3),
+            f3(Op::Csr(CsrOp::Rwi), 5),
+            f3(Op::Csr(CsrOp::Rsi), 6),
+            f3(Op::Csr(CsrOp::Rci), 7),
         ],
     ),
 ];
