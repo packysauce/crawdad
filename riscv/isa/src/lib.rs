@@ -755,6 +755,70 @@ pub enum Instr {
     Mret,
 }
 
+/// What an instruction takes, in the three places an encoding keeps it.
+///
+/// One accessor rather than a match per consumer: the hardware vectors check their bit
+/// extraction against this. `imm` is the bit pattern as a number — a branch's displacement, a
+/// `lui`'s value, a CSR address — and is zero where the instruction has no immediate field.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Operands {
+    pub rd: u8,
+    pub rs1: u8,
+    pub rs2: u8,
+    pub imm: i32,
+}
+
+const fn operands_of(rd: Xreg, rs1: Xreg, rs2: Xreg, imm: i32) -> Operands {
+    Operands {
+        rd: rd.number(),
+        rs1: rs1.number(),
+        rs2: rs2.number(),
+        imm,
+    }
+}
+
+impl Instr {
+    /// The operands this instruction carries, whoever reads them.
+    ///
+    /// The immediate-source forms put their `zimm` in the `rs1` field, which is what the hardware
+    /// reads there, so that is what this reports.
+    pub const fn operands(self) -> Operands {
+        match self {
+            Instr::Upper { rd, imm, .. } => {
+                operands_of(rd, Xreg::ZERO, Xreg::ZERO, imm.0 as i32)
+            }
+            Instr::Jump { rd, target } => operands_of(rd, Xreg::ZERO, Xreg::ZERO, target.0),
+            Instr::Jalr { rd, base, offset } => operands_of(rd, base, Xreg::ZERO, offset.0),
+            Instr::Branch {
+                rs1, rs2, target, ..
+            } => operands_of(Xreg::ZERO, rs1, rs2, target.0),
+            Instr::Load {
+                rd, base, offset, ..
+            } => operands_of(rd, base, Xreg::ZERO, offset.0),
+            Instr::Store {
+                base, src, offset, ..
+            } => operands_of(Xreg::ZERO, base, src, offset.0),
+            Instr::AluImm { rd, rs1, imm, .. } => operands_of(rd, rs1, Xreg::ZERO, imm.0),
+            Instr::Shift {
+                rd, rs1, shamt, ..
+            } => operands_of(rd, rs1, Xreg::ZERO, shamt.0 as i32),
+            Instr::Alu { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
+            Instr::Mul { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
+            Instr::Amo { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
+            Instr::Csr { rd, csr, src, .. } => {
+                operands_of(rd, src, Xreg::ZERO, csr.address() as i32)
+            }
+            Instr::CsrImm { rd, csr, zimm, .. } => {
+                operands_of(rd, Xreg::new(zimm), Xreg::ZERO, csr.address() as i32)
+            }
+            Instr::Fence { imm } => operands_of(Xreg::ZERO, Xreg::ZERO, Xreg::ZERO, imm as i32),
+            Instr::Ecall | Instr::Ebreak | Instr::Mret => {
+                operands_of(Xreg::ZERO, Xreg::ZERO, Xreg::ZERO, 0)
+            }
+        }
+    }
+}
+
 impl Instr {
     /// The encoding identity: the family and member this node is. `encode` looks its opcode and
     /// discriminator up from the table with it, so packing is not a second copy of the ISA.
@@ -1410,6 +1474,21 @@ const fn imm_b(w: u32) -> u32 {
     let lo = ((w >> 25) & 0x3f) << 5;
     let low = ((w >> 8) & 0xf) << 1;
     sext(hi | mid | lo | low, 13)
+}
+
+/// The immediate field of a word, by the format that decides where it lives.
+///
+/// The helpers below are the per-format shuffles; this is the one place the format column of the
+/// table is consulted for them, so a rendered extraction has a single thing to agree with.
+pub const fn immediate(word: u32, format: Format) -> i32 {
+    match format {
+        Format::R => 0,
+        Format::I => imm_i(word) as i32,
+        Format::S => imm_s(word) as i32,
+        Format::B => imm_b(word) as i32,
+        Format::U => imm_u(word) as i32,
+        Format::J => imm_j(word) as i32,
+    }
 }
 
 const fn imm_u(w: u32) -> u32 {
@@ -2972,6 +3051,74 @@ mod system {
         let mut cpu = Cpu::new();
         cpu.pc = 3;
         assert_eq!(cpu.step(&mut ram), Err(Trap::InstructionMisaligned(3)));
+    }
+
+    /// The operands the AST reports and the operands the word carries are the same operands.
+    /// The hardware vectors are built from the first and checked against the second, so this is
+    /// the test that makes them interchangeable.
+    #[test]
+    fn operands_agree_with_the_word_they_were_decoded_from() {
+        for class in RV32IM {
+            let f = class.format;
+            // A register only exists where the format has a field for it; anywhere else those
+            // bits are part of the immediate and stay zero.
+            let rd = matches!(f, Format::R | Format::I | Format::U | Format::J);
+            let rs1 = matches!(f, Format::R | Format::I | Format::S | Format::B);
+            let rs2 = matches!(f, Format::R | Format::S | Format::B);
+            for row in class.rows {
+                let word = canonical_word(class, row, rd, rs1, rs2);
+                let instr = decode(word).expect("canonical word decodes");
+                let o = instr.operands();
+                let name = row.op.name();
+
+                // `fence`, `ecall`, `ebreak` and `mret` consume no operand field: those bits are
+                // the encoding itself, so there is nothing here to compare them with.
+                if matches!(instr, Instr::Fence { .. } | Instr::Ecall | Instr::Ebreak | Instr::Mret)
+                {
+                    assert_eq!((o.rd, o.rs1, o.rs2), (0, 0, 0), "{name} takes no register");
+                    continue;
+                }
+
+                if rd {
+                    assert_eq!(o.rd as u32, (word >> 7) & 0x1f, "{name} rd");
+                }
+                if rs1 {
+                    assert_eq!(o.rs1 as u32, (word >> 15) & 0x1f, "{name} rs1");
+                }
+                if rs2 {
+                    assert_eq!(o.rs2 as u32, (word >> 20) & 0x1f, "{name} rs2");
+                }
+                match instr {
+                    // The I field carries funct7 above the amount, so only its low five bits are
+                    // the operand.
+                    Instr::Shift { .. } => {
+                        assert_eq!(o.imm, immediate(word, f) & 0x1f, "{name} shamt")
+                    }
+                    _ => assert_eq!(o.imm, immediate(word, f), "{name} immediate"),
+                }
+            }
+        }
+    }
+
+    /// A word for a row: its discriminators, the registers its format has, and no immediate.
+    /// Spelled here rather than imported, so the hardware vectors are a check on this and not a
+    /// copy of it.
+    fn canonical_word(
+        class: &crate::Class,
+        row: &crate::Row,
+        rd: bool,
+        rs1: bool,
+        rs2: bool,
+    ) -> u32 {
+        let f3 = row.funct3.unwrap_or(0);
+        let high = match row.op {
+            Op::Csr(_) => 0x340,
+            _ => row.high(),
+        };
+        let rd = if rd { 1 } else { 0 };
+        let rs1 = if rs1 { 2 } else { 0 };
+        let rs2 = if rs2 { 3 } else { 0 };
+        (high << 20) | (rs1 << 15) | (f3 << 12) | (rd << 7) | (rs2 << 20) | class.opcode
     }
 
     /// A core with a handler at 0x40, the timer enabled, and an instruction waiting at 0.

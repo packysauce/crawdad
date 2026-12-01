@@ -83,3 +83,36 @@ localparam [31:0] ISA_BAD [0:ISA_ILLEGAL-1] = '{
     32'h00000002, 32'hffffffff, 32'h00000000, 32'h00000000
 };
 localparam [7:0] ISA_TAG_ILLEGAL = 66;
+
+// One word per opcode class with the immediate field full of ones, and what that field
+// means once extended. Half of these are not legal instructions on purpose.
+localparam ISA_FORMATS = 12;
+localparam [31:0] ISA_IMM_WORD [0:ISA_FORMATS-1] = '{
+    // lui and its class
+    32'hfffff037,
+    // auipc and its class
+    32'hfffff017,
+    // jal and its class
+    32'hfffff06f,
+    // jalr and its class
+    32'hfff00067,
+    // beq and its class
+    32'hfe000fe3,
+    // lb and its class
+    32'hfff00003,
+    // sb and its class
+    32'hfe000fa3,
+    // addi and its class
+    32'hfff00013,
+    // add and its class
+    32'h00000033,
+    // lr.w and its class
+    32'h0000002f,
+    // fence and its class
+    32'hfff0000f,
+    // ecall and its class
+    32'hfff00073
+};
+localparam [31:0] ISA_IMM [0:ISA_FORMATS-1] = '{
+    32'hfffff000, 32'hfffff000, 32'hfffffffe, 32'hffffffff, 32'hfffffffe, 32'hffffffff, 32'hffffffff, 32'hffffffff, 32'h00000000, 32'h00000000, 32'hffffffff, 32'hffffffff
+};

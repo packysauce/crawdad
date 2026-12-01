@@ -4,13 +4,13 @@
 //! turns it into two things that must agree with it — a Spade decoder, and the vectors that
 //! prove the decoder right. Neither is allowed to know anything the table does not say.
 //!
-//! The Spade side gets the opcode tag and nothing else yet: enough to answer "is this word
-//! legal, and which instruction is it", which is the part a datapath needs before it needs
-//! immediates.
+//! The Spade side gets the tag and the immediate. The tag answers "which instruction"; the
+//! immediate is the format's shuffle, with the sign extended, because a datapath adds bit
+//! patterns and should not have to know where a field lives.
 
 use std::fmt::Write as _;
 
-use isa::{Class, Row, RV32IM};
+use isa::{Class, Format, Row, RV32IM};
 
 /// Every op in table order, so an index is a stable wire value.
 fn ops() -> Vec<&'static str> {
@@ -142,7 +142,74 @@ pub fn spade() -> String {
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out, "    else {{ Op::Illegal }}");
     let _ = writeln!(out, "}}");
+    push_immediate(&mut out);
     out
+}
+
+/// The immediate, as Spade. One expression per format: the shuffle, then the sign copy.
+///
+/// Unsigned throughout. The result is the bit pattern of the sign-extended value, which is what
+/// an adder wants — so the hardware never has to think about signedness, and the vectors compare
+/// patterns.
+fn imm_expr(format: Format) -> String {
+    // `sign` is the index of the sign bit and `mask` the bits above it, so the copy is one `if`.
+    let signed = |raw: &str, sign: u32, mask: &str| -> String {
+        format!(
+            "{{\n        let raw: uint<32> = {raw};\n        if ((raw >> {sign}) & 1) == 1 {{ raw | {mask} }} else {{ raw }}\n    }}"
+        )
+    };
+    match format {
+        Format::R => "0".to_string(),
+        Format::I => signed("word >> 20", 11, "0xFFFF_F800"),
+        Format::S => signed(
+            "((word >> 25) << 5) | ((word >> 7) & 0x1F)",
+            11,
+            "0xFFFF_F800",
+        ),
+        Format::B => signed(
+            "((word >> 31) << 12) | (((word >> 7) & 1) << 11) | (((word >> 25) & 0x3F) << 5) \
+             | (((word >> 8) & 0xF) << 1)",
+            12,
+            "0xFFFF_E000",
+        ),
+        Format::U => "word & 0xFFFF_F000".to_string(),
+        Format::J => signed(
+            "((word >> 31) << 20) | (((word >> 12) & 0xFF) << 12) | (((word >> 20) & 1) << 11) \
+             | (((word >> 21) & 0x3FF) << 1)",
+            20,
+            "0xFFF0_0000",
+        ),
+    }
+}
+
+/// The generator for [`imm_expr`], appended to the decode.
+fn push_immediate(out: &mut String) {
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "// The immediate field of a word, in the low bits and sign-extended: the bit pattern,"
+    );
+    let _ = writeln!(
+        out,
+        "// which is what a datapath adds. The format belongs to the opcode, so one arm per class."
+    );
+    let _ = writeln!(out, "#[no_mangle]");
+    let _ = writeln!(out, "pub fn immediate(word: uint<32>) -> uint<32> {{");
+    let _ = writeln!(out, "    let opcode: uint<7> = trunc(word);");
+    let mut first = true;
+    for class in RV32IM {
+        let keyword = if first { "if" } else { "} else if" };
+        first = false;
+        let _ = writeln!(
+            out,
+            "    {keyword} opcode == {} {{",
+            hex(class.opcode)
+        );
+        let _ = writeln!(out, "        {}", imm_expr(class.format));
+    }
+    let _ = writeln!(out, "    }}");
+    let _ = writeln!(out, "    else {{ 0 }}");
+    let _ = writeln!(out, "}}");
 }
 
 /// The vectors: one legal word per row, its tag index, and a handful of illegal ones.
@@ -195,7 +262,60 @@ pub fn vectors() -> String {
     let _ = writeln!(out, "    {}", bad.join(", "));
     let _ = writeln!(out, "}};");
     let _ = writeln!(out, "localparam [7:0] ISA_TAG_ILLEGAL = {};", names.len());
+
+    // The immediate, one word per opcode class, with every bit of the field set. The expected
+    // value comes from the ISA crate, so the bench is comparing two extractions and not a copy.
+    push_immediates(&mut out);
     out
+}
+
+/// Every bit the format gives to the immediate, set. A word built this way is not a legal
+/// instruction — its discriminators are overwritten — and it is not meant to be: it exists to
+/// exercise the sign copy, so the field is all ones and the answer is the smallest negative.
+fn imm_field(format: Format) -> u32 {
+    match format {
+        Format::R => 0,
+        Format::I => 0xfff << 20,
+        Format::S => (0x7f << 25) | (0x1f << 7),
+        Format::B => (1 << 31) | (0x3f << 25) | (0xf << 8) | (1 << 7),
+        Format::U => 0xffff_f000,
+        Format::J => (1 << 31) | (0x3ff << 21) | (1 << 20) | (0xff << 12),
+    }
+}
+
+fn push_immediates(out: &mut String) {
+    let mut words = Vec::new();
+    let mut values = Vec::new();
+    for class in RV32IM {
+        let word = class.opcode | imm_field(class.format);
+        let expected = isa::immediate(word, class.format);
+        // Named by its first row, which is the class's own mnemonic family.
+        let sample = class.rows.first().map(|r| r.op.name()).unwrap_or("?");
+        words.push(format!("// {sample} and its class\n    32'h{word:08x}"));
+        values.push(format!("32'h{:08x}", expected as u32));
+    }
+    out.push('\n');
+    let _ = writeln!(
+        out,
+        "// One word per opcode class with the immediate field full of ones, and what that field"
+    );
+    let _ = writeln!(
+        out,
+        "// means once extended. Half of these are not legal instructions on purpose."
+    );
+    let _ = writeln!(out, "localparam ISA_FORMATS = {};", words.len());
+    let _ = writeln!(
+        out,
+        "localparam [31:0] ISA_IMM_WORD [0:ISA_FORMATS-1] = '{{"
+    );
+    let _ = writeln!(out, "    {}", words.join(",\n    "));
+    let _ = writeln!(out, "}};");
+    let _ = writeln!(
+        out,
+        "localparam [31:0] ISA_IMM [0:ISA_FORMATS-1] = '{{"
+    );
+    let _ = writeln!(out, "    {}", values.join(", "));
+    let _ = writeln!(out, "}};");
 }
 
 fn hex(v: u32) -> String {

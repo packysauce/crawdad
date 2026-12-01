@@ -25,14 +25,20 @@ The shape is the one that has worked all session: **one table, several views**.
 | Decoder, encoder, disassembler | `riscv/isa` | read the table |
 | ISS (register file, CSRs, reservation, `step`) | `riscv/isa` | semantics hand-written per family |
 | Compressed decompressor | `riscv/isa` (`expand`) | hand-written shuffles, one arm per encoding |
-| Hardware decoder | `riscv/src/soc/decode.spade` | yes, from the table |
+| Hardware decoder (tag + immediate) | `riscv/src/soc/decode.spade` | yes, from the table |
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
 | Datapath (ALU, regfile, LSU, shifter) | not written yet | no |
 | Pipeline control | not written yet | no |
 
-**Status.** The ISS has M0, M1 (minus interrupts), M2 and M3. The hardware has the decoder and
-nothing else: the machine still runs on picorv32, and the decode is checked against the table for
-all 66 encodings without being wired to a datapath.
+**Status.** The ISS has M0, M1, M2, M3 and M4. The hardware has the decoder and nothing else: the
+machine still runs on picorv32, and the decode is checked against the table for all 66 encodings
+without being wired to a datapath.
+
+The decoder answers two questions today: which instruction a word is, and what its immediate
+field means once sign-extended — the second rendered from the table's format column, and checked
+for every format with the field full of ones, because that is where a sign copy goes wrong. The
+register fields are not extracted: the datapath slices those, and `Instr::operands` pins what it
+will find there.
 
 Generated decode, hand-written machines — the same split that worked for the bus.
 
