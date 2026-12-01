@@ -1,22 +1,40 @@
 // The debugger's harness: a real DAP conversation with no editor in the way.
 //
 // The adapter is a class in this process that speaks DAP over two streams, so it can be driven
-// from Node exactly as VS Code drives it — initialize, launch, break, inspect, step, continue,
-// disconnect. That covers the parts a screenshot cannot: that a stop is a stop, that a frame
-// points at the instruction, and that the registers are the machine's.
+// from Node exactly as VS Code drives it — initialize, launch, break, inspect, step, read memory,
+// disassemble, continue, restart, disconnect. That covers the parts a screenshot cannot: that a
+// stop is a stop, that a frame points at the instruction, that the registers are the machine's,
+// and that the device registers come from the table rather than from a list in this file.
 //
 //   node scripts/dap-check.mjs
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
+const run = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const extension = join(here, "..");
 const root = join(extension, "..", "..");
 
 const { CrawdadSession } = await import(join(extension, "out", "debug.js"));
+const { watchesOf } = await import(join(extension, "out", "workbench.js"));
+
+// The device registers the adapter watches come from the table, the same call the extension makes.
+const { stdout: modelJson } = await run(
+  "cargo",
+  ["run", "--quiet", "--manifest-path", join(root, "riscv", "soc", "Cargo.toml"), "--", "--json"],
+  { cwd: root, env: { ...process.env, CARGO_TARGET_DIR: join(root, "riscv", "build", "soc") } },
+);
+const watches = watchesOf(JSON.parse(modelJson));
+assert.deepEqual(
+  watches.map((watch) => `${watch.region}.${watch.name}`),
+  ["timer.mtime", "timer.mtimecmp"],
+  "the table declares two readable device registers",
+);
 
 // --- transport ------------------------------------------------------------------------------
 let sequence = 0;
@@ -47,6 +65,7 @@ const session = new CrawdadSession({
   root,
   log: (message) => seen.push(message),
   report: (update) => reports.push(update),
+  watches,
 });
 session.start(input, frames);
 
@@ -83,6 +102,9 @@ const initialize = await response("initialize");
 assert.equal(initialize.success, true, initialize.message);
 assert.equal(initialize.body.supportsConfigurationDoneRequest, true);
 assert.equal(initialize.body.supportsInstructionBreakpoints, true);
+assert.equal(initialize.body.supportsReadMemoryRequest, true);
+assert.equal(initialize.body.supportsDisassembleRequest, true);
+assert.equal(initialize.body.supportsRestartRequest, true);
 await event("initialized");
 
 send("launch", { stopOnEntry: true });
@@ -103,37 +125,76 @@ send("scopes", { frameId: 1 });
 const scopes = await response("scopes");
 assert.deepEqual(
   scopes.body.scopes.map((scope) => scope.name),
-  ["Core", "Registers"],
+  ["Core", "Registers", "Devices"],
 );
 const registersScope = scopes.body.scopes.find((scope) => scope.name === "Registers");
+const devicesScope = scopes.body.scopes.find((scope) => scope.name === "Devices");
 
 send("variables", { variablesReference: registersScope.variablesReference });
 const registers = await response("variables");
 assert.equal(registers.body.variables.length, 32, "x0..x31");
+assert.equal(registers.body.variables[0].name, "x0 · zero", "the ABI name is in the pane");
 assert.equal(registers.body.variables[0].value, "0x00000000", "x0 is zero");
+
+send("variables", { variablesReference: devicesScope.variablesReference });
+const devices = await response("variables");
+assert.deepEqual(
+  devices.body.variables.map((variable) => variable.name),
+  ["timer · mtime", "timer · mtimecmp"],
+);
+assert.equal(devices.body.variables[0].value, "0x0000000000000000", "64 bits, at reset");
 
 send("evaluate", { expression: "mem[0x0]", frameId: 1, context: "repl" });
 const peek = await response("evaluate");
 assert.equal(peek.body.result, "0x800000b7", "the first instruction word");
 
-// One instruction: the frame moves, and the report hook fires so the trace window can draw.
+// The hex viewer's request: the bus answers words, the adapter cuts them into the byte range.
+send("readMemory", { memoryReference: "0x0", count: 8, offset: 0 });
+const memory = await response("readMemory");
+assert.equal(memory.body.address, "0x0");
+const bytes = Buffer.from(memory.body.data, "base64");
+assert.equal(bytes.length, 8);
+assert.equal(bytes.readUInt32LE(0), 0x800000b7, "the first word, little endian");
+
+// The disassembly view's request, decoded by the table's own decoder.
+send("disassemble", { memoryReference: "0x00000000", instructionCount: 2 });
+const window = await response("disassemble");
+assert.equal(window.body.instructions.length, 2);
+assert.equal(window.body.instructions[0].address, "0x00000000");
+assert.equal(window.body.instructions[0].instruction, "lui x1, 0x80000");
+assert.equal(window.body.instructions[0].instructionBytes, "800000b7");
+assert.equal(window.body.instructions[1].address, "0x00000004");
+
+// One instruction: the frame moves, and the report hook fires so the windows can draw.
 send("next", { threadId: 1 });
 await response("next");
 const stepped = await event("stopped");
 assert.equal(stepped.body.reason, "step");
-assert.ok(reports.length >= 2, "the trace window is told about every stop");
+assert.ok(reports.length >= 2, "the windows are told about every stop");
 assert.equal(reports.at(-1).state.pc, 4);
+assert.ok(reports.at(-1).changed.includes(1), "x1 changed: that is what the last step wrote");
+assert.equal(reports.at(-1).code[0].addrHex, "0x00000004", "the code window starts at the pc");
 
 // Continue to the halt: the ROM writes `Hi\n` and stops with zero.
 send("continue", { threadId: 1 });
 await response("continue");
 const exit = await event("stopped");
 assert.equal(exit.body.reason, "exited");
-const final = reports.at(-1).state;
-assert.equal(final.console, "Hi\n");
-assert.equal(final.halted, 0);
-assert.ok(final.trap === null);
-assert.ok(reports.at(-1).steps.length >= 9, "the trace carries the run");
+const final = reports.at(-1);
+assert.equal(final.state.console, "Hi\n");
+assert.equal(final.state.halted, 0);
+assert.ok(final.state.trap === null);
+assert.ok(final.steps.length >= 9, "the trace carries the run");
+assert.ok(final.changed.includes(1), "the run loaded the exit address into x1");
+assert.notEqual(final.devices[0].hex, "0x0000000000000000", "mtime advanced with the run");
+
+// Restart puts the machine back at the reset vector without a new session.
+send("restart");
+await response("restart");
+const restarted = await event("stopped");
+assert.equal(restarted.body.reason, "restart");
+assert.equal(reports.at(-1).state.pc, 0);
+assert.equal(reports.at(-1).state.console, "");
 
 send("disconnect", {});
 await response("disconnect");

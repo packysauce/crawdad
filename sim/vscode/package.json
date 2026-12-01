@@ -33,6 +33,11 @@
           "type": "webview"
         },
         {
+          "id": "crawdad.machine",
+          "name": "Machine",
+          "type": "webview"
+        },
+        {
           "id": "crawdad.signals",
           "name": "Signal trace",
           "type": "webview"
@@ -75,12 +80,12 @@
       "view/title": [
         {
           "command": "crawdad.refresh",
-          "when": "view == crawdad.regions || view == crawdad.plan || view == crawdad.layout",
+          "when": "view == crawdad.regions || view == crawdad.plan || view == crawdad.layout || view == crawdad.machine || view == crawdad.signals",
           "group": "navigation"
         },
         {
           "command": "crawdad.debug.start",
-          "when": "view == crawdad.signals",
+          "when": "view == crawdad.signals || view == crawdad.machine",
           "group": "navigation"
         }
       ],
@@ -144,10 +149,12 @@
     ]
   },
   "scripts": {
-    "compile": "tsc -p tsconfig.json && tsc -p tsconfig.app.json && tsc -p tsconfig.trace.json",
+    "compile": "tsc -p tsconfig.json && tsc -p tsconfig.app.json && tsc -p tsconfig.ir.json && tsc -p tsconfig.machine.json && tsc -p tsconfig.trace.json",
     "watch": "tsc -p tsconfig.json --watch",
     "preview": "node scripts/preview.mjs",
-    "check": "node scripts/check.mjs"
+    "machine": "node scripts/machine.mjs",
+    "check": "node scripts/check.mjs",
+    "activate": "node scripts/activate.mjs"
   },
   "devDependencies": {
     "@types/node": "^20.11.0",

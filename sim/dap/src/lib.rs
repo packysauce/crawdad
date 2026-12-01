@@ -216,7 +216,8 @@ impl Bus for Machine {
 
 /// One command line in, one JSON line out.
 ///
-/// `step 3`, `run 1000 0x8000_0010`, `state`, `reset`, `mem 0x8000_0000`, `trace`.
+/// `step 3`, `run 1000 0x8000_0010`, `state`, `reset`, `mem 0x8000_0000`, `trace`,
+/// `disasm 0x0 8`.
 pub fn command(machine: &mut Machine, line: &str) -> String {
     let mut words = line.split_whitespace();
     let verb = words.next().unwrap_or("");
@@ -247,6 +248,15 @@ pub fn command(machine: &mut Machine, line: &str) -> String {
             format!("{{\"addr\":{addr},\"word\":{word},\"hex\":\"0x{addr:08x}\",\"wordHex\":\"0x{word:08x}\"}}\n")
         }
         "trace" => trace(machine),
+        "disasm" => {
+            let addr = words.next().and_then(hex).unwrap_or(0);
+            let count: u32 = words
+                .next()
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(8)
+                .min(DISASM_MAX);
+            disasm(machine, addr, count)
+        }
         _ => state(machine, None),
     }
 }
@@ -286,6 +296,31 @@ fn state(machine: &mut Machine, ran: Option<u64>) -> String {
         out.push_str(&format!(",\"ran\":{ran}"));
     }
     out.push_str("}\n");
+    out
+}
+
+/// How many instructions one `disasm` may answer with. A window, not a listing.
+pub const DISASM_MAX: u32 = 256;
+
+/// The words at `addr`, decoded by the table's own decoder: what the trace would have said had
+/// the machine run them. This is the only place a page can see ahead of the pc.
+fn disasm(machine: &mut Machine, addr: u32, count: u32) -> String {
+    let mut out = String::with_capacity(256);
+    out.push_str(&format!(
+        "{{\"addr\":{addr},\"addrHex\":\"0x{addr:08x}\",\"instructions\":["
+    ));
+    for i in 0..count {
+        let at = addr.wrapping_add(i * 4);
+        let word = machine.peek(at);
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!(
+            "{{\"addr\":{at},\"addrHex\":\"0x{at:08x}\",\"word\":{word},\"wordHex\":\"0x{word:08x}\",\"text\":{}}}",
+            quote(&disassemble(word))
+        ));
+    }
+    out.push_str("]}\n");
     out
 }
 
@@ -387,10 +422,31 @@ mod tests {
     #[test]
     fn every_command_answers_with_one_line_of_json() {
         let mut machine = Machine::new();
-        for line in ["state", "step 3", "run 100", "mem 0x0", "trace", "reset"] {
+        for line in [
+            "state",
+            "step 3",
+            "run 100",
+            "mem 0x0",
+            "trace",
+            "disasm 0x0 3",
+            "reset",
+        ] {
             let out = command(&mut machine, line);
             assert_eq!(out.matches('\n').count(), 1, "{line} answered with {out:?}");
             assert!(out.starts_with('{') && out.trim_end().ends_with('}'));
         }
+    }
+
+    #[test]
+    fn a_disassembly_window_reads_ahead_of_the_pc() {
+        let mut machine = Machine::new();
+        let out = command(&mut machine, "disasm 0x0 3");
+        // Same decoder as the trace, so the first line is the instruction the pc starts on.
+        assert!(out.contains("\"text\":\"lui x1, 0x80000\""), "{out}");
+        assert!(out.contains("\"addrHex\":\"0x00000008\""), "{out}");
+        assert!(out.contains(&format!("\"wordHex\":\"0x{:08x}\"", soc::PROGRAM[2])));
+        // A window is capped, so one request cannot ask for the whole address space.
+        let capped = command(&mut machine, "disasm 0 100000");
+        assert_eq!(capped.matches("\"addrHex\":").count(), DISASM_MAX as usize + 1);
     }
 }

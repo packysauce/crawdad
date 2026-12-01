@@ -1,8 +1,9 @@
-// The extension: one container, four views, one debugger.
+// The extension: one container, five views, one debugger.
 //
-// The container is the machine: a memory map you can walk, the roadmap, the report page and the
-// signal trace. The debugger is the ROM under the ISA simulator, which is why the trace window
-// and the variables pane are looking at the same step.
+// The container is the machine: the layout page, the machine window, the signal trace, the
+// memory map and the roadmap. The debugger is the ROM under the ISA simulator, and every window
+// is redrawn from the one `Report` the adapter publishes on each stop — which is why the trace,
+// the registers and the map are never looking at different steps.
 //
 // Nothing here formats a fact or names a colour — the model comes from the soc crate, and the
 // pages inherit the editor's palette through the role block the model carries.
@@ -11,10 +12,12 @@ import * as vscode from "vscode";
 
 import { CrawdadSession, type Report } from "./debug";
 import { LayoutTree } from "./layout-tree";
-import { Source } from "./model";
+import { MachineView } from "./machine";
+import { Source, type Model } from "./model";
 import { PlanTree } from "./plan-tree";
-import { openReport, ReportView } from "./report";
+import { openReport, ReportPanel, ReportView } from "./report";
 import { TraceView } from "./trace";
+import { liveOf, watchesOf, type Live } from "./workbench";
 
 /** The launch configuration the debugger offers. */
 const LAUNCH: vscode.DebugConfiguration = {
@@ -34,51 +37,67 @@ export function activate(context: vscode.ExtensionContext): void {
   const layout = new LayoutTree(async () => (await source.load()).model.regions);
   const plan = new PlanTree();
   const report = new ReportView(context, source);
-  const trace = new TraceView(context);
+  const trace = new TraceView(context, source);
+  const machine = new MachineView(context, source);
+
+  /** The last thing the debugger published, so a model refresh does not blank the windows. */
+  let last: Report | undefined;
+  let live: Live | undefined;
+
+  /**
+   * The one fan-out: the debugger's stop goes to every window, and to the editor's status bar.
+   * `undefined` is the state before a session and after it ends — the windows say so.
+   */
+  const push = async (update?: Report): Promise<void> => {
+    last = update;
+    const { model } = await source.load();
+    const current = liveOf(model, update);
+    live = current;
+    await Promise.all([
+      trace.show(update),
+      machine.show(update),
+      report.update(current),
+      ReportPanel.existing()?.update(current),
+    ]);
+
+    if (current.active) {
+      status.text = `$(circuit-board) ${current.pcHex} · ${current.retired} instructions`;
+      status.tooltip = `${current.instr}${current.region === null ? "" : ` · in ${current.region}`}`;
+      status.command = "crawdad.machine.focus";
+      status.show();
+    } else {
+      status.hide();
+    }
+  };
 
   const refresh = async (regenerate: boolean): Promise<void> => {
     const { model } = await source.load(regenerate);
     plan.refresh(model.plan);
     layout.refresh();
     await report.refresh(regenerate);
+    await ReportPanel.existing()?.refresh(regenerate);
+    await push(last);
   };
 
-  /** The debugger's step, into the windows that draw it. */
-  const onStop = async (update: Report): Promise<void> => {
-    const { model } = await source.load();
-    await trace.show({
-      css: model.css,
-      steps: update.steps,
-      console: update.state.console,
-      pc: update.state.pc,
-      pcHex: update.state.pcHex,
-      instr: update.state.instr,
-      cycles: update.state.cycles,
-      retired: update.state.retired,
-      halted: update.state.halted,
-      trap: update.state.trap,
-    });
-    status.text = `$(circuit-board) ${update.state.pcHex} · ${update.state.retired} instructions`;
-    status.tooltip = update.state.instr;
-    status.command = "crawdad.signals.focus";
-    status.show();
-  };
-
-  const newSession = (): CrawdadSession =>
+  const newSession = (model: Model): CrawdadSession =>
     new CrawdadSession({
       root: root ?? process.cwd(),
       log: (message) => output.appendLine(message),
-      report: (update) => void onStop(update),
+      report: (update) => void push(update),
+      watches: watchesOf(model),
     });
 
   context.subscriptions.push(
-    // The container: the page, the trace, and two trees.
+    // The container: the page, the machine, the trace, and two trees.
     vscode.window.registerWebviewViewProvider("crawdad.layout", report),
+    vscode.window.registerWebviewViewProvider("crawdad.machine", machine),
     vscode.window.registerWebviewViewProvider("crawdad.signals", trace),
     vscode.window.registerTreeDataProvider("crawdad.regions", layout),
     vscode.window.registerTreeDataProvider("crawdad.plan", plan),
 
-    vscode.commands.registerCommand("crawdad.report", () => openReport(context, source, false)),
+    vscode.commands.registerCommand("crawdad.report", () => {
+      openReport(context, source, live);
+    }),
     vscode.commands.registerCommand("crawdad.refresh", () => refresh(true)),
     vscode.commands.registerCommand("crawdad.region.copy", async (address?: string) => {
       if (address !== undefined) {
@@ -96,12 +115,21 @@ export function activate(context: vscode.ExtensionContext): void {
       provideDebugConfigurations: () => [LAUNCH],
     }),
     vscode.debug.registerDebugAdapterDescriptorFactory("crawdad", {
-      createDebugAdapterDescriptor: () =>
-        new vscode.DebugAdapterInlineImplementation(newSession()),
+      createDebugAdapterDescriptor: async () => {
+        const { model } = await source.load();
+        return new vscode.DebugAdapterInlineImplementation(newSession(model));
+      },
+    }),
+
+    // A finished session leaves the windows showing why it finished, and the bar empty.
+    vscode.debug.onDidTerminateDebugSession((session) => {
+      if (session.type === "crawdad") {
+        void push(undefined);
+      }
     }),
   );
 
-  // The trees and the page have something to say before a debug session exists.
+  // The trees and the pages have something to say before a debug session exists.
   void refresh(false).catch((error: unknown) => output.appendLine(String(error)));
 
   // F5 should land on the machine, not on an empty window hunting the palette.

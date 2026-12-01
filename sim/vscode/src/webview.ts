@@ -15,6 +15,8 @@ export interface Page {
   app: string;
   /** The global the bootstrap calls. `crawdadRender` unless a page says otherwise. */
   entry?: string;
+  /** A shared prelude, loaded as its own script before the app. */
+  lib?: string;
 }
 
 /**
@@ -35,6 +37,7 @@ export function webviewDocument(page: Page, nonce: string): string {
   // the model it is a title, in the app it would be a string. `\/` is a legal escape in JSON and
   // in a JavaScript string, so the payload survives byte for byte.
   const model = page.model.replace(/<\//g, "<\\/");
+  const lib = (page.lib ?? "").replace(/<\/(script)/gi, "<\\/$1");
   const app = page.app.replace(/<\/(script)/gi, "<\\/$1");
 
   return `<!DOCTYPE html>
@@ -47,6 +50,7 @@ export function webviewDocument(page: Page, nonce: string): string {
 </head>
 <body>
 <script type="application/json" id="model">${model}</script>
+${lib === "" ? "" : `<script nonce="${nonce}">${lib}</script>`}
 <script nonce="${nonce}">${app}</script>
 <script nonce="${nonce}">
 ${page.entry ?? "crawdadRender"}(JSON.parse(document.getElementById("model").textContent));

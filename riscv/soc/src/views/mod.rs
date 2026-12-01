@@ -15,11 +15,10 @@ pub mod isa;
 pub mod json;
 pub mod kernel;
 pub mod manual;
+pub mod page;
 pub mod ports;
-pub mod progress;
 pub mod ram;
 pub mod spade;
-pub mod widgets;
 
 pub struct View {
     /// Path relative to the repository root.
@@ -78,7 +77,7 @@ pub fn all<M: Layout>() -> [View; 10] {
         },
         View {
             path: "docs/11-progress.html",
-            render: progress::render::<M>,
+            render: page::render::<M>,
             stable: false,
         },
     ]

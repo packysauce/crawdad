@@ -17,6 +17,9 @@ export const CRATE = join("riscv", "soc", "Cargo.toml");
 export interface Register {
   name: string;
   offset: string;
+  /** `base + offset`, so nothing adds two hex strings to find a device. */
+  address: number;
+  addressHex: string;
   width: number;
 }
 

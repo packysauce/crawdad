@@ -8,36 +8,19 @@
 import * as vscode from "vscode";
 
 import { pageFor } from "./assets";
+import type { Report } from "./debug";
+import type { Source } from "./model";
 import { nonce, webviewDocument } from "./webview";
-
-export interface Step {
-  pc: number;
-  pcHex: string;
-  cycle: number;
-  instr: string;
-  wrote: boolean;
-  jumped: boolean;
-}
-
-export interface TraceState {
-  /** The role block, so the window inherits the theme like every other page. */
-  css: string;
-  steps: Step[];
-  console: string;
-  pc: number;
-  pcHex: string;
-  instr: string;
-  cycles: number;
-  retired: number;
-  halted: number | null;
-  trap: string | null;
-}
+import { traceState } from "./workbench";
 
 export class TraceView implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
-  private state?: TraceState;
+  private report?: Report;
 
-  constructor(private readonly context: vscode.ExtensionContext) {}
+  constructor(
+    private readonly context: vscode.ExtensionContext,
+    private readonly source: Source,
+  ) {}
 
   async resolveWebviewView(view: vscode.WebviewView): Promise<void> {
     this.view = view;
@@ -46,8 +29,8 @@ export class TraceView implements vscode.WebviewViewProvider {
   }
 
   /** The debugger's latest state; nothing at all clears the window. */
-  async show(state?: TraceState): Promise<void> {
-    this.state = state;
+  async show(report?: Report): Promise<void> {
+    this.report = report;
     await this.draw();
   }
 
@@ -55,26 +38,12 @@ export class TraceView implements vscode.WebviewViewProvider {
     if (this.view === undefined) {
       return;
     }
-    const empty: TraceState = {
-      css: this.state?.css ?? "",
-      steps: [],
-      console: "",
-      pc: 0,
-      pcHex: "0x00000000",
-      instr: "no session",
-      cycles: 0,
-      retired: 0,
-      halted: null,
-      trap: null,
-    };
-    const state = this.state ?? empty;
     try {
+      const { model } = await this.source.load();
       const page = await pageFor(
         this.context.extensionPath,
-        JSON.stringify(state),
-        "trace.css",
-        "trace-app.js",
-        "crawdadTrace",
+        JSON.stringify(traceState(model.css, this.report)),
+        { app: "trace-app.js", entry: "crawdadTrace", css: "trace.css" },
       );
       this.view.webview.html = webviewDocument(page, nonce());
     } catch (error) {

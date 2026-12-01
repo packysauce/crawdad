@@ -19,6 +19,8 @@
   ],
   "exclude": [
     "src/app.ts",
+    "src/ir-app.ts",
+    "src/machine-app.ts",
     "src/trace-app.ts"
   ]
 }

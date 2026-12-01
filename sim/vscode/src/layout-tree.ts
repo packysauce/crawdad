@@ -42,11 +42,11 @@ export class LayoutTree implements vscode.TreeDataProvider<Entry> {
       const item = new vscode.TreeItem(entry.register.name, vscode.TreeItemCollapsibleState.None);
       item.description = `${entry.register.offset} · ${entry.register.width} bits`;
       item.iconPath = new vscode.ThemeIcon("symbol-field");
-      item.tooltip = `${entry.region.name}.${entry.register.name} at ${entry.register.offset}`;
+      item.tooltip = `${entry.region.name}.${entry.register.name} at ${entry.register.addressHex}`;
       item.command = {
         command: "crawdad.region.copy",
         title: "Copy address",
-        arguments: [entry.register.offset],
+        arguments: [entry.register.addressHex],
       };
       return item;
     }

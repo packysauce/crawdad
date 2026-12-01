@@ -2,7 +2,7 @@
 //!
 //! Same value as the HTML page: `soc::Report` is read once from the layout and the repository,
 //! and each renderer draws it. This one is the window's; the published page is
-//! `views/progress.rs`. Neither invents a number, and this file names no colour — every shade
+//! `views/page`. Neither invents a number, and this file names no colour — every shade
 //! comes from [`Tokens`].
 //!
 //! The region view is a split: a minimap of the address space on the left, and one collapsed

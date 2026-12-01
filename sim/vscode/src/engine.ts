@@ -29,6 +29,15 @@ export interface State {
   ran?: number;
 }
 
+/** One decoded word: the table's decoder, not ours. */
+export interface Word {
+  addr: number;
+  addrHex: string;
+  word: number;
+  wordHex: string;
+  text: string;
+}
+
 export class Engine {
   private readonly child: ChildProcessWithoutNullStreams;
   private buffer = "";
@@ -119,6 +128,13 @@ export class Engine {
     return JSON.parse(await this.ask(`mem 0x${address.toString(16)}`)) as {
       word: number;
       wordHex: string;
+    };
+  }
+
+  /** A window of decoded instructions, from the same decoder the trace uses. */
+  async disassemble(address: number, count: number): Promise<{ instructions: Word[] }> {
+    return JSON.parse(await this.ask(`disasm 0x${address.toString(16)} ${count}`)) as {
+      instructions: Word[];
     };
   }
 

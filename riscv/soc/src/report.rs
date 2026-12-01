@@ -1,7 +1,7 @@
 //! The report, as data.
 //!
-//! One model, two renderers: `views/progress.rs` draws it as HTML for the published page, and
-//! `sim/ui` draws the same value with gpui for the window. Neither invents its own facts, and
+//! One model, any number of renderers: `views/page` draws it as a tree for the published page
+//! and the webview, and `sim/ui` draws the same value with gpui for the window. Neither invents its own facts, and
 //! nothing here spells a region, a clock or a field by hand — it all comes from the [`Layout`]
 //! and from the repository the [`Facts`] were read out of.
 //!

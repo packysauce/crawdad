@@ -17,7 +17,8 @@ import {
 } from "@vscode/debugadapter";
 import { DebugProtocol } from "@vscode/debugprotocol";
 
-import { Engine, type State, type Step } from "./engine";
+import { Engine, type State, type Step, type Word } from "./engine";
+import { ABI, hex32 } from "./workbench";
 
 export interface LaunchArguments extends DebugProtocol.LaunchRequestArguments {
   /** Stop before the first instruction, the way a debugger usually starts. */
@@ -28,20 +29,45 @@ export interface LaunchArguments extends DebugProtocol.LaunchRequestArguments {
   budget?: number;
 }
 
-/** Everything the session saw, for the trace window and the status bar. */
+/** A device register the table declares, so the adapter can read it after every stop. */
+export interface Watch {
+  region: string;
+  name: string;
+  address: number;
+  addressHex: string;
+  width: number;
+}
+
+/** What a watch read: the word itself, already formatted, because a 64-bit one is not a number. */
+export interface Reading extends Watch {
+  hex: string;
+}
+
+/** Everything the session saw, for the windows and the status bar. */
 export interface Report {
   state: State;
   steps: Step[];
+  devices: Reading[];
+  /** The words at the pc: what the machine is about to do, not only what it did. */
+  code: Word[];
+  /** Register indices whose value differs from the previous stop. */
+  changed: number[];
 }
 
 export interface SessionHooks {
   root: string;
   log: (message: string) => void;
   report: (report: Report) => void;
+  /** The table's device registers, read on every stop. */
+  watches: Watch[];
 }
 
 const REGISTER = 1;
 const CORE = 2;
+const DEVICES = 3;
+
+/** Enough code to see the next few instructions after the one the pc is on. */
+const CODE_LINES = 10;
 
 export class CrawdadSession extends LoggingDebugSession {
   private engine?: Engine;
@@ -50,6 +76,9 @@ export class CrawdadSession extends LoggingDebugSession {
   private breakpoints = new Set<number>();
   private stopRequested = false;
   private running = false;
+  private budget = 10_000;
+  /** The register file at the previous stop, so a change is visible rather than inferred. */
+  private previous: number[] = [];
 
   constructor(private readonly hooks: SessionHooks) {
     super("crawdad-dap.log");
@@ -65,7 +94,10 @@ export class CrawdadSession extends LoggingDebugSession {
       supportsConfigurationDoneRequest: true,
       supportsEvaluateForHovers: true,
       supportsTerminateRequest: true,
+      supportsRestartRequest: true,
       supportsInstructionBreakpoints: true,
+      supportsReadMemoryRequest: true,
+      supportsDisassembleRequest: true,
       supportsSingleThreadExecutionRequests: false,
     };
     this.sendResponse(response);
@@ -79,16 +111,37 @@ export class CrawdadSession extends LoggingDebugSession {
     try {
       this.engine = new Engine(this.hooks.root, this.hooks.log);
       this.breakpoints = new Set(args.breakpoints ?? []);
+      this.budget = args.budget ?? 10_000;
       this.state = await this.engine.reset();
+      // The entry state is the baseline: nothing has changed yet.
+      this.previous = [...this.state.regs];
       await this.publish();
       this.sendResponse(response);
       if (args.stopOnEntry ?? true) {
         this.stopped("entry");
       } else {
-        await this.resume(args.budget ?? 10_000);
+        await this.resume(this.budget);
       }
     } catch (error) {
       this.sendErrorResponse(response, 1001, String(error));
+    }
+  }
+
+  protected async restartRequest(response: DebugProtocol.RestartResponse): Promise<void> {
+    const engine = this.engine;
+    if (engine === undefined) {
+      this.sendErrorResponse(response, 1002, "no session");
+      return;
+    }
+    try {
+      this.state = await engine.reset();
+      this.previous = [...this.state.regs];
+      this.stopRequested = false;
+      await this.publish();
+      this.sendResponse(response);
+      this.stopped("restart");
+    } catch (error) {
+      this.sendErrorResponse(response, 1005, String(error));
     }
   }
 
@@ -145,12 +198,13 @@ export class CrawdadSession extends LoggingDebugSession {
     response: DebugProtocol.ScopesResponse,
     _args: DebugProtocol.ScopesArguments,
   ): void {
-    response.body = {
-      scopes: [
-        new Scope("Core", CORE, false),
-        new Scope("Registers", REGISTER, false),
-      ],
-    };
+    const scopes = [new Scope("Core", CORE, false), new Scope("Registers", REGISTER, false)];
+    // The table declared some device registers and the adapter read them; offer them where a
+    // debugger usually keeps things you watch.
+    if (this.hooks.watches.length > 0) {
+      scopes.push(new Scope("Devices", DEVICES, false));
+    }
+    response.body = { scopes };
     this.sendResponse(response);
   }
 
@@ -166,12 +220,19 @@ export class CrawdadSession extends LoggingDebugSession {
     }
 
     if (args.variablesReference === REGISTER) {
-      const named = ["zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2"];
-      const variables = state.regs.map((value, index) => {
-        const name = index < 8 ? `x${index}` : `x${index}`;
-        const alias = index < named.length ? ` · ${named[index]}` : "";
-        return new Variable(`${name}${alias}`, `0x${value.toString(16).padStart(8, "0")}`);
-      });
+      const variables = state.regs.map(
+        (value, index) => new Variable(`x${index} · ${ABI[index] ?? "?"}`, hex32(value)),
+      );
+      response.body = { variables };
+      this.sendResponse(response);
+      return;
+    }
+
+    if (args.variablesReference === DEVICES) {
+      const variables = [];
+      for (const watch of this.hooks.watches) {
+        variables.push(new Variable(`${watch.region} · ${watch.name}`, await this.reading(watch)));
+      }
       response.body = { variables };
       this.sendResponse(response);
       return;
@@ -188,6 +249,71 @@ export class CrawdadSession extends LoggingDebugSession {
     ];
     response.body = { variables };
     this.sendResponse(response);
+  }
+
+  /** The hex viewer's data: any byte range, read a word at a time from the bus. */
+  protected async readMemoryRequest(
+    response: DebugProtocol.ReadMemoryResponse,
+    args: DebugProtocol.ReadMemoryArguments,
+  ): Promise<void> {
+    const engine = this.engine;
+    if (engine === undefined) {
+      this.sendErrorResponse(response, 1002, "no session");
+      return;
+    }
+    try {
+      const count = args.count;
+      if (count <= 0 || count > 1 << 16) {
+        throw new Error(`cannot read ${count} bytes at once`);
+      }
+      const at = address(args.memoryReference) + (args.offset ?? 0);
+      // The bus answers in words, so the read is padded out to word boundaries and cut back.
+      const start = at - (at % 4);
+      const bytes = new Uint8Array(count);
+      for (let wordAt = start; wordAt < at + count; wordAt += 4) {
+        const { word } = await engine.peek(wordAt);
+        for (let i = 0; i < 4; i++) {
+          const target = wordAt + i - at;
+          if (target >= 0 && target < count) {
+            bytes[target] = (word >>> (8 * i)) & 0xff;
+          }
+        }
+      }
+      response.body = {
+        address: `0x${at.toString(16)}`,
+        data: Buffer.from(bytes).toString("base64"),
+      };
+      this.sendResponse(response);
+    } catch (error) {
+      this.sendErrorResponse(response, 1003, String(error));
+    }
+  }
+
+  /** The editor's disassembly view, decoded by the same table the hardware uses. */
+  protected async disassembleRequest(
+    response: DebugProtocol.DisassembleResponse,
+    args: DebugProtocol.DisassembleArguments,
+  ): Promise<void> {
+    const engine = this.engine;
+    if (engine === undefined) {
+      this.sendErrorResponse(response, 1002, "no session");
+      return;
+    }
+    try {
+      const at = address(args.memoryReference) + (args.offset ?? 0);
+      const start = at + (args.instructionOffset ?? 0) * 4;
+      const { instructions } = await engine.disassemble(start, args.instructionCount ?? CODE_LINES);
+      response.body = {
+        instructions: instructions.map((instruction) => ({
+          address: instruction.addrHex,
+          instruction: instruction.text,
+          instructionBytes: instruction.wordHex.slice(2),
+        })),
+      };
+      this.sendResponse(response);
+    } catch (error) {
+      this.sendErrorResponse(response, 1003, String(error));
+    }
   }
 
   protected async evaluateRequest(
@@ -236,26 +362,36 @@ export class CrawdadSession extends LoggingDebugSession {
 
   protected async continueRequest(response: DebugProtocol.ContinueResponse): Promise<void> {
     this.sendResponse(response);
-    await this.resume(10_000);
+    await this.resume(this.budget);
   }
 
   protected async nextRequest(response: DebugProtocol.NextResponse): Promise<void> {
-    try {
-      this.state = await this.engine?.step();
-      this.sendResponse(response);
-      await this.publish();
-      this.stopped("step");
-    } catch (error) {
-      this.sendErrorResponse(response, 1005, String(error));
-    }
+    await this.stepOnce(response);
   }
 
   protected async stepInRequest(response: DebugProtocol.StepInResponse): Promise<void> {
-    await this.nextRequest(response as unknown as DebugProtocol.NextResponse);
+    await this.stepOnce(response);
   }
 
   protected async stepOutRequest(response: DebugProtocol.StepOutResponse): Promise<void> {
-    await this.nextRequest(response as unknown as DebugProtocol.NextResponse);
+    await this.stepOnce(response);
+  }
+
+  /** One instruction, whatever verb asked for it: there are no frames to step in or out of. */
+  private async stepOnce(response: DebugProtocol.Response): Promise<void> {
+    try {
+      const engine = this.engine;
+      if (engine === undefined) {
+        this.sendErrorResponse(response, 1002, "no session");
+        return;
+      }
+      this.state = await engine.step();
+      this.sendResponse(response);
+      await this.publish();
+      this.stopped(reasonAfter(this.state));
+    } catch (error) {
+      this.sendErrorResponse(response, 1005, String(error));
+    }
   }
 
   protected pauseRequest(response: DebugProtocol.PauseResponse): void {
@@ -319,16 +455,78 @@ export class CrawdadSession extends LoggingDebugSession {
     this.sendEvent(new StoppedEvent(reason, 1));
   }
 
-  /** Hand the state and the trace to whoever is listening; both windows draw from it. */
+  /** One device register, read the way the device answers: 32 bits, or two words for 64. */
+  private async reading(watch: Watch): Promise<string> {
+    const engine = this.engine;
+    if (engine === undefined) {
+      return "—";
+    }
+    try {
+      const low = await engine.peek(watch.address);
+      if (watch.width <= 32) {
+        return low.wordHex;
+      }
+      const high = await engine.peek(watch.address + 4);
+      const value = (BigInt(high.word) << 32n) | BigInt(low.word);
+      return `0x${value.toString(16).padStart(16, "0")}`;
+    } catch {
+      return "—";
+    }
+  }
+
+  private async readWatches(): Promise<Reading[]> {
+    return Promise.all(
+      this.hooks.watches.map(async (watch) => ({ ...watch, hex: await this.reading(watch) })),
+    );
+  }
+
+  /** Hand the state, the trace, the devices and the code to whoever is listening. */
   private async publish(): Promise<void> {
     if (this.state === undefined || this.engine === undefined) {
       return;
     }
+    const state = this.state;
     try {
       this.steps = (await this.engine.trace()).steps;
     } catch {
       this.steps = [];
     }
-    this.hooks.report({ state: this.state, steps: this.steps });
+    let code: Word[] = [];
+    try {
+      code = (await this.engine.disassemble(state.pc, CODE_LINES)).instructions;
+    } catch {
+      code = [];
+    }
+    const changed = state.regs
+      .map((value, index) => (this.previous[index] === value ? -1 : index))
+      .filter((index) => index >= 0);
+    this.previous = [...state.regs];
+    this.hooks.report({
+      state,
+      steps: this.steps,
+      devices: await this.readWatches(),
+      code,
+      changed,
+    });
   }
+}
+
+/** A stop is named by what it stopped on: an exit and a trap are not a step. */
+function reasonAfter(state: State | undefined): string {
+  if (state?.halted !== null && state?.halted !== undefined) {
+    return "exited";
+  }
+  if (state?.trap !== null && state?.trap !== undefined) {
+    return "exception";
+  }
+  return "step";
+}
+
+/** A DAP memory reference is a decimal or `0x` string, and it is the editor's to choose. */
+function address(reference: string): number {
+  const value = Number(reference.trim());
+  if (!Number.isFinite(value)) {
+    throw new Error(`crawdad: cannot read "${reference}" as an address`);
+  }
+  return value;
 }

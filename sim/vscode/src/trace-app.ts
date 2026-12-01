@@ -55,13 +55,14 @@ function render(state: State): void {
   const pcs = state.steps.map((step) => step.pc);
   const low = Math.min(...pcs.concat([0]));
   const high = Math.max(...pcs.concat([low + 1]));
-  for (const step of state.steps) {
-    const tick = el("div", `tick${step.wrote ? " wrote" : ""}${step.jumped ? " jumped" : ""}`);
+  state.steps.forEach((step, index) => {
+    const now = index === state.steps.length - 1 ? " now" : "";
+    const tick = el("div", `tick${step.wrote ? " wrote" : ""}${step.jumped ? " jumped" : ""}${now}`);
     const reach = high === low ? 1 : (step.pc - low) / (high - low);
     tick.style.height = `${18 + Math.round(reach * 70)}%`;
     tick.title = `cycle ${step.cycle} · ${step.pcHex} · ${step.instr}`;
     strip.append(tick);
-  }
+  });
   if (state.steps.length === 0) strip.append(el("div", "empty", "nothing has run yet"));
 
   const lanes = el("div", "lanes");

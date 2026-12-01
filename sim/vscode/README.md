@@ -1,8 +1,10 @@
 # sim/vscode
 
-The machine, in the editor: a container with the layout, the signal trace, the memory map and the
-roadmap; a debugger that runs the ROM one instruction at a time; and a page renderer that draws
-the model the soc crate publishes.
+The machine, in the editor: a container with the layout, the machine window, the signal trace,
+the memory map and the roadmap; a debugger that runs the ROM one instruction at a time; and a
+page renderer that draws the model the soc crate publishes. Five windows, one report: every one
+of them is redrawn from the `Report` the adapter publishes on each stop, so the trace, the
+registers and the map are never looking at different steps.
 
 ```sh
 npm install     # once: typescript, the vscode types, the debug adapter library
@@ -19,25 +21,51 @@ page in a tab, and the container's refresh icon to regenerate the model.
 | --- | --- |
 | the container, the views, the commands, the debugger | [src/extension.ts](src/extension.ts) |
 | the model, once per refresh | [src/model.ts](src/model.ts) |
+| the live value and every window's payload | [src/workbench.ts](src/workbench.ts) |
 | memory map tree (regions → registers) | [src/layout-tree.ts](src/layout-tree.ts) |
 | roadmap tree (recent / upcoming) | [src/plan-tree.ts](src/plan-tree.ts) |
 | the report, as a view and as a tab | [src/report.ts](src/report.ts) |
+| the IR renderer every page shares | [src/ir-app.ts](src/ir-app.ts) |
+| the IR as the host sees it (types, walks) | [src/ir.ts](src/ir.ts) |
+| the machine window | [src/machine.ts](src/machine.ts) + [src/machine-app.ts](src/machine-app.ts) |
 | the signal trace window | [src/trace.ts](src/trace.ts) + [src/trace-app.ts](src/trace-app.ts) |
-| the report renderer | [src/app.ts](src/app.ts) |
+| the report's navigation and live step | [src/app.ts](src/app.ts) |
 | DAP ↔ the engine | [src/debug.ts](src/debug.ts) |
 | the child process and its line protocol | [src/engine.ts](src/engine.ts) |
 | the webview document (CSP, nonce, payload) | [src/webview.ts](src/webview.ts) |
 | stylesheets — layout only, no colour | [media/](media) |
+| the manifest ↔ registration harness | [scripts/check.mjs](scripts/check.mjs) |
+| activation without the editor | [scripts/activate.mjs](scripts/activate.mjs) + [scripts/vscode-stub.cjs](scripts/vscode-stub.cjs) |
+| a real DAP conversation | [scripts/dap-check.mjs](scripts/dap-check.mjs) |
+| previews, outside the editor | [scripts/preview.mjs](scripts/preview.mjs), [scripts/machine.mjs](scripts/machine.mjs), [scripts/trace.mjs](scripts/trace.mjs) |
 
-## Three renderers, one value
+## One tree, every target
 
-The report is `soc::Report`; the published page, the gpui workbench in [sim/ui](../ui) and the
-webview app here all read it. `cargo run -- --json` prints it, `app.ts` draws it, and every fact —
-an address, a size, a frequency, a formatted offset — is formatted in Rust, where the table is.
+The page is not written twice. `riscv/soc/src/html.rs` is a **visual IR** — `Node = Text | Element`,
+with text and attribute values stored raw and escaped by whichever target needs escaping — and
+`riscv/soc/src/views/page` builds the report once: a header and three sections, each carrying the
+tab it belongs to. `to_html` writes `docs/11-progress.html`; `to_json` puts the same tree in the
+model. The tree is the page in both places.
 
-Colour works the same way: `riscv/soc/src/roles.rs` emits a block of custom properties that
-prefers the editor's variables and falls back to the repo's palette, and the model carries that
-block in its own JSON. So no renderer names a colour, and the pages follow the theme.
+The stylesheet travels with it. `views/page/style.css` is inlined into the published document and
+shipped in the model's `css` field, so the tab in the editor and the page on disk cannot drift
+apart — and no renderer reads a second stylesheet.
+
+What each target adds is only what a document cannot carry:
+
+| target | what it adds |
+| --- | --- |
+| the published page | nothing: every section, every row, stacked |
+| the webview | `src/app.ts` — tabs derived from `data-tab`, hover-and-pin on `data-name`, the live pc |
+| the window | next: `sim/ui` walks the same nodes into gpui elements |
+
+`src/ir-app.ts` is the only place a webview creates an element; the apps above it never spell a
+tag. Classes are checked against the stylesheet (`scripts/check.mjs`), because the compiler cannot
+see the join.
+
+Colour works the same way it always did: `riscv/soc/src/roles.rs` emits a block of custom
+properties that prefers the editor's variables and falls back to the repo's palette, and the model
+carries that block. No renderer names a colour.
 
 ## The debugger
 
@@ -46,19 +74,37 @@ engine is [sim/dap](../dap): the ROM under the ISA simulator from `riscv/isa`, w
 exit, timer and mailbox at the addresses the table declares, behind a line protocol (`step 3`,
 `run 1000 0x10`, `trace`). [src/debug.ts](src/debug.ts) translates DAP to that.
 
-What works: stop on entry, single step (the debug toolbar), continue, pause, instruction
-breakpoints (`setInstructionBreakpoints`), the variables pane (Core: pc, instruction, cycles,
-retired, halted, trap, console; Registers: x0..x31), and `evaluate` for `xN`, `pc`, `mem[0x…]`.
+What works: stop on entry, single step (the debug toolbar), continue, pause, restart,
+instruction breakpoints (`setInstructionBreakpoints`), the variables pane (Core: pc, instruction,
+cycles, retired, halted, trap, console; Registers: x0..x31 with their ABI names; Devices: the
+registers the table declares, read from the bus on every stop), `evaluate` for `xN`, `pc` and
+`mem[0x…]`, `readMemory` for the editor's hex viewer, and `disassemble` for its disassembly view.
 
 What is not there: source mapping (there is no source in the ROM), memory writes from the
 debugger, and a cycle-accurate view — the engine steps instructions, not clocks.
+
+## The machine window
+
+The editor's panes are one column deep: the variables tree is a list and the disassembly view is
+a list. The machine window is the one place where they sit side by side — the register file with
+the changed values lit, the code at the pc, the device registers, and the console. It is the same
+document machinery as the report: a payload, a stylesheet that names no colour, an app that only
+lays out.
 
 ## The signal trace
 
 A waveform needs a scope; this window needs the shape of the last 256 instructions. One tick per
 instruction: the height is where the pc was, the colour is what it did (green wrote, orange
-jumped), then the console and the last few instructions. The debugger pushes state in on every
-stop, so the window and the variables pane are looking at the same step.
+jumped), and the last tick is outlined. Then the console and the last few instructions. The
+debugger pushes state in on every stop, so the window and the variables pane are looking at the
+same step.
+
+## The report follows the pc
+
+The report page and the tab both take the live value. The first paint folds it into the model the
+same way `--json` prints it; after that the host posts `{ type: "live", live }` and the app touches
+classes only — the region the pc is in is outlined on the map and on its row, and the badge in the
+bar says `pc · instruction`. Replacing the document would reset the tab and the open region.
 
 ## The traps this directory has paid for
 
@@ -70,7 +116,8 @@ stop, so the window and the variables pane are looking at the same step.
   eats the next frame — which looks exactly like an adapter that ignores requests.
 - **A contributed view that is not registered is an empty box.** `contributes.views` and
   `registerWebviewViewProvider`/`registerTreeDataProvider` are two halves of one fact;
-  `scripts/check.mjs` compares them.
+  `scripts/check.mjs` compares the text, and `scripts/activate.mjs` compares what `activate`
+  actually registered against the manifest.
 - **`<viewId>.focus` is registered by the editor.** Registering a command with that name to "show"
   the view calls itself.
 - **A nonce in `style-src` disables `'unsafe-inline'`.** Styles get `'unsafe-inline'` and no
@@ -78,8 +125,17 @@ stop, so the window and the variables pane are looking at the same step.
   the page still looks nearly right.
 - **`</script>` in a payload ends the block.** Both inline blocks escape `</` as `<\/`, which JSON
   and JavaScript strings both accept.
-- **Two webview apps in one `tsc` project share a scope.** `app.ts` and `trace-app.ts` each get
-  their own tsconfig; wrapping them in IIFEs breaks `declare global` and `Window` merging.
+- **Two webview apps in one `tsc` project share a scope.** `app.ts`, `machine-app.ts` and
+  `trace-app.ts` each get their own tsconfig; wrapping them in IIFEs breaks `declare global` and
+  `Window` merging. `scripts/check.mjs` compares the three projects with the three excluded apps.
+- **A live page is updated, not replaced.** Assigning `webview.html` on every stop resets the
+  tab and the open region, so the first paint carries the live value and later stops are a
+  message.
+- **The stylesheet is data now.** It arrives with the model, so a preview rendered before a CSS
+  change shows the old rules; `scripts/preview.mjs` regenerates the model first for that reason.
+- **The document shows everything, the app opts in.** Tabs and collapsed rows are `body.app`
+  scoped: the published page has no pointer, so hiding a row's details there would just lose
+  them.
 - **The preview needs the editor's variables *before* the app runs.** The app replaces
   `<body>`'s children, so a palette stub parked in the body is swept away on load; put it in the
   head.

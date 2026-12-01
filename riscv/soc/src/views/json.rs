@@ -15,6 +15,9 @@ use soc::report::{mhz, size};
 use soc::roles::variables;
 use soc::{ClockRow, Layout, RegionRow, Report};
 
+use crate::html::{json_string as quote, to_json};
+use crate::views::page;
+
 /// `0x8000_0FFF` in the shape the page prints: eight digits, lower case.
 fn hex(v: u32) -> String {
     format!("0x{v:08x}")
@@ -28,7 +31,13 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
     out.push_str("{\n");
     field(&mut out, "name", &quote(report.name));
     field(&mut out, "tagline", &quote(&report.tagline));
-    field(&mut out, "css", &quote(&variables(":root")));
+    // The palette and the rules travel together, so a webview draws the same page the
+    // published document does instead of reading a second stylesheet from somewhere else.
+    field(
+        &mut out,
+        "css",
+        &quote(&format!("{}\n{}", variables(":root"), page::STYLE)),
+    );
     field(&mut out, "space", &(soc::ADDR_SPACE - 1).to_string());
     field(&mut out, "busBits", &report.bus_bits.to_string());
 
@@ -101,6 +110,10 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
         .collect();
     field(&mut out, "plan", &array(&plan));
 
+    // The page as a tree. Every fact in it is already a string, formatted by this crate, and
+    // every target — the document, the webview, the window — walks the same nodes.
+    field(&mut out, "ir", &to_json(&page::tree(&report)));
+
     out.push_str("  \"note\": \"generated from the table by the soc crate; do not edit\"\n");
     out.push_str("}\n");
     out
@@ -114,6 +127,10 @@ fn region(r: &RegionRow) -> String {
             object(&[
                 ("name", quote(name)),
                 ("offset", quote(&hex(*offset))),
+                // A register is at `base + offset`; both numbers are the table's, so the
+                // renderer never adds two strings to address a device.
+                ("address", (r.base + *offset).to_string()),
+                ("addressHex", quote(&hex(r.base + *offset))),
                 ("width", width.to_string()),
             ])
         })
@@ -170,28 +187,6 @@ fn array(items: &[String]) -> String {
     format!("[{}]", items.join(","))
 }
 
-/// A JSON string. The only characters a region name, a doc string or a commit title can carry
-/// that JSON cares about are quotes, backslashes and control characters.
-fn quote(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,6 +239,8 @@ mod tests {
         assert!(json.contains("\"baseHex\": \"0x00000000\""));
         assert!(json.contains("\"size\": \"16 KiB\""));
         assert!(json.contains("\"mhz\": \"74.250 MHz\""));
+        // A register carries its own address, so `base + offset` is not left to the renderer.
+        assert!(json.contains("\"addressHex\": \"0x80040008\""));
         // And the palette travels with it, so the renderer cannot invent one.
         assert!(
             json.contains("--text:"),
