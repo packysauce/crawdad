@@ -824,125 +824,234 @@ pub enum Instr {
     Mret,
 }
 
-/// The arithmetic, in one place.
+// region: arithmetic
+/// The arithmetic of one width, written once.
 ///
-/// The simulator calls these, and the hardware's generated ALU is checked against them — so an
-/// operator has exactly one meaning and the two implementations are diffed rather than trusted.
-pub const fn alu(k: Alu, a: Word, b: Word) -> Word {
-    match k {
-        Alu::Add => a.wrapping_add(b),
-        Alu::Sub => a.wrapping_sub(b),
-        Alu::Sll => a << (b & Shamt::MASK),
-        Alu::Slt => ((a as i32) < (b as i32)) as Word,
-        Alu::Sltu => (a < b) as Word,
-        Alu::Xor => a ^ b,
-        Alu::Srl => a >> (b & Shamt::MASK),
-        Alu::Sra => ((a as i32) >> (b & Shamt::MASK)) as Word,
-        Alu::Or => a | b,
-        Alu::And => a & b,
-    }
-}
+/// Every body below is the same text at every width; only the type, the signed reading of it and
+/// the two numbers that name its boundary change. That is what makes `RV64IM` a second
+/// instantiation rather than a second file: `rv32` and `rv64` are one source, compiled twice.
+///
+/// A macro rather than a generic because the specification is checked in a `const` context, and
+/// a trait method cannot be called from a `const fn` on stable. The width parameter is the price
+/// of a build-failed ALU, and it is paid here rather than at every call site.
+macro_rules! arithmetic {
+    ($module:ident, $word:ty, $signed:ty, $bits:literal, $doc:literal) => {
+        #[doc = $doc]
+        pub mod $module {
+            // The families are the crate's: a width changes how wide a word is, not what an
+            // operator is called.
+            use super::{Alu, AluImm, Mul, Shift};
 
-// region: alu-spec
-/// The ALU's specification: answers written from the RISC-V manual, not computed by [`alu`].
-///
-/// This is the only place an ALU result is stated rather than derived, and it exists because of a
-/// circularity that is easy to miss: the hardware's ALU is *rendered from* [`alu`], so a bench
-/// comparing the two agrees with itself. If `slt` compared unsigned, the chip would faithfully do
-/// the wrong thing and every generated vector would pass.
-///
-/// So the truth lives here, in numbers, and it is checked twice:
-///
-/// - as [`const`] assertions below, which make a wrong operator a **build failure** rather than a
-///   test failure — the compiler names the file, `cargo test` names the case;
-/// - as the anchors the hardware vectors are built from, so the rendered ALU is compared against
-///   the manual and not only against the function that rendered it.
-///
-/// The cases are the ones an implementation gets wrong: the sign boundary, the shift amount being
-/// masked rather than saturating, and the two operators whose names differ by one letter and whose
-/// meaning differs by signedness.
-pub const ALU_SPEC: &[(Alu, Word, Word, Word)] = &[
-    // add: wraps, and crosses the sign boundary without caring
-    (Alu::Add, 0, 0, 0),
-    (Alu::Add, 0xffff_ffff, 1, 0),
-    (Alu::Add, 0x7fff_ffff, 1, 0x8000_0000),
-    // sub: the underflow that makes it a subtraction rather than an addition
-    (Alu::Sub, 5, 7, 0xffff_fffe),
-    (Alu::Sub, 0, 1, 0xffff_ffff),
-    // sll: the amount is the low five bits, so thirty-two is a shift by zero
-    (Alu::Sll, 1, 31, 0x8000_0000),
-    (Alu::Sll, 1, 32, 1),
-    // slt: signed, so the largest magnitude is the smallest number
-    (Alu::Slt, 0x8000_0000, 0x7fff_ffff, 1),
-    (Alu::Slt, 0x7fff_ffff, 0x8000_0000, 0),
-    // sltu: the same operands, the other answer — this pair is the whole point of the table
-    (Alu::Sltu, 0x8000_0000, 0x7fff_ffff, 0),
-    (Alu::Sltu, 1, 2, 1),
-    (Alu::Xor, 0xff00, 0x0ff0, 0xf0f0),
-    // srl: zero fill
-    (Alu::Srl, 0x8000_0000, 4, 0x0800_0000),
-    (Alu::Srl, 0xffff_ffff, 32, 0xffff_ffff),
-    // sra: sign fill, which is the only difference from srl
-    (Alu::Sra, 0x8000_0000, 4, 0xf800_0000),
-    (Alu::Sra, 0xffff_ffff, 31, 0xffff_ffff),
-    (Alu::Or, 0xf000, 0x000f, 0xf00f),
-    (Alu::And, 0xff00, 0x0ff0, 0x0f00),
-];
+            /// The width's word.
+            pub type Word = $word;
+            /// The same bits, read as a number.
+            type Signed = $signed;
 
-/// The register-immediate arithmetic, where the trap is that `sltiu` compares the *bit pattern*
-/// and `slti` compares the number. Same name, one letter apart.
-pub const ALU_IMM_SPEC: &[(AluImm, Word, i32, Word)] = &[
-    (AluImm::Add, 0xffff_ffff, 1, 0),
-    (AluImm::Slt, 1, -1, 0),
-    (AluImm::Sltu, 1, -1, 1),
-    (AluImm::And, 0xffff_ffff, -1, 0xffff_ffff),
-    (AluImm::Or, 0, -1, 0xffff_ffff),
-    (AluImm::Xor, 0, -1, 0xffff_ffff),
-];
+            /// How many bits a word is.
+            pub const BITS: u32 = $bits;
+            /// The bits a shift amount can reach: enough to index a word, as a mask of the
+            /// word's own type so it can be applied to an operand.
+            pub const SHIFT_MASK: Word = (1 << BITS.trailing_zeros()) - 1;
+            /// Every bit set.
+            pub const MAX: Word = Word::MAX;
+            /// The bit that makes a word negative.
+            pub const SIGN: Word = 1 << (BITS - 1);
 
-/// The table, as a build failure. `panic!` cannot format in a const context, so this names the
-/// table; `cargo test`'s `the_alu_matches_its_specification` names the case.
-const _: () = {
-    let mut i = 0;
-    while i < ALU_SPEC.len() {
-        let (k, a, b, want) = ALU_SPEC[i];
-        if alu(k, a, b) != want {
-            panic!("the ALU disagrees with ALU_SPEC: see `isa::alu`");
+            /// The ten register-register operators, in one place.
+            ///
+            /// The simulator calls this, and the hardware's generated ALU is checked against it —
+            /// so an operator has exactly one meaning and the two implementations are diffed
+            /// rather than trusted.
+            pub const fn alu(k: Alu, a: Word, b: Word) -> Word {
+                match k {
+                    Alu::Add => a.wrapping_add(b),
+                    Alu::Sub => a.wrapping_sub(b),
+                    Alu::Sll => a << (b & SHIFT_MASK),
+                    Alu::Slt => ((a as Signed) < (b as Signed)) as Word,
+                    Alu::Sltu => (a < b) as Word,
+                    Alu::Xor => a ^ b,
+                    Alu::Srl => a >> (b & SHIFT_MASK),
+                    Alu::Sra => ((a as Signed) >> (b & SHIFT_MASK)) as Word,
+                    Alu::Or => a | b,
+                    Alu::And => a & b,
+                }
+            }
+
+            /// The register-immediate forms. `slti` compares against the signed immediate and
+            /// `sltiu` against its bit pattern, which is the ISA's own inconsistency and not a
+            /// typo here.
+            pub const fn alu_imm(k: AluImm, a: Word, imm: i32) -> Word {
+                match k {
+                    AluImm::Add => a.wrapping_add(imm as Word),
+                    AluImm::Slt => ((a as Signed) < imm as Signed) as Word,
+                    AluImm::Sltu => (a < imm as Word) as Word,
+                    AluImm::Xor => a ^ (imm as Word),
+                    AluImm::Or => a | (imm as Word),
+                    AluImm::And => a & (imm as Word),
+                }
+            }
+
+            /// The three shifts, whose amount is a field rather than a register.
+            pub const fn shift(k: Shift, a: Word, shamt: Word) -> Word {
+                match k {
+                    Shift::Sll => a << (shamt & SHIFT_MASK),
+                    Shift::Srl => a >> (shamt & SHIFT_MASK),
+                    Shift::Sra => ((a as Signed) >> (shamt & SHIFT_MASK)) as Word,
+                }
+            }
+
+            /// The M extension. Division is total in RISC-V: dividing by zero has a defined
+            /// answer and signed overflow does not trap. Those two rules written once is how a
+            /// simulator gets them right; the arms only say which of them applies.
+            #[allow(clippy::manual_checked_ops)]
+            pub const fn mul(k: Mul, a: Word, b: Word) -> Word {
+                let (sa, sb) = (a as Signed, b as Signed);
+                match k {
+                    // The high half is the whole operand pair, so the product is taken wide
+                    // enough for either width's answer and shifted down by one width.
+                    Mul::Mul => a.wrapping_mul(b),
+                    Mul::Mulh => ((sa as i128 * sb as i128) >> BITS) as Word,
+                    Mul::Mulhsu => ((sa as i128 * b as i128) >> BITS) as Word,
+                    Mul::Mulhu => ((a as u128 * b as u128) >> BITS) as Word,
+                    Mul::Div => match (a, b) {
+                        (_, 0) => MAX,
+                        (x, y) if x == SIGN && y == MAX => SIGN,
+                        (x, y) => (x as Signed / y as Signed) as Word,
+                    },
+                    Mul::Divu => {
+                        if b == 0 {
+                            MAX
+                        } else {
+                            a / b
+                        }
+                    }
+                    Mul::Rem => match (a, b) {
+                        (x, 0) => x,
+                        (x, y) if x == SIGN && y == MAX => 0,
+                        (x, y) => (x as Signed % y as Signed) as Word,
+                    },
+                    Mul::Remu => {
+                        if b == 0 {
+                            a
+                        } else {
+                            a % b
+                        }
+                    }
+                }
+            }
+
+            /// The ALU's specification: answers written from the RISC-V manual, not computed by
+            /// [`alu`].
+            ///
+            /// This is the only place an ALU result is stated rather than derived, and it exists
+            /// because of a circularity that is easy to miss: the hardware's ALU is *rendered
+            /// from* [`alu`], so a bench comparing the two agrees with itself. If `slt` compared
+            /// unsigned, the chip would faithfully do the wrong thing and every generated vector
+            /// would pass.
+            ///
+            /// So the truth lives here, and it is checked twice: as the `const` assertion below,
+            /// which makes a wrong operator a build failure rather than a test failure, and as
+            /// the anchors the hardware vectors are built from.
+            ///
+            /// The cases are the ones an implementation gets wrong: the sign boundary, the shift
+            /// amount being masked rather than saturating, and the two operators whose names
+            /// differ by one letter and whose meaning differs by signedness. They are written
+            /// against `SIGN` and `MAX` rather than against `0x8000_0000` and `0xffff_ffff`, so
+            /// the sixty-four-bit table is the same thirty-two-bit table with a different word —
+            /// which is the whole claim of this rung.
+            pub const ALU_SPEC: &[(Alu, Word, Word, Word)] = &[
+                // add: wraps, and crosses the sign boundary without caring
+                (Alu::Add, 0, 0, 0),
+                (Alu::Add, MAX, 1, 0),
+                (Alu::Add, SIGN - 1, 1, SIGN),
+                // sub: the underflow that makes it a subtraction rather than an addition
+                (Alu::Sub, 5, 7, MAX - 1),
+                (Alu::Sub, 0, 1, MAX),
+                // sll: the amount is masked, so a shift by the width is a shift by zero
+                (Alu::Sll, 1, (BITS - 1) as Word, SIGN),
+                (Alu::Sll, 1, BITS as Word, 1),
+                // slt: signed, so the largest magnitude is the smallest number
+                (Alu::Slt, SIGN, SIGN - 1, 1),
+                (Alu::Slt, SIGN - 1, SIGN, 0),
+                // sltu: the same operands, the other answer — this pair is the point of the table
+                (Alu::Sltu, SIGN, SIGN - 1, 0),
+                (Alu::Sltu, 1, 2, 1),
+                (Alu::Xor, 0xff00, 0x0ff0, 0xf0f0),
+                // srl: zero fill
+                (Alu::Srl, SIGN, 4, SIGN >> 4),
+                (Alu::Srl, MAX, BITS as Word, MAX),
+                // sra: sign fill, which is the only difference from srl
+                (Alu::Sra, SIGN, 4, MAX << (BITS - 5)),
+                (Alu::Sra, MAX, (BITS - 1) as Word, MAX),
+                (Alu::Or, 0xf000, 0x000f, 0xf00f),
+                (Alu::And, 0xff00, 0x0ff0, 0x0f00),
+            ];
+
+            /// The register-immediate arithmetic, where the trap is that `sltiu` compares the
+            /// *bit pattern* and `slti` compares the number. Same name, one letter apart.
+            pub const ALU_IMM_SPEC: &[(AluImm, Word, i32, Word)] = &[
+                (AluImm::Add, MAX, 1, 0),
+                (AluImm::Slt, 1, -1, 0),
+                (AluImm::Sltu, 1, -1, 1),
+                (AluImm::And, MAX, -1, MAX),
+                (AluImm::Or, 0, -1, MAX),
+                (AluImm::Xor, 0, -1, MAX),
+            ];
+
+            /// The table, as a build failure — at this width, so a width that lands wrong is a
+            /// build failure too. `panic!` cannot format in a const context, so this names the
+            /// table; `cargo test` names the case.
+            const _: () = {
+                let mut i = 0;
+                while i < ALU_SPEC.len() {
+                    let (k, a, b, want) = ALU_SPEC[i];
+                    if alu(k, a, b) != want {
+                        panic!(concat!(
+                            "the ALU disagrees with ALU_SPEC at this width: see `isa::",
+                            stringify!($module),
+                            "::alu`"
+                        ));
+                    }
+                    i += 1;
+                }
+                let mut i = 0;
+                while i < ALU_IMM_SPEC.len() {
+                    let (k, a, imm, want) = ALU_IMM_SPEC[i];
+                    if alu_imm(k, a, imm) != want {
+                        panic!(concat!(
+                            "the ALU disagrees with ALU_IMM_SPEC at this width: see `isa::",
+                            stringify!($module),
+                            "::alu_imm`"
+                        ));
+                    }
+                    i += 1;
+                }
+            };
         }
-        i += 1;
-    }
-    let mut i = 0;
-    while i < ALU_IMM_SPEC.len() {
-        let (k, a, imm, want) = ALU_IMM_SPEC[i];
-        if alu_imm(k, a, imm) != want {
-            panic!("the ALU disagrees with ALU_IMM_SPEC: see `isa::alu_imm`");
-        }
-        i += 1;
-    }
-};
-// endregion: alu-spec
-
-/// The register-immediate forms. `slti` compares against the signed immediate and `sltiu` against
-/// its bit pattern, which is the ISA's own inconsistency and not a typo here.
-pub const fn alu_imm(k: AluImm, a: Word, imm: i32) -> Word {
-    match k {
-        AluImm::Add => a.wrapping_add(imm as Word),
-        AluImm::Slt => ((a as i32) < imm) as Word,
-        AluImm::Sltu => (a < imm as Word) as Word,
-        AluImm::Xor => a ^ (imm as Word),
-        AluImm::Or => a | (imm as Word),
-        AluImm::And => a & (imm as Word),
-    }
+    };
 }
 
-/// The three shifts, whose amount is a field rather than a register.
-pub const fn shift(k: Shift, a: Word, shamt: Word) -> Word {
-    match k {
-        Shift::Sll => a << (shamt & Shamt::MASK),
-        Shift::Srl => a >> (shamt & Shamt::MASK),
-        Shift::Sra => ((a as i32) >> (shamt & Shamt::MASK)) as Word,
-    }
-}
+arithmetic!(
+    rv32,
+    u32,
+    i32,
+    32,
+    "The arithmetic at thirty-two bits: the width this crate instantiates, and the one the \
+     machine in `spec.rs` builds."
+);
+
+arithmetic!(
+    rv64,
+    u64,
+    i64,
+    64,
+    "The arithmetic at sixty-four bits: the same source as [`rv32`], compiled for `RV64IM`. \
+     Nothing above this module knows which one it got."
+);
+
+/// The crate's instantiation, so a call site says `isa::alu` and never names a width.
+pub use rv32::{alu, alu_imm, mul, shift, ALU_IMM_SPEC, ALU_SPEC};
+// endregion: arithmetic
 
 /// What an instruction takes, in the three places an encoding keeps it.
 ///
@@ -1144,52 +1253,6 @@ const fn csr_write(k: CsrOp, old: Word, value: Word) -> Word {
         CsrOp::Rw | CsrOp::Rwi => value,
         CsrOp::Rs | CsrOp::Rsi => old | value,
         CsrOp::Rc | CsrOp::Rci => old & !value,
-    }
-}
-
-// Division in RISC-V is total: dividing by zero has a defined answer and signed overflow does not
-// trap. Writing those two rules into four arms is how a simulator gets them subtly wrong, so they
-// live here, once, and the arms just call them.
-
-// `checked_div` is the clippy-preferred spelling and is not a `const fn` yet.
-#[allow(clippy::manual_checked_ops)]
-const fn div(a: i32, b: i32) -> i32 {
-    if b == 0 {
-        -1
-    } else if a == i32::MIN && b == -1 {
-        // The one quotient that does not fit in an i32.
-        i32::MIN
-    } else {
-        a / b
-    }
-}
-
-#[allow(clippy::manual_checked_ops)]
-const fn divu(a: Word, b: Word) -> Word {
-    if b == 0 {
-        Word::MAX
-    } else {
-        a / b
-    }
-}
-
-#[allow(clippy::manual_checked_ops)]
-const fn rem(a: i32, b: i32) -> i32 {
-    if b == 0 {
-        a
-    } else if a == i32::MIN && b == -1 {
-        0
-    } else {
-        a % b
-    }
-}
-
-#[allow(clippy::manual_checked_ops)]
-const fn remu(a: Word, b: Word) -> Word {
-    if b == 0 {
-        a
-    } else {
-        a % b
     }
 }
 
@@ -2447,18 +2510,7 @@ impl Cpu {
                 self.set(rd, alu(k, self.get(rs1), self.get(rs2)));
             }
             Instr::Mul { k, rd, rs1, rs2 } => {
-                let (a, b) = (self.get(rs1), self.get(rs2));
-                let value = match k {
-                    Mul::Mul => a.wrapping_mul(b),
-                    Mul::Mulh => ((a as i32 as i64 * b as i32 as i64) >> 32) as Word,
-                    Mul::Mulhsu => ((a as i32 as i64 * b as i64) >> 32) as Word,
-                    Mul::Mulhu => ((a as u64 * b as u64) >> 32) as Word,
-                    Mul::Div => div(a as i32, b as i32) as Word,
-                    Mul::Divu => divu(a, b),
-                    Mul::Rem => rem(a as i32, b as i32) as Word,
-                    Mul::Remu => remu(a, b),
-                };
-                self.set(rd, value);
+                self.set(rd, mul(k, self.get(rs1), self.get(rs2)));
             }
             Instr::Amo { k, rd, rs1, rs2 } => {
                 let addr = Addr::from_word(self.get(rs1));
@@ -2823,6 +2875,30 @@ mod compile_time {
 mod width {
     use super::*;
 
+    /// One source, two instantiations: the tables have the same shape and the same operators in
+    /// the same order, and the answers differ only where the width says they must.
+    #[test]
+    fn the_two_widths_are_one_table() {
+        assert_eq!(rv32::ALU_SPEC.len(), rv64::ALU_SPEC.len());
+        assert_eq!(rv32::ALU_IMM_SPEC.len(), rv64::ALU_IMM_SPEC.len());
+        for (a, b) in rv32::ALU_SPEC.iter().zip(rv64::ALU_SPEC) {
+            assert_eq!(a.0, b.0, "the same operators, in the same order");
+        }
+        for (a, b) in rv32::ALU_IMM_SPEC.iter().zip(rv64::ALU_IMM_SPEC) {
+            assert_eq!(a.0, b.0, "the same operators, in the same order");
+        }
+
+        // The width is real: a shift by thirty-two is a shift by two words' worth of nothing at
+        // thirty-two bits and a shift by thirty-two at sixty-four.
+        assert_eq!(rv32::alu(Alu::Sll, 1, 32), 1);
+        assert_eq!(rv64::alu(Alu::Sll, 1, 32), 0x1_0000_0000);
+        assert_eq!(rv32::SHIFT_MASK, 0x1f);
+        assert_eq!(rv64::SHIFT_MASK, 0x3f);
+        assert_eq!(rv32::SIGN, 0x8000_0000);
+        assert_eq!(rv64::SIGN, 0x8000_0000_0000_0000);
+        assert_eq!(rv64::alu(Alu::Sra, rv64::SIGN, 4), 0xf800_0000_0000_0000);
+    }
+
     /// The crate is instantiated at one width, and every number that follows from it says so.
     #[test]
     fn the_width_is_written_once() {
@@ -3051,13 +3127,23 @@ mod extension_m {
         );
     }
 
-    /// The helper rules are also checkable without a machine.
+    /// Division is total: the two rules are checkable without a machine, at both widths.
     #[test]
-    fn the_rules_stand_alone() {
-        assert_eq!(div(i32::MIN, -1), i32::MIN);
-        assert_eq!(rem(i32::MIN, -1), 0);
-        assert_eq!(divu(1, 0), Word::MAX);
-        assert_eq!(remu(1, 0), 1);
+    fn division_is_total_at_both_widths() {
+        // MIN / -1 wraps to MIN; x / 0 is -1; x % 0 is x.
+        assert_eq!(rv32::mul(Mul::Div, rv32::SIGN, rv32::MAX), rv32::SIGN);
+        assert_eq!(rv32::mul(Mul::Rem, rv32::SIGN, rv32::MAX), 0);
+        assert_eq!(rv32::mul(Mul::Divu, 1, 0), rv32::MAX);
+        assert_eq!(rv32::mul(Mul::Remu, 1, 0), 1);
+
+        assert_eq!(rv64::mul(Mul::Div, rv64::SIGN, rv64::MAX), rv64::SIGN);
+        assert_eq!(rv64::mul(Mul::Rem, rv64::SIGN, rv64::MAX), 0);
+        assert_eq!(rv64::mul(Mul::Divu, 1, 0), rv64::MAX);
+        assert_eq!(rv64::mul(Mul::Remu, 1, 0), 1);
+        // And the wide answers are wide: -1 / -1 is one at either width, but the quotient of
+        // the sign bit by one is the sign bit, not a thirty-two-bit answer in a wide hat.
+        assert_eq!(rv64::mul(Mul::Div, rv64::MAX, rv64::MAX), 1);
+        assert_eq!(rv64::mul(Mul::Div, rv64::SIGN, 1), rv64::SIGN);
     }
 }
 
