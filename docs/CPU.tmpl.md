@@ -28,7 +28,8 @@ The shape is the one that has worked all session: **one table, several views**.
 | Hardware decoder (tag + immediate) | `riscv/src/soc/decode.spade` | yes, from the table |
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
 | ALU | `riscv/src/soc/alu.spade` | yes, from the table, and diffed against the simulator |
-| Datapath (regfile, LSU, shifter) | not written yet | no |
+| Execute (one instruction) | `riscv/src/soc/exec.spade` | yes, and diffed against the simulator |
+| Register file, LSU, control | not written yet | no |
 | Pipeline control | not written yet | no |
 
 **Status.** The ISS has M0, M1, M2, M3 and M4. The hardware has the decoder and nothing else: the
@@ -40,6 +41,16 @@ operators whose meaning lives once, in `isa::alu`, which the simulator executes;
 generated from the same table and checked against it on eighty corner cases. Signedness never
 crosses into the hardware — `slt` flips the sign bit, `sra` builds a mask of ones — because the
 compiler would have to synthesise that anyway and this way the vectors can see it.
+
+`exec` is one instruction, executed: the tag from the decode, the immediate from the format, the
+answer from the ALU, and where to go next. It is a pure function, so the register file is still
+the harness's — but a twelve-instruction program now runs through the generated core and through
+the simulator, and the two end with the same register file. That is the differential harness the
+plan promised, at its smallest size.
+
+Arms exist for every row, so adding an instruction to the table extends the match; what it does
+not do yet is say so. Loads, stores, branches and the CSR forms retire without effect, and the
+program the bench runs is checked to contain none of them.
 
 The decoder answers two questions today: which instruction a word is, and what its immediate
 field means once sign-extended — the second rendered from the table's format column, and checked

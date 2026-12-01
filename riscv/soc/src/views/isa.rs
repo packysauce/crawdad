@@ -25,7 +25,7 @@ fn ops() -> Vec<&'static str> {
 
 /// `beq` -> `Beq`, `lr.w` -> `LrW`: the Spade enum is Rust-cased, and a mnemonic's dot is not
 /// an identifier character. The mnemonics themselves stay in the comments beside each tag.
-fn variant(name: &str) -> String {
+pub(crate) fn variant(name: &str) -> String {
     let mut s = String::new();
     let mut up = true;
     for ch in name.chars() {

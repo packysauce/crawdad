@@ -24,6 +24,7 @@ mod mailbox;
 mod sdram;
 mod alu;
 mod decode;
+mod exec;
 
 // One bit per region, plus a fall-through. Exactly one is true for any
 // address; the bus ANDs them with the CPU's request.

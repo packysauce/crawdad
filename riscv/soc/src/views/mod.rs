@@ -12,6 +12,7 @@ use soc::facts::Facts;
 pub mod alu;
 pub mod bench;
 pub mod docs;
+pub mod exec;
 pub mod isa;
 pub mod json;
 pub mod kernel;
@@ -30,7 +31,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Layout>() -> [View; 12] {
+pub fn all<M: Layout>() -> [View; 14] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -80,6 +81,16 @@ pub fn all<M: Layout>() -> [View; 12] {
         View {
             path: "riscv/bench/alu_vectors.vh",
             render: |_| alu::vectors(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/soc/exec.spade",
+            render: |_| exec::spade(),
+            stable: true,
+        },
+        View {
+            path: "riscv/bench/exec_vectors.vh",
+            render: |_| exec::vectors(),
             stable: true,
         },
         View {
