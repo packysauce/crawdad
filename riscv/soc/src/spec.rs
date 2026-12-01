@@ -86,6 +86,71 @@ pub const fn space<M: Layout>() -> u64 {
 ///
 /// Declared: the two types, the instruction width, the bus width, the page, the counter.
 /// Derived: everything else, and each derived number is a place where 64 bits lands for free.
+/// Every machine's clock domains, as types.
+///
+/// Each machine's table is built from these, so a name cannot drift from the type that carries it
+/// — and two domains are two types even if their rates ever coincide. The same move as
+/// `Riscv<WORD, ADDR>`: identity is the type, and the numbers are what you print.
+pub mod domains {
+    use super::{clock, Clock, Source};
+
+    pub mod crawdad {
+        use super::*;
+        /// The CPU, the bus and every device on it.
+        pub struct Core;
+        /// The video generator, and nothing else.
+        pub struct Pixel;
+
+        impl Core {
+            pub const CLOCK: Clock = clock("core", 74_250_000, Source::Pin("clk_74a"))
+                .doc("The CPU, the bus and every device on it run here.");
+        }
+        impl Pixel {
+            pub const CLOCK: Clock = clock("pixel", 12_288_000, Source::Pin("clk_74a")).doc(
+                "The video generator only. It talks to the CPU through the framebuffer.",
+            );
+        }
+    }
+
+    pub mod hifive {
+        use super::*;
+        pub struct Core;
+        impl Core {
+            pub const CLOCK: Clock = clock("core", 1_000_000_000, Source::Pin("coreclk"))
+                .doc("1 GHz from the on-board PLL; one domain for all four harts.");
+        }
+    }
+
+    pub mod mos {
+        use super::*;
+        pub struct Core;
+        impl Core {
+            pub const CLOCK: Clock = clock("core", 1_790_000, Source::Pin("clk"))
+                .doc("1.79 MHz, the 6502's clock.");
+        }
+    }
+}
+
+/// One impl per domain, and the numbers come from the clock the domain declares — so the type and
+/// the table are the same fact seen twice, not two facts.
+macro_rules! typed_domain {
+    ($($t:ty),* $(,)?) => {
+        $(
+            impl hal::ClockDomain for $t {
+                const NAME: &'static str = Self::CLOCK.name;
+                const HZ: u32 = Self::CLOCK.hz;
+            }
+        )*
+    };
+}
+
+typed_domain!(
+    domains::crawdad::Core,
+    domains::crawdad::Pixel,
+    domains::hifive::Core,
+    domains::mos::Core,
+);
+
 pub trait Layout: Sized {
     const NAME: &'static str;
     const DOC: &'static str;
@@ -445,10 +510,8 @@ impl Layout for Crawdad {
         .doc("Layout timer interrupt; mcause reads 0x8000_0007.")];
 
     const CLOCKS: &'static [Clock] = &[
-        clock("core", 74_250_000, Source::Pin("clk_74a"))
-            .doc("The CPU, the bus and every device on it run here."),
-        clock("pixel", 12_288_000, Source::Pin("clk_74a"))
-            .doc("The video generator only. It talks to the CPU through the framebuffer."),
+        domains::crawdad::Core::CLOCK,
+        domains::crawdad::Pixel::CLOCK,
     ];
 }
 
@@ -627,8 +690,7 @@ impl Layout for Hifive {
             .doc("Machine timer, the same cause code our own machine uses."),
     ];
 
-    const CLOCKS: &'static [Clock] = &[clock("core", 1_000_000_000, Source::Pin("coreclk"))
-        .doc("1 GHz from the on-board PLL; one domain for all four harts.")];
+    const CLOCKS: &'static [Clock] = &[domains::hifive::Core::CLOCK];
 }
 
 #[cfg(test)]
@@ -787,7 +849,6 @@ impl Layout for Mos {
 
     const IRQS: &'static [Irq] = &[];
 
-    const CLOCKS: &'static [Clock] =
-        &[clock("core", 1_790_000, Source::Pin("clk")).doc("1.79 MHz, the 6502's clock.")];
+    const CLOCKS: &'static [Clock] = &[domains::mos::Core::CLOCK];
 }
 // endregion: a-machine-that-is-not-this-one

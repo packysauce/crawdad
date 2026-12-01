@@ -89,20 +89,7 @@ impl<'a> Domain<'a> {
         future: F,
         edges: u64,
     ) -> Result<(F::Output, u64), Overrun> {
-        let mut future = core::pin::pin!(future);
-        let signal = Signal::new(true);
-        let waker = Signal::waker(&signal);
-        let mut cx = core::task::Context::from_waker(&waker);
-        let mut taken = 0u64;
-        while taken < edges {
-            taken += 1;
-            if signal.take() {
-                if let core::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
-                    return Ok((out, taken));
-                }
-            }
-        }
-        Err(Overrun { edges })
+        drive_woken(future, edges)
     }
 
     pub fn block_on_within<F: core::future::Future>(
@@ -110,18 +97,105 @@ impl<'a> Domain<'a> {
         future: F,
         edges: u64,
     ) -> Result<(F::Output, u64), Overrun> {
-        let mut future = core::pin::pin!(future);
-        let waker = core::task::Waker::noop();
-        let mut cx = core::task::Context::from_waker(waker);
-        let mut taken = 0u64;
-        while taken < edges {
-            taken += 1;
+        drive(future, edges)
+    }
+}
+
+/// A clock domain, as a **type**.
+///
+/// This is the memory story again: a width became `Riscv<64, 56>` so that two boards differing
+/// only in width are two types, and a domain becomes a marker so that two domains differing only
+/// in rate — or not even in rate — are two types. The rate is still a number and the name is
+/// still a string, because those are things to print and to compare; the *identity* is the type,
+/// and that is the thing a future can be tied to.
+pub trait ClockDomain {
+    /// The name the machine's table uses, and the one the Spade sees.
+    const NAME: &'static str;
+    /// How fast it runs.
+    const HZ: u32;
+}
+
+/// A domain carried as a type rather than as a value.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Typed<C: ClockDomain>(core::marker::PhantomData<C>);
+
+impl<C: ClockDomain> Typed<C> {
+    pub const fn new() -> Self {
+        Typed(core::marker::PhantomData)
+    }
+
+    pub const fn hz(&self) -> u32 {
+        C::HZ
+    }
+
+    pub const fn name(&self) -> &'static str {
+        C::NAME
+    }
+
+    /// Drive `future` on this domain, and say how many edges it took.
+    pub fn block_on<F: core::future::Future>(&self, future: F) -> (F::Output, u64) {
+        match drive(future, u64::MAX) {
+            Ok(done) => done,
+            Err(over) => unreachable!("u64::MAX edges: {over:?}"),
+        }
+    }
+
+    pub fn block_on_within<F: core::future::Future>(
+        &self,
+        future: F,
+        edges: u64,
+    ) -> Result<(F::Output, u64), Overrun> {
+        drive(future, edges)
+    }
+
+    #[cfg(feature = "std")]
+    pub fn block_on_woken<F: core::future::Future>(
+        &self,
+        future: F,
+        edges: u64,
+    ) -> Result<(F::Output, u64), Overrun> {
+        drive_woken(future, edges)
+    }
+}
+
+/// Poll once per edge until the future is done, or until the edges run out.
+///
+/// One loop, shared by both executors: the difference between a domain carried as a value and one
+/// carried as a type is what the *caller* can express, not what the clock does.
+fn drive<F: core::future::Future>(future: F, edges: u64) -> Result<(F::Output, u64), Overrun> {
+    let mut future = core::pin::pin!(future);
+    let waker = core::task::Waker::noop();
+    let mut cx = core::task::Context::from_waker(waker);
+    let mut taken = 0u64;
+    while taken < edges {
+        taken += 1;
+        if let core::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
+            return Ok((out, taken));
+        }
+    }
+    Err(Overrun { edges })
+}
+
+/// The same, polling only on an edge where something asked to be polled.
+#[cfg(feature = "std")]
+fn drive_woken<F: core::future::Future>(
+    future: F,
+    edges: u64,
+) -> Result<(F::Output, u64), Overrun> {
+    let mut future = core::pin::pin!(future);
+    let signal = Signal::new(true);
+    let waker = Signal::waker(&signal);
+    let mut cx = core::task::Context::from_waker(&waker);
+    let mut taken = 0u64;
+    while taken < edges {
+        taken += 1;
+        if signal.take() {
             if let core::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
                 return Ok((out, taken));
             }
         }
-        Err(Overrun { edges })
     }
+    Err(Overrun { edges })
 }
 
 /// A waker that records that it was woken.
@@ -354,6 +428,28 @@ mod tests {
         assert_eq!(domain.block_on_woken(Wakes(3), 20), Ok((9, 4)));
         // Nothing ever wakes this one, so the watchdog is what ends it — not a poll per edge.
         assert_eq!(domain.block_on_woken(Silent, 20), Err(Overrun { edges: 20 }));
+    }
+
+    /// A domain carried as a type and one carried as a value are the same executor with the same
+    /// clock — the difference is only what a caller can *say* about it.
+    struct Core;
+    impl ClockDomain for Core {
+        const NAME: &'static str = "core";
+        const HZ: u32 = 74_250_000;
+    }
+
+    #[test]
+    fn a_typed_domain_drives_like_a_valued_one() {
+        let typed = Typed::<Core>::new();
+        assert_eq!(typed.name(), "core");
+        assert_eq!(typed.hz(), 74_250_000);
+        let clock = Clock::new("core", 74_250_000);
+        assert_eq!(typed.block_on(Yields(3)), clock.branch().block_on(Yields(3)));
+        assert_eq!(
+            typed.block_on_within(Yields(3), 20),
+            Ok((7, 4)),
+            "the watchdog works on the typed executor too"
+        );
     }
 
     #[test]
