@@ -199,6 +199,19 @@ Chained, the `r` lines become **2,608 complete block-to-block paths totalling 6,
 Mistral is honest about its gaps: LAB clock/enable/clear routing, MLAB ram/rom modes, and the DSP
 and M10K port mapping are still unknown, so this is a good map, not a complete one.
 
+## Licence
+
+`LICENSE` is the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0).
+Hobby projects, study, universities, charities, public research and government use it freely,
+whatever their funding; so does anyone evaluating it privately. Commercial use needs a licence —
+see `LICENSE-COMMERCIAL.md` for the tiers, which include a small-business rate and a discount for
+contributors.
+
+Not OSI open source, and deliberately so: the noncommercial field-of-use restriction is the point.
+Two pieces are vendored rather than mine and keep their own terms — `riscv/vendor/picorv32/` is
+ISC, and the Spade toolchain that compiles `riscv/src` is EUPL-1.2 (the generated Verilog is
+output, not a derivative of the compiler).
+
 ## Installing on the Pocket
 
 `./platform/package.sh` produces `Packy.SpadeTest_0.1.0_<date>.zip` at the repo root. Unzip it at the root of the

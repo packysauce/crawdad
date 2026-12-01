@@ -3,6 +3,8 @@ name = "crawdad-ui"
 version = "0.0.0"
 edition = "2021"
 publish = false
+# PolyForm Noncommercial 1.0.0; there is no SPDX identifier for it, so the file is the licence.
+license-file = "../../LICENSE"
 
 # Standalone workspace: gpui is heavy and pre-1.0, and `make verify` should not pay for it.
 [workspace]

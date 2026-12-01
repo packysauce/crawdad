@@ -774,6 +774,85 @@ pub const fn alu(k: Alu, a: u32, b: u32) -> u32 {
     }
 }
 
+// region: alu-spec
+/// The ALU's specification: answers written from the RISC-V manual, not computed by [`alu`].
+///
+/// This is the only place an ALU result is stated rather than derived, and it exists because of a
+/// circularity that is easy to miss: the hardware's ALU is *rendered from* [`alu`], so a bench
+/// comparing the two agrees with itself. If `slt` compared unsigned, the chip would faithfully do
+/// the wrong thing and every generated vector would pass.
+///
+/// So the truth lives here, in numbers, and it is checked twice:
+///
+/// - as [`const`] assertions below, which make a wrong operator a **build failure** rather than a
+///   test failure — the compiler names the file, `cargo test` names the case;
+/// - as the anchors the hardware vectors are built from, so the rendered ALU is compared against
+///   the manual and not only against the function that rendered it.
+///
+/// The cases are the ones an implementation gets wrong: the sign boundary, the shift amount being
+/// masked rather than saturating, and the two operators whose names differ by one letter and whose
+/// meaning differs by signedness.
+pub const ALU_SPEC: &[(Alu, u32, u32, u32)] = &[
+    // add: wraps, and crosses the sign boundary without caring
+    (Alu::Add, 0, 0, 0),
+    (Alu::Add, 0xffff_ffff, 1, 0),
+    (Alu::Add, 0x7fff_ffff, 1, 0x8000_0000),
+    // sub: the underflow that makes it a subtraction rather than an addition
+    (Alu::Sub, 5, 7, 0xffff_fffe),
+    (Alu::Sub, 0, 1, 0xffff_ffff),
+    // sll: the amount is the low five bits, so thirty-two is a shift by zero
+    (Alu::Sll, 1, 31, 0x8000_0000),
+    (Alu::Sll, 1, 32, 1),
+    // slt: signed, so the largest magnitude is the smallest number
+    (Alu::Slt, 0x8000_0000, 0x7fff_ffff, 1),
+    (Alu::Slt, 0x7fff_ffff, 0x8000_0000, 0),
+    // sltu: the same operands, the other answer — this pair is the whole point of the table
+    (Alu::Sltu, 0x8000_0000, 0x7fff_ffff, 0),
+    (Alu::Sltu, 1, 2, 1),
+    (Alu::Xor, 0xff00, 0x0ff0, 0xf0f0),
+    // srl: zero fill
+    (Alu::Srl, 0x8000_0000, 4, 0x0800_0000),
+    (Alu::Srl, 0xffff_ffff, 32, 0xffff_ffff),
+    // sra: sign fill, which is the only difference from srl
+    (Alu::Sra, 0x8000_0000, 4, 0xf800_0000),
+    (Alu::Sra, 0xffff_ffff, 31, 0xffff_ffff),
+    (Alu::Or, 0xf000, 0x000f, 0xf00f),
+    (Alu::And, 0xff00, 0x0ff0, 0x0f00),
+];
+
+/// The register-immediate arithmetic, where the trap is that `sltiu` compares the *bit pattern*
+/// and `slti` compares the number. Same name, one letter apart.
+pub const ALU_IMM_SPEC: &[(AluImm, u32, i32, u32)] = &[
+    (AluImm::Add, 0xffff_ffff, 1, 0),
+    (AluImm::Slt, 1, -1, 0),
+    (AluImm::Sltu, 1, -1, 1),
+    (AluImm::And, 0xffff_ffff, -1, 0xffff_ffff),
+    (AluImm::Or, 0, -1, 0xffff_ffff),
+    (AluImm::Xor, 0, -1, 0xffff_ffff),
+];
+
+/// The table, as a build failure. `panic!` cannot format in a const context, so this names the
+/// table; `cargo test`'s `the_alu_matches_its_specification` names the case.
+const _: () = {
+    let mut i = 0;
+    while i < ALU_SPEC.len() {
+        let (k, a, b, want) = ALU_SPEC[i];
+        if alu(k, a, b) != want {
+            panic!("the ALU disagrees with ALU_SPEC: see `isa::alu`");
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i < ALU_IMM_SPEC.len() {
+        let (k, a, imm, want) = ALU_IMM_SPEC[i];
+        if alu_imm(k, a, imm) != want {
+            panic!("the ALU disagrees with ALU_IMM_SPEC: see `isa::alu_imm`");
+        }
+        i += 1;
+    }
+};
+// endregion: alu-spec
+
 /// The register-immediate forms. `slti` compares against the signed immediate and `sltiu` against
 /// its bit pattern, which is the ISA's own inconsistency and not a typo here.
 pub const fn alu_imm(k: AluImm, a: u32, imm: i32) -> u32 {
@@ -3434,5 +3513,76 @@ mod extension_a {
         cpu.regs[4] = 6;
         cpu.step(&mut ram).unwrap();
         assert_eq!(ram.read32(0x200), 11, "amoadd with aq/rl set still adds");
+    }
+}
+
+#[cfg(test)]
+mod alu_spec {
+    //! The specification, from the other side: the build already refuses an ALU that disagrees
+    //! with the table, but `panic!` cannot say *which* case, and it cannot say whether the table
+    //! covers the operators at all. Both of those are tests.
+
+    use super::*;
+
+    #[test]
+    fn the_alu_matches_its_specification() {
+        for &(k, a, b, want) in ALU_SPEC {
+            assert_eq!(
+                alu(k, a, b),
+                want,
+                "{} ({a:08x}, {b:08x})",
+                k.name()
+            );
+        }
+        for &(k, a, imm, want) in ALU_IMM_SPEC {
+            assert_eq!(
+                alu_imm(k, a, imm),
+                want,
+                "{} ({a:08x}, {imm})",
+                k.name()
+            );
+        }
+    }
+
+    /// Every operator the table can encode has a stated answer. Without this, the specification
+    /// could quietly cover nine of ten and the build would be happy.
+    #[test]
+    fn every_operator_has_a_stated_answer() {
+        let mut seen: Vec<Alu> = Vec::new();
+        for class in RV32IM {
+            for row in class.rows {
+                if let Op::Alu(k) = row.op {
+                    if seen.contains(&k) {
+                        continue;
+                    }
+                    seen.push(k);
+                    assert!(
+                        ALU_SPEC.iter().any(|(spec, ..)| *spec == k),
+                        "{} has no case in ALU_SPEC",
+                        k.name()
+                    );
+                }
+            }
+        }
+        assert_eq!(seen.len(), 10, "ten register-register operators in RV32IM");
+    }
+
+    /// And the same for the immediate forms, whose two `slt`s are one letter apart.
+    #[test]
+    fn every_immediate_operator_has_a_stated_answer() {
+        for k in [
+            AluImm::Add,
+            AluImm::Slt,
+            AluImm::Sltu,
+            AluImm::Xor,
+            AluImm::Or,
+            AluImm::And,
+        ] {
+            assert!(
+                ALU_IMM_SPEC.iter().any(|(spec, ..)| *spec == k),
+                "{} has no case in ALU_IMM_SPEC",
+                k.name()
+            );
+        }
     }
 }

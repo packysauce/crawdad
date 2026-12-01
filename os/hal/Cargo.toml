@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 description = "The seam between a machine and the kernel: named slots the machine fills at compile time."
 publish = false
+# PolyForm Noncommercial 1.0.0; there is no SPDX identifier for it, so the file is the licence.
+license-file = "../../LICENSE"
 
 [dependencies]
 

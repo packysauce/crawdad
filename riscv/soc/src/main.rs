@@ -6,8 +6,10 @@
 //! cargo run --manifest-path riscv/soc/Cargo.toml -- trace <file>  # read a bench trace
 //! ```
 
+mod emit;
 mod html;
 mod image;
+mod plans;
 mod text;
 mod trace;
 mod views;
@@ -95,6 +97,19 @@ fn main() -> ExitCode {
         if let Some(done) = run_tool(tool, &paths) {
             return done;
         }
+    }
+
+    // The plan stack, mirrored to issues. `--check` reports drift and changes nothing.
+    if args.first().map(String::as_str) == Some("plans") {
+        let check = args.iter().any(|a| a == "--check");
+        let dry = args.iter().any(|a| a == "--dry-run");
+        return match plans::mirror(check, dry) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("plans: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
 
     // A bench trace is a file the benches write; this is the only thing that reads it.
