@@ -1,0 +1,46 @@
+// Generated from riscv/isa/src/lib.rs by the `machine` crate — do not edit.
+//
+// The ten register-register operators. `isa::alu` is the meaning; tb_alu checks this.
+
+pub enum AluOp {
+    Add, // add
+    Sub, // sub
+    Sll, // sll
+    Slt, // slt
+    Sltu, // sltu
+    Xor, // xor
+    Srl, // srl
+    Sra, // sra
+    Or, // or
+    And, // and
+}
+
+#[no_mangle]
+pub fn alu(op: AluOp, a: uint<32>, b: uint<32>) -> uint<32> {
+    // The amount is the low five bits of the operand, kept at full width so the shift
+    // stays inside the word.
+    let s: uint<32> = b & 0x1F;
+    match op {
+        AluOp::Add => a +. b,
+        AluOp::Sub => a -. b,
+        AluOp::Sll => {
+            let y: uint<32> = trunc(a << s);
+            y
+        },
+        AluOp::Slt => if (a ^ 0x8000_0000) < (b ^ 0x8000_0000) { 1 } else { 0 },
+        AluOp::Sltu => if a < b { 1 } else { 0 },
+        AluOp::Xor => a ^ b,
+        AluOp::Srl => {
+            let y: uint<32> = trunc(a >> s);
+            y
+        },
+        AluOp::Sra => {
+            let fill: uint<32> = trunc(0xFFFF_FFFF >> s);
+            let down: uint<32> = trunc(a >> s);
+            let mask: uint<32> = 0xFFFF_FFFF -. fill;
+            if ((a >> 31) & 1) == 1 { down | mask } else { down }
+        },
+        AluOp::Or => a | b,
+        AluOp::And => a & b,
+    }
+}

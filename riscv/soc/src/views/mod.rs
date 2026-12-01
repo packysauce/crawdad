@@ -9,6 +9,7 @@ use soc::Layout;
 
 use soc::facts::Facts;
 
+pub mod alu;
 pub mod bench;
 pub mod docs;
 pub mod isa;
@@ -29,7 +30,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Layout>() -> [View; 10] {
+pub fn all<M: Layout>() -> [View; 12] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -69,6 +70,16 @@ pub fn all<M: Layout>() -> [View; 10] {
         View {
             path: "riscv/bench/isa_vectors.vh",
             render: |_| isa::vectors(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/soc/alu.spade",
+            render: |_| alu::spade(),
+            stable: true,
+        },
+        View {
+            path: "riscv/bench/alu_vectors.vh",
+            render: |_| alu::vectors(),
             stable: true,
         },
         View {

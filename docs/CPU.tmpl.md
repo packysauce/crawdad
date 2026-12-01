@@ -27,12 +27,19 @@ The shape is the one that has worked all session: **one table, several views**.
 | Compressed decompressor | `riscv/isa` (`expand`) | hand-written shuffles, one arm per encoding |
 | Hardware decoder (tag + immediate) | `riscv/src/soc/decode.spade` | yes, from the table |
 | Test vectors | `riscv/bench/isa_vectors.vh` | yes, from the table |
-| Datapath (ALU, regfile, LSU, shifter) | not written yet | no |
+| ALU | `riscv/src/soc/alu.spade` | yes, from the table, and diffed against the simulator |
+| Datapath (regfile, LSU, shifter) | not written yet | no |
 | Pipeline control | not written yet | no |
 
 **Status.** The ISS has M0, M1, M2, M3 and M4. The hardware has the decoder and nothing else: the
 machine still runs on picorv32, and the decode is checked against the table for all 66 encodings
 without being wired to a datapath.
+
+The ALU is the first piece of the datapath, and it is the shape the rest will take: ten
+operators whose meaning lives once, in `isa::alu`, which the simulator executes; the Spade is
+generated from the same table and checked against it on eighty corner cases. Signedness never
+crosses into the hardware — `slt` flips the sign bit, `sra` builds a mask of ones — because the
+compiler would have to synthesise that anyway and this way the vectors can see it.
 
 The decoder answers two questions today: which instruction a word is, and what its immediate
 field means once sign-extended — the second rendered from the table's format column, and checked

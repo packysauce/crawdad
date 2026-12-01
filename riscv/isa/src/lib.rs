@@ -755,6 +755,47 @@ pub enum Instr {
     Mret,
 }
 
+/// The arithmetic, in one place.
+///
+/// The simulator calls these, and the hardware's generated ALU is checked against them — so an
+/// operator has exactly one meaning and the two implementations are diffed rather than trusted.
+pub const fn alu(k: Alu, a: u32, b: u32) -> u32 {
+    match k {
+        Alu::Add => a.wrapping_add(b),
+        Alu::Sub => a.wrapping_sub(b),
+        Alu::Sll => a << (b & 0x1f),
+        Alu::Slt => ((a as i32) < (b as i32)) as u32,
+        Alu::Sltu => (a < b) as u32,
+        Alu::Xor => a ^ b,
+        Alu::Srl => a >> (b & 0x1f),
+        Alu::Sra => ((a as i32) >> (b & 0x1f)) as u32,
+        Alu::Or => a | b,
+        Alu::And => a & b,
+    }
+}
+
+/// The register-immediate forms. `slti` compares against the signed immediate and `sltiu` against
+/// its bit pattern, which is the ISA's own inconsistency and not a typo here.
+pub const fn alu_imm(k: AluImm, a: u32, imm: i32) -> u32 {
+    match k {
+        AluImm::Add => a.wrapping_add(imm as u32),
+        AluImm::Slt => ((a as i32) < imm) as u32,
+        AluImm::Sltu => (a < imm as u32) as u32,
+        AluImm::Xor => a ^ (imm as u32),
+        AluImm::Or => a | (imm as u32),
+        AluImm::And => a & (imm as u32),
+    }
+}
+
+/// The three shifts, whose amount is a field rather than a register.
+pub const fn shift(k: Shift, a: u32, shamt: u32) -> u32 {
+    match k {
+        Shift::Sll => a << (shamt & 0x1f),
+        Shift::Srl => a >> (shamt & 0x1f),
+        Shift::Sra => ((a as i32) >> (shamt & 0x1f)) as u32,
+    }
+}
+
 /// What an instruction takes, in the three places an encoding keeps it.
 ///
 /// One accessor rather than a match per consumer: the hardware vectors check their bit
@@ -2245,43 +2286,13 @@ impl Cpu {
                 }
             }
             Instr::AluImm { k, rd, rs1, imm } => {
-                let a = self.get(rs1);
-                let i = imm.0 as u32;
-                let value = match k {
-                    AluImm::Add => a.wrapping_add(i),
-                    AluImm::Slt => ((a as i32) < (imm.0)) as u32,
-                    AluImm::Sltu => (a < i) as u32,
-                    AluImm::Xor => a ^ i,
-                    AluImm::Or => a | i,
-                    AluImm::And => a & i,
-                };
-                self.set(rd, value);
+                self.set(rd, alu_imm(k, self.get(rs1), imm.0));
             }
             Instr::Shift { k, rd, rs1, shamt } => {
-                let a = self.get(rs1);
-                let s = shamt.0 & 0x1f;
-                let value = match k {
-                    Shift::Sll => a << s,
-                    Shift::Srl => a >> s,
-                    Shift::Sra => ((a as i32) >> s) as u32,
-                };
-                self.set(rd, value);
+                self.set(rd, shift(k, self.get(rs1), shamt.0 as u32));
             }
             Instr::Alu { k, rd, rs1, rs2 } => {
-                let (a, b) = (self.get(rs1), self.get(rs2));
-                let value = match k {
-                    Alu::Add => a.wrapping_add(b),
-                    Alu::Sub => a.wrapping_sub(b),
-                    Alu::Sll => a << (b & 0x1f),
-                    Alu::Slt => ((a as i32) < (b as i32)) as u32,
-                    Alu::Sltu => (a < b) as u32,
-                    Alu::Xor => a ^ b,
-                    Alu::Srl => a >> (b & 0x1f),
-                    Alu::Sra => ((a as i32) >> (b & 0x1f)) as u32,
-                    Alu::Or => a | b,
-                    Alu::And => a & b,
-                };
-                self.set(rd, value);
+                self.set(rd, alu(k, self.get(rs1), self.get(rs2)));
             }
             Instr::Mul { k, rd, rs1, rs2 } => {
                 let (a, b) = (self.get(rs1), self.get(rs2));

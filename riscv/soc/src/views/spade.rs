@@ -39,6 +39,7 @@ pub fn render<M: Layout>() -> String {
     for r in M::REGIONS {
         let _ = writeln!(out, "mod {};", r.name);
     }
+    let _ = writeln!(out, "mod alu;");
     let _ = writeln!(out, "mod decode;");
     out.push('\n');
 
