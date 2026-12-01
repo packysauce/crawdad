@@ -158,6 +158,17 @@ impl<C: ClockDomain> Typed<C> {
     }
 }
 
+/// In the ecosystem's terms this is the `Future`/`Waker` contract plus the smallest entry point on
+/// top of it — the shape `pollster::block_on` has, and `embassy`'s `Executor::run` without its task
+/// list.
+///
+/// What it is deliberately *not*: no `spawn`, no `JoinHandle`, no `Spawner`, no timer queue. Those
+/// exist to schedule several futures and to sleep between polls. This machine drives one
+/// instruction at a time on a clock that never sleeps, so the smallest interface is the honest
+/// one — and the two things a real runtime adds that we would want first are a *task list* (so a
+/// waker can carry an index instead of a flag) and a *deadline* (so a `Pending` that is waiting on
+/// time costs no polls at all).
+///
 /// Poll once per edge until the future is done, or until the edges run out.
 ///
 /// One loop, shared by both executors: the difference between a domain carried as a value and one
