@@ -4,8 +4,11 @@
 //! machine that cannot exist does not build. The same function backs `machine --check`,
 //! which can name the offending region — something the const evaluator cannot do, because
 //! it cannot format.
+//!
+//! The numbers a check measures against are the machine's own, read through [`Space`], so a
+//! check and the machine it checks cannot disagree about how wide a word is.
 
-use crate::spec::{Clock, Irq, Kind, Region, Source, ADDR_SPACE};
+use crate::spec::{fetch, lanes, space, Clock, Irq, Kind, Layout, Region, Source};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Invalid {
@@ -40,7 +43,42 @@ impl Invalid {
     }
 }
 
-pub const fn check(regions: &[Region], irqs: &[Irq], clocks: &[Clock]) -> Result<(), Invalid> {
+/// The numbers a check needs, derived from a machine so the two cannot disagree about them.
+#[derive(Clone, Copy)]
+pub struct Space {
+    /// Bits in a word, which is the width a register is aligned by.
+    pub xlen: u32,
+    /// Bytes in a word: the alignment of a word access.
+    pub lanes: u32,
+    /// Bytes in an instruction: the alignment of a fetch.
+    pub fetch: u32,
+    /// The highest address plus one.
+    pub addr_space: u64,
+}
+
+impl Space {
+    /// The numbers a machine derives, read from the machine.
+    pub const fn of<M: Layout>() -> Space {
+        Space {
+            xlen: M::XLEN,
+            lanes: lanes::<M>(),
+            fetch: fetch::<M>(),
+            addr_space: space::<M>(),
+        }
+    }
+}
+
+/// Check the machine this crate ships.
+pub const fn check<M: Layout>() -> Result<(), Invalid> {
+    check_parts(M::REGIONS, M::IRQS, M::CLOCKS, Space::of::<M>())
+}
+
+pub const fn check_parts(
+    regions: &[Region],
+    irqs: &[Irq],
+    clocks: &[Clock],
+    space: Space,
+) -> Result<(), Invalid> {
     if regions.is_empty() {
         return Err(Invalid::whole("no regions"));
     }
@@ -57,7 +95,7 @@ pub const fn check(regions: &[Region], irqs: &[Irq], clocks: &[Clock]) -> Result
         }
         // Unreachable while bases are aligned to sizes (the sum can only reach 2^32);
         // kept as a guard for the day that rule is relaxed.
-        if r.base as u64 + r.size as u64 > ADDR_SPACE {
+        if r.base as u64 + r.size as u64 > space.addr_space {
             return Err(Invalid::at_region("ends past the 32-bit address space", i));
         }
         if !is_ident(r.name) {
@@ -294,12 +332,13 @@ mod tests {
     }
 
     fn why(regions: &[Region], irqs: &[Irq]) -> String {
-        describe(check(regions, irqs, CLOCKS).unwrap_err(), regions, irqs)
+        let bad = check_parts(regions, irqs, CLOCKS, Space::of::<Crawdad>()).unwrap_err();
+        describe(bad, regions, irqs)
     }
 
     #[test]
     fn the_real_machine_is_valid() {
-        check(Crawdad::REGIONS, Crawdad::IRQS, Crawdad::CLOCKS).unwrap_or_else(|bad| {
+        check::<Crawdad>().unwrap_or_else(|bad| {
             panic!(
                 "the shipped machine is invalid: {}",
                 describe(bad, Crawdad::REGIONS, Crawdad::IRQS)
@@ -334,7 +373,7 @@ mod tests {
             region("a").at(0x0000_0000).size(0x1000),
             region("b").at(0x0000_1000).size(0x1000),
         ];
-        assert!(check(&regions, &[], CLOCKS).is_ok());
+        assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok());
     }
 
     #[test]
@@ -354,7 +393,7 @@ mod tests {
         // base + size == 2^32: the last byte of the address space is inside the region.
         let regions = [region("a").at(0xe000_0000).size(0x2000_0000)];
         assert!(
-            check(&regions, &[], CLOCKS).is_ok(),
+            check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok(),
             "{}",
             why(&regions, &[])
         );
@@ -396,7 +435,7 @@ mod tests {
         ];
         let regions = [region("a").at(0x0000_0000).size(0x1000).registers(REGS)];
         assert!(
-            check(&regions, &[], CLOCKS).is_ok(),
+            check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok(),
             "{}",
             why(&regions, &[])
         );
@@ -434,7 +473,7 @@ mod tests {
             .kind(Kind::Mmio)
             .device("console")];
         assert!(
-            check(&regions, &[], CLOCKS).is_ok(),
+            check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok(),
             "a bare name is a path of one"
         );
 
@@ -455,7 +494,7 @@ mod tests {
     #[test]
     fn accepts_a_region_on_a_declared_clock() {
         let regions = [region("a").at(0x0000_0000).size(0x1000).clock("core")];
-        assert!(check(&regions, &[], CLOCKS).is_ok());
+        assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok());
     }
 
     #[test]
@@ -473,7 +512,7 @@ mod tests {
             ),
         ];
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
-        assert!(check(&regions, &[], &clocks)
+        assert!(check_parts(&regions, &[], &clocks, Space::of::<Crawdad>())
             .unwrap_err()
             .what
             .contains("PLL"));

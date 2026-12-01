@@ -6,9 +6,9 @@
 
 use std::fmt::Write as _;
 
-use soc::{bus_bits, Field, DEVICE_OUT};
+use soc::{bus_bits, Field, Layout, DEVICE_OUT};
 
-pub fn render() -> String {
+pub fn render<M: Layout>() -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -25,14 +25,14 @@ pub fn render() -> String {
     );
     out.push('\n');
 
-    let total = bus_bits();
+    let total = bus_bits(M::BUS);
     let _ = writeln!(out, "localparam DEVICE_BITS = {total};");
     out.push('\n');
 
     let mut offset = total;
     for f in DEVICE_OUT {
         let hi = offset - 1;
-        let lo = offset - f.repr.bits();
+        let lo = offset - f.repr.bits(M::BUS);
         let _ = writeln!(out, "localparam DEVOUT_{}_MSB = {hi};", upper(f.name));
         let _ = writeln!(out, "localparam DEVOUT_{}_LSB = {lo};", upper(f.name));
         offset = lo;

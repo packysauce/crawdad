@@ -86,6 +86,8 @@ mod tests {
     impl Layout for Tiny {
         const NAME: &'static str = "tiny";
         const DOC: &'static str = "";
+        type Word = crate::Word<32>;
+        type Addr = crate::Addr<32>;
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
@@ -114,6 +116,8 @@ mod tests {
     impl Layout for Undriven {
         const NAME: &'static str = "undriven";
         const DOC: &'static str = "";
+        type Word = crate::Word<32>;
+        type Addr = crate::Addr<32>;
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),

@@ -73,7 +73,7 @@ impl Report {
             .iter()
             .map(|f| FieldRow {
                 name: f.name,
-                bits: f.repr.bits(),
+                bits: f.repr.bits(M::BUS),
                 note: f.repr.note(),
             })
             .collect();
@@ -184,7 +184,7 @@ mod tests {
         assert_eq!(report.name, Crawdad::NAME);
 
         // Every byte of the bus interface is accounted for exactly once.
-        assert_eq!(report.bus_bits, crate::spec::bus_bits());
+        assert_eq!(report.bus_bits, crate::spec::bus_bits(Crawdad::BUS));
         assert_eq!(
             report.fields.iter().map(|f| f.bits).sum::<u32>(),
             report.bus_bits

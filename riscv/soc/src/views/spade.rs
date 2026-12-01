@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::views::{banner, hex32};
-use soc::{Layout, Region, ADDR_SPACE};
+use soc::{Layout, Region};
 
 pub fn render<M: Layout>() -> String {
     let mut out = String::new();
@@ -60,7 +60,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(out, "#[no_mangle]");
     let _ = writeln!(out, "entity bus_decode(addr: uint<32>) -> Decode {{");
     for r in M::REGIONS {
-        let _ = writeln!(out, "    let {}: bool = {};", r.name, span(r.base, r.size));
+        let _ = writeln!(out, "    let {}: bool = {};", r.name, span::<M>(r.base, r.size));
     }
     let mapped: Vec<&str> = M::REGIONS.iter().map(|r| r.name).collect();
     let _ = writeln!(out, "    let mapped: bool = {};", mapped.join(" || "));
@@ -205,9 +205,9 @@ fn bus<M: Layout>(out: &mut String) {
 }
 
 /// The comparison that is true for an address inside `[base, base + size)`.
-fn span(base: u32, size: u32) -> String {
+fn span<M: Layout>(base: u32, size: u32) -> String {
     let end = base as u64 + size as u64;
-    match (base, end == ADDR_SPACE) {
+    match (base, end == M::ADDR_SPACE) {
         (0, true) => "true".to_string(),
         (0, false) => format!("addr < {}", hex32(end as u32)),
         (lo, true) => format!("addr >= {}", hex32(lo)),

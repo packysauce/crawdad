@@ -119,7 +119,7 @@ fn main() -> ExitCode {
     // `--report` writes only the page that reads the world (the file tree).
     let report_only = args.iter().any(|a| a == "--report");
 
-    if let Err(invalid) = soc::check(Crawdad::REGIONS, Crawdad::IRQS, Crawdad::CLOCKS) {
+    if let Err(invalid) = soc::check::<Crawdad>() {
         eprintln!(
             "machine: {}",
             describe(invalid, Crawdad::REGIONS, Crawdad::IRQS)

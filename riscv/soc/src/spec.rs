@@ -53,13 +53,104 @@ impl<const BITS: u32> Scale for Addr<BITS> {
 }
 // endregion: scale
 
-/// The machine addresses 4 GiB; a region may end exactly at the top.
-pub const ADDR_SPACE: u64 = 1 << 32;
+// The two widths a machine declares, under the names its table reads: `Word<32>` is this
+// machine's word, and a machine that is not this one says a different number.
+use Word as WordWidth;
+use Addr as AddrWidth;
+
+/// The address space a machine with `bits` address bits numbers.
+///
+/// A 64-bit address space is the whole of `u64`, which is why this saturates instead of
+/// shifting past the type: the check is `base + size > space`, and `u64::MAX` is the honest
+/// answer for "every address there is".
+pub const fn addr_space(bits: u32) -> u64 {
+    if bits >= 64 {
+        u64::MAX
+    } else {
+        1u64 << bits
+    }
+}
+
+/// The pointer width — `Xlen`. Derived from the word type, never declared.
+pub const fn xlen<M: Layout>() -> u32 {
+    <M::Word as Scale>::BITS
+}
+
+/// Bits in the shift amount, which is however many bits it takes to index a word's bits.
+pub const fn shamt_bits<M: Layout>() -> u32 {
+    xlen::<M>().trailing_zeros()
+}
+
+/// The mask a shift amount is reduced by: `0x1f` on a 32-bit word, `0x3f` on a 64-bit one.
+pub const fn shamt_mask<M: Layout>() -> u32 {
+    (1u32 << shamt_bits::<M>()) - 1
+}
+
+/// Bytes in a word — `Lanes`, the number of addressable byte lanes one word fills.
+pub const fn lanes<M: Layout>() -> u32 {
+    xlen::<M>() / 8
+}
+
+/// The alignment a word access needs, as a count of trailing zero bits — `DataAlign`.
+pub const fn data_align<M: Layout>() -> u32 {
+    lanes::<M>().trailing_zeros()
+}
+
+/// Bytes in an instruction: the one number an encoding declares about itself.
+pub const fn fetch<M: Layout>() -> u32 {
+    M::INSTR / 8
+}
+
+/// The alignment an instruction fetch needs, derived from the instruction width.
+pub const fn fetch_align<M: Layout>() -> u32 {
+    fetch::<M>().trailing_zeros()
+}
+
+/// The highest address in the machine, plus one.
+pub const fn space<M: Layout>() -> u64 {
+    addr_space(<M::Addr as Scale>::BITS)
+}
 
 /// A machine: everything the layers above need to know about the hardware, as consts.
-pub trait Layout {
+///
+/// Declared: the two types, the instruction width, the bus width, the page, the counter.
+/// Derived: everything else, and each derived number is a place where 64 bits lands for free.
+pub trait Layout: Sized {
     const NAME: &'static str;
     const DOC: &'static str;
+
+    /// Declared: the word, as a type. `Word<32>` is this machine's.
+    type Word: Scale;
+    /// Declared: the address, as a type. It may be a different width from the word — that is
+    /// what a machine that is not this one is for.
+    type Addr: Scale;
+
+    /// Declared: bits in an instruction.
+    const INSTR: u32 = 32;
+    /// Declared: bits the bus moves in one transfer.
+    const BUS: u32 = 32;
+    /// Declared: bytes in a page. There is no page table yet; the number is still the machine's.
+    const PAGE: u32 = 4096;
+    /// Declared: bits in the timer's counter.
+    const COUNTER: u32 = 64;
+
+    /// Derived: the pointer width.
+    const XLEN: u32 = xlen::<Self>();
+    /// Derived: bits in a shift amount.
+    const SHAMT: u32 = shamt_bits::<Self>();
+    /// Derived: the mask a shift amount reduces by.
+    const SHAMT_MASK: u32 = shamt_mask::<Self>();
+    /// Derived: bytes in a word.
+    const LANES: u32 = lanes::<Self>();
+    /// Derived: the alignment a word access needs.
+    const DATA_ALIGN: u32 = data_align::<Self>();
+    /// Derived: bytes in an instruction.
+    const FETCH: u32 = fetch::<Self>();
+    /// Derived: the alignment an instruction fetch needs.
+    const FETCH_ALIGN: u32 = fetch_align::<Self>();
+    /// Derived: the highest address plus one.
+    const ADDR_SPACE: u64 = space::<Self>();
+
     /// The units of bus decode, in the order the docs and the decode present them.
     const REGIONS: &'static [Region];
     const IRQS: &'static [Irq];
@@ -308,6 +399,9 @@ pub struct Crawdad;
 impl Layout for Crawdad {
     const NAME: &'static str = "crawdad";
 
+    type Word = WordWidth<32>;
+    type Addr = AddrWidth<32>;
+
     const DOC: &'static str =
         "A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, \
          no memory management: the kernel is trusted and so is everything it runs.";
@@ -336,12 +430,12 @@ impl Layout for Crawdad {
             .registers(&[
                 register("mtime")
                     .at(0x0)
-                    .width(64)
+                    .width(Self::COUNTER as u16)
                     .access(Access::Rw)
                     .doc("Free-running counter, incremented every clock."),
                 register("mtimecmp")
                     .at(0x8)
-                    .width(64)
+                    .width(Self::COUNTER as u16)
                     .access(Access::Rw)
                     .doc("The timer interrupts when mtime >= mtimecmp."),
             ])
@@ -389,7 +483,7 @@ impl Layout for Crawdad {
 // switched off and names the offending region instead.
 #[cfg(not(test))]
 const _: () = assert!(
-    crate::validate::check(Crawdad::REGIONS, Crawdad::IRQS, Crawdad::CLOCKS).is_ok(),
+    crate::validate::check::<Crawdad>().is_ok(),
     "riscv/soc/src/spec.rs: the machine table is invalid (cargo test --lib says why)"
 );
 
@@ -408,11 +502,12 @@ pub enum Repr {
 }
 
 impl Repr {
-    /// Bits in the packed struct. `Option<T>` is a tag plus a payload.
-    pub const fn bits(self) -> u32 {
+    /// Bits in the packed struct. `Option<T>` is a tag plus a payload, and a word is
+    /// whatever the bus is declared to be.
+    pub const fn bits(self, bus: u32) -> u32 {
         match self {
             Repr::Bool => 1,
-            Repr::Word => 32,
+            Repr::Word => bus,
             Repr::Byte => 9,
         }
     }
@@ -448,11 +543,11 @@ pub const DEVICE_OUT: &[Field] = &[
 ];
 
 /// Total width of the packed `DeviceOut`.
-pub const fn bus_bits() -> u32 {
+pub const fn bus_bits(bus: u32) -> u32 {
     let mut i = 0;
     let mut sum = 0;
     while i < DEVICE_OUT.len() {
-        sum += DEVICE_OUT[i].repr.bits();
+        sum += DEVICE_OUT[i].repr.bits(bus);
         i += 1;
     }
     sum
@@ -478,6 +573,11 @@ pub struct Hifive;
 
 impl Layout for Hifive {
     const NAME: &'static str = "hifive";
+
+    // The two widths a HiFive has and this machine does not: a 64-bit word and a 56-bit
+    // physical address. Both are a type parameter, and the derived numbers follow.
+    type Word = WordWidth<64>;
+    type Addr = AddrWidth<56>;
 
     const DOC: &'static str =
         "A SiFive HiFive Unleashed: four RV64GC cores, 2 GiB of DDR, and the devices the \
@@ -557,7 +657,7 @@ impl Layout for Hifive {
 }
 
 #[cfg(test)]
-mod scale_tests {
+mod tests {
     use super::*;
 
     /// A width is a parameter, not a literal: the same code answers for any width.
@@ -578,5 +678,63 @@ mod scale_tests {
         // Compile-time proof that the two are distinct types rather than one alias.
         fn takes_word(_: Word) {}
         takes_word(Word);
+    }
+
+    /// A machine whose word and address are not this one's, to prove the derived numbers are
+    /// derived rather than typed.
+    struct Wide;
+
+    impl Layout for Wide {
+        const NAME: &'static str = "wide";
+        const DOC: &'static str = "";
+
+        type Word = WordWidth<64>;
+        type Addr = AddrWidth<56>;
+
+        const REGIONS: &'static [Region] = &[];
+        const IRQS: &'static [Irq] = &[];
+        const CLOCKS: &'static [Clock] = &[];
+    }
+
+    #[test]
+    fn the_derived_numbers_follow_the_types() {
+        assert_eq!(Crawdad::XLEN, 32);
+        assert_eq!(Crawdad::SHAMT, 5);
+        assert_eq!(Crawdad::SHAMT_MASK, 0x1f);
+        assert_eq!(Crawdad::LANES, 4);
+        assert_eq!(Crawdad::DATA_ALIGN, 2);
+        assert_eq!(Crawdad::FETCH, 4);
+        assert_eq!(Crawdad::FETCH_ALIGN, 2);
+        assert_eq!(Crawdad::ADDR_SPACE, 1 << 32);
+    }
+
+    #[test]
+    fn a_wide_machine_gets_the_wide_answers() {
+        assert_eq!(Wide::XLEN, 64);
+        assert_eq!(Wide::SHAMT, 6);
+        assert_eq!(Wide::SHAMT_MASK, 0x3f);
+        assert_eq!(Wide::LANES, 8);
+        assert_eq!(Wide::DATA_ALIGN, 3);
+        assert_eq!(Wide::ADDR_SPACE, 1 << 56);
+    }
+
+    /// The second machine's table is described at its own width: every region fits the 56-bit
+    /// space, which is the thing the 32-bit address space could not have said.
+    #[test]
+    fn the_second_machine_has_a_wide_address_space() {
+        assert!(Hifive::ADDR_SPACE > Crawdad::ADDR_SPACE);
+        for r in Hifive::REGIONS {
+            assert!(
+                r.base as u64 + r.size as u64 <= Hifive::ADDR_SPACE,
+                "{} escapes the address space",
+                r.name
+            );
+        }
+    }
+
+    #[test]
+    fn the_bus_is_the_machines_bus() {
+        assert_eq!(bus_bits(32), bus_bits(Crawdad::BUS));
+        assert_eq!(bus_bits(64), bus_bits(32) + 32);
     }
 }
