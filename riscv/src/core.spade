@@ -58,6 +58,35 @@ pub struct Csrs {
     mtval: uint<32>,
 }
 
+/// One retired instruction, in the shape `riscv-formal` reads.
+///
+/// This is the RVFI contract, and it exists for the same reason the `dbg` port does: a core that
+/// cannot say what it just retired can only be tested by what it prints. `rvfi_valid` lags the
+/// instruction by a cycle — the snapshot is registered at the edge it retires on — and a trapping
+/// instruction is not reported at all, which the insn checks allow and which keeps "the
+/// instruction completed" true for everything that is reported.
+pub struct Rvfi {
+    valid: bool,
+    order: uint<32>,
+    insn: uint<32>,
+    trap: bool,
+    halt: bool,
+    intr: bool,
+    pc_rdata: uint<32>,
+    pc_wdata: uint<32>,
+    rs1_addr: uint<5>,
+    rs2_addr: uint<5>,
+    rs1_rdata: uint<32>,
+    rs2_rdata: uint<32>,
+    rd_addr: uint<5>,
+    rd_wdata: uint<32>,
+    mem_addr: uint<32>,
+    mem_rmask: uint<4>,
+    mem_wmask: uint<4>,
+    mem_rdata: uint<32>,
+    mem_wdata: uint<32>,
+}
+
 /// What the core hands the bus, and what it knows about itself.
 ///
 /// `dbg` is the register named by `dbg_sel`: a core with no way to look inside can only be
@@ -72,6 +101,7 @@ pub struct CoreOut {
     halted: bool,
     pc: uint<32>,
     dbg: uint<32>,
+    rvfi: Rvfi,
 }
 
 #[no_mangle]
@@ -125,6 +155,7 @@ pub entity core(
 
     reg(clk) instr: uint<32> reset(rst: 0) = if ready && asking { rdata } else { instr };
 
+
     let rs1: uint<5> = trunc(instr >> 15);
     let rs2: uint<5> = trunc(instr >> 20);
     let rd: uint<5> = trunc(instr >> 7);
@@ -149,6 +180,10 @@ pub entity core(
     let rs2v: uint<32> = if rs2 == 0 { 0 } else { raw2 };
 
     let pc = port();
+    // Where the executing instruction came from. A memory instruction retires a phase after the
+    // pc has moved on, so `pc` is the wrong answer by then — for the trap frame and for RVFI
+    // alike.
+    reg(clk) instr_pc: uint<32> reset(rst: 0) = if ready && asking { pc.0 } else { instr_pc };
     let e = exec(instr, pc.0, rs1v, rs2v);
 
     let op: Op = decode(instr);
@@ -451,7 +486,7 @@ pub entity core(
     } else {
         mscratch
     };
-    let mepc_next: uint<32> = if trapping { pc.0 } else if set_csr && csr_addr == CSR_MEPC {
+    let mepc_next: uint<32> = if trapping { instr_pc } else if set_csr && csr_addr == CSR_MEPC {
         csr_new & 0xFFFF_FFFC
     } else {
         mepc
@@ -485,6 +520,70 @@ pub entity core(
     } else {
         next
     };
+
+    // Retirement: the cycle the instruction's effects are final — the end of `act` for everything
+    // that is not memory, the end of `waited` for everything that is. A trapping instruction
+    // retires nothing and is not reported.
+    let retiring: bool = if faulting {
+        false
+    } else if state.0 == act {
+        !memory
+    } else {
+        state.0 == waited && ready
+    };
+    // The value and index the register file is about to take, named once so the write port and
+    // RVFI cannot disagree about them.
+    let written_index: uint<5> = if state.0 == act { rd_index } else { rd };
+    let written_value: uint<32> = if state.0 == act { rd_value } else { loaded };
+    let writes_now: bool = if state.0 == act {
+        write_rd
+    } else {
+        reading && (rd != 0)
+    };
+
+    reg(clk) order: uint<32> reset(rst: 0) = if retiring { order +. 1 } else { order };
+    reg(clk) rvfi: Rvfi reset(rst: Rvfi {
+        valid: false,
+        order: 0,
+        insn: 0,
+        trap: false,
+        halt: false,
+        intr: false,
+        pc_rdata: 0,
+        pc_wdata: 0,
+        rs1_addr: 0,
+        rs2_addr: 0,
+        rs1_rdata: 0,
+        rs2_rdata: 0,
+        rd_addr: 0,
+        rd_wdata: 0,
+        mem_addr: 0,
+        mem_rmask: 0,
+        mem_wmask: 0,
+        mem_rdata: 0,
+        mem_wdata: 0,
+    }) = Rvfi {
+        valid: retiring,
+        order: order,
+        insn: instr,
+        trap: false,
+        halt: false,
+        intr: false,
+        pc_rdata: instr_pc,
+        pc_wdata: target_pc,
+        rs1_addr: rs1,
+        rs2_addr: rs2,
+        rs1_rdata: rs1v,
+        rs2_rdata: rs2v,
+        rd_addr: if writes_now { written_index } else { 0 },
+        rd_wdata: if writes_now { written_value } else { 0 },
+        mem_addr: if memory { target } else { 0 },
+        mem_rmask: if is_load { trunc(width << lane) } else { 0 },
+        mem_wmask: if is_store { store_strb } else { 0 },
+        mem_rdata: if is_load { rdata } else { 0 },
+        mem_wdata: if is_store { store_data } else { 0 },
+    };
+
     reg(clk) pc_q: uint<32> reset(rst: 0) = if state.0 == act { target_pc } else { pc_q };
     set pc.1 = pc_q;
 
@@ -501,5 +600,6 @@ pub entity core(
         halted: false,
         pc: pc.0,
         dbg: if dbg_sel == 0 { 0 } else { inst read_memory(regs, dbg_sel) },
+        rvfi: rvfi,
     }
 }

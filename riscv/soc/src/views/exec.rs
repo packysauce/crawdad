@@ -186,7 +186,7 @@ const FIELDS: [(&str, u32); 4] = [("NEXT", 32), ("WRITE", 1), ("RD", 5), ("VALUE
 pub fn vectors() -> String {
     let program = program();
     let words: Vec<u32> = program.iter().map(|i| i.encode()).collect();
-    let (regs, _) = simulate(&words);
+    let regs = simulate(&words).regs;
 
     let mut out = String::new();
     let _ = writeln!(
@@ -244,11 +244,11 @@ pub fn vectors() -> String {
 }
 
 /// Run the words in the ISA simulator, which is the reference the hardware is diffed against.
-pub(crate) fn simulate_with(words: &[u32], irq: bool) -> ([u32; 32], Vec<u8>) {
+pub(crate) fn simulate_with(words: &[u32], irq: bool) -> soc::run::Ended {
     soc::run::simulate(words, irq)
 }
 
-pub(crate) fn simulate(words: &[u32]) -> ([u32; 32], Vec<u8>) {
+pub(crate) fn simulate(words: &[u32]) -> soc::run::Ended {
     simulate_with(words, false)
 }
 

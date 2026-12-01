@@ -43,9 +43,30 @@ module tb_random;
     wire [31:0] pc        = out[CORE_PC_MSB:CORE_PC_LSB];
 
     reg [31:0] mem  [0:1023];
-    reg [31:0] want [0:47];   // 32 registers, then the memory window
+    reg [31:0] want [0:48];   // 32 registers, the memory window, then the retire count
     integer i, b, words, cycles;
+    integer retirements;
     reg [8*256-1:0] program_path, want_path;
+
+    // Every reported instruction is one retirement, and the count is what the simulator promises.
+    // Count only what is inside the program: the bench may clock a little past the end, where
+    // the filler `jal x0, 0` retires harmlessly, and the simulator stops before it.
+    always @(posedge clk)
+        if (out[CORE_RVFI_VALID_MSB] && !rst &&
+            (out[CORE_RVFI_PC_RDATA_MSB:CORE_RVFI_PC_RDATA_LSB] < words * 4)) begin
+            // The reported instruction must be the word at the reported address: one invariant
+            // that catches a pc/insn pair drifting apart, without needing an oracle.
+            trace_case("insn@pc", retirements, 0,
+                       out[CORE_RVFI_INSN_MSB:CORE_RVFI_INSN_LSB],
+                       mem[out[CORE_RVFI_PC_RDATA_MSB:CORE_RVFI_PC_RDATA_LSB] >> 2]);
+            retirements <= retirements + 1;
+            if ($test$plusargs("RVFI_LIST"))
+                $display("  rvfi %08x %08x rd=%0d=%08x",
+                         out[CORE_RVFI_PC_RDATA_MSB:CORE_RVFI_PC_RDATA_LSB],
+                         out[CORE_RVFI_INSN_MSB:CORE_RVFI_INSN_LSB],
+                         out[CORE_RVFI_RD_ADDR_MSB:CORE_RVFI_RD_ADDR_LSB],
+                         out[CORE_RVFI_RD_WDATA_MSB:CORE_RVFI_RD_WDATA_LSB]);
+        end
 
     always @(posedge clk) begin
         ready <= req_valid && !rst;
@@ -78,6 +99,7 @@ module tb_random;
         for (i = words; i < DATA[11:2]; i = i + 1) mem[i] = 32'h0000_006f;
         $readmemh(want_path, want);
 
+        retirements = 0;
         repeat (4) @(negedge clk);
         rst = 0;
 
@@ -98,6 +120,10 @@ module tb_random;
         end
         for (i = 0; i < MEM_WORDS; i = i + 1)
             trace_case("mem", i, 0, mem[DATA[11:2] + i], want[32 + i]);
+
+        // RVFI: as many retirements as the simulator, and every one names the word it fetched.
+        // This is what makes the port a claim rather than a decoration.
+        trace_case("retired", 0, 0, retirements, want[48]);
 
         trace_end("a random program ends where the simulator says");
         $finish;

@@ -75,6 +75,27 @@ pub const CORE_OUT: &[(&str, u32)] = &[
     ("halted", 1),
     ("pc", 32),
     ("dbg", 32),
+    // The RVFI port, in the order `Rvfi` declares it. `riscv-formal` reads these; the benches
+    // here only need them to keep the offsets honest.
+    ("rvfi_valid", 1),
+    ("rvfi_order", 32),
+    ("rvfi_insn", 32),
+    ("rvfi_trap", 1),
+    ("rvfi_halt", 1),
+    ("rvfi_intr", 1),
+    ("rvfi_pc_rdata", 32),
+    ("rvfi_pc_wdata", 32),
+    ("rvfi_rs1_addr", 5),
+    ("rvfi_rs2_addr", 5),
+    ("rvfi_rs1_rdata", 32),
+    ("rvfi_rs2_rdata", 32),
+    ("rvfi_rd_addr", 5),
+    ("rvfi_rd_wdata", 32),
+    ("rvfi_mem_addr", 32),
+    ("rvfi_rmask", 4),
+    ("rvfi_wmask", 4),
+    ("rvfi_mem_rdata", 32),
+    ("rvfi_mem_wdata", 32),
 ];
 
 /// Where the core's fields sit, for the bench that drives it.

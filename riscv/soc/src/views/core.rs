@@ -244,7 +244,8 @@ pub fn program() -> Vec<Instr> {
 /// The program, the register file it ends with, and the bytes it left in memory.
 pub fn vectors() -> String {
     let words: Vec<u32> = program().iter().map(|i| i.encode()).collect();
-    let (regs, bytes) = simulate_with(&words, true);
+    let ended = simulate_with(&words, true);
+    let (regs, bytes) = (ended.regs, ended.bytes);
 
     let mut out = String::new();
     let _ = writeln!(
@@ -355,8 +356,8 @@ mod tests {
             println!("{i:3} {:08x} {:08x} {ins}", i * 4, ins.encode());
         }
         let words: Vec<u32> = listing.iter().map(|i| i.encode()).collect();
-        let (regs, _) = simulate_with(&words, false);
-        let _ = regs;
+        let ended = simulate_with(&words, false);
+        println!("--- retired {}", ended.retired);
     }
 
     /// The oracle really moved data: if every expected word were zero, the bench would pass on a
@@ -364,7 +365,8 @@ mod tests {
     #[test]
     fn the_simulator_sees_the_stores() {
         let words: Vec<u32> = program().iter().map(|i| i.encode()).collect();
-        let (regs, bytes) = simulate_with(&words, true);
+        let ended = simulate_with(&words, true);
+    let (regs, bytes) = (ended.regs, ended.bytes);
         let at = DATA as usize;
         assert_eq!(&bytes[at..at + 2], &[0x23, 0x01]);
         assert_eq!(bytes[at + 4], 0x7f);

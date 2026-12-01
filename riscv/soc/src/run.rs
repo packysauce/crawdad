@@ -41,7 +41,14 @@ impl Bus for Ram {
 /// `irq` holds the machine timer asserted from reset, which is what a device with a level output
 /// does; the simulator's `mip` is a register, so it is set once and stays set until software
 /// disarms `mie`.
-pub fn simulate(words: &[u32], irq: bool) -> ([u32; 32], Vec<u8>) {
+pub struct Ended {
+    pub regs: [u32; 32],
+    pub bytes: Vec<u8>,
+    /// Instructions retired, which is how many `rvfi_valid` pulses a correct core produces.
+    pub retired: u64,
+}
+
+pub fn simulate(words: &[u32], irq: bool) -> Ended {
     let mut bytes = vec![0u8; 0x1000];
     for (i, w) in words.iter().enumerate() {
         bytes[i * 4..i * 4 + 4].copy_from_slice(&w.to_le_bytes());
@@ -62,7 +69,11 @@ pub fn simulate(words: &[u32], irq: bool) -> ([u32; 32], Vec<u8>) {
         cpu.step(&mut bus).expect("the program does not trap");
         budget -= 1;
     }
-    (cpu.regs, bus.0)
+    Ended {
+        regs: cpu.regs,
+        bytes: bus.0,
+        retired: cpu.retired,
+    }
 }
 
 #[cfg(test)]
@@ -82,7 +93,8 @@ mod tests {
     fn a_program_that_writes_a_byte_leaves_it() {
         // addi x1, x0, 0x400; addi x2, x0, 0x7f; sb x2, 0(x1)
         let words = [0x4000_0093, 0x07f0_0113, 0x0020_8023];
-        let (_, bytes) = simulate(&words, false);
-        assert_eq!(bytes[0x400], 0x7f);
+        let ended = simulate(&words, false);
+        assert_eq!(ended.bytes[0x400], 0x7f);
+        assert_eq!(ended.retired, 3);
     }
 }

@@ -35,6 +35,8 @@ pub struct Case {
     pub regs: [u32; 32],
     /// `MEM_WORDS` words from [`DATA`], as the simulator left them.
     pub mem: Vec<u32>,
+    /// Instructions retired, which is how many `rvfi_valid` pulses a correct core produces.
+    pub retired: u32,
 }
 
 impl Case {
@@ -43,11 +45,13 @@ impl Case {
         self.program.iter().map(|w| format!("{w:08x}")).collect::<Vec<_>>().join("\n")
     }
 
-    /// The expected state: thirty-two registers, then the memory window.
+    /// The expected state: thirty-two registers, then the memory window, then the retire count.
+    /// The count is last so the two arrays keep the indices the bench reads them at.
     pub fn want_hex(&self) -> String {
         self.regs
             .iter()
             .chain(self.mem.iter())
+            .chain([self.retired].iter())
             .map(|w| format!("{w:08x}"))
             .collect::<Vec<_>>()
             .join("\n")
@@ -88,18 +92,20 @@ pub fn case(seed: u64, ops: usize) -> Case {
     let mut rng = Rng::new(seed);
     let program = build(&mut rng, ops);
     let words: Vec<u32> = program.iter().map(|i| i.encode()).collect();
-    let (regs, bytes) = run::simulate(&words, false);
+    let ended = run::simulate(&words, false);
     let base = DATA as usize;
     let mem = (0..MEM_WORDS)
         .map(|i| {
             let at = base + i * 4;
-            u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+            let b = &ended.bytes;
+            u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
         })
         .collect();
     Case {
         program: words,
-        regs,
+        regs: ended.regs,
         mem,
+        retired: ended.retired as u32,
     }
 }
 
