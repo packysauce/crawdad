@@ -27,7 +27,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("sweep", "constrained-random programs against the simulator (SEEDS=, OPS=)"),
     ("tools", "what this box can build, and with which tool"),
     ("targets", "each machine's rustc target, against the ISA it declares"),
-    ("spans", "run the scheduler on the host, traced; draw the timeline it recorded"),
+    ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
     ("bitstream", "Quartus in a container -> .sof -> .rbf"),
@@ -347,20 +347,21 @@ fn report(outcome: Result<String>) -> ExitCode {
     }
 }
 
-/// `soc spans [trace.json] [out.html]` — run the host harness, then read what it recorded.
+/// `soc spans [trace.json] [out.html] [--ui]` — run the host harness, then read what it recorded.
 ///
 /// With no arguments this is the whole loop: build and run the scheduler on the host with the
 /// `trace` feature on, read the Chrome trace it wrote, and draw the page. The file is the same one
 /// Perfetto opens, so the picture on the page and the timeline in a profiler cannot disagree.
 fn spans(args: &[String], root: &Path) -> ExitCode {
-    let trace_path = args
+    let positional: Vec<&String> = args.iter().filter(|arg| !arg.starts_with("--")).collect();
+    let trace_path = positional
         .first()
-        .cloned()
+        .map(|path| (*path).clone())
         .unwrap_or_else(|| "riscv/build/trace/scheduler.json".to_string());
 
     // No path given: record first. A path given: read what is there, because the caller may have
     // a trace from somewhere else entirely — a real run, another machine, a profiler export.
-    if args.is_empty() {
+    if positional.is_empty() {
         let recorded = std::process::Command::new("cargo")
             .current_dir(root)
             .env("CARGO_TARGET_DIR", root.join("os/target"))
@@ -399,8 +400,17 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
         }
     };
     let trace = crate::spans::parse(&text);
+
+    // `--ui` is the chat surface: the same census as a block the Agents window renders in place.
+    // A flag rather than a different job, because it reads the same file and answers the same
+    // question — "what ran?" — in a place that is not a page.
+    if args.iter().any(|arg| arg == "--ui") {
+        println!("{}", crate::spans::ui(&trace));
+        return ExitCode::SUCCESS;
+    }
+
     let out = args.get(1).cloned().unwrap_or_else(|| {
-        if args.is_empty() {
+        if positional.is_empty() {
             "docs/15-timeline.html".to_string()
         } else {
             String::new()

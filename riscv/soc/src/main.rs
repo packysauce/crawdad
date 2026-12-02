@@ -405,7 +405,7 @@ fn help() -> ExitCode {
     println!("  verify --list   every step in the gate, one per line");
     println!("  verify <tag>…   only the steps whose tag or name matches (`soc verify alu`)");
     println!("  trace <file>    read a bench trace written with +TRACEFILE=");
-    println!("  spans [json] [out.html]   read a Chrome trace the host wrote");
+    println!("  spans [json] [out.html] [--ui]   run the host trace, then read it");
     println!("  sanitize|hoist|pads|ppm2png|field   the text tools the board scripts call");
     ExitCode::SUCCESS
 }
