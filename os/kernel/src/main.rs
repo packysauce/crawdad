@@ -1,15 +1,16 @@
 //! The first kernel.
 //!
 //! No runtime, no HAL crates: `_start` is ours, the panic handler is ours, and the only things it
-//! knows about the machine are the console port, the exit device and the clock domain its table
-//! declares. Every address comes from the same table the RTL is generated from, so this file cannot
-//! disagree with the bus about where anything lives.
+//! knows about the machine are the screen, the exit device and the clock domain its table declares.
+//! Every address comes from the same table the RTL is generated from, so this file cannot disagree
+//! with the bus about where anything lives.
 //!
 //! What it does now: two tasks on the core domain, run by `hal`'s scheduler. Both print three times
 //! a millisecond apart, one after its print and the other before, so the two take turns on one
-//! clock. The interleaving is the evidence that more than one task exists; the report at the end is
-//! what the run cost — edges are the scheduler's clock (not hardware cycles: an edge with nothing
-//! due is one counter step) and polls are the work, which is the number a deadline keeps small.
+//! clock. The interleaving is the evidence that more than one task exists — and now it is a race
+//! for one cursor rather than an interleaved log — and the report at the end is what the run cost:
+//! edges are the scheduler's clock (not hardware cycles: an edge with nothing due is one counter
+//! step) and polls are the work, which is the number a deadline keeps small.
 
 #![no_std]
 #![no_main]
@@ -18,13 +19,13 @@ use core::arch::naked_asm;
 use core::panic::PanicInfo;
 
 use hal::schedule::{Scheduler, Task, Ticker};
+use hal::Display;
 use isa::asm::Body;
 use isa::Xreg;
 use soc::spec::domains::crawdad::Core;
 
-/// Both addresses come from the machine table — the same one the RTL is generated from, so
-/// the kernel cannot disagree with the bus about where anything lives.
-const CONSOLE: *mut u8 = soc::READY.console as *mut u8;
+/// The exit device, from the machine table — the same one the RTL is generated from, so the kernel
+/// cannot disagree with the bus about where it lives.
 const EXIT: *mut u8 = soc::READY.exit as *mut u8;
 
 /// The domain the tasks run on. `Core` is the table's marker and its `CLOCK` carries the rate, so
@@ -37,33 +38,11 @@ static TICKER: Ticker<Core> = Ticker::new();
 static GREET: Task = Task::new();
 static BEAT: Task = Task::new();
 
-fn put(byte: u8) {
-    unsafe { core::ptr::write_volatile(CONSOLE, byte) }
-}
-
-fn puts(text: &str) {
-    for byte in text.bytes() {
-        put(byte);
-    }
-}
-
-/// Print `n` in decimal. Ten lines rather than a formatter: the kernel has no allocator, and
-/// `core::fmt` would be more code than the scheduler it is reporting on.
-fn number(mut n: u32) {
-    let mut digits = [0u8; 10];
-    let mut at = digits.len();
-    loop {
-        at -= 1;
-        digits[at] = b'0' + (n % 10) as u8;
-        n /= 10;
-        if n == 0 {
-            break;
-        }
-    }
-    for &digit in &digits[at..] {
-        put(digit);
-    }
-}
+/// The screen both tasks write on. A `static` rather than a value in `main` because a task's
+/// future is `'static`: the screen has to outlive the scheduler that runs it, and two tasks that
+/// shared a `&mut` would not compile — which is the borrow checker saying the interesting thing
+/// about this kernel, that the cursor is contended.
+static SCREEN: Display = Display::new(soc::READY);
 
 fn exit(code: u8) -> ! {
     unsafe { core::ptr::write_volatile(EXIT, code) };
@@ -136,6 +115,7 @@ pub extern "C" fn _start() -> ! {
 
 fn main() -> ! {
     zero_bss();
+    SCREEN.clear();
 
     let domain = CLOCK.branch();
     let scheduler = Scheduler::new(&domain, &TICKER);
@@ -143,7 +123,7 @@ fn main() -> ! {
     GREET
         .spawn(async {
             for _ in 0..3 {
-                puts("Hi\n");
+                SCREEN.print("Hi\n");
                 TICKER.wait(1).await;
             }
         })
@@ -151,7 +131,7 @@ fn main() -> ! {
     BEAT.spawn(async {
         for _ in 0..3 {
             TICKER.wait(1).await;
-            puts("beat\n");
+            SCREEN.print("beat\n");
         }
     })
     .expect("one future per slot");
@@ -161,16 +141,16 @@ fn main() -> ! {
     // is not quietly wrong.
     let edges = run.edges.min(u32::MAX as u64) as u32;
     let polls = run.polls.min(u32::MAX as u64) as u32;
-    puts("ran ");
-    number(edges);
-    puts(" edges, ");
-    number(polls);
-    puts(" polls\n");
+    SCREEN.print("ran ");
+    SCREEN.number(edges);
+    SCREEN.print(" edges, ");
+    SCREEN.number(polls);
+    SCREEN.print(" polls\n");
     exit(0)
 }
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    puts("panic\n");
+    SCREEN.print("panic\n");
     exit(1)
 }

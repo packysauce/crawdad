@@ -188,7 +188,7 @@ mod tests {
         let json = render::<Pocket>(&facts());
         // Addresses, sizes and frequencies arrive as strings: the renderer never formats a fact.
         assert!(json.contains("\"baseHex\":\"0x00000000\""));
-        assert!(json.contains("\"size\":\"16 KiB\""));
+        assert!(json.contains("\"size\":\"8 KiB\""));
         assert!(json.contains("\"mhz\":\"74.250 MHz\""));
         // A register carries its own address, so `base + offset` is not left to the renderer.
         assert!(json.contains("\"addressHex\":\"0x80040008\""));

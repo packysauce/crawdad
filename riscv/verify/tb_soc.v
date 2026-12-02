@@ -49,7 +49,11 @@ module tb_soc;
     initial begin
         repeat (3) @(negedge clk);
         rst = 0;
-        while (!halted && cycles < 20000) begin
+        // A watchdog, not a performance target: the kernel clears 4,800 bytes of text layer one
+        // word at a time, which is ~1,200 bus transactions before it prints anything. Big enough
+        // for that, small enough that a program stuck on an unacknowledged access fails here
+        // rather than hanging the gate.
+        while (!halted && cycles < 100000) begin
             @(negedge clk);
             cycles = cycles + 1;
         end

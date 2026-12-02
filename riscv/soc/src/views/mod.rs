@@ -32,11 +32,21 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Layout>() -> [View; 18] {
+pub fn all<M: Layout>() -> [View; 19] {
     [
         View {
             path: "riscv/src/soc/main.spade",
             render: |_| spade::render::<M>(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/soc/bram.spade",
+            render: |_| ram::bram::<M>(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/soc/framebuffer.spade",
+            render: |_| ram::framebuffer::<M>(),
             stable: true,
         },
         View {
@@ -77,11 +87,6 @@ pub fn all<M: Layout>() -> [View; 18] {
         View {
             path: "riscv/bench/device_io.vh",
             render: |_| bench::render::<M>(),
-            stable: true,
-        },
-        View {
-            path: "riscv/src/soc/bram.spade",
-            render: |_| ram::render::<M>(),
             stable: true,
         },
         View {

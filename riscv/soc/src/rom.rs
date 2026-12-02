@@ -8,8 +8,12 @@
 //! the kernel links as a size rather than as code — and that keeps the kernel from pulling in the
 //! ISA's text machinery it has no allocator for.
 
-/// Words of a 16 KiB block RAM.
-pub const WORDS: usize = 4096;
+/// Words of one bram window.
+///
+/// A window is one bram instance, so this follows the table's program memory rather than restating
+/// it: the number was written by hand as the size of a 16 KiB block RAM, and the same block RAM is
+/// two windows now.
+pub const WORDS: usize = (crate::MEMORY0_SIZE / 4) as usize;
 
 #[cfg(feature = "std")]
 pub use program::PROGRAM;

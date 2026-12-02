@@ -29,6 +29,7 @@
       <svg viewBox="0 0 28 260" width="72" height="260" role="img" aria-label="the address space, one block per region" style="display:block">
         <rect x="0" y="0" width="28" height="260" fill="none" stroke="#d3d6dd"/>
         <rect x="3" y="0.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>memory0 at 0x00000000</title></rect>
+        <rect x="3" y="0.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>framebuffer0 at 0x00002000</title></rect>
         <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>console0 at 0x80000000</title></rect>
         <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>timer0 at 0x80040000</title></rect>
         <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>exit0 at 0x80001000</title></rect>
@@ -38,7 +39,8 @@
     </div>
     <table class="regions">
       <tr><th>region</th><th>base</th><th>size</th><th>answers</th></tr>
-      <tr><td class="mono">memory0</td><td class="addr">0x00000000</td><td class="addr">16 KiB</td><td class="mono dev">bram::bram</td></tr>
+      <tr><td class="mono">memory0</td><td class="addr">0x00000000</td><td class="addr">8 KiB</td><td class="mono dev">bram::bram</td></tr>
+      <tr><td class="mono">framebuffer0</td><td class="addr">0x00002000</td><td class="addr">8 KiB</td><td class="mono dev">framebuffer::framebuffer</td></tr>
       <tr><td class="mono">console0</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="mono dev">console::console</td></tr>
       <tr><td class="mono">timer0</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="mono dev">timer::timer</td></tr>
       <tr><td class="mono">exit0</td><td class="addr">0x80001000</td><td class="addr">4 KiB</td><td class="mono dev">exit::exit</td></tr>

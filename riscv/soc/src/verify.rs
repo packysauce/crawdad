@@ -323,10 +323,21 @@ fn run_step(step: &Step, root: &Path, log: &Path) -> Result<(), String> {
     };
 
     match outcome {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(tail(log, 12)),
+        // A bench script states its verdict in its output and exits 0 either way: `$finish` is
+        // not a status. So the verdict is read rather than assumed — a bench that printed FAIL is
+        // a failed step even when its shell was happy, which is the difference between a green
+        // gate and a gate that has never been red.
+        Ok(true) if !says_fail(log) => Ok(()),
+        Ok(_) => Err(tail(log, 12)),
         Err(e) => Err(format!("{e}")),
     }
+}
+
+/// Whether a step's log carries a bench verdict of failure.
+fn says_fail(log: &Path) -> bool {
+    std::fs::read_to_string(log)
+        .map(|text| text.lines().any(|line| line.starts_with("RESULT: FAIL")))
+        .unwrap_or(false)
 }
 
 /// The one place a step's output reaches its log, so every kind of step is captured the same way.
