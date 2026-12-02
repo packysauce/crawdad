@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use soc::plot::{self, Figure, Plot, Span, Strip};
+use soc::plot::{self, Bitfield, Field, Figure, Plot, Span, Strip};
 use soc::report::size;
 use soc::roles::Category;
 use soc::{bus_bits, Board, Machine, Region, DEVICE_OUT};
@@ -235,43 +235,27 @@ fn register<M: Board>() -> String {
     );
 
     if half {
-        let regs = (reg.width / 32) as usize;
-        let cell = 150.0;
-        let _ = writeln!(
-            out,
-            "  <svg viewBox=\"0 0 {} 96\" width=\"100%\" role=\"img\" \
-             aria-label=\"{} split into words\" style=\"max-width:{}px;display:block;\
-             font-family:ui-monospace,Menlo,monospace\">",
-            cell * regs as f64 + 40.0,
-            reg.name,
-            cell * regs as f64 + 40.0
-        );
-        for w in 0..regs {
-            let x = w as f64 * cell + 10.0;
-            let lo = w * 32;
-            let hi = lo + 31;
-            let _ = writeln!(
-                out,
-                "    <rect x=\"{x:.1}\" y=\"24\" width=\"{:.1}\" height=\"34\" fill=\"#f4f5f7\" \
-                 stroke=\"#b4531f\"/>",
-                cell - 20.0
-            );
-            let _ = writeln!(
-                out,
-                "    <text x=\"{x:.1}\" y=\"16\" font-size=\"9\" fill=\"#5b616e\">+{:#x} · bits {hi}:{lo}</text>",
-                reg.offset + (w as u32) * 4
-            );
-            let _ = writeln!(
-                out,
-                "    <text x=\"{x:.1}\" y=\"46\" font-size=\"10\" fill=\"#16181d\">word {w}</text>",
-            );
-            let _ = writeln!(
-                out,
-                "    <text x=\"{:.1}\" y=\"80\" font-size=\"9\" fill=\"#5b616e\">byte 0 lowest</text>",
-                x
-            );
-        }
-        let _ = writeln!(out, "  </svg>");
+        // The two halves are fields of one register, so the picture is the register: high half on
+        // the left, the word each half is read as underneath it.
+        let words = u32::from(reg.width) / 32;
+        let offset = |word: u32| reg.offset + word * 4;
+        let figure = Figure {
+            title: format!("{}.{}", r.name(), reg.name),
+            caption: order.to_string(),
+            plot: Plot::Bitfield(Bitfield {
+                width: reg.width as u16,
+                fields: (0..words)
+                    .rev()
+                    .map(|word: u32| Field {
+                        name: format!("word {word} · +{:#x}", offset(word)),
+                        hi: (word * 32 + 31) as u16,
+                        lo: (word * 32) as u16,
+                        category: Category::nth(word as usize),
+                    })
+                    .collect(),
+            }),
+        };
+        out.push_str(&plot::svg(&figure));
     }
     out
 }

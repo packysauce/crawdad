@@ -174,16 +174,26 @@
   </table>
   <div class="h2">zoom 3 — a register: <span class="mono">timer0.mtime</span></div>
   <div class="note">64 bits at +0x0. It is read as two words, low half first — writing them out of order is the bug this pane exists to make obvious.</div>
-  <svg viewBox="0 0 340 96" width="100%" role="img" aria-label="mtime split into words" style="max-width:340px;display:block;font-family:ui-monospace,Menlo,monospace">
-    <rect x="10.0" y="24" width="130.0" height="34" fill="#f4f5f7" stroke="#b4531f"/>
-    <text x="10.0" y="16" font-size="9" fill="#5b616e">+0x0 · bits 31:0</text>
-    <text x="10.0" y="46" font-size="10" fill="#16181d">word 0</text>
-    <text x="10.0" y="80" font-size="9" fill="#5b616e">byte 0 lowest</text>
-    <rect x="160.0" y="24" width="130.0" height="34" fill="#f4f5f7" stroke="#b4531f"/>
-    <text x="160.0" y="16" font-size="9" fill="#5b616e">+0x4 · bits 63:32</text>
-    <text x="160.0" y="46" font-size="10" fill="#16181d">word 1</text>
-    <text x="160.0" y="80" font-size="9" fill="#5b616e">byte 0 lowest</text>
-  </svg>
+<figure class="figure">
+<figcaption class="figure-title">timer0.mtime</figcaption>
+<svg class="plot" viewBox="-10.0 0 1044.0 76.0" width="100%" role="img" aria-label="timer0.mtime" preserveAspectRatio="xMidYMid meet">
+<rect class="plot-cell cat-2" x="1.0" y="20.0" width="510.0" height="26.0" rx="2"><title>word 1 · +0x4 [63:32]</title></rect>
+<text class="plot-value" x="256.0" y="36.5">word 1 · +0x4</text>
+<text class="plot-bits" x="256.0" y="14.0">63:32</text>
+<rect class="plot-cell cat-1" x="513.0" y="20.0" width="510.0" height="26.0" rx="2"><title>word 0 · +0x0 [31:0]</title></rect>
+<text class="plot-value" x="768.0" y="36.5">word 0 · +0x0</text>
+<text class="plot-bits" x="768.0" y="14.0">31:0</text>
+<text class="plot-tick" x="1008.0" y="58.0">0</text>
+<text class="plot-tick" x="880.0" y="58.0">8</text>
+<text class="plot-tick" x="752.0" y="58.0">16</text>
+<text class="plot-tick" x="624.0" y="58.0">24</text>
+<text class="plot-tick" x="496.0" y="58.0">32</text>
+<text class="plot-tick" x="368.0" y="58.0">40</text>
+<text class="plot-tick" x="240.0" y="58.0">48</text>
+<text class="plot-tick" x="112.0" y="58.0">56</text>
+</svg>
+<p class="figure-caption">It is read as two words, low half first — writing them out of order is the bug this pane exists to make obvious.</p>
+</figure>
   <div class="h2">zoom 4 — the wire</div>
   <div class="note">Every device returns the same struct, 52 bits packed in this order. The bench's offsets come from this list, so a field cannot sit in one place on the wire and another in the test.</div>
 <figure class="figure">
