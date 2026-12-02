@@ -593,6 +593,74 @@ fn bus_svg(bus: &Bus) -> String {
     out
 }
 
+/// A fourth renderer, where the noun has a form Mermaid already draws.
+///
+/// Mermaid is a *notation*, not a canvas: it knows how to draw a schedule and a graph, and it does
+/// not know what a word's fields are. So this returns `None` rather than inventing a shape — a
+/// timeline becomes a `gantt` (sections are lanes, tasks are bars) and a bus becomes a flowchart,
+/// and the rest stay in [`native`], which can say any figure.
+pub fn mermaid(figure: &Figure) -> Option<String> {
+    let mut out = String::new();
+    match &figure.plot {
+        // `x` is a plain number, so a trace in microseconds needs no date and no formatting.
+        Plot::Timeline(timeline) => {
+            let _ = writeln!(out, "gantt");
+            let _ = writeln!(out, "  title {}", clean(&figure.title));
+            let _ = writeln!(out, "  dateFormat x");
+            for (lane_index, lane) in timeline.lanes.iter().enumerate() {
+                let _ = writeln!(out, "  section {}", clean(&lane.name));
+                for (bar_index, bar) in lane.bars.iter().enumerate() {
+                    let _ = writeln!(
+                        out,
+                        "  {} :l{lane_index}t{bar_index}, {:.0}, {:.0}",
+                        clean(&bar.label),
+                        bar.start,
+                        bar.end
+                    );
+                }
+            }
+        }
+        Plot::Bus(bus) => {
+            let _ = writeln!(out, "flowchart LR");
+            let _ = writeln!(out, "  {}[\"{}\"]", id("master"), clean(&bus.master));
+            for (index, card) in bus.cards.iter().enumerate() {
+                let node = id(&card.name);
+                let _ = writeln!(
+                    out,
+                    "  {node}[\"{}\\n{} · {}\"]",
+                    clean(&card.name),
+                    clean(&card.tag),
+                    clean(card.driver.as_deref().unwrap_or("nothing yet"))
+                );
+                let _ = writeln!(out, "  master --> {node}");
+                let _ = index;
+            }
+        }
+        Plot::Bitfield(_) | Plot::Strip(_) => return None,
+    }
+    Some(out)
+}
+
+/// A node id Mermaid accepts: letters, digits and underscores.
+fn id(name: &str) -> String {
+    let mut out: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    if out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        out.insert(0, 'n');
+    }
+    out
+}
+
+/// Mermaid's own syntax eats `:` inside a task name and `[` inside a label.
+fn clean(text: &str) -> String {
+    text.replace(':', "·")
+        .replace('[', "(")
+        .replace(']', ")")
+        .replace('"', "'")
+}
+
 /// The third renderer: the figure as native chat components.
 ///
 /// `svg` draws it, `to_json` hands the model to another painter, and this degrades it to what a

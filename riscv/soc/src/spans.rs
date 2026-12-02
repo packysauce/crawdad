@@ -120,9 +120,8 @@ pub fn figure(trace: &Trace) -> Figure {
     let lanes = trace
         .lanes()
         .into_iter()
-        .map(|(id, name)| Lane {
-            name,
-            bars: trace
+        .map(|(id, name)| {
+            let mut bars: Vec<Bar> = trace
                 .events
                 .iter()
                 .filter(|event| event.lane == id)
@@ -133,7 +132,16 @@ pub fn figure(trace: &Trace) -> Figure {
                     label: event.name.clone(),
                     category: category(&event.name),
                 })
-                .collect(),
+                .collect();
+            // A span is written when it closes, so a `wait` arrives before the `poll` above it.
+            // Every renderer wants them the way they happened.
+            bars.sort_by(|a, b| {
+                a.start
+                    .partial_cmp(&b.start)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then(b.end.partial_cmp(&a.end).unwrap_or(std::cmp::Ordering::Equal))
+            });
+            Lane { name, bars }
         })
         .collect();
 
@@ -172,6 +180,15 @@ pub fn summary(trace: &Trace) -> String {
 /// The trace as native chat components: the figure's third renderer, over the same model.
 pub fn ui(trace: &Trace) -> String {
     soc::plot::native(&figure(trace))
+}
+
+/// The same figure as Mermaid, when the noun has a notation: a schedule is a `gantt`.
+pub fn mermaid(trace: &Trace) -> String {
+    let figure = figure(trace);
+    match soc::plot::mermaid(&figure) {
+        Some(text) => format!("```mermaid\n{text}```"),
+        None => soc::plot::native(&figure),
+    }
 }
 
 /// A standalone fragment: the picture, then the summary under it.

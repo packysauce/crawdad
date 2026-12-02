@@ -408,6 +408,11 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
         println!("{}", crate::spans::ui(&trace));
         return ExitCode::SUCCESS;
     }
+    // Mermaid, for a surface that renders it: the same figure, in a notation chat already speaks.
+    if args.iter().any(|arg| arg == "--mermaid") {
+        println!("{}", crate::spans::mermaid(&trace));
+        return ExitCode::SUCCESS;
+    }
 
     let out = args.get(1).cloned().unwrap_or_else(|| {
         if positional.is_empty() {
