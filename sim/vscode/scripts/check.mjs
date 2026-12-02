@@ -5,7 +5,9 @@
 // - no literal colour in a renderer, because the role block is the only palette;
 // - every class in the page the crate built has a rule in its stylesheet, and every class the
 //   app spells has one too. A typo here is a page that looks *nearly* right;
-// - the manifest and the code agree about views, commands and the debug type.
+// - the manifest and the code agree about views, commands and the debug type;
+// - the task every launch configuration names exists, and runs the command `make kernel` shims
+//   onto — a `preLaunchTask` that names nothing is an F5 that does not build.
 //
 //   node scripts/check.mjs
 
@@ -174,6 +176,71 @@ const factories = [...entry.matchAll(/registerDebugAdapterDescriptorFactory\("([
 const providers = [...entry.matchAll(/registerDebugConfigurationProvider\("([^"]+)"/g)].map((m) => m[1]);
 assert.deepEqual(factories, [debugType], "the contributed debug type has an adapter factory");
 assert.deepEqual(providers, [debugType], "and a configuration provider");
+
+// --- the build the debugger waits for -------------------------------------------------------
+// A launch configuration starts a task by *name*, and nothing in the editor checks that the name
+// is still a task: a rename detaches the build and F5 quietly debugs the image from before the
+// edit — the bug this exists to fix. So every copy of the name is compared here, to the one in
+// `src/build.ts`, and the command is compared to the Makefile that must stay a shim onto it.
+const { KERNEL } = await import(join(extension, "out", "build.js"));
+
+const definitions = pkg.contributes.taskDefinitions ?? [];
+const definition = definitions.find((item) => item.type === KERNEL.type);
+assert.ok(definition !== undefined, `no task definition of type ${KERNEL.type}`);
+assert.equal(new Set(definitions.map((item) => item.type)).size, definitions.length, "task types are unique");
+assert.ok(definition.required?.includes("job"), "the definition requires a job");
+for (const required of definition.required) {
+  assert.ok(definition.properties?.[required] !== undefined, `${KERNEL.type}.${required} is required but not described`);
+}
+assert.ok(
+  definition.properties.job.enum?.includes(KERNEL.job),
+  `the definition does not allow the ${KERNEL.job} job`,
+);
+
+// `make kernel` is a one-line shim onto `$(SOC) kernel`; `.cargo/config.toml` is the same command
+// without make. The task must be that command, so the editor cannot build something else.
+const makefile = await readRoot("Makefile");
+const soc = /^SOC\s*:=\s*(.+)$/m.exec(makefile)?.[1];
+assert.ok(soc !== undefined, "the Makefile defines SOC");
+const shim = /^kernel:\s*;\s*@\$\(SOC\)\s+(\w+)\s*$/m.exec(makefile);
+assert.ok(shim !== undefined, "the Makefile has a `kernel` shim onto $(SOC)");
+const [binary, ...expected] = `${soc} ${shim[1]}`.split(/\s+/);
+assert.equal(binary, "cargo", "the shim runs cargo");
+assert.deepEqual(expected, [...KERNEL.args], "the task runs the command `make kernel` shims onto");
+const alias = /^soc\s*=\s*"(.+)"$/m.exec(await readRoot(".cargo/config.toml"))?.[1];
+assert.deepEqual(
+  `${alias} ${KERNEL.job}`.split(/\s+/),
+  [...KERNEL.args],
+  "`cargo soc` and the task are the same command",
+);
+
+const tasksRs = await readRoot("riscv/soc/src/tasks.rs");
+assert.match(tasksRs, new RegExp(`\\("${KERNEL.job}", "`), `the generator has no ${KERNEL.job} job`);
+
+// The matcher: rustc renders a path relative to the *crate* it compiles, so the matcher's base is
+// the kernel crate's directory — the one `tasks.rs` links the kernel with.
+const matchers = pkg.contributes.problemMatchers ?? [];
+const matcher = matchers.find((item) => item.name === KERNEL.matcher);
+assert.ok(matcher !== undefined, `no problem matcher named ${KERNEL.matcher}`);
+const kernelDir = /\.join\("([^"]+)\/link\.ld"\)/.exec(tasksRs)?.[1];
+assert.ok(kernelDir !== undefined, "tasks.rs names the kernel's linker script");
+assert.deepEqual(
+  matcher.fileLocation,
+  ["relative", `\${workspaceFolder}/${kernelDir}`],
+  "the matcher resolves rustc's paths from the kernel crate",
+);
+
+// Every launch configuration the editor can write, from the manifest, must build first — the
+// extension's own copy is compared in `activate.mjs`, where it actually registers.
+const debuggerContribution = pkg.contributes.debuggers[0];
+const launchConfigs = [
+  ...(debuggerContribution.initialConfigurations ?? []),
+  ...(debuggerContribution.configurationSnippets ?? []).map((snippet) => snippet.body),
+];
+assert.ok(launchConfigs.length > 0, "the debugger offers a launch configuration");
+for (const config of launchConfigs) {
+  assert.equal(config.preLaunchTask, KERNEL.label, `${config.name} does not build before it launches`);
+}
 
 // --- the tutorial ----------------------------------------------------------------------------
 // A walkthrough is markdown with commands in it, and the editor will happily render a link to a

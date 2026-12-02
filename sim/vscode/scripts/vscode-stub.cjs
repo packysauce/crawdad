@@ -10,6 +10,7 @@ const record = {
   trees: [],
   configs: [],
   factories: [],
+  tasks: [],
 };
 
 class Disposable {
@@ -69,6 +70,28 @@ class DebugAdapterInlineImplementation {
   }
 }
 
+// The task surface: enough for a provider to build a task and for the harness to read back what
+// it built — the command, its arguments, the working directory and the matcher it named.
+class ProcessExecution {
+  constructor(command, args, options) {
+    this.command = command;
+    this.args = args;
+    this.options = options ?? {};
+  }
+}
+
+class Task {
+  constructor(definition, scope, name, source, execution, problemMatchers) {
+    this.definition = definition;
+    this.scope = scope;
+    this.name = name;
+    this.source = source;
+    this.execution = execution;
+    this.problemMatchers = problemMatchers ?? [];
+    this.group = undefined;
+  }
+}
+
 module.exports = {
   record,
   EventEmitter,
@@ -77,6 +100,10 @@ module.exports = {
   MarkdownString,
   ThemeColor,
   DebugAdapterInlineImplementation,
+  ProcessExecution,
+  Task,
+  TaskScope: { Global: 1, Workspace: 2 },
+  TaskGroup: { Build: { id: "build" }, Test: { id: "test" }, Clean: { id: "clean" } },
   StatusBarAlignment: { Left: 1 },
   // A provider that draws a tree asks for these; without them `getTreeItem` throws and the view is
   // empty in the editor with nothing in the log — the failure mode this stub exists to catch.
@@ -120,8 +147,8 @@ module.exports = {
     executeCommand: async () => {},
   },
   debug: {
-    registerDebugConfigurationProvider: (type) => {
-      record.configs.push(type);
+    registerDebugConfigurationProvider: (type, provider) => {
+      record.configs.push([type, provider]);
       return new Disposable();
     },
     registerDebugAdapterDescriptorFactory: (type, factory) => {
@@ -131,6 +158,12 @@ module.exports = {
     startDebugging: async () => true,
     onDidStartDebugSession: () => new Disposable(),
     onDidTerminateDebugSession: () => new Disposable(),
+  },
+  tasks: {
+    registerTaskProvider: (type, provider) => {
+      record.tasks.push([type, provider]);
+      return new Disposable();
+    },
   },
   workspace: { workspaceFolders: [{ uri: { fsPath: process.env.CRAWDAD_ROOT } }] },
   env: { clipboard: { writeText: async () => {} } },

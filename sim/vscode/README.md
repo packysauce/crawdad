@@ -14,8 +14,9 @@ make vscode     # compile, check the manifest, drive the debugger, render the pa
 ```
 
 Then `F5` in this folder (or `code --extensionDevelopmentPath=sim/vscode .`). In the editor:
-`F5` with the "Crawdad: run the image (os/kernel)" configuration to debug — which opens
-**Run and Debug**, because that is where the variables, the disassembly and the console live. `Crawdad: Show
+`F5` with the "Crawdad: run the image (os/kernel)" configuration to debug — it builds `os/kernel`
+first, so the image is the one you just edited — which opens **Run and Debug**, because that is
+where the variables, the disassembly and the console live. `Crawdad: Show
 SoC Report` opens the page in a tab, and the container's refresh icon regenerates the model.
 
 ## What is where
@@ -33,6 +34,9 @@ SoC Report` opens the page in a tab, and the container's refresh icon regenerate
 | the IR as the host sees it (types, walks) | [src/ir.ts](src/ir.ts) |
 | the signal trace tree | [src/trace-tree.ts](src/trace-tree.ts) |
 | the report's navigation and live step | [src/app.ts](src/app.ts) |
+| the build F5 runs first, as data | [src/build.ts](src/build.ts) |
+| the task the launch configurations name | [src/tasks.ts](src/tasks.ts) |
+| the matcher, against real rustc output | [scripts/matcher.mjs](scripts/matcher.mjs) |
 | DAP ↔ the engine | [src/debug.ts](src/debug.ts) |
 | the child process and its line protocol | [src/engine.ts](src/engine.ts) |
 | the webview document (CSP, nonce, payload) | [src/webview.ts](src/webview.ts) |
@@ -130,6 +134,26 @@ writes from the hex editor, a cycle-accurate view (the engine steps instructions
 any awareness of what the *kernel* is doing — tasks, the run queue and the ticker are visible only
 through whatever the kernel prints.
 
+## The build comes first
+
+F5 used to load whatever `kernel.bin` was on disk, so editing `os/kernel` and pressing F5 debugged
+the **previous** image and nothing said so. Every launch configuration now names
+`preLaunchTask: "crawdad: build the kernel"`, so a session is build-then-debug, and a compile error
+fails the *task* instead of starting a stale one.
+
+The task is not a second build path: it runs `cargo run --quiet --manifest-path
+riscv/soc/Cargo.toml -- kernel`, which is exactly what `make kernel` is a one-line shim onto, in the
+same workspace root, with `cargo` resolved the way [src/cargo.ts](src/cargo.ts) resolves it for the
+model. `crawdad-rustc` is a contributed matcher rather than a built-in one — the editor ships no
+`$rustc`, so it is declared here — and rustc's `error[E0308]: … --> src/main.rs:10:5` reaches the
+Problems pane.
+
+Three copies of that task's name exist — `initialConfigurations` and `configurationSnippets` in the
+manifest, and the `LAUNCH` the extension hands the debug view — and the editor matches
+`preLaunchTask` by name and nothing else. So `scripts/check.mjs` compares the manifest's copies with
+[src/build.ts](src/build.ts), `scripts/activate.mjs` compares the one the provider actually offers,
+and a rename is a red harness instead of an F5 that quietly stops building.
+
 ## The signal trace
 
 A waveform needs a scope and a clock; this is the shape of the last instructions instead. A tree:
@@ -151,6 +175,11 @@ map tree marks the same region with a breakpoint icon, so the sidebar and the pa
 - **`pathFormat` is required.** `@vscode/debugadapter` rejects an `initialize` without
   `pathFormat: "path"` — with `success: false` and no explanation in the UI. VS Code always sends
   it; a harness that guesses does not.
+- **A problem matcher's base is the crate, not the workspace.** rustc prints paths relative to
+  the directory cargo runs it in, which is the *package* (`os/kernel`), so `src/main.rs` is not
+  `os/kernel/src/main.rs` — the matcher resolves from `${workspaceFolder}/os/kernel`, and
+  `scripts/check.mjs` joins that to the linker path `riscv/soc/src/tasks.rs` names. A matcher that
+  resolves from the workspace root silently puts every diagnostic in a file that does not exist.
 - **DAP is framed in bytes, not characters.** A `Content-Length` counts bytes, and register
   aliases carry a `·`. Reading the stream as a string and slicing by the header's number silently
   eats the next frame — which looks exactly like an adapter that ignores requests.
