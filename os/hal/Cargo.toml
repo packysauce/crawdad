@@ -13,7 +13,7 @@ license-file = "../../LICENSE"
 tracing = { version = "0.1", optional = true }
 
 [dev-dependencies]
-tracing-subscriber = { version = "0.3", features = ["fmt"] }
+tracing-host = { path = "../tracing-host" }
 
 [features]
 # Host-side only: an allocator, and with it the waker the clock-driven executor needs. A kernel

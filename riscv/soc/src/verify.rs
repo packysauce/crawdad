@@ -57,7 +57,17 @@ pub const STEPS: &[Step] = &[
         name: "isa — the table, the decoder and the simulator",
         cmd: Cmd::Cargo {
             target: "riscv/build/isa",
-            args: &["test", "--quiet", "--no-fail-fast", "--manifest-path", ISAT],
+            // `trace` is on so the `cfg_attr` instrumentation is compiled by the gate: an
+            // attribute that only exists behind a feature can stop compiling unnoticed.
+            args: &[
+                "test",
+                "--quiet",
+                "--no-fail-fast",
+                "--features",
+                "trace",
+                "--manifest-path",
+                ISAT,
+            ],
         },
     },
     Step {

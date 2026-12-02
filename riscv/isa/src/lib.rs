@@ -19,6 +19,7 @@
 extern crate alloc;
 
 pub mod asm;
+pub mod op;
 pub mod word;
 
 #[cfg(feature = "std")]
@@ -1208,6 +1209,7 @@ pub fn shift<W: word::Word>(k: Shift, a: W, shamt: W) -> W {
 
 /// The operators at thirty-two bits, which is the width the machine in `machine.rs` builds, and at
 /// sixty-four, for the second table. Names for the same body; neither is a second implementation.
+pub use op::OpCode;
 pub use rv32::alu as alu32;
 pub use rv64::alu as alu64;
 pub use rv64::mul as mul64;
@@ -2727,6 +2729,14 @@ impl Cpu {
 
     /// Fetch against a named table, which is how a machine that is not this one decodes: the
     /// table is data, so an executor does not need a width to read it — only a table.
+    #[cfg_attr(
+        feature = "trace",
+        tracing::instrument(
+            name = "fetch",
+            skip_all,
+            fields(detail = %format_args!("{:#010x}", self.pc.word()))
+        )
+    )]
     pub async fn fetch_in(
         &mut self,
         table: &[Class],
@@ -2777,6 +2787,17 @@ impl Cpu {
 
     /// One instruction as a state machine: the composition, with its suspensions left to whoever
     /// drives it. [`Cpu::step`] is that driver.
+    ///
+    /// The whole of one instruction is a span when tracing is on: `detail` carries its `pc`, which
+    /// is the one field a timeline wants.
+    #[cfg_attr(
+        feature = "trace",
+        tracing::instrument(
+            name = "step",
+            skip_all,
+            fields(detail = %format_args!("pc {:#010x}", self.pc.word()))
+        )
+    )]
     pub async fn step_async(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
         self.step_in_async(RV32IM, bus).await
     }
@@ -2861,35 +2882,10 @@ impl Cpu {
                 base,
                 offset,
             } => {
-                let addr = Addr::from_word(self.get(base).wrapping_add(offset.0 as Word));
-                // Width and sign belong to the member, and so does the alignment it requires.
-                let value = match k {
-                    Load::B => sext(bus.read8(addr).await, 8),
-                    Load::Bu => bus.read8(addr).await & 0xff,
-                    Load::H | Load::Hu => {
-                        if addr.get() & 1 != 0 {
-                            return self.enter(Trap::LoadMisaligned(addr));
-                        }
-                        let half = bus.read16(addr).await;
-                        match k {
-                            Load::H => sext(half, 16),
-                            _ => half & 0xffff,
-                        }
-                    }
-                    Load::W | Load::Wu => {
-                        if addr.get() & 3 != 0 {
-                            return self.enter(Trap::LoadMisaligned(addr));
-                        }
-                        // `lwu` zero-extends to the word, which at thirty-two bits is the load.
-                        bus.read32(addr).await
-                    }
-                    // Eight bytes do not fit this register file. The length is the machine's,
-                    // not the table's: `RV64IM` decodes `ld`, and a thirty-two-bit `Cpu` cannot
-                    // hold its answer, so the honest answer is a named failure and not a
-                    // silently truncated half.
-                    Load::D => needs_a_wider_machine(),
-                };
-                self.set(rd, value);
+                let addr = self.get(base).wrapping_add(offset.0 as Word);
+                if let Err(trap) = k.exec(self, bus, rd, addr, 0).await {
+                    return self.enter(trap);
+                }
             }
             Instr::Store {
                 k,
@@ -2897,36 +2893,30 @@ impl Cpu {
                 src,
                 offset,
             } => {
-                let addr = Addr::from_word(self.get(base).wrapping_add(offset.0 as Word));
+                let addr = self.get(base).wrapping_add(offset.0 as Word);
                 let value = self.get(src);
-                match k {
-                    Store::B => bus.write8(addr, value & 0xff).await,
-                    Store::H => {
-                        if addr.get() & 1 != 0 {
-                            return self.enter(Trap::StoreMisaligned(addr));
-                        }
-                        bus.write16(addr, value & 0xffff).await;
-                    }
-                    Store::W => {
-                        if addr.get() & 3 != 0 {
-                            return self.enter(Trap::StoreMisaligned(addr));
-                        }
-                        bus.write32(addr, value).await;
-                    }
-                    Store::D => needs_a_wider_machine_here(),
+                if let Err(trap) = k.exec(self, bus, Xreg::ZERO, addr, value).await {
+                    return self.enter(trap);
                 }
             }
+            // The value classes carry no semantics here: each operator's impl says what it
+            // does, and this is the dispatch. `b` is the second operand in whatever form the
+            // class takes it — a register, an immediate, a shift amount.
             Instr::AluImm { k, rd, rs1, imm } => {
-                self.set(rd, alu_imm32(k, self.get(rs1), imm.0));
+                let (a, b) = (self.get(rs1), imm.0 as Word);
+                k.exec(self, bus, rd, a, b).await?;
             }
             Instr::Shift { k, rd, rs1, shamt } => {
-                self.set(rd, shift32(k, self.get(rs1), shamt.0 as Word));
+                let (a, b) = (self.get(rs1), shamt.0 as Word);
+                k.exec(self, bus, rd, a, b).await?;
             }
             Instr::Alu { k, rd, rs1, rs2 } => {
-                self.set(rd, alu32(k, self.get(rs1), self.get(rs2)));
+                let (a, b) = (self.get(rs1), self.get(rs2));
+                k.exec(self, bus, rd, a, b).await?;
             }
             Instr::Mul { k, rd, rs1, rs2 } => {
-                self.set(rd, mul32(k, self.get(rs1), self.get(rs2)));
+                let (a, b) = (self.get(rs1), self.get(rs2));
+                k.exec(self, bus, rd, a, b).await?;
             }
             Instr::Amo { k, rd, rs1, rs2 } => {
                 let addr = Addr::from_word(self.get(rs1));

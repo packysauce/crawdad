@@ -12,5 +12,17 @@ license-file = "../../LICENSE"
 # crate for the types and the tables and has no heap.
 std = []
 default = ["std"]
+# Host-side only: spans on the CPU and the bus, so a run is a timeline. A kernel build has no
+# attribute, no `tracing`, and nothing to pay for.
+trace = ["std", "dep:tracing"]
 
 [dependencies]
+tracing = { version = "0.1", optional = true }
+
+[dev-dependencies]
+tracing-host = { path = "../../os/tracing-host" }
+
+[[example]]
+# A host program: the CPU against a bus with wait states, which is what the spans are for.
+name = "run"
+required-features = ["trace"]

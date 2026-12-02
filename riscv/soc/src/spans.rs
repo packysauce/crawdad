@@ -117,14 +117,34 @@ pub fn figure(trace: &Trace) -> Figure {
             .unwrap_or(Category::One)
     };
 
-    let lanes = trace
-        .lanes()
+    // One lane means the run had one actor and several kinds of step — a CPU fetch against a bus
+    // is that shape — so the sections are the kinds. More than one lane and the lanes are the
+    // story, the way a scheduler's tasks are.
+    let grouped: Vec<(u64, String)> = {
+        let lanes = trace.lanes();
+        if lanes.len() <= 1 {
+            trace
+                .census()
+                .into_iter()
+                .enumerate()
+                .map(|(index, (name, _))| (index as u64, name.to_string()))
+                .collect()
+        } else {
+            lanes
+        }
+    };
+
+    let lanes = grouped
         .into_iter()
         .map(|(id, name)| {
             let mut bars: Vec<Bar> = trace
                 .events
                 .iter()
-                .filter(|event| event.lane == id)
+                .filter(|event| if trace.lanes().len() <= 1 {
+                    event.name == name
+                } else {
+                    event.lane == id
+                })
                 .map(|event| Bar {
                     start: event.start,
                     end: event.start + event.duration.max(1.0),
