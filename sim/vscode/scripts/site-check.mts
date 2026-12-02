@@ -67,7 +67,34 @@ for (const name of await readdir(resolve(root, "docs"))) {
   if (!name.endsWith(".html") && (!name.endsWith(".md") || name.endsWith(".tmpl.md"))) continue;
   const target = name.replace(/\.md$/, ".html");
   assert.ok(library.includes(`href="${target}"`), `${name} is missing from the library`);
-  await readFile(resolve(site, target));
+  const page = await readFile(resolve(site, target), "utf8");
+  assert.ok(page.includes('class="document-guide"'), `${target} has no learning guide`);
+  assert.ok(page.includes('href="library.html"'), `${target} cannot return to the library`);
+  const next = /class="document-next"[\s\S]*?href="([^"]+)"/.exec(page)?.[1];
+  assert.ok(next, `${target} has no next step`);
+  await readFile(resolve(site, next));
+}
+for (const name of [
+  "01-timing.html",
+  "02-pipeline.html",
+  "03-verification.html",
+  "04-floorplan.html",
+  "05-wires.html",
+  "06-routing.html",
+  "07-budget.html",
+  "08-multicore.html",
+  "10-spade.html",
+]) {
+  const page = await readFile(resolve(site, name), "utf8");
+  assert.match(page, /Historical|Hypothetical|Exploratory/, `${name} needs its provenance`);
+}
+const machine = await readFile(resolve(site, "09-machine.html"), "utf8");
+const model = JSON.parse(await readFile(resolve(site, "model.json"), "utf8")) as {
+  regions: { name: string; baseHex: string }[];
+};
+for (const region of model.regions) {
+  assert.ok(machine.includes(region.name), `${region.name} is absent from the machine page`);
+  assert.ok(machine.includes(region.baseHex), `${region.name} has no generated base address`);
 }
 const lab = await readFile(resolve(site, "debugger.html"), "utf8");
 for (const id of ["step", "run", "reset", "observation", "trace", "registers", "report"]) {

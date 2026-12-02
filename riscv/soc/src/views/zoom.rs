@@ -22,6 +22,7 @@ pub fn render<M: Board>() -> String {
     out.push_str(&super::head(EXTRA));
     let _ = writeln!(out, "<div id=\"zm\" class=\"frag\">");
     let _ = writeln!(out, "  <div class=\"hd\">the same table, four zooms</div>");
+    let _ = writeln!(out, "  <p class=\"note\">Begin with the full address space, then follow one region down to a register and the reply on the bus.</p>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:14px\">");
     let _ = writeln!(
         out,

@@ -87,6 +87,8 @@ pub fn render() -> String {
     out.push('\n');
     let _ = writeln!(out, "<div id=\"tp\" class=\"frag\">");
     let _ = writeln!(out, "  <div class=\"hd\">one frame, seven ways in</div>");
+    let _ = writeln!(out, "  <p class=\"note\">Choose a cause to see what the processor saves. Compare an exception with the timer interrupt: notice which instruction each records.</p>");
+    let _ = writeln!(out, "  <noscript>Enable JavaScript to select a cause and inspect its trap frame.</noscript>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:12px\">");
     let _ = writeln!(
         out,

@@ -85,14 +85,14 @@ impl Role {
     /// without a host needs these, which is why they are here and not in a widget.
     pub const fn fallback(self) -> &'static str {
         match self {
-            Role::Surface => "#f4f5f7",
-            Role::Raised => "#ffffff",
-            Role::Border => "#d3d6dd",
-            Role::Accent => "#b4531f",
-            Role::Text => "#16181d",
-            Role::TextMuted => "#5b616e",
-            Role::Well => "#1d1f23",
-            Role::WellText => "#d8dbe2",
+            Role::Surface => "#111a1b",
+            Role::Raised => "#1b2928",
+            Role::Border => "#52685d",
+            Role::Accent => "#d3ef75",
+            Role::Text => "#e9eee7",
+            Role::TextMuted => "#b6c4bb",
+            Role::Well => "#111d1b",
+            Role::WellText => "#d7e5d8",
         }
     }
 }
@@ -149,11 +149,11 @@ impl Category {
 
     pub const fn fallback(self) -> &'static str {
         match self {
-            Category::One => "#b4531f",
-            Category::Two => "#3f6aa8",
-            Category::Three => "#2f7d57",
-            Category::Four => "#7a5ea8",
-            Category::Five => "#a06a1f",
+            Category::One => "#d3ef75",
+            Category::Two => "#a5d5dd",
+            Category::Three => "#91c5a5",
+            Category::Four => "#c9b5e8",
+            Category::Five => "#e9b18f",
         }
     }
 }
@@ -282,7 +282,7 @@ mod tests {
             );
         }
         // A host variable is preferred over the fallback: that is the whole point.
-        assert!(css.contains("var(--vscode-editor-background, #f4f5f7)"));
-        assert!(css.contains("var(--vscode-charts-blue, #3f6aa8)"));
+        assert!(css.contains("var(--vscode-editor-background, #111a1b)"));
+        assert!(css.contains("var(--vscode-charts-blue, #a5d5dd)"));
     }
 }

@@ -105,6 +105,10 @@ and subprocesses, so the static site does not embed VS Code or build edited kern
 version of the editor would need a web extension and browser-compatible replacements for those
 host APIs.
 
+Pull requests also capture desktop and narrow-screen previews in the `field-guide-preview`
+Actions artifact. To capture them locally after building the site, run
+`CHROME=/path/to/chrome node sim/vscode/scripts/site-preview.mjs`.
+
 ```sh
 make            # every job, one line each — the list lives in `soc`, not in the Makefile
 make verify     # the whole gate: kernel, unit tests, every bench, the core, random programs, lint

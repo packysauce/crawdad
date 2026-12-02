@@ -14,6 +14,7 @@ pub fn render<M: Board>() -> String {
 
     let _ = writeln!(out, "<div id=\"mc\" class=\"frag\">");
     let _ = writeln!(out, "  <div class=\"hd\">the SoC, in one table</div>");
+    let _ = writeln!(out, "  <p class=\"note\">Start at the CPU and follow the bus to a region. A dashed device does not answer yet; the table below gives each address.</p>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:12px\">");
     let _ = writeln!(out, "    {}: {}", M::NAME, escape(M::DOC));
     let _ = writeln!(out, "  </div>");

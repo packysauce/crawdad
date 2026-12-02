@@ -1,18 +1,18 @@
 <style>
 :root {
-  --surface: var(--vscode-editor-background, #f4f5f7);
-  --raised: var(--vscode-editorWidget-background, #ffffff);
-  --border: var(--vscode-panel-border, #d3d6dd);
-  --accent: var(--vscode-focusBorder, #b4531f);
-  --text: var(--vscode-editor-foreground, #16181d);
-  --text-muted: var(--vscode-descriptionForeground, #5b616e);
-  --well: var(--vscode-textCodeBlock-background, #1d1f23);
-  --well-text: var(--vscode-editor-foreground, #d8dbe2);
-  --cat-1: var(--vscode-charts-orange, #b4531f);
-  --cat-2: var(--vscode-charts-blue, #3f6aa8);
-  --cat-3: var(--vscode-charts-green, #2f7d57);
-  --cat-4: var(--vscode-charts-purple, #7a5ea8);
-  --cat-5: var(--vscode-charts-yellow, #a06a1f);
+  --surface: var(--vscode-editor-background, #111a1b);
+  --raised: var(--vscode-editorWidget-background, #1b2928);
+  --border: var(--vscode-panel-border, #52685d);
+  --accent: var(--vscode-focusBorder, #d3ef75);
+  --text: var(--vscode-editor-foreground, #e9eee7);
+  --text-muted: var(--vscode-descriptionForeground, #b6c4bb);
+  --well: var(--vscode-textCodeBlock-background, #111d1b);
+  --well-text: var(--vscode-editor-foreground, #d7e5d8);
+  --cat-1: var(--vscode-charts-orange, #d3ef75);
+  --cat-2: var(--vscode-charts-blue, #a5d5dd);
+  --cat-3: var(--vscode-charts-green, #91c5a5);
+  --cat-4: var(--vscode-charts-purple, #c9b5e8);
+  --cat-5: var(--vscode-charts-yellow, #e9b18f);
 }
 /* A picture's rules, next to the model that emits the classes `soc::plot` names. Every page that draws a figure includes this file, so a plot looks the same in the document, in the webview and in any pane that borrows the vocabulary. No colour literal: a cell is a category slot tinted the way the page tints its cards. */
 
@@ -244,25 +244,33 @@
  * `--accent`, `--border`, `--raised`) and never a literal. */
 
 .frag {
-  font-size: 13px;
-  line-height: 1.5;
+  box-sizing: border-box;
+  padding: clamp(16px, 3vw, 32px);
+  border: 1px solid var(--border);
+  background: var(--raised);
+  font-size: 15px;
+  line-height: 1.65;
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
 .frag .hd {
-  font-weight: 600;
-  margin-bottom: 2px;
+  font-size: clamp(1.35rem, 3vw, 2rem);
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+  font-weight: 700;
+  margin-bottom: 12px;
 }
 
 .frag .h2 {
-  font-weight: 600;
-  margin: 18px 0 2px;
+  font-size: 1.2rem;
+  font-weight: 700;
+  margin: 32px 0 8px;
 }
 
 .frag .note {
   color: var(--text-muted);
-  font-size: 12px;
+  font-size: 0.9em;
 }
 
 .frag .mono,
@@ -276,6 +284,8 @@
   border-collapse: collapse;
   width: 100%;
   margin: 8px 0 16px;
+  display: block;
+  overflow-x: auto;
 }
 
 .frag th {
@@ -306,6 +316,26 @@
   font-size: 11px;
 }
 
+.frag button {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 8px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.frag button:hover,
+.frag button:focus-visible {
+  border-color: var(--accent);
+}
+
+.frag button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
   #tp .causes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
   #tp button.cause { font: 12px ui-monospace, Menlo, monospace; padding: 5px 10px;
                      border-radius: 4px; border: 1px solid var(--border);
@@ -322,6 +352,8 @@
 
 <div id="tp" class="frag">
   <div class="hd">one frame, seven ways in</div>
+  <p class="note">Choose a cause to see what the processor saves. Compare an exception with the timer interrupt: notice which instruction each records.</p>
+  <noscript>Enable JavaScript to select a cause and inspect its trap frame.</noscript>
   <div class="note" style="margin-bottom:12px">
     A trap is the core being made to stop mid-stream and jump somewhere else. It answers three questions — where was I, why, and where do I go — and every cause below writes the same four things.
   </div>

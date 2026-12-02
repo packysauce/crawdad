@@ -73,7 +73,7 @@ fn kind_category(kind: &str) -> Category {
 /// A standalone fragment: the plan, then the caption under it.
 pub fn page(placement: &Placement) -> String {
     format!(
-        "<style>\n{}{}{DOC_CSS}</style>\n<div class=\"frag\">\n{}</div>\n",
+        "<style>\n{}{}{DOC_CSS}</style>\n<div class=\"frag\">\n<div class=\"hd\">Where did the logic land?</div><p class=\"note\">Each tile is a placement site. Compare resource kinds and how full each site is.</p>{}</div>\n",
         soc::roles::variables(":root"),
         soc::plot::STYLE,
         soc::plot::svg(&figure(placement))

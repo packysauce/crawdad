@@ -78,6 +78,21 @@ function render(model: Model): void {
   document.body.classList.add("app");
   const page = ir(model.ir);
   document.body.replaceChildren(page);
+  if (api === undefined && window.parent === window) {
+    const navigation = el("nav", "site-links");
+    navigation.setAttribute("aria-label", "Field guide");
+    for (const [label, href] of [
+      ["← Learning guide", "index.html"],
+      ["Reference library", "library.html"],
+      ["Instruction lab", "debugger.html"],
+    ]) {
+      const link = document.createElement("a");
+      link.textContent = label;
+      link.href = href;
+      navigation.append(link);
+    }
+    document.body.prepend(navigation);
+  }
 
   const sections = [...document.querySelectorAll<HTMLElement>("main.panel > section[data-tab]")];
   tabs = sections.map((section, index) => ({
@@ -114,7 +129,10 @@ function setTab(next: string): void {
   }
   // Each tab starts closed, the way a fresh page does.
   pinned = undefined;
-  for (const row of document.querySelectorAll<HTMLElement>(".rows .row")) row.classList.add("shut");
+  for (const row of document.querySelectorAll<HTMLElement>(".rows .row")) {
+    row.classList.add("shut");
+    row.setAttribute("aria-expanded", "false");
+  }
   for (const block of document.querySelectorAll<HTMLElement>(".map .block")) block.classList.remove("on");
   paint();
 }
@@ -123,16 +141,28 @@ function setTab(next: string): void {
 function wire(): void {
   for (const row of document.querySelectorAll<HTMLElement>(".rows .row")) {
     const name = row.dataset["name"] ?? "";
+    row.setAttribute("role", "button");
     row.addEventListener("mouseenter", () => reveal(name, false));
     row.addEventListener("click", () => reveal(name, true));
     row.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" || event.key === " ") reveal(name, true);
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        reveal(name, true);
+      }
     });
   }
   for (const block of document.querySelectorAll<HTMLElement>(".map .block")) {
     const name = block.dataset["name"] ?? "";
+    block.setAttribute("role", "button");
+    block.tabIndex = 0;
     block.addEventListener("mouseenter", () => reveal(name, false));
     block.addEventListener("click", () => reveal(name, true));
+    block.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        reveal(name, true);
+      }
+    });
   }
 }
 
@@ -145,6 +175,7 @@ function reveal(name: string, pin: boolean): void {
       : line.dataset["name"] === name || pinned === line.dataset["name"];
     line.classList.toggle("shut", !isOpen);
     line.classList.toggle("pin", pin && pinned === line.dataset["name"]);
+    line.setAttribute("aria-expanded", String(isOpen));
   }
   for (const block of document.querySelectorAll<HTMLElement>(".map .block")) {
     block.classList.toggle("on", block.dataset["name"] === name);
