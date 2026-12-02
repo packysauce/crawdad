@@ -40,13 +40,14 @@ function send(res, status, type, body) {
 
 function start(instanceId, figures) {
 	const clients = new Set();
+	const state = { figures };
 	const server = http.createServer((req, res) => {
 		const url = req.url ?? '/';
 		if (url === '/' || url === '/index.html') {
-			return send(res, 200, 'text/html; charset=utf-8', page());
+			return send(res, 200, 'text/html; charset=utf-8', page(state.figures));
 		}
 		if (url === '/figures') {
-			return send(res, 200, 'application/json', JSON.stringify({ figures }));
+			return send(res, 200, 'application/json', JSON.stringify({ figures: state.figures }));
 		}
 		if (url === '/events') {
 			res.writeHead(200, {
@@ -67,7 +68,7 @@ function start(instanceId, figures) {
 		server.listen(0, '127.0.0.1', () => {
 			const { port } = server.address();
 			note(`canvas ${instanceId} on 127.0.0.1:${port}`);
-			resolve({ server, clients, figures, url: `http://127.0.0.1:${port}/` });
+			resolve({ server, clients, state, url: `http://127.0.0.1:${port}/` });
 		});
 	});
 }
@@ -83,7 +84,7 @@ const actionHandlers = {
 		const instance = instances.get(instanceId);
 		if (!instance) throw new CanvasError('not_open', 'the canvas is not open');
 		const figures = figuresFrom(input);
-		instance.figures = figures;
+		instance.state.figures = figures;
 		const message = `data: ${JSON.stringify({ figures })}\n\n`;
 		for (const client of instance.clients) client.write(message);
 		note(`canvas ${instanceId} loaded ${figures.length} figures`);
@@ -105,7 +106,7 @@ const session = await joinSession({
 				const existing = instances.get(instanceId);
 				if (existing) {
 					if (figures.length > 0) {
-						existing.figures = figures;
+						existing.state.figures = figures;
 						const message = `data: ${JSON.stringify({ figures })}\n\n`;
 						for (const client of existing.clients) client.write(message);
 					}

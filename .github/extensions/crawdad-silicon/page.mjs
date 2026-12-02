@@ -5,7 +5,9 @@
 // proves the vocabulary is a model and not a transcript of one drawing. Nothing here knows what a
 // machine is; it knows what a floor, a timeline, a wave, a bus, a bitfield and a strip look like.
 
-export function page() {
+export function page(figures = []) {
+	// Inlined at serve time, and escaped so a `</script>` inside a caption cannot end the block.
+	const initial = JSON.stringify({ figures }).replace(/</g, "\\u003c");
 	return `<!doctype html>
 <html lang="en">
 <head>
@@ -46,6 +48,7 @@ export function page() {
 <h1>Crawdad Silicon</h1>
 <p class="note" id="status" role="status" aria-live="polite">waiting for figures…</p>
 <div id="figures"></div>
+<script id="initial" type="application/json">${initial}</script>
 <script>
 const SVG = "http://www.w3.org/2000/svg";
 const el = (name, attrs = {}, text) => {
@@ -190,17 +193,26 @@ function draw(figure) {
 function show(figures) {
   const root = document.getElementById("figures");
   root.replaceChildren(...figures.map(draw));
-  document.getElementById("status").textContent =
-    \`\${figures.length} figure\${figures.length === 1 ? "" : "s"}\`;
+  document.getElementById("status").textContent = figures.length === 0
+    ? "no figures yet — open this canvas with soc's --json output"
+    : \`\${figures.length} figure\${figures.length === 1 ? "" : "s"}\`;
 }
 
-// Server-sent events: the canvas is told when the agent loads new figures, and never polls.
-const events = new EventSource("/events");
-events.onmessage = message => show(JSON.parse(message.data).figures);
-events.onerror = () => {
-  document.getElementById("status").textContent = "disconnected; reload the canvas";
-};
-fetch("/figures").then(r => r.json()).then(data => show(data.figures)).catch(() => {});
+// Draw what the page was served with: no network, so a webview that blocks fetch still shows the
+// picture. Live updates are an enhancement, not the way in.
+const initial = document.getElementById("initial").textContent;
+show(JSON.parse(initial || '{"figures":[]}').figures);
+
+try {
+  const events = new EventSource("/events");
+  events.onmessage = message => show(JSON.parse(message.data).figures);
+  events.onerror = () => {
+    // Losing the stream only costs live updates; the picture is already drawn.
+    document.getElementById("status").textContent += " · offline";
+  };
+} catch {
+  // No EventSource: a static page with the figures it was served.
+}
 </script>
 </body>
 </html>`;
