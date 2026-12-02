@@ -593,6 +593,139 @@ fn bus_svg(bus: &Bus) -> String {
     out
 }
 
+/// The third renderer: the figure as native chat components.
+///
+/// `svg` draws it, `to_json` hands the model to another painter, and this degrades it to what a
+/// chat can show — numbers, a bar chart, a table. That is the test of the vocabulary: a noun that
+/// cannot be said in any of the three was a drawing wearing a noun's name.
+///
+/// The block is the Agents window's `vscode-ui` fence; its components are the surface's, not ours,
+/// so nothing here styles anything.
+pub fn native(figure: &Figure) -> String {
+    let mut out = String::from("```vscode-ui\n");
+    match &figure.plot {
+        Plot::Timeline(timeline) => timeline_native(timeline, figure, &mut out),
+        Plot::Bitfield(bitfield) => {
+            out.push_str("<Table caption=\"the fields of the word\">\n");
+            out.push_str("  <Column>field</Column>\n");
+            out.push_str("  <Column align=\"end\">high</Column>\n");
+            out.push_str("  <Column align=\"end\">low</Column>\n");
+            out.push_str("  <Column align=\"end\">bits</Column>\n");
+            for field in &bitfield.fields {
+                out.push_str("  <Row>\n");
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&field.name)));
+                out.push_str(&format!("    <Cell>{}</Cell>\n", field.hi));
+                out.push_str(&format!("    <Cell>{}</Cell>\n", field.lo));
+                out.push_str(&format!(
+                    "    <Cell>{}</Cell>\n",
+                    field.hi.saturating_sub(field.lo) + 1
+                ));
+                out.push_str("  </Row>\n");
+            }
+            out.push_str("</Table>\n");
+        }
+        Plot::Strip(strip) => {
+            out.push_str("<Table caption=\"what is where\">\n");
+            out.push_str("  <Column>span</Column>\n");
+            out.push_str("  <Column align=\"end\">at</Column>\n");
+            out.push_str("  <Column align=\"end\">size</Column>\n");
+            for span in &strip.spans {
+                out.push_str("  <Row>\n");
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&span.name)));
+                out.push_str(&format!("    <Cell>{:#x}</Cell>\n", span.at));
+                out.push_str(&format!("    <Cell>{}</Cell>\n", span.size));
+                out.push_str("  </Row>\n");
+            }
+            out.push_str("</Table>\n");
+        }
+        Plot::Bus(bus) => {
+            out.push_str("<Table caption=\"what answers on the bus\">\n");
+            out.push_str("  <Column>card</Column>\n");
+            out.push_str("  <Column>kind</Column>\n");
+            out.push_str("  <Column>answered by</Column>\n");
+            for card in &bus.cards {
+                out.push_str("  <Row>\n");
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&card.name)));
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&card.tag)));
+                out.push_str(&format!(
+                    "    <Cell>{}</Cell>\n",
+                    escape(card.driver.as_deref().unwrap_or("nothing yet"))
+                ));
+                out.push_str("  </Row>\n");
+            }
+            out.push_str("</Table>\n");
+        }
+    }
+    if !figure.caption.is_empty() {
+        out.push_str(&format!(
+            "<Text variant=\"caption\">{}</Text>\n",
+            escape(&figure.caption)
+        ));
+    }
+    out.push_str("```");
+    out
+}
+
+fn timeline_native(timeline: &Timeline, figure: &Figure, out: &mut String) {
+    let spans: usize = timeline.lanes.iter().map(|lane| lane.bars.len()).sum();
+    let mut kinds: Vec<&str> = Vec::new();
+    for lane in &timeline.lanes {
+        for bar in &lane.bars {
+            if !kinds.contains(&bar.label.as_str()) {
+                kinds.push(&bar.label);
+            }
+        }
+    }
+
+    out.push_str("<Columns>\n");
+    out.push_str(&format!("  <Metric label=\"spans\" value=\"{spans}\" />\n"));
+    out.push_str(&format!(
+        "  <Metric label=\"lanes\" value=\"{}\" />\n",
+        timeline.lanes.len()
+    ));
+    out.push_str(&format!(
+        "  <Metric label=\"wall time\" value=\"{:.0} {}\" />\n",
+        timeline.duration, timeline.unit
+    ));
+    out.push_str("</Columns>\n");
+
+    out.push_str(&format!(
+        "<BarChart title=\"spans per lane\" unit=\"spans\">\n"
+    ));
+    for lane in timeline.lanes.iter().take(24) {
+        out.push_str(&format!(
+            "  <Bar label=\"{}\" value=\"{}\" />\n",
+            escape(&lane.name),
+            lane.bars.len()
+        ));
+    }
+    out.push_str("</BarChart>\n");
+
+    out.push_str(&format!(
+        "<Table caption=\"{}\"",
+        escape(if figure.title.is_empty() {
+            "what each lane did"
+        } else {
+            &figure.title
+        })
+    ));
+    out.push_str(">\n");
+    out.push_str("  <Column>lane</Column>\n");
+    for kind in kinds.iter().take(10) {
+        out.push_str(&format!("  <Column align=\"end\">{}</Column>\n", escape(kind)));
+    }
+    for lane in timeline.lanes.iter().take(12) {
+        out.push_str("  <Row>\n");
+        out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&lane.name)));
+        for kind in kinds.iter().take(10) {
+            let count = lane.bars.iter().filter(|bar| bar.label == *kind).count();
+            out.push_str(&format!("    <Cell>{count}</Cell>\n"));
+        }
+        out.push_str("  </Row>\n");
+    }
+    out.push_str("</Table>\n");
+}
+
 /// The figure as JSON: the model, with no geometry in it.
 ///
 /// A target that draws its own shapes (the gpui window, a future print view) needs the fields and

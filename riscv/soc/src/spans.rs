@@ -169,76 +169,9 @@ pub fn summary(trace: &Trace) -> String {
     )
 }
 
-/// The trace as a native chat visual: the `vscode-ui` block the Agents window renders in place.
-///
-/// The same census the picture uses, in the components chat can draw — numbers, a bar per lane,
-/// and a table of what each lane did. A trace is worth looking at before it is worth drawing, and
-/// this is the cheapest surface that shows it.
+/// The trace as native chat components: the figure's third renderer, over the same model.
 pub fn ui(trace: &Trace) -> String {
-    let lanes = trace.lanes();
-    let kinds = trace.census();
-
-    // The poll spans carry the scheduler's own edge number; the last one is how far the run got.
-    let edges = trace
-        .events
-        .iter()
-        .filter_map(|event| event.detail.strip_prefix("edge "))
-        .filter_map(|edge| edge.parse::<u64>().ok())
-        .max();
-
-    let mut out = String::from("```vscode-ui\n");
-    out.push_str("<Columns>\n");
-    out.push_str(&format!(
-        "  <Metric label=\"spans\" value=\"{}\" />\n",
-        trace.events.len()
-    ));
-    out.push_str(&format!("  <Metric label=\"lanes\" value=\"{}\" />\n", lanes.len()));
-    if let Some(edges) = edges {
-        out.push_str(&format!(
-            "  <Metric label=\"last edge\" value=\"{edges}\" />\n"
-        ));
-    }
-    out.push_str(&format!(
-        "  <Metric label=\"wall time\" value=\"{:.0} µs\" />\n",
-        trace.duration()
-    ));
-    out.push_str("</Columns>\n");
-
-    out.push_str("<BarChart title=\"spans per lane\" unit=\"spans\">\n");
-    for (id, name) in lanes.iter().take(24) {
-        let count = trace
-            .events
-            .iter()
-            .filter(|event| event.lane == *id)
-            .count();
-        out.push_str(&format!(
-            "  <Bar label=\"{}\" value=\"{count}\" />\n",
-            escape(&name)
-        ));
-    }
-    out.push_str("</BarChart>\n");
-
-    out.push_str("<Table caption=\"what each lane did\">\n");
-    out.push_str("  <Column>lane</Column>\n");
-    for (kind, _) in kinds.iter().take(10) {
-        out.push_str(&format!("  <Column align=\"end\">{kind}</Column>\n"));
-    }
-    for (id, name) in lanes.iter().take(12) {
-        out.push_str("  <Row>\n");
-        out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&name)));
-        for (kind, _) in kinds.iter().take(10) {
-            let count = trace
-                .events
-                .iter()
-                .filter(|event| event.lane == *id && event.name == *kind)
-                .count();
-            out.push_str(&format!("    <Cell>{count}</Cell>\n"));
-        }
-        out.push_str("  </Row>\n");
-    }
-    out.push_str("</Table>\n");
-    out.push_str("```");
-    out
+    soc::plot::native(&figure(trace))
 }
 
 /// A standalone fragment: the picture, then the summary under it.
@@ -362,15 +295,6 @@ fn number(object: &[(String, String)], key: &str) -> f64 {
 fn arg(args: &str, key: &str) -> Option<String> {
     let body = args.trim().trim_start_matches('{').trim_end_matches('}');
     field(&pairs(body), key)
-}
-
-/// A value going into an attribute or a cell: the components read plain text, so the five
-/// characters the block's own syntax uses have to travel as entities.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 #[cfg(test)]
