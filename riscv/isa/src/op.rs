@@ -20,6 +20,11 @@ use crate::{
 };
 
 /// One operator's effect on the machine.
+///
+/// `async fn` in a trait warns about `Send` bounds, and the warning is right in general and wrong
+/// here: these futures are driven on one thread by one CPU, and a `Send` bound would be a promise
+/// about a machine that has no threads to move them between.
+#[allow(async_fn_in_trait)]
 pub trait OpCode {
     /// What it is called, for a span or a failure message.
     const NAME: &'static str;
