@@ -10,6 +10,8 @@
 //! fails if they are stale. What the compiler can do is refuse to build a machine that
 //! cannot exist — see the assertion at the bottom of this file.
 
+use crate::{cap, device};
+
 #[allow(non_upper_case_globals)]
 pub const KiB: u32 = 1024;
 #[allow(non_upper_case_globals)]
@@ -195,6 +197,8 @@ pub trait Layout: Sized {
     /// Derived: the highest address plus one.
     const ADDR_SPACE: u64 = space::<Self>();
 
+    /// The table, built by the machine's `init`.
+    const TABLE: crate::cap::Table;
     /// The units of bus decode, in the order the docs and the decode present them.
     const REGIONS: &'static [Region];
     const IRQS: &'static [Irq];
@@ -207,6 +211,9 @@ pub trait Layout: Sized {
     /// Every clock the machine runs on. A region names one; nothing runs on a clock that is
     /// not here.
     const CLOCKS: &'static [&'static Clock<'static>];
+    /// Whether this machine is built into RTL here: every `mmio` region must then name the Spade
+    /// module that answers. A sketch machine (`false`) may describe hardware we have no RTL for.
+    const BUILDABLE: bool = false;
 }
 
 /// The picture a machine draws: the visible area, and the shape it is presented at.
@@ -287,7 +294,10 @@ impl Clock<'_> {
 /// comparisons and an offset is a subtraction.
 #[derive(Clone, Copy)]
 pub struct Region {
-    pub name: &'static str,
+    pub capability: crate::cap::CapabilityInfo,
+    /// The instance's rank among regions of the same capability, by ascending base. Derived by
+    /// `Table::finish`, never written by hand.
+    pub index: u16,
     pub base: isa::Addr,
     pub size: u32,
     pub kind: Kind,
@@ -302,8 +312,9 @@ pub struct Region {
 }
 
 impl Region {
-    const EMPTY: Region = Region {
-        name: "",
+    pub(crate) const EMPTY: Region = Region {
+        capability: crate::cap::CapabilityInfo { key: "", name: "" },
+        index: 0,
         base: isa::Addr(0),
         size: 0,
         kind: Kind::Ram,
@@ -352,6 +363,12 @@ impl Region {
         self
     }
 
+    /// The region's derived name: capability key plus its rank by base.
+    #[cfg(feature = "std")]
+    pub fn name(&self) -> String {
+        format!("{}{}", self.capability.key, self.index)
+    }
+
     /// Last address inside the region.
     pub const fn end(&self) -> isa::Addr {
         // `base + size` may be exactly the top of the address space, so subtract first.
@@ -361,7 +378,10 @@ impl Region {
 
 pub const fn region(name: &'static str) -> Region {
     Region {
-        name,
+        capability: crate::cap::CapabilityInfo {
+            key: name,
+            name,
+        },
         ..Region::EMPTY
     }
 }
@@ -482,10 +502,50 @@ impl Access {
 }
 
 /// The machine this repository builds.
-pub struct Crawdad;
+pub struct Pocket;
 
-impl Layout for Crawdad {
-    const NAME: &'static str = "crawdad";
+// The devices the Pocket answers for. Each is a register map; the board only names windows.
+
+/// Console.
+#[device(spade = "console::console")]
+pub struct Console;
+
+/// CLINT-shaped 64-bit counter and compare register.
+#[device(spade = "timer::timer")]
+pub struct Timer {
+    /// Free-running counter, incremented every clock.
+    mtime: u64,
+    /// The timer interrupts when mtime >= mtimecmp.
+    mtimecmp: u64,
+}
+
+/// Write a byte and the machine halts with it as its exit code.
+#[device(spade = "exit::exit")]
+pub struct Exit;
+
+/// Sixteen shared 32-bit words.
+#[device(spade = "mailbox::mailbox")]
+pub struct Mailbox;
+
+/// System memory: a window with no register map of its own.
+#[device(kind = Ram)]
+pub struct Memory;
+
+impl Pocket {
+    /// Register the Pocket's windows. The table is threaded into each device's `init`.
+    const fn init(t: &mut cap::Table) {
+        Memory::init_device::<cap::At<0x0000_0000, { 16 * KiB }>>(t, Some("bram::bram"));
+        Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t);
+        Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t);
+        Exit::init::<cap::At<0x8000_1000, { 4 * KiB }>>(t);
+        Mailbox::init::<cap::At<0x8008_0000, { 4 * KiB }>>(t);
+        Memory::init::<cap::At<0x9000_0000, { 64 * MiB }>>(t);
+    }
+}
+
+impl Layout for Pocket {
+    const NAME: &'static str = "pocket";
+    const BUILDABLE: bool = true;
 
     type Shape = Riscv<32>;
 
@@ -493,65 +553,13 @@ impl Layout for Crawdad {
         "A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, \
          no memory management: the kernel is trusted and so is everything it runs.";
 
-    const REGIONS: &'static [Region] = &[
-        region("bram")
-            .at(0x0000_0000)
-            .size(16 * KiB)
-            .kind(Kind::Ram)
-            .doc("16 KiB of block RAM. Reset vector, stacks, and the first programs.")
-            .device("bram::bram"),
-        region("console")
-            .at(0x8000_0000)
-            .size(4 * KiB)
-            .kind(Kind::Mmio)
-            .doc(
-                "Write a byte, the testbench prints it. The only output device until the \
-                 framebuffer console exists.",
-            )
-            .device("console::console"),
-        region("timer")
-            .at(0x8004_0000)
-            .size(4 * KiB)
-            .kind(Kind::Mmio)
-            .doc("CLINT-shaped 64-bit counter and compare register.")
-            .registers(&[
-                register("mtime")
-                    .at(0x0)
-                    .width(Self::COUNTER as u16)
-                    .access(Access::Rw)
-                    .doc("Free-running counter, incremented every clock."),
-                register("mtimecmp")
-                    .at(0x8)
-                    .width(Self::COUNTER as u16)
-                    .access(Access::Rw)
-                    .doc("The timer interrupts when mtime >= mtimecmp."),
-            ])
-            .device("timer::timer"),
-        region("exit")
-            .at(0x8000_1000)
-            .size(4 * KiB)
-            .kind(Kind::Mmio)
-            .doc(
-                "Write a byte and the machine halts with it as its exit code. How a testbench \
-                 learns that a program finished, and whether it liked the answer.",
-            )
-            .device("exit::exit"),
-        region("mailbox")
-            .at(0x8008_0000)
-            .size(4 * KiB)
-            .kind(Kind::Mmio)
-            .doc(
-                "Sixteen shared 32-bit words. The first thing two cores will need from each other.",
-            )
-            .device("mailbox::mailbox"),
-        region("sdram")
-            .at(0x9000_0000)
-            .size(64 * MiB)
-            .kind(Kind::Ram)
-            .doc(
-                "64 MiB behind the SDRAM controller: 4 banks x 8192 rows x 1024 columns x 16 bit.",
-            ),
-    ];
+    const TABLE: cap::Table = {
+        let mut t = cap::Table::new();
+        Self::init(&mut t);
+        t.finish()
+    };
+
+    const REGIONS: &'static [Region] = Self::TABLE.regions();
 
     const IRQS: &'static [Irq] = &[irq("timer")
         .code(7)
@@ -570,7 +578,7 @@ impl Layout for Crawdad {
 // switched off and names the offending region instead.
 #[cfg(not(test))]
 const _: () = assert!(
-    crate::validate::check::<Crawdad>().is_ok(),
+    crate::validate::check::<Pocket>().is_ok(),
     "riscv/soc/src/spec.rs: the machine table is invalid (cargo test --lib says why)"
 );
 
@@ -660,11 +668,45 @@ pub const fn bus_bits(bus: u32) -> u32 {
 ///   the first evidence that the device shape generalises past what we wrote ourselves.
 pub struct Hifive;
 
+/// Core local interrupts.
+#[device]
+pub struct Clint {
+    /// Software interrupt, written to poke another hart.
+    #[at(0x0000)] msip0: u32,
+    /// Timer compare for hart 0; the same shape as our own timer.
+    #[at(0x4000)] mtimecmp0: u64,
+}
+
+/// The first console: an NS16550A, one byte at offset 0.
+#[device]
+pub struct Uart {
+    /// Transmit holding register.
+    thr: u8,
+    /// Line status; bit 5 says the fifo is empty.
+    #[at(0x5)] #[ro] lsr: u8,
+}
+
+/// Platform-level interrupt controller: 53 sources, one enable bit each.
+#[device]
+pub struct Plic {
+    /// Priority of source 1 (uart0).
+    #[at(0x4)] priority1: u32,
+    /// Enable bits for hart 0, context 0.
+    #[at(0x2000)] enable: u32,
+}
+
+impl Hifive {
+    const fn init(t: &mut cap::Table) {
+        Clint::init::<cap::At<0x0200_0000, { 64 * KiB }>>(t);
+        Uart::init::<cap::At<0x1001_0000, { 4 * KiB }>>(t);
+        Plic::init::<cap::At<0x0c00_0000, { 4 * MiB }>>(t);
+        Memory::init::<cap::At<0x8000_0000, { 2 * GiB }>>(t);
+    }
+}
+
 impl Layout for Hifive {
     const NAME: &'static str = "hifive";
 
-    // The two widths a HiFive has and this machine does not: a 64-bit word and a 56-bit
-    // physical address. Both are a type parameter, and the derived numbers follow.
     type Shape = Riscv<64, 56>;
 
     const DOC: &'static str =
@@ -672,64 +714,13 @@ impl Layout for Hifive {
          ecosystem expects. A second platform, kept in the table so the abstraction is tested \
          by something other than the machine it was written for.";
 
-    const REGIONS: &'static [Region] = &[
-        region("clint")
-            .at(0x0200_0000)
-            .size(64 * KiB)
-            .kind(Kind::Mmio)
-            .doc("Core local interrupts: mtime and mtimecmp per hart.")
-            .registers(&[
-                register("mtimecmp0")
-                    .at(0x4000)
-                    .width(64)
-                    .access(Access::Rw)
-                    .doc("Timer compare for hart 0; the same shape as our own timer device."),
-                register("msip0")
-                    .at(0x0000)
-                    .width(32)
-                    .access(Access::Rw)
-                    .doc("Software interrupt, written to poke another hart."),
-            ]),
-        region("uart0")
-            .at(0x1001_0000)
-            .size(4 * KiB)
-            .kind(Kind::Mmio)
-            .doc("The first console: an NS16550A, one byte at offset 0.")
-            .registers(&[
-                register("thr")
-                    .at(0x0)
-                    .width(8)
-                    .access(Access::Wo)
-                    .doc("Transmit holding register."),
-                register("lsr")
-                    .at(0x5)
-                    .width(8)
-                    .access(Access::Ro)
-                    .doc("Line status; bit 5 says the fifo is empty."),
-            ]),
-        region("plic")
-            .at(0x0c00_0000)
-            .size(4 * MiB)
-            .kind(Kind::Mmio)
-            .doc("Platform-level interrupt controller: 53 sources, one enable bit each.")
-            .registers(&[
-                register("priority1")
-                    .at(0x4)
-                    .width(32)
-                    .access(Access::Rw)
-                    .doc("Priority of source 1 (uart0)."),
-                register("enable")
-                    .at(0x2000)
-                    .width(32)
-                    .access(Access::Rw)
-                    .doc("Enable bits for hart 0, context 0."),
-            ]),
-        region("ddr")
-            .at(0x8000_0000)
-            .size(2 * GiB)
-            .kind(Kind::Ram)
-            .doc("2 GiB of DDR3: the reset vector, the kernel, and everything else."),
-    ];
+    const TABLE: cap::Table = {
+        let mut t = cap::Table::new();
+        Self::init(&mut t);
+        t.finish()
+    };
+
+    const REGIONS: &'static [Region] = Self::TABLE.regions();
 
     const IRQS: &'static [Irq] = &[
         irq("uart0")
@@ -781,21 +772,22 @@ mod tests {
 
         type Shape = Riscv<64, 56>;
 
-        const REGIONS: &'static [Region] = &[];
+        const TABLE: cap::Table = cap::Table::new();
+        const REGIONS: &'static [Region] = Self::TABLE.regions();
         const IRQS: &'static [Irq] = &[];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
     }
 
     #[test]
     fn the_derived_numbers_follow_the_types() {
-        assert_eq!(Crawdad::XLEN, 32);
-        assert_eq!(Crawdad::SHAMT, 5);
-        assert_eq!(Crawdad::SHAMT_MASK, 0x1f);
-        assert_eq!(Crawdad::LANES, 4);
-        assert_eq!(Crawdad::DATA_ALIGN, 2);
-        assert_eq!(Crawdad::FETCH, 4);
-        assert_eq!(Crawdad::FETCH_ALIGN, 2);
-        assert_eq!(Crawdad::ADDR_SPACE, 1 << 32);
+        assert_eq!(Pocket::XLEN, 32);
+        assert_eq!(Pocket::SHAMT, 5);
+        assert_eq!(Pocket::SHAMT_MASK, 0x1f);
+        assert_eq!(Pocket::LANES, 4);
+        assert_eq!(Pocket::DATA_ALIGN, 2);
+        assert_eq!(Pocket::FETCH, 4);
+        assert_eq!(Pocket::FETCH_ALIGN, 2);
+        assert_eq!(Pocket::ADDR_SPACE, 1 << 32);
     }
 
     #[test]
@@ -812,12 +804,12 @@ mod tests {
     /// space, which is the thing the 32-bit address space could not have said.
     #[test]
     fn the_second_machine_has_a_wide_address_space() {
-        assert!(Hifive::ADDR_SPACE > Crawdad::ADDR_SPACE);
+        assert!(Hifive::ADDR_SPACE > Pocket::ADDR_SPACE);
         for r in Hifive::REGIONS {
             assert!(
                 r.base.get() + r.size as u64 <= Hifive::ADDR_SPACE,
                 "{} escapes the address space",
-                r.name
+                r.capability.key
             );
         }
     }
@@ -849,7 +841,7 @@ mod tests {
 
     #[test]
     fn the_bus_is_the_machines_bus() {
-        assert_eq!(bus_bits(32), bus_bits(Crawdad::BUS));
+        assert_eq!(bus_bits(32), bus_bits(Pocket::BUS));
         assert_eq!(bus_bits(64), bus_bits(32) + 32);
     }
 }
@@ -865,6 +857,13 @@ mod tests {
 /// It is a `Layout`, so every view renders it, and the numbers it derives are the evidence:
 /// `XLEN` 8, `LANES` 1, `SHAMT` 3, `ADDR_SPACE` 64 KiB.
 pub struct Mos;
+
+impl Mos {
+    const fn init(t: &mut cap::Table) {
+        Memory::init::<cap::At<0x0000, { 2 * KiB }>>(t);
+        Memory::init::<cap::At<0xe000, { 8 * KiB }>>(t);
+    }
+}
 
 impl Layout for Mos {
     const NAME: &'static str = "mos";
@@ -884,18 +883,13 @@ impl Layout for Mos {
     /// There is no counter in this description; the number is still the machine's to state.
     const COUNTER: u32 = 0;
 
-    const REGIONS: &'static [Region] = &[
-        region("ram")
-            .at(0x0000)
-            .size(2 * KiB)
-            .kind(Kind::Ram)
-            .doc("Two kilobytes of RAM: the zero page, the stack, and whatever is left."),
-        region("rom")
-            .at(0xe000)
-            .size(8 * KiB)
-            .kind(Kind::Ram)
-            .doc("Eight kilobytes of ROM at the top of the address space: the reset vector."),
-    ];
+    const TABLE: cap::Table = {
+        let mut t = cap::Table::new();
+        Self::init(&mut t);
+        t.finish()
+    };
+
+    const REGIONS: &'static [Region] = Self::TABLE.regions();
 
     const IRQS: &'static [Irq] = &[];
 

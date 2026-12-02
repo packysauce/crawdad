@@ -1,14 +1,17 @@
 #![cfg_attr(all(not(test), not(feature = "std")), no_std)]
 //! The machine, as data a kernel can compile against.
 //!
-//! [`Crawdad`] implements [`Layout`] — the consts the views turn into RTL, kernel constants
-//! and docs — and [`Crawdad::init`] wires those same consts into the kernel's [`hal::Hal`].
+//! [`Pocket`] implements [`Layout`] — the consts the views turn into RTL, kernel constants
+//! and docs — and [`Pocket::init`] wires those same consts into the kernel's [`hal::Hal`].
 //! [`READY`] is that wiring, evaluated and sealed at compile time, so a machine that
 //! cannot fill the kernel's needs does not build.
 //!
 //! Text cannot be produced in a const context, so the views are a runtime step in the `machine`
 //! binary: `make machine` writes them, `make verify` fails if they are stale.
 
+extern crate self as soc;
+
+pub mod cap;
 pub mod consts;
 #[cfg(feature = "std")]
 pub mod facts;
@@ -34,6 +37,8 @@ pub mod validate;
 
 mod wire;
 
+pub use soc_macros::device;
+
 pub use consts::*;
 #[cfg(feature = "std")]
 pub use report::{ClockRow, FieldRow, IrqRow, RegionRow, Report};
@@ -44,7 +49,7 @@ pub use rom::PROGRAM;
 pub use rom::WORDS;
 pub use spec::{
     addr_space, bus_bits, data_align, fetch, fetch_align, irq, lanes, region, register, shamt_bits,
-    clock, pin, shamt_mask, space, xlen, Access, Addr, Clock, Crawdad, Field, Hifive, Irq, KiB, Kind,
+    clock, pin, shamt_mask, space, xlen, Access, Addr, Clock, Pocket, Field, Hifive, Irq, KiB, Kind,
     Layout, MiB, Mos, Region, Register, Repr, Riscv, Shape, Source, DEVICE_OUT,
 };
 pub use validate::{check, check_parts, Align, Invalid, Space};

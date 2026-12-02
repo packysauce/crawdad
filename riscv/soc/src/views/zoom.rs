@@ -77,7 +77,7 @@ fn space<M: Layout>() -> String {
             out,
             "        <rect x=\"3\" y=\"{top:.1}\" width=\"22\" height=\"{height:.1}\" fill=\"{fill}\" \
              fill-opacity=\".75\" rx=\"1\"><title>{} at {}</title></rect>",
-            r.name,
+            r.name(),
             hex32(r.base.word())
         );
     }
@@ -93,7 +93,7 @@ fn space<M: Layout>() -> String {
             out,
             "      <tr><td class=\"mono\">{}</td><td class=\"addr\">{}</td><td class=\"addr\">{}</td>\
              <td class=\"mono dev\">{}</td></tr>",
-            r.name,
+            r.name(),
             hex32(r.base.word()),
             size(r.size),
             r.device.unwrap_or("—")
@@ -132,7 +132,7 @@ fn region<M: Layout>() -> String {
     let _ = writeln!(
         out,
         "  <div class=\"h2\">zoom 2 — a region: <span class=\"mono\">{}</span></div>",
-        r.name
+        r.name()
     );
     let _ = writeln!(
         out,
@@ -152,7 +152,7 @@ fn region<M: Layout>() -> String {
         "  <svg viewBox=\"0 0 {bar_width} 76\" width=\"100%\" role=\"img\" \
          aria-label=\"the register map of {}\" style=\"max-width:{bar_width}px;display:block;\
          font-family:ui-monospace,Menlo,monospace\">",
-        r.name
+        r.name()
     );
     let _ = writeln!(
         out,
@@ -226,7 +226,7 @@ fn register<M: Layout>() -> String {
     let _ = writeln!(
         out,
         "  <div class=\"h2\">zoom 3 — a register: <span class=\"mono\">{}.{}</span></div>",
-        r.name, reg.name
+        r.name(), reg.name
     );
     let half = reg.width > 32;
     let order = if half {
@@ -344,31 +344,31 @@ const STYLE: &str = r#"<style>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soc::spec::Crawdad;
+    use soc::spec::Pocket;
 
     /// The page renders for a machine, and the strip has one block per region — a pane that
     /// silently drops a region is worse than no pane.
     #[test]
     fn every_region_is_on_the_strip() {
-        let page = render::<Crawdad>();
+        let page = render::<Pocket>();
         assert_eq!(
             page.matches("<rect x=\"3\"").count(),
-            Crawdad::REGIONS.len(),
+            Pocket::REGIONS.len(),
             "the strip must have one block per region"
         );
-        for r in Crawdad::REGIONS {
-            assert!(page.contains(r.name), "{} is missing from the page", r.name);
+        for r in Pocket::REGIONS {
+            assert!(page.contains(&r.name()), "{} is missing from the page", r.name());
         }
     }
 
     /// And the wire table is the wire: one row per field, in the order the struct packs them.
     #[test]
     fn the_wire_is_the_packed_struct() {
-        let page = render::<Crawdad>();
-        let mut offset = bus_bits(Crawdad::BUS);
+        let page = render::<Pocket>();
+        let mut offset = bus_bits(Pocket::BUS);
         for f in DEVICE_OUT {
             let hi = offset - 1;
-            let lo = offset - f.repr.bits(Crawdad::BUS);
+            let lo = offset - f.repr.bits(Pocket::BUS);
             assert!(
                 page.contains(&format!("[{hi}:{lo}]")),
                 "{} at [{hi}:{lo}] is missing",

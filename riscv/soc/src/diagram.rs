@@ -200,10 +200,10 @@ pub fn clocks<M: Layout>() -> String {
 
     let _ = writeln!(out, "  subgraph domains[\"domain · rate · what runs on it\"]");
     for clock in M::CLOCKS {
-        let mut load: Vec<&str> = M::REGIONS
+        let mut load: Vec<String> = M::REGIONS
             .iter()
             .filter(|r| r.clock.unwrap_or(M::CLOCKS[0].name) == clock.name)
-            .map(|r| r.name)
+            .map(|r| r.name())
             .collect();
         load.sort_unstable();
         let mut label = format!("{} · {} MHz", clock.name, mhz(clock.hz()));
@@ -271,7 +271,8 @@ mod tests {
         type Shape = soc::Riscv<32>;
         const NAME: &'static str = "chain";
         const DOC: &'static str = "";
-        const REGIONS: &'static [Region] = &[];
+        const TABLE: soc::cap::Table = soc::cap::Table::new();
+        const REGIONS: &'static [Region] = Self::TABLE.regions();
         const IRQS: &'static [Irq] = &[];
         const CLOCKS: &'static [&'static Clock<'static>] = &[&CORE, &HALF, &THIRD];
     }

@@ -15,13 +15,13 @@ pub struct DeviceOut {
 }
 
 // Every region the machine declares must have a device beside this
-// file: `src/soc/<region>.spade`. A missing one is a build error.
+// file: `src/soc/<module>.spade`. A missing one is a build error;
+// a region with no device contributes no module.
 mod bram;
 mod console;
-mod timer;
 mod exit;
 mod mailbox;
-mod sdram;
+mod timer;
 pub mod alu;
 pub mod decode;
 pub mod exec;
@@ -29,31 +29,31 @@ pub mod exec;
 // One bit per region, plus a fall-through. Exactly one is true for any
 // address; the bus ANDs them with the CPU's request.
 struct Decode {
-    bram: bool,
-    console: bool,
-    timer: bool,
-    exit: bool,
-    mailbox: bool,
-    sdram: bool,
+    memory0: bool,
+    console0: bool,
+    timer0: bool,
+    exit0: bool,
+    mailbox0: bool,
+    memory1: bool,
     unmapped: bool,
 }
 
 #[no_mangle]
 entity bus_decode(addr: uint<32>) -> Decode {
-    let bram: bool = addr < 0x00004000;
-    let console: bool = (addr >= 0x80000000) && (addr < 0x80001000);
-    let timer: bool = (addr >= 0x80040000) && (addr < 0x80041000);
-    let exit: bool = (addr >= 0x80001000) && (addr < 0x80002000);
-    let mailbox: bool = (addr >= 0x80080000) && (addr < 0x80081000);
-    let sdram: bool = (addr >= 0x90000000) && (addr < 0x94000000);
-    let mapped: bool = bram || console || timer || exit || mailbox || sdram;
+    let memory0: bool = addr < 0x00004000;
+    let console0: bool = (addr >= 0x80000000) && (addr < 0x80001000);
+    let timer0: bool = (addr >= 0x80040000) && (addr < 0x80041000);
+    let exit0: bool = (addr >= 0x80001000) && (addr < 0x80002000);
+    let mailbox0: bool = (addr >= 0x80080000) && (addr < 0x80081000);
+    let memory1: bool = (addr >= 0x90000000) && (addr < 0x94000000);
+    let mapped: bool = memory0 || console0 || timer0 || exit0 || mailbox0 || memory1;
     Decode {
-        bram: bram,
-        console: console,
-        timer: timer,
-        exit: exit,
-        mailbox: mailbox,
-        sdram: sdram,
+        memory0: memory0,
+        console0: console0,
+        timer0: timer0,
+        exit0: exit0,
+        mailbox0: mailbox0,
+        memory1: memory1,
         unmapped: !mapped,
     }
 }
@@ -61,22 +61,22 @@ entity bus_decode(addr: uint<32>) -> Decode {
 // Region bases, so the bus turns an address into a device-local offset
 // with a subtraction instead of a second copy of the map.
 struct RegionBases {
-    bram: uint<32>,
-    console: uint<32>,
-    timer: uint<32>,
-    exit: uint<32>,
-    mailbox: uint<32>,
-    sdram: uint<32>,
+    memory0: uint<32>,
+    console0: uint<32>,
+    timer0: uint<32>,
+    exit0: uint<32>,
+    mailbox0: uint<32>,
+    memory1: uint<32>,
 }
 
 fn region_bases() -> RegionBases {
     RegionBases {
-        bram: 0x00000000,
-        console: 0x80000000,
-        timer: 0x80040000,
-        exit: 0x80001000,
-        mailbox: 0x80080000,
-        sdram: 0x90000000,
+        memory0: 0x00000000,
+        console0: 0x80000000,
+        timer0: 0x80040000,
+        exit0: 0x80001000,
+        mailbox0: 0x80080000,
+        memory1: 0x90000000,
     }
 }
 
@@ -103,19 +103,19 @@ pub entity bus(
     let d = inst bus_decode(addr);
     let base = region_bases();
 
-    let bram_out = inst bram::bram(clk, rst, valid && d.bram, write, addr -. base.bram, wdata, strb);
-    let console_out = inst console::console(clk, rst, valid && d.console, write, addr -. base.console, wdata, strb);
-    let timer_out = inst timer::timer(clk, rst, valid && d.timer, write, addr -. base.timer, wdata, strb);
-    let exit_out = inst exit::exit(clk, rst, valid && d.exit, write, addr -. base.exit, wdata, strb);
-    let mailbox_out = inst mailbox::mailbox(clk, rst, valid && d.mailbox, write, addr -. base.mailbox, wdata, strb);
+    let memory0_out = inst bram::bram(clk, rst, valid && d.memory0, write, addr -. base.memory0, wdata, strb);
+    let console0_out = inst console::console(clk, rst, valid && d.console0, write, addr -. base.console0, wdata, strb);
+    let timer0_out = inst timer::timer(clk, rst, valid && d.timer0, write, addr -. base.timer0, wdata, strb);
+    let exit0_out = inst exit::exit(clk, rst, valid && d.exit0, write, addr -. base.exit0, wdata, strb);
+    let mailbox0_out = inst mailbox::mailbox(clk, rst, valid && d.mailbox0, write, addr -. base.mailbox0, wdata, strb);
 
-    // No device answers for sdram yet: the decode still claims the range,
+    // No device answers for memory1 yet: the decode still claims the range,
     // so an access there waits rather than landing somewhere else.
-    let ready: bool = (d.bram && bram_out.ready) || (d.console && console_out.ready) || (d.timer && timer_out.ready) || (d.exit && exit_out.ready) || (d.mailbox && mailbox_out.ready);
-    let irq: bool = (d.bram && bram_out.irq) || (d.console && console_out.irq) || (d.timer && timer_out.irq) || (d.exit && exit_out.irq) || (d.mailbox && mailbox_out.irq);
-    let tx: Option<uint<8>> = if d.bram { bram_out.tx } else if d.console { console_out.tx } else if d.timer { timer_out.tx } else if d.exit { exit_out.tx } else if d.mailbox { mailbox_out.tx } else { None };
-    let halt: Option<uint<8>> = if d.bram { bram_out.halt } else if d.console { console_out.halt } else if d.timer { timer_out.halt } else if d.exit { exit_out.halt } else if d.mailbox { mailbox_out.halt } else { None };
-    let rdata: uint<32> = if d.bram { bram_out.rdata } else if d.console { console_out.rdata } else if d.timer { timer_out.rdata } else if d.exit { exit_out.rdata } else if d.mailbox { mailbox_out.rdata } else { 0 };
+    let ready: bool = (d.memory0 && memory0_out.ready) || (d.console0 && console0_out.ready) || (d.timer0 && timer0_out.ready) || (d.exit0 && exit0_out.ready) || (d.mailbox0 && mailbox0_out.ready);
+    let irq: bool = (d.memory0 && memory0_out.irq) || (d.console0 && console0_out.irq) || (d.timer0 && timer0_out.irq) || (d.exit0 && exit0_out.irq) || (d.mailbox0 && mailbox0_out.irq);
+    let tx: Option<uint<8>> = if d.memory0 { memory0_out.tx } else if d.console0 { console0_out.tx } else if d.timer0 { timer0_out.tx } else if d.exit0 { exit0_out.tx } else if d.mailbox0 { mailbox0_out.tx } else { None };
+    let halt: Option<uint<8>> = if d.memory0 { memory0_out.halt } else if d.console0 { console0_out.halt } else if d.timer0 { timer0_out.halt } else if d.exit0 { exit0_out.halt } else if d.mailbox0 { mailbox0_out.halt } else { None };
+    let rdata: uint<32> = if d.memory0 { memory0_out.rdata } else if d.console0 { console0_out.rdata } else if d.timer0 { timer0_out.rdata } else if d.exit0 { exit0_out.rdata } else if d.mailbox0 { mailbox0_out.rdata } else { 0 };
 
     BusOut { ready: ready, rdata: rdata, irq: irq, tx: tx, halt: halt }
 }

@@ -28,7 +28,7 @@ pub struct Report {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegionRow {
-    pub name: &'static str,
+    pub name: String,
     pub kind: Kind,
     pub base: crate::Addr,
     pub size: u32,
@@ -80,7 +80,7 @@ impl Report {
         let bus_bits = fields.iter().map(|f| f.bits).sum();
 
         let spade = facts.count("riscv/src", &["spade"]);
-        let regions: Vec<RegionRow> = M::REGIONS.iter().map(region_row).collect();
+let regions: Vec<RegionRow> = M::REGIONS.iter().map(region_row).collect();
         let clocks: Vec<ClockRow> = M::CLOCKS.iter().map(|c| clock_row(c)).collect();
 
         let devices = regions.iter().filter(|r| r.device.is_some()).count();
@@ -113,7 +113,7 @@ impl Report {
 
 fn region_row(r: &Region) -> RegionRow {
     RegionRow {
-        name: r.name,
+        name: r.name(),
         kind: r.kind,
         base: r.base,
         size: r.size,
@@ -164,7 +164,7 @@ pub fn size(bytes: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::Crawdad;
+    use crate::spec::Pocket;
 
     fn facts() -> Facts {
         Facts::collect(
@@ -177,21 +177,21 @@ mod tests {
 
     #[test]
     fn the_model_agrees_with_the_layout() {
-        let report = Report::of::<Crawdad>(&facts());
-        assert_eq!(report.regions.len(), Crawdad::REGIONS.len());
-        assert_eq!(report.clocks.len(), Crawdad::CLOCKS.len());
-        assert_eq!(report.interrupts.len(), Crawdad::IRQS.len());
-        assert_eq!(report.name, Crawdad::NAME);
+        let report = Report::of::<Pocket>(&facts());
+        assert_eq!(report.regions.len(), Pocket::REGIONS.len());
+        assert_eq!(report.clocks.len(), Pocket::CLOCKS.len());
+        assert_eq!(report.interrupts.len(), Pocket::IRQS.len());
+        assert_eq!(report.name, Pocket::NAME);
 
         // Every byte of the bus interface is accounted for exactly once.
-        assert_eq!(report.bus_bits, crate::spec::bus_bits(Crawdad::BUS));
+        assert_eq!(report.bus_bits, crate::spec::bus_bits(Pocket::BUS));
         assert_eq!(
             report.fields.iter().map(|f| f.bits).sum::<u32>(),
             report.bus_bits
         );
 
         // The tagline counts what the layout says, not a number typed beside it.
-        let devices = Crawdad::REGIONS
+        let devices = Pocket::REGIONS
             .iter()
             .filter(|r| r.device.is_some())
             .count();
@@ -200,8 +200,8 @@ mod tests {
 
     #[test]
     fn a_region_ends_where_it_says() {
-        let report = Report::of::<Crawdad>(&facts());
-        for (row, region) in report.regions.iter().zip(Crawdad::REGIONS) {
+        let report = Report::of::<Pocket>(&facts());
+        for (row, region) in report.regions.iter().zip(Pocket::REGIONS) {
             assert_eq!(row.end(), region.end());
             assert_eq!(row.device, region.device);
         }

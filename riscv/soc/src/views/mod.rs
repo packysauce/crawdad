@@ -202,7 +202,7 @@ mod tests {
 
     #[test]
     fn every_layout_renders_every_view() {
-        let ours = render_all::<soc::spec::Crawdad>();
+        let ours = render_all::<soc::spec::Pocket>();
         let theirs = render_all::<soc::spec::Hifive>();
         assert_eq!(
             ours.len(),
@@ -249,7 +249,7 @@ mod parse {
     #[test]
     fn every_generated_spade_file_parses() {
         let mut parsed = 0;
-        for view in all::<soc::Crawdad>() {
+        for view in all::<soc::Pocket>() {
             if !view.path.ends_with(".spade") {
                 continue;
             }

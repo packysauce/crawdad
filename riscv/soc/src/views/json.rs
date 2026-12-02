@@ -92,7 +92,7 @@ fn counts(report: &Report) -> Json {
 
 fn region(row: &RegionRow) -> Json {
     Json::object(vec![
-        ("name", Json::text(row.name)),
+        ("name", Json::text(row.name.clone())),
         ("kind", Json::text(row.kind.as_str())),
         ("base", Json::Number(u64::from(row.base))),
         ("end", Json::Number(u64::from(row.end()))),
@@ -141,7 +141,7 @@ fn clock(row: &ClockRow) -> Json {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Crawdad;
+    use crate::Pocket;
 
     fn facts() -> Facts {
         Facts::collect(
@@ -156,7 +156,7 @@ mod tests {
     /// punctuation a parser trips over first.
     #[test]
     fn the_document_is_shaped_like_json() {
-        let json = render::<Crawdad>(&facts());
+        let json = render::<Pocket>(&facts());
         assert!(json.starts_with('{') && json.trim_end().ends_with('}'));
         let mut depth: i64 = 0;
         let mut in_string = false;
@@ -182,7 +182,7 @@ mod tests {
 
     #[test]
     fn the_facts_are_formatted_in_rust() {
-        let json = render::<Crawdad>(&facts());
+        let json = render::<Pocket>(&facts());
         // Addresses, sizes and frequencies arrive as strings: the renderer never formats a fact.
         assert!(json.contains("\"baseHex\":\"0x00000000\""));
         assert!(json.contains("\"size\":\"16 KiB\""));
@@ -195,12 +195,12 @@ mod tests {
 
     #[test]
     fn every_region_is_a_window_with_two_ends() {
-        let json = render::<Crawdad>(&facts());
-        for region in Crawdad::REGIONS {
+        let json = render::<Pocket>(&facts());
+        for region in Pocket::REGIONS {
             assert!(
                 json.contains(&format!("\"baseHex\":\"{}\"", hex32(region.base))),
                 "{} has no base in the document",
-                region.name
+                region.name()
             );
             assert!(json.contains(&format!(
                 "\"endHex\":\"{}\"",
