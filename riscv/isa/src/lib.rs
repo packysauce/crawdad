@@ -18,6 +18,7 @@
 #[cfg(feature = "std")]
 extern crate alloc;
 
+pub mod asm;
 pub mod word;
 
 #[cfg(feature = "std")]
@@ -839,6 +840,11 @@ pub struct Xreg(u8);
 
 impl Xreg {
     pub const ZERO: Xreg = Xreg(0);
+    /// `ra`: the link register `jal` and `jalr` write and `ret` reads.
+    pub const RA: Xreg = Xreg(1);
+    /// `sp`: the stack pointer. Nothing in the ISA makes it one — the ABI does — but every piece
+    /// of assembly this machine writes starts by giving it a value, so it is named here.
+    pub const SP: Xreg = Xreg(2);
 
     pub const fn new(index: u8) -> Xreg {
         Xreg(index)
