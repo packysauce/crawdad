@@ -2,9 +2,10 @@
 //
 // VS Code reads `contributes` before our code exists and has no way to see what we register
 // afterwards, so the two halves drift silently: a view with no provider is an empty box, a
-// command with no handler is a palette entry that does nothing. There is no inventory API — so
-// this walks the manifest the editor handed us, finds each implementation by id, and refuses to
-// activate if either side has something the other does not know about.
+// command with no handler is a palette entry that does nothing, and a task definition with no
+// provider is a `preLaunchTask` that never runs. There is no inventory API — so this walks the
+// manifest the editor handed us, finds each implementation by id, and refuses to activate if
+// either side has something the other does not know about.
 //
 // That inverts the usual direction: `package.json` says what exists, and a provider or handler
 // that is not in it is a bug rather than dead code.
@@ -19,6 +20,8 @@ export interface Implementations {
   /** Trees, including the trace: a provider plus the view the editor makes from it. */
   trees: Record<string, vscode.TreeDataProvider<unknown>>;
   webviews: Record<string, vscode.WebviewViewProvider>;
+  /** Task providers, by the definition type the manifest promises. */
+  tasks: Record<string, vscode.TaskProvider>;
 }
 
 export interface Registered {
@@ -35,13 +38,19 @@ interface ContributedView {
 function contributes(context: vscode.ExtensionContext): {
   commands: { command: string }[];
   views: Record<string, ContributedView[]>;
+  taskDefinitions: { type: string }[];
 } {
   const packageJSON = context.extension.packageJSON as {
-    contributes?: { commands?: { command: string }[]; views?: Record<string, ContributedView[]> };
+    contributes?: {
+      commands?: { command: string }[];
+      views?: Record<string, ContributedView[]>;
+      taskDefinitions?: { type: string }[];
+    };
   };
   return {
     commands: packageJSON.contributes?.commands ?? [],
     views: packageJSON.contributes?.views ?? {},
+    taskDefinitions: packageJSON.contributes?.taskDefinitions ?? [],
   };
 }
 
@@ -96,6 +105,22 @@ export function registerAll(
   for (const id of Object.keys(implementations.commands)) {
     if (!handled.has(id)) {
       throw new Error(`crawdad: ${id} has a handler but is not contributed`);
+    }
+  }
+
+  // Tasks are named by a launch configuration, not by a click, so a definition with no provider
+  // is F5 that builds nothing — the failure is a stale image, not a missing item in a list.
+  const defined = new Set(manifest.taskDefinitions.map((definition) => definition.type));
+  for (const type of defined) {
+    const provider = implementations.tasks[type];
+    if (provider === undefined) {
+      throw new Error(`crawdad: ${type} is contributed as a task with no provider`);
+    }
+    disposables.push(vscode.tasks.registerTaskProvider(type, provider));
+  }
+  for (const type of Object.keys(implementations.tasks)) {
+    if (!defined.has(type)) {
+      throw new Error(`crawdad: ${type} has a task provider but is not contributed`);
     }
   }
 

@@ -12,12 +12,14 @@
 
 import * as vscode from "vscode";
 
+import { KERNEL } from "./build";
 import { ClockTree } from "./clocks-tree";
 import { CrawdadSession, type Report } from "./debug";
 import { LayoutTree } from "./layout-tree";
 import { Source, type Model } from "./model";
 import { registerAll } from "./registry";
 import { openReport, ReportPanel } from "./report";
+import { KernelBuild } from "./tasks";
 import { TraceTree } from "./trace-tree";
 import { openTutorial } from "./tutorial";
 import { liveOf, watchesOf, type Live } from "./workbench";
@@ -29,6 +31,9 @@ const LAUNCH: vscode.DebugConfiguration = {
   // The name is the answer to "what program?" — the image the kernel builds, or the built-in one
   // when it has not been built. It does not name a file: that fact belongs to the model.
   name: "Crawdad: run the image (os/kernel)",
+  // F5 builds the image before it loads it. A compile error fails the task and no session starts,
+  // which is the whole point: the debugger used to run whatever `kernel.bin` was last on disk.
+  preLaunchTask: KERNEL.label,
   stopOnEntry: true,
 };
 
@@ -127,6 +132,9 @@ export function activate(context: vscode.ExtensionContext): void {
       "crawdad.trace": trace,
     },
     webviews: {},
+    tasks: {
+      [KERNEL.type]: new KernelBuild(),
+    },
   });
 
   const tree = (id: string): vscode.TreeView<unknown> => {

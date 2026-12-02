@@ -16,6 +16,48 @@
   ],
   "main": "./out/extension.js",
   "contributes": {
+    "taskDefinitions": [
+      {
+        "type": "crawdad",
+        "required": [
+          "job"
+        ],
+        "properties": {
+          "job": {
+            "type": "string",
+            "description": "The generator job to run; `kernel` builds the image the debugger loads.",
+            "enum": [
+              "kernel"
+            ]
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "crawdad-rustc",
+        "owner": "rustc",
+        "source": "cargo",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}/os/kernel"
+        ],
+        "pattern": [
+          {
+            "regexp": "^(error|warning)(?:\\[(\\w+)\\])?:\\s+(.*)$",
+            "severity": 1,
+            "code": 2,
+            "message": 3
+          },
+          {
+            "regexp": "^\\s*-->\\s+(.+?):(\\d+)(?::(\\d+))?$",
+            "file": 1,
+            "line": 2,
+            "column": 3
+          }
+        ]
+      }
+    ],
     "viewsContainers": {
       "activitybar": [
         {
@@ -117,7 +159,7 @@
               "onView:crawdad.regions"
             ],
             "markdown": [
-              "The image the RAM starts with is built by **`make kernel`** from `os/kernel`: a Rust `no_std` binary, linked at address zero, that gives itself a stack and runs two tasks on the core clock. It is not a fixture — change the kernel and the next debug session is the new one.",
+              "The image the RAM starts with is built by **`make kernel`** from `os/kernel`: a Rust `no_std` binary, linked at address zero, that gives itself a stack and runs two tasks on the core clock. It is not a fixture — **F5** runs `crawdad: build the kernel` before it launches, which is the same command `make kernel` shims onto, so the next session is the kernel you just edited.",
               "The **Memory map** is the table: every window the machine decodes, with its base, its size and the registers the device declares. Nothing in the tree is a list someone kept up to date — the page, the editor and the RTL are rendered from the same declarations.",
               "- A region whose kind is `ram` holds the image and the stacks; one whose kind is `mmio` answers with registers, which are listed under it.",
               "`make machine` regenerates the model from the table; `make verify` fails if a generated file is stale.",
@@ -225,6 +267,7 @@
             "type": "crawdad",
             "request": "launch",
             "name": "Crawdad: run the image (os/kernel)",
+            "preLaunchTask": "crawdad: build the kernel",
             "stopOnEntry": true
           }
         ],
@@ -236,6 +279,7 @@
               "type": "crawdad",
               "request": "launch",
               "name": "Crawdad: run the image",
+              "preLaunchTask": "crawdad: build the kernel",
               "stopOnEntry": true
             }
           }

@@ -190,16 +190,17 @@ fn ui(root: &Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The extension compiles three ways and then runs four scripts. The scripts stay scripts: they are
+/// The extension compiles three ways and then runs five scripts. The scripts stay scripts: they are
 /// the extension's own rig, and moving them would put TypeScript's build in Rust for no gain.
 fn vscode(root: &Path) -> ExitCode {
     let dir = root.join("sim/vscode");
-    let steps: [&[&str]; 9] = [
+    let steps: [&[&str]; 10] = [
         &["node", "scripts/native.mjs"],
         &["npx", "tsc", "-p", "tsconfig.json"],
         &["npx", "tsc", "-p", "tsconfig.app.json"],
         &["npx", "tsc", "-p", "tsconfig.ir.json"],
         &["node", "scripts/check.mjs"],
+        &["node", "scripts/matcher.mjs"],
         &["node", "scripts/activate.mjs"],
         &[
             "cargo",
