@@ -1,6 +1,6 @@
 //! The same machine at four zooms, for the README's map.
 //!
-//! Every pane is drawn from `spec.rs` — the address space, a region's registers, one register's
+//! Every pane is drawn from `machine.rs` — the address space, a region's registers, one register's
 //! width, the bus's packed reply — so the page is a claim that the table survives being looked at
 //! closely, not four drawings that happen to agree. The renderers are different on purpose: this
 //! page is HTML, the README carries the same region table as markdown, `soc --json` carries it for
@@ -9,7 +9,7 @@
 use std::fmt::Write as _;
 
 use soc::report::size;
-use soc::{bus_bits, Layout, Region, DEVICE_OUT};
+use soc::{bus_bits, Board, Machine, Region, DEVICE_OUT};
 
 use super::hex32;
 
@@ -20,7 +20,7 @@ const STRIP: f64 = 260.0;
 /// So a 4 KiB device is still visible.
 const MIN_TICK: f64 = 6.0;
 
-pub fn render<M: Layout>() -> String {
+pub fn render<M: Board>() -> String {
     let mut out = String::new();
     out.push_str(STYLE);
     out.push('\n');
@@ -29,7 +29,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:14px\">");
     let _ = writeln!(
         out,
-        "    Every pane below is generated from <span class=\"mono\">spec.rs</span>. The address \
+        "    Every pane below is generated from <span class=\"mono\">machine.rs</span>. The address \
          in the first is the same value as the register offset in the second and the bit range in \
          the fourth — that is what \"one table, many views\" has to mean to be worth saying."
     );
@@ -45,7 +45,7 @@ pub fn render<M: Layout>() -> String {
 }
 
 /// Zoom 1: the whole address space, every region where it lives.
-fn space<M: Layout>() -> String {
+fn space<M: Board>() -> String {
     let mut out = String::new();
     let _ = writeln!(out, "  <div class=\"h2\">zoom 1 — the machine</div>");
     let _ = writeln!(
@@ -117,7 +117,7 @@ fn space<M: Layout>() -> String {
 }
 
 /// Zoom 2: one region, and the registers inside it.
-fn region<M: Layout>() -> String {
+fn region<M: Board>() -> String {
     // The widest register map in the table, so the pane is not empty on a machine with none.
     let r = M::REGIONS
         .iter()
@@ -205,7 +205,7 @@ fn region<M: Layout>() -> String {
 }
 
 /// Zoom 3: one register, down to the words it is read as.
-fn register<M: Layout>() -> String {
+fn register<M: Board>() -> String {
     // The widest one: anything that is not a single word has an order worth drawing.
     let r: &Region = M::REGIONS
         .iter()
@@ -284,7 +284,7 @@ fn register<M: Layout>() -> String {
 }
 
 /// Zoom 4: the wire a device answers on, in bits.
-fn wire<M: Layout>() -> String {
+fn wire<M: Machine>() -> String {
     let total = bus_bits(M::BUS);
     let mut out = String::new();
     let _ = writeln!(out, "  <div class=\"h2\">zoom 4 — the wire</div>");
@@ -344,7 +344,7 @@ const STYLE: &str = r#"<style>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soc::spec::Pocket;
+    use soc::machine::Pocket;
 
     /// The page renders for a machine, and the strip has one block per region — a pane that
     /// silently drops a region is worse than no pane.

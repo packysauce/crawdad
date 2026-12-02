@@ -1,9 +1,14 @@
 //! The machine, in one place — and in one language.
 //!
-//! A machine is a *type*, not a value: it implements [`Layout`] with four associated
-//! consts and is never instantiated. That is what makes it a compile-time object, and it
-//! is the shape a `#[derive(Layout)]` would generate later, so today's `impl` and
-//! tomorrow's derive agree.
+//! A machine is a *type*, not a value, and it is never instantiated. That is what makes it a
+//! compile-time object, and it is the shape a `#[derive(...)]` would generate later, so today's
+//! `impl` and tomorrow's derive agree.
+//!
+//! The two traits are the two kinds of fact: [`Machine`] is the **design** — what is cast, the
+//! word and the address, the instruction, the bus, the page, the counter, and the numbers that
+//! follow from them — and [`Board`] is the **placement** — the name, the table, and where the
+//! regions, interrupts and clocks landed. A view that only needs the word width says [`Machine`];
+//! one that reads the table says [`Board`].
 //!
 //! Text cannot be produced in a const context (no `String`, no `format!`), so the three
 //! views in [`crate::views`] are a runtime step: `make machine` writes them, `make verify`
@@ -45,49 +50,45 @@ pub const fn addr_space(bits: u32) -> u64 {
 }
 
 /// The pointer width — `Xlen`. Derived from the shape, never declared.
-pub const fn xlen<M: Layout>() -> u32 {
+pub const fn xlen<M: Machine>() -> u32 {
     M::Shape::WORD
 }
 
 /// Bits in the shift amount, which is however many bits it takes to index a word's bits.
-pub const fn shamt_bits<M: Layout>() -> u32 {
+pub const fn shamt_bits<M: Machine>() -> u32 {
     xlen::<M>().trailing_zeros()
 }
 
 /// The mask a shift amount is reduced by: `0x1f` on a 32-bit word, `0x3f` on a 64-bit one.
-pub const fn shamt_mask<M: Layout>() -> u32 {
+pub const fn shamt_mask<M: Machine>() -> u32 {
     (1u32 << shamt_bits::<M>()) - 1
 }
 
 /// Bytes in a word — `Lanes`, the number of addressable byte lanes one word fills.
-pub const fn lanes<M: Layout>() -> u32 {
+pub const fn lanes<M: Machine>() -> u32 {
     xlen::<M>() / 8
 }
 
 /// The alignment a word access needs, as a count of trailing zero bits — `DataAlign`.
-pub const fn data_align<M: Layout>() -> u32 {
+pub const fn data_align<M: Machine>() -> u32 {
     lanes::<M>().trailing_zeros()
 }
 
 /// Bytes in an instruction: the one number an encoding declares about itself.
-pub const fn fetch<M: Layout>() -> u32 {
+pub const fn fetch<M: Machine>() -> u32 {
     M::INSTR / 8
 }
 
 /// The alignment an instruction fetch needs, derived from the instruction width.
-pub const fn fetch_align<M: Layout>() -> u32 {
+pub const fn fetch_align<M: Machine>() -> u32 {
     fetch::<M>().trailing_zeros()
 }
 
 /// The highest address in the machine, plus one.
-pub const fn space<M: Layout>() -> u64 {
+pub const fn space<M: Machine>() -> u64 {
     addr_space(M::Shape::ADDR)
 }
 
-/// A machine: everything the layers above need to know about the hardware, as consts.
-///
-/// Declared: the two types, the instruction width, the bus width, the page, the counter.
-/// Derived: everything else, and each derived number is a place where 64 bits lands for free.
 /// Every machine's clock domains, as types.
 ///
 /// Each machine's table is built from these, so a name cannot drift from the type that carries it
@@ -159,15 +160,21 @@ typed_domain!(
     domains::mos::Core,
 );
 
-pub trait Layout: Sized {
-    const NAME: &'static str;
-    const DOC: &'static str;
-
+/// What is cast: the word, the address, the instruction, the bus, the page, the counter, and every
+/// number that follows from them.
+///
+/// Declared: the shape — the word and the address — the instruction width, the bus width, the page,
+/// the counter. Derived: everything else, and each derived number is a place where 64 bits lands
+/// for free.
+///
+/// Nothing here is where a part *landed*: a machine has a shape before it has a table, and a view
+/// that only draws the word should not have to have one. Placement is [`Board`].
+pub trait Machine: Sized {
     /// Declared: the word, as a type. `Word<32>` is this machine's.
+    ///
+    /// The address is the second parameter of the shape (`Riscv<64, 56>`), so a machine whose
+    /// pointer is wider or narrower than its word says so in one place.
     type Shape: Shape;
-    /// Declared: the address, as a type. It may be a different width from the word — that is
-    /// what a machine that is not this one is for.
-
 
     /// Declared: bits in an instruction.
     const INSTR: u32 = 32;
@@ -197,23 +204,34 @@ pub trait Layout: Sized {
     /// Derived: the highest address plus one.
     const ADDR_SPACE: u64 = space::<Self>();
 
-    /// The table, built by the machine's `init`.
-    const TABLE: crate::cap::Table;
-    /// The units of bus decode, in the order the docs and the decode present them.
-    const REGIONS: &'static [Region];
-    const IRQS: &'static [Irq];
     /// The picture this machine produces, if it produces one.
     ///
     /// A resolution is a machine fact, not a packaging one: the counters in the Spade and the
     /// scaler mode the platform reports are the same two numbers, and nothing was tying them.
     const VIDEO: Option<Video> = None;
-
-    /// Every clock the machine runs on. A region names one; nothing runs on a clock that is
-    /// not here.
-    const CLOCKS: &'static [&'static Clock<'static>];
     /// Whether this machine is built into RTL here: every `mmio` region must then name the Spade
     /// module that answers. A sketch machine (`false`) may describe hardware we have no RTL for.
     const BUILDABLE: bool = false;
+}
+
+/// Where it landed: the machine's name, its table, and the regions, interrupts and clocks in it.
+///
+/// A board is a machine that exists somewhere. Everything here is placement — an address, a
+/// clock domain, the rank a region took among its neighbours — so it is read by the views that
+/// draw the table, the wiring that binds it, and the checker that validates it, and by nothing
+/// that only needs the shape.
+pub trait Board: Machine {
+    const NAME: &'static str;
+    const DOC: &'static str;
+
+    /// The table, built by the machine's `init`.
+    const TABLE: crate::cap::Table;
+    /// The units of bus decode, in the order the docs and the decode present them.
+    const REGIONS: &'static [Region];
+    const IRQS: &'static [Irq];
+    /// Every clock the machine runs on. A region names one; nothing runs on a clock that is
+    /// not here.
+    const CLOCKS: &'static [&'static Clock<'static>];
 }
 
 /// The picture a machine draws: the visible area, and the shape it is presented at.
@@ -562,11 +580,15 @@ impl Pocket {
     }
 }
 
-impl Layout for Pocket {
-    const NAME: &'static str = "pocket";
-    const BUILDABLE: bool = true;
-
+impl Machine for Pocket {
     type Shape = Riscv<32>;
+
+    const VIDEO: Option<Video> = Some(video(320, 240, (4, 3)));
+    const BUILDABLE: bool = true;
+}
+
+impl Board for Pocket {
+    const NAME: &'static str = "pocket";
 
     const DOC: &'static str =
         "A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, \
@@ -588,8 +610,6 @@ impl Layout for Pocket {
         &domains::crawdad::Core::CLOCK,
         &domains::crawdad::Pixel::CLOCK,
     ];
-
-    const VIDEO: Option<Video> = Some(video(320, 240, (4, 3)));
 }
 
 // A machine that cannot exist does not compile. The const evaluator cannot format, so the
@@ -598,7 +618,7 @@ impl Layout for Pocket {
 #[cfg(not(test))]
 const _: () = assert!(
     crate::validate::check::<Pocket>().is_ok(),
-    "riscv/soc/src/spec.rs: the machine table is invalid (cargo test --lib says why)"
+    "riscv/soc/src/machine.rs: the machine table is invalid (cargo test --lib says why)"
 );
 
 /// The text layer is a claim about *this* picture: as wide as it, no taller than it, and no wider
@@ -692,7 +712,7 @@ pub const fn bus_bits(bus: u32) -> u32 {
 ///
 /// The SiFive HiFive Unleashed (FU540): four RV64GC cores, 2 GiB of DDR, a UART and a PLIC at
 /// the addresses the ISA ecosystem expects. Nothing here is generated for it yet — the machine
-/// is not the one this repository builds — but it is a `Layout`, so every view already renders
+/// is not the one this repository builds — but it is a `Board`, so every view already renders
 /// it, and the places where it does not fit are the places where the abstraction is not yet
 /// general enough.
 ///
@@ -742,10 +762,12 @@ impl Hifive {
     }
 }
 
-impl Layout for Hifive {
-    const NAME: &'static str = "hifive";
-
+impl Machine for Hifive {
     type Shape = Riscv<64, 56>;
+}
+
+impl Board for Hifive {
+    const NAME: &'static str = "hifive";
 
     const DOC: &'static str =
         "A SiFive HiFive Unleashed: four RV64GC cores, 2 GiB of DDR, and the devices the \
@@ -804,11 +826,13 @@ mod tests {
     /// derived rather than typed.
     struct Wide;
 
-    impl Layout for Wide {
+    impl Machine for Wide {
+        type Shape = Riscv<64, 56>;
+    }
+
+    impl Board for Wide {
         const NAME: &'static str = "wide";
         const DOC: &'static str = "";
-
-        type Shape = Riscv<64, 56>;
 
         const TABLE: cap::Table = cap::Table::new();
         const REGIONS: &'static [Region] = Self::TABLE.regions();
@@ -892,7 +916,7 @@ mod tests {
 /// table that can describe only RV32 is a table that has hidden the conflations the rest of
 /// this repository was written to remove.
 ///
-/// It is a `Layout`, so every view renders it, and the numbers it derives are the evidence:
+/// It is a `Board`, so every view renders it, and the numbers it derives are the evidence:
 /// `XLEN` 8, `LANES` 1, `SHAMT` 3, `ADDR_SPACE` 64 KiB.
 pub struct Mos;
 
@@ -903,13 +927,7 @@ impl Mos {
     }
 }
 
-impl Layout for Mos {
-    const NAME: &'static str = "mos";
-
-    const DOC: &'static str =
-        "A 6502-shaped machine: an eight-bit word, a sixteen-bit address, and an opcode one \
-         byte wide. Not our silicon; the scale is the point.";
-
+impl Machine for Mos {
     type Shape = Riscv<8, 16>;
 
     /// The opcode is one byte, so a fetch is one byte and the fetch alignment is trivial.
@@ -920,6 +938,14 @@ impl Layout for Mos {
     const PAGE: u32 = 256;
     /// There is no counter in this description; the number is still the machine's to state.
     const COUNTER: u32 = 0;
+}
+
+impl Board for Mos {
+    const NAME: &'static str = "mos";
+
+    const DOC: &'static str =
+        "A 6502-shaped machine: an eight-bit word, a sixteen-bit address, and an opcode one \
+         byte wide. Not our silicon; the scale is the point.";
 
     const TABLE: cap::Table = {
         let mut t = cap::Table::new();

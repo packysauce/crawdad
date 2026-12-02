@@ -3,9 +3,9 @@
 use std::fmt::Write as _;
 
 use crate::views::{banner, hex32};
-use soc::{Layout, Region, DEVICE_OUT};
+use soc::{Board, Machine, Region, DEVICE_OUT};
 
-pub fn render<M: Layout>() -> String {
+pub fn render<M: Board>() -> String {
     let mut out = String::new();
     banner::<M>(&mut out, "//");
     out.push('\n');
@@ -115,7 +115,7 @@ pub fn render<M: Layout>() -> String {
 ///
 /// All of it is generated because all of it is glue — there is no logic here worth
 /// hand-writing, and a region added to the table cannot be forgotten by it.
-fn bus<M: Layout>(out: &mut String) {
+fn bus<M: Board>(out: &mut String) {
     let live: Vec<&Region> = M::REGIONS.iter().filter(|r| r.device.is_some()).collect();
     let silent: Vec<&Region> = M::REGIONS.iter().filter(|r| r.device.is_none()).collect();
 
@@ -229,7 +229,7 @@ fn bus<M: Layout>(out: &mut String) {
 }
 
 /// The comparison that is true for an address inside `[base, base + size)`.
-fn span<M: Layout>(base: u64, size: u32) -> String {
+fn span<M: Machine>(base: u64, size: u32) -> String {
     let end = base + size as u64;
     match (base, end == M::ADDR_SPACE) {
         (0, true) => "true".to_string(),
@@ -245,7 +245,7 @@ fn span<M: Layout>(base: u64, size: u32) -> String {
 
 /// An address constant, in as many hex digits as this machine's address space needs: eight for
 /// the machine we build, sixteen once an address does not fit in eight.
-fn hex_addr<M: Layout>(v: u64) -> String {
+fn hex_addr<M: Machine>(v: u64) -> String {
     if M::ADDR_BITS > 32 {
         format!("0x{v:016X}")
     } else {

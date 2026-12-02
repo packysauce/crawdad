@@ -9,12 +9,12 @@
 //! to the editor and this to the engine, so the engine can be driven by hand with `echo`.
 
 use isa::{disassemble, Bus, Cpu, Trap};
-use soc::{image, Built, Layout, WORDS};
+use soc::{image, Built, Board, WORDS};
 
 /// The windows this machine's table declares, found by capability key.
 ///
 /// Not one address is written here. A device that moves, gains a rank (`timer0`) or is renamed is a
-/// change in `spec.rs` and nothing else — which is the point of the table, and the reason this file
+/// change in `machine.rs` and nothing else — which is the point of the table, and the reason this file
 /// went stale the last time a region was renamed.
 #[derive(Clone, Copy, Debug)]
 pub struct Windows {
@@ -33,7 +33,7 @@ const MAILBOX_WORDS: usize = 16;
 
 impl Windows {
     /// The windows of `M`, or the first missing device by name.
-    pub fn of<M: Layout>() -> Result<Windows, &'static str> {
+    pub fn of<M: Board>() -> Result<Windows, &'static str> {
         let region = |key: &'static str| {
             M::REGIONS
                 .iter()

@@ -5,7 +5,7 @@
 //! board names the window it occupies (`At<BASE, SIZE>`), and the machine's `init` threads the
 //! table through the device inits. Nothing an author writes is a free-standing constant.
 
-use crate::spec::{Addr, Kind, Region, Register};
+use crate::machine::{Addr, Kind, Region, Register};
 use crate::validate::str_eq;
 
 /// A kind of device. Its identity is a type, so a region can name it without a string.

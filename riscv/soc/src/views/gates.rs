@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 
 use isa::{count_of, ALU_SPEC, RV32IM};
-use soc::Layout;
+use soc::Board;
 
 use super::alu::{members, PAIRS};
 use super::core::program;
@@ -26,7 +26,7 @@ struct Gate {
     blind: &'static str,
 }
 
-fn gates<M: Layout>() -> Vec<Gate> {
+fn gates<M: Board>() -> Vec<Gate> {
     let _ = M::NAME;
     let alu_cases = ALU_SPEC.len() + members().len() * PAIRS.len();
     let exec_words = exec_program().len();
@@ -116,7 +116,7 @@ fn gates<M: Layout>() -> Vec<Gate> {
     ]
 }
 
-pub fn render<M: Layout>() -> String {
+pub fn render<M: Board>() -> String {
     let mut out = String::new();
     out.push_str(STYLE);
     out.push('\n');
@@ -224,7 +224,7 @@ const STYLE: &str = r#"<style>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soc::spec::Pocket;
+    use soc::machine::Pocket;
 
     /// Every gate has to say what it cannot see. A row with an empty "blind to" is a row that is
     /// claiming more than it can, and this test is the only thing that stops that.

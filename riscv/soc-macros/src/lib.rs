@@ -57,10 +57,10 @@ fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
                     ::soc::cap::RegisterName::new(#string);
             });
             rows.push(quote! {
-                ::soc::spec::register(#string)
+                ::soc::machine::register(#string)
                     .at(#offset)
                     .width(#bits as u16)
-                    .access(::soc::spec::Access::#access)
+                    .access(::soc::machine::Access::#access)
                     .doc(#doc)
             });
             offset += bits / 8;
@@ -75,7 +75,7 @@ fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
         impl ::soc::cap::Capability for #ident {
             const KEY: &'static str = #key;
             const NAME: &'static str = #name;
-            const KIND: ::soc::spec::Kind = ::soc::spec::Kind::#kind;
+            const KIND: ::soc::machine::Kind = ::soc::machine::Kind::#kind;
             const DOC: &'static str = #doc;
             const DEVICE: Option<&'static str> = #device;
         }
@@ -83,7 +83,7 @@ fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
         impl #ident {
             #(#decls)*
 
-            pub const REGISTERS: &'static [::soc::spec::Register] = &[#(#rows),*];
+            pub const REGISTERS: &'static [::soc::machine::Register] = &[#(#rows),*];
 
             /// Register this device's window; a composite device calls its children with `t`.
             pub const fn init<W: ::soc::cap::Window>(t: &mut ::soc::cap::Table) {

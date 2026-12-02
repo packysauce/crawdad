@@ -1117,7 +1117,7 @@ arithmetic!(
     u32,
     32,
     "The arithmetic at thirty-two bits: the width this crate instantiates, and the one the \
-     machine in `spec.rs` builds."
+     machine in `machine.rs` builds."
 );
 
 arithmetic!(
@@ -1206,7 +1206,7 @@ pub fn shift<W: word::Word>(k: Shift, a: W, shamt: W) -> W {
     alu(k.into(), a, shamt)
 }
 
-/// The operators at thirty-two bits, which is the width the machine in `spec.rs` builds, and at
+/// The operators at thirty-two bits, which is the width the machine in `machine.rs` builds, and at
 /// sixty-four, for the second table. Names for the same body; neither is a second implementation.
 pub use rv32::alu as alu32;
 pub use rv64::alu as alu64;

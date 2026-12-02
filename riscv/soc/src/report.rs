@@ -2,17 +2,17 @@
 //!
 //! One model, any number of renderers: `views/page` draws it as a tree for the published page
 //! and the webview, and `sim/ui` draws the same value with gpui for the window. Neither invents its own facts, and
-//! nothing here spells a region, a clock or a field by hand — it all comes from the [`Layout`]
+//! nothing here spells a region, a clock or a field by hand — it all comes from the [`Board`]
 //! and from the repository the [`Facts`] were read out of.
 //!
 //! This module is host-only: it needs `std`, and the kernel never asks for it.
 
 use crate::facts::Facts;
-use crate::spec::{Clock, Kind, Layout, Region, Source, DEVICE_OUT};
+use crate::machine::{Board, Clock, Kind, Region, Source, DEVICE_OUT};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
-    /// The SoC's own name, from its `Layout`.
+    /// The SoC's own name, from its `Board`.
     pub name: &'static str,
     pub tagline: String,
     pub regions: Vec<RegionRow>,
@@ -72,7 +72,7 @@ pub struct FieldRow {
 
 impl Report {
     /// Read the model out of the layout and the repository.
-    pub fn of<M: Layout>(facts: &Facts) -> Report {
+    pub fn of<M: Board>(facts: &Facts) -> Report {
         let fields: Vec<FieldRow> = DEVICE_OUT
             .iter()
             .map(|f| FieldRow {
@@ -169,7 +169,7 @@ pub fn size(bytes: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::Pocket;
+    use crate::machine::{Machine, Pocket};
 
     fn facts() -> Facts {
         Facts::collect(
@@ -181,7 +181,7 @@ mod tests {
     }
 
     #[test]
-    fn the_model_agrees_with_the_layout() {
+    fn the_model_agrees_with_the_board() {
         let report = Report::of::<Pocket>(&facts());
         assert_eq!(report.regions.len(), Pocket::REGIONS.len());
         assert_eq!(report.clocks.len(), Pocket::CLOCKS.len());
@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(report.name, Pocket::NAME);
 
         // Every byte of the bus interface is accounted for exactly once.
-        assert_eq!(report.bus_bits, crate::spec::bus_bits(Pocket::BUS));
+        assert_eq!(report.bus_bits, crate::machine::bus_bits(Pocket::BUS));
         assert_eq!(
             report.fields.iter().map(|f| f.bits).sum::<u32>(),
             report.bus_bits

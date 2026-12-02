@@ -11,7 +11,7 @@
 
 use std::fmt::Write as _;
 
-use soc::{Layout, Shape};
+use soc::{Board, Shape};
 
 use crate::views::View;
 
@@ -62,7 +62,7 @@ fn labelled(from: &'static str, to: &'static str, label: impl Into<String>) -> E
 }
 
 /// The picture, for one machine, from the tables.
-pub fn model<M: Layout>(views: &[View]) -> Diagram {
+pub fn model<M: Board>(views: &[View]) -> Diagram {
     let stable = views.iter().filter(|v| v.stable).count();
     Diagram {
         title: format!("{} — the ISA is Rust; the hardware is that Rust rendered", M::NAME),
@@ -92,7 +92,7 @@ pub fn model<M: Layout>(views: &[View]) -> Diagram {
             node("val", "readings", "Val&lt;32&gt; · Val&lt;64&gt; — computes"),
             node("sym", "readings", "Sym — records a node per operator"),
             node("arena", "readings", "Arena → expr.rs"),
-            node("spec", "written", "spec.rs — regions, clocks, shape"),
+            node("machine", "written", "machine.rs — regions, clocks, shape"),
             node(
                 "spade",
                 "written",
@@ -176,7 +176,7 @@ pub fn mermaid(model: &Diagram) -> String {
 /// The tree is the table's own `Source`, so a clock with no declared parent shows up as one — and
 /// two domains claiming the same pin at different rates shows up as exactly that, which is how a
 /// gap in the model gets noticed rather than shipped.
-pub fn clocks<M: Layout>() -> String {
+pub fn clocks<M: Board>() -> String {
     let mut out = String::new();
     let _ = writeln!(out, "%% {}", M::NAME);
     let _ = writeln!(out, "flowchart LR");
@@ -243,7 +243,7 @@ fn slug(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soc::{clock, pin, Clock, Irq, Region, Source};
+    use soc::{clock, pin, Board, Clock, Irq, Machine, Region, Source};
 
     /// A machine whose clocks are chained, which no shipping table is yet: this is the shape the
     /// renderer has to draw the day one arrives.
@@ -267,8 +267,11 @@ mod tests {
         },
     );
 
-    impl Layout for Chain {
+    impl Machine for Chain {
         type Shape = soc::Riscv<32>;
+    }
+
+    impl Board for Chain {
         const NAME: &'static str = "chain";
         const DOC: &'static str = "";
         const TABLE: soc::cap::Table = soc::cap::Table::new();

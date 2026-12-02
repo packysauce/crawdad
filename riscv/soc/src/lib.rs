@@ -1,10 +1,10 @@
 #![cfg_attr(all(not(test), not(feature = "std")), no_std)]
 //! The machine, as data a kernel can compile against.
 //!
-//! [`Pocket`] implements [`Layout`] — the consts the views turn into RTL, kernel constants
-//! and docs — and [`Pocket::init`] wires those same consts into the kernel's [`hal::Hal`].
-//! [`READY`] is that wiring, evaluated and sealed at compile time, so a machine that
-//! cannot fill the kernel's needs does not build.
+//! [`Pocket`] implements [`Machine`] — what is cast — and [`Board`] — where it landed: the consts
+//! the views turn into RTL, kernel constants and docs. [`Pocket::init`] wires those same consts
+//! into the kernel's [`hal::Hal`], and [`READY`] is that wiring, evaluated and sealed at compile
+//! time, so a machine that cannot fill the kernel's needs does not build.
 //!
 //! Text cannot be produced in a const context, so the views are a runtime step in the `machine`
 //! binary: `make machine` writes them, `make verify` fails if they are stale.
@@ -22,6 +22,7 @@ pub mod html;
 #[cfg(feature = "std")]
 #[path = "views/json.rs"]
 pub mod json;
+pub mod machine;
 #[cfg(feature = "std")]
 #[path = "views/page/mod.rs"]
 pub mod page;
@@ -34,7 +35,6 @@ pub mod roles;
 #[cfg(feature = "std")]
 pub mod run;
 pub mod rom;
-pub mod spec;
 pub mod validate;
 
 mod wire;
@@ -49,17 +49,17 @@ pub use roles::{Category, Role};
 #[cfg(feature = "std")]
 pub use rom::PROGRAM;
 pub use rom::WORDS;
-pub use spec::{
+pub use machine::{
     addr_space, bus_bits, data_align, fetch, fetch_align, irq, lanes, region, register, shamt_bits,
-    clock, pin, shamt_mask, space, xlen, Access, Addr, Clock, Pocket, Field, Hifive, Irq, KiB, Kind,
-    Layout, MiB, Mos, Region, Register, Repr, Riscv, Shape, Source, DEVICE_OUT,
+    clock, pin, shamt_mask, space, xlen, Access, Addr, Board, Clock, Field, Hifive, Irq, KiB, Kind,
+    Machine, MiB, Mos, Pocket, Region, Register, Repr, Riscv, Shape, Source, DEVICE_OUT,
 };
 pub use validate::{check, check_parts, Align, Invalid, Space};
 
 /// The machine this repository builds.
 ///
-/// `spec.rs` declares the Pocket and two sketches (`Hifive`, `Mos`) that the table can describe but
-/// that have no RTL here. Everything that means "the machine" — the CLI's default, the editor's
+/// `machine.rs` declares the Pocket and two sketches (`Hifive`, `Mos`) that the table can describe
+/// but that have no RTL here. Everything that means "the machine" — the CLI's default, the editor's
 /// model, the bytes the block RAM starts with — names it here, so a rename happens once.
 pub type Built = Pocket;
 

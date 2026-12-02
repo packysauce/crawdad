@@ -10,10 +10,10 @@
 
 use std::fmt::Write as _;
 
-use soc::{Layout, WORDS};
+use soc::{Board, Machine, WORDS};
 
 /// The machine's program memory: the block RAM the image is loaded into.
-pub fn bram<M: Layout>() -> String {
+pub fn bram<M: Board>() -> String {
     let about = [
         format!("{} KiB of block RAM as the bus sees it: {WORDS} words with byte enables,", WORDS * 4 / 1024),
         format!("preloaded with the program: {}.", soc::image::source()),
@@ -39,13 +39,13 @@ pub fn bram<M: Layout>() -> String {
 /// Its own memory rather than a window into the program's: the two are the same size and would
 /// share nothing but a name if one entity were instantiated twice, and the video will want a read
 /// side that the program's RAM must not have.
-pub fn framebuffer<M: Layout>() -> String {
+pub fn framebuffer<M: Board>() -> String {
     let words = match window_words::<M>("framebuffer") {
         Some(words) => words,
         // A sketch machine has no picture to put text on, so it gets no module — and the machine
         // page already draws the dashed card that says so.
         None => {
-            return "// Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit.\n\
+            return "// Generated from riscv/soc/src/machine.rs by the `machine` crate — do not edit.\n\
                     //\n\
                     // This machine declares no text layer.\n"
                 .to_string()
@@ -65,7 +65,7 @@ pub fn framebuffer<M: Layout>() -> String {
 }
 
 /// Words in the window the table calls `key`, as the bus will see it.
-fn window_words<M: Layout>(key: &str) -> Option<usize> {
+fn window_words<M: Board>(key: &str) -> Option<usize> {
     let region = M::REGIONS
         .iter()
         .find(|region| region.capability.key == key)?;
@@ -74,7 +74,7 @@ fn window_words<M: Layout>(key: &str) -> Option<usize> {
 
 /// One `DeviceOut`-shaped memory: byte enables, a combinational read and one acknowledge per
 /// request. `contents(w, lane)` is byte `lane` of word `w`.
-fn memory<M: Layout>(
+fn memory<M: Machine>(
     entity: &str,
     about: &[String],
     contents: impl Fn(usize, usize) -> u8,
@@ -83,7 +83,7 @@ fn memory<M: Layout>(
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "// Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit."
+        "// Generated from riscv/soc/src/machine.rs by the `machine` crate — do not edit."
     );
     let _ = writeln!(out, "//");
     for line in about {

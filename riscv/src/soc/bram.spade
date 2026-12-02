@@ -1,4 +1,4 @@
-// Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit.
+// Generated from riscv/soc/src/machine.rs by the `machine` crate — do not edit.
 //
 // 8 KiB of block RAM as the bus sees it: 2048 words with byte enables,
 // preloaded with the program: riscv/build/kernel.bin, built from os/kernel by rustc.

@@ -22,7 +22,7 @@ use hal::schedule::{Scheduler, Task, Ticker};
 use hal::Display;
 use isa::asm::Body;
 use isa::Xreg;
-use soc::spec::domains::crawdad::Core;
+use soc::machine::domains::crawdad::Core;
 
 /// The exit device, from the machine table — the same one the RTL is generated from, so the kernel
 /// cannot disagree with the bus about where it lives.

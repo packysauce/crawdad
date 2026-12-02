@@ -24,7 +24,7 @@ mod views;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use soc::{Pocket, Invalid, Irq, Layout, Region};
+use soc::{Board, Invalid, Irq, Pocket, Region};
 
 use soc::facts::Facts;
 // The image is the library's now — the block RAM and the debugger must start from one definition.
@@ -272,7 +272,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// A machine the generator knows, by the name in its `Layout`.
+/// A machine the generator knows, by the name in its `Board`.
 #[derive(Clone, Copy)]
 enum Which {
     Pocket,
@@ -327,7 +327,7 @@ fn machine_arg(args: &[String]) -> Result<Which, String> {
 /// Render or check one machine's views. The built machine owns the canonical paths; a sketch
 /// renders into `riscv/build/machines/<name>/`, and `check` there validates the table and proves
 /// every view renders rather than comparing files nobody committed.
-fn run_machine<M: Layout>(
+fn run_machine<M: Board>(
     root: &Path,
     canonical: bool,
     check: bool,

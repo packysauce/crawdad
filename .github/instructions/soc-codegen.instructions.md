@@ -5,8 +5,10 @@ applyTo: 'riscv/soc/**'
 
 # The SoC layout
 
-`riscv/soc/src/spec.rs` is the single source: regions, registers, interrupts, and which
-device answers for each. Views in `riscv/soc/src/views/` turn it into
+`riscv/soc/src/machine.rs` is the single source: regions, registers, interrupts, and which
+device answers for each. It is two traits: `Machine` is the design (word, address, instruction,
+bus, page, counter, and the numbers derived from them) and `Board` is the placement (name, table,
+regions, interrupts, clocks). A bound names the one it reads. Views in `riscv/soc/src/views/` turn it into
 `riscv/src/soc/main.spade`, `riscv/soc/src/consts.rs` and `docs/09-machine.html`.
 `soc machine` regenerates; `soc check` fails if a view is stale.
 
@@ -62,7 +64,7 @@ and do the same — vectors cannot rule out the case nobody thought of.
 
 ## Adding a device — the checklist
 
-1. `Region { .. .device("name::name") }` in `spec.rs`. Every `mmio` region must name one, and
+1. `Region { .. .device("name::name") }` in `machine.rs`. Every `mmio` region must name one, and
    the machine does not compile without it.
 2. `riscv/src/soc/name.spade` returning `DeviceOut` (`ready`, `rdata`, `irq`, `tx`, `halt`).
    The `mod` list is generated, so a missing file is a build error naming the path.
@@ -73,7 +75,7 @@ and do the same — vectors cannot rule out the case nobody thought of.
 
 ## Failure messages
 
-- Bad table: `E0080: riscv/soc/src/spec.rs: the machine table is invalid`.
+- Bad table: `E0080: riscv/soc/src/machine.rs: the machine table is invalid`.
 - Detail: `cargo test --lib` names the region (`size is not a power of two in region console`).
   The assert is `#[cfg(not(test))]`, and the lib is built normally for the bin's tests, so
   plain `cargo test` hits the E0080 first.

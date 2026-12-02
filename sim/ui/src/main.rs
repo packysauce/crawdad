@@ -11,7 +11,7 @@ use crawdad_ui::report::ReportView;
 use crawdad_ui::workbench::Workbench;
 
 fn main() {
-    let report = ReportView::new(soc::Report::of::<soc::Crawdad>(
+    let report = ReportView::new(soc::Report::of::<soc::Built>(
         &soc::facts::Facts::collect(&root()),
     ));
 
