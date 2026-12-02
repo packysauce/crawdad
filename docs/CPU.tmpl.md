@@ -50,7 +50,8 @@ Three checks hold it up, and they are the ones a hardware team would ask for fir
 - **Static.** `make lint` runs verilator and yosys: no width mismatches, no inferred latches, no
   multiple drivers, no combinational loops.
 
-It fits the Cyclone V at 507 ALMs with 5.85 ns of slack, and the kernel boots on it.
+The kernel boots on it in the SoC bench. The Cyclone V fit is not measured in this tree yet: the
+carrier's top does not instantiate the machine.
 
 The ALU is the first piece of the datapath, and it is the shape the rest will take — but the
 Spade is no longer *generated from* `isa::alu`, it **is** `isa::alu`. The operators are written

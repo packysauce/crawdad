@@ -31,6 +31,7 @@ pub fn bram<M: Board>() -> String {
         &about,
         |word, lane| image[word * stride + lane],
         WORDS,
+        window_lanes::<M>("memory"),
     )
 }
 
@@ -61,7 +62,13 @@ pub fn framebuffer<M: Board>() -> String {
             .to_string(),
         "picture stays the video's own gradient.".to_string(),
     ];
-    memory::<M>("framebuffer", &about, |_, _| 0, words)
+    memory::<M>(
+        "framebuffer",
+        &about,
+        |_, _| 0,
+        words,
+        window_lanes::<M>("framebuffer"),
+    )
 }
 
 /// Words in the window the table calls `key`, as the bus will see it.
@@ -72,6 +79,20 @@ fn window_words<M: Board>(key: &str) -> Option<usize> {
     Some((region.size / 4) as usize)
 }
 
+/// Bytes in a transfer the region's write port asks for: a 32-bit port with 8-bit granularity is
+/// four lanes, which is why a byte store is not a read-modify-write. Falls back to the word width
+/// for a region that declares no accessor, which is the bus's own width.
+fn window_lanes<M: Board>(key: &str) -> usize {
+    let region = M::REGIONS
+        .iter()
+        .find(|region| region.capability.key == key);
+    let port = region.and_then(|region| region.ports.iter().find(|port| port.access.writes()));
+    match port {
+        Some(port) => (port.width / port.granularity) as usize,
+        None => M::LANES as usize,
+    }
+}
+
 /// One `DeviceOut`-shaped memory: byte enables, a combinational read and one acknowledge per
 /// request. `contents(w, lane)` is byte `lane` of word `w`.
 fn memory<M: Machine>(
@@ -79,6 +100,7 @@ fn memory<M: Machine>(
     about: &[String],
     contents: impl Fn(usize, usize) -> u8,
     words: usize,
+    lanes: usize,
 ) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -106,7 +128,6 @@ fn memory<M: Machine>(
     }
     let _ = writeln!(out, "    addr: {},", crate::views::addr::<M>());
     let _ = writeln!(out, "    wdata: {},", crate::views::word::<M>());
-    let lanes = M::LANES as usize;
     let _ = writeln!(out, "    strb: uint<{lanes}>,");
     let _ = writeln!(out, ") -> DeviceOut {{");
     let _ = writeln!(

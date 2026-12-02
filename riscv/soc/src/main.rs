@@ -15,7 +15,6 @@ mod carrier;
 mod diagram;
 mod emit;
 mod expr;
-mod floor;
 mod targets;
 mod tasks;
 mod spans;
@@ -348,14 +347,15 @@ fn run_machine<M: Board>(
     let mut stale = Vec::new();
 
     for view in &views {
-        if report_only && view.stable {
+        if report_only && view.path != views::PROGRESS {
             continue;
         }
         let rendered = (view.render)(&facts);
         let path = out.join(view.path);
 
         if check {
-            if view.stable
+            if view.committed
+                && view.stable
                 && std::fs::read_to_string(&path).ok().as_deref() != Some(rendered.as_str())
             {
                 stale.push(view.path);
@@ -381,8 +381,11 @@ fn run_machine<M: Board>(
     }
 
     if stale.is_empty() {
-        let stable = views.iter().filter(|view| view.stable).count();
-        println!("machine: {stable} stable views up to date for {}", M::NAME);
+        let committed = views
+            .iter()
+            .filter(|view| view.committed && view.stable)
+            .count();
+        println!("machine: {committed} committed views up to date for {}", M::NAME);
         return ExitCode::SUCCESS;
     }
     for path in &stale {
