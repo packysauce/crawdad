@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111a1b">
+  <title>Learn with Crawdad</title>
+  <link rel="stylesheet" href="site.css">
+</head>
+<body class="learning-site">
+  <header class="site-nav">
+    <a class="brand" href="index.html"><span class="brand-mark">C</span> crawdad <span class="brand-sub">/ field guide</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#learn">Learn</a>
+      <a href="library.html">Library</a>
+      <a class="nav-action" href="debugger.html">Open the lab <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="live-dot"></span> A COMPUTER YOU CAN TAKE APART</p>
+        <h1>Meet the machine<br><em>inside the machine.</em></h1>
+        <p class="hero-intro">From the first instruction to the wires on a chip.
+          Explore a real little computer, one question at a time.</p>
+        <div class="hero-actions">
+          <a class="button primary" href="debugger.html">Start exploring <span aria-hidden="true">→</span></a>
+          <a class="text-link" href="#learn">See the learning paths <span aria-hidden="true">↓</span></a>
+        </div>
+        <p class="hero-footnote">No install needed. The lab runs locally in your browser.</p>
+      </div>
+      <div class="machine-art" aria-label="Illustration of a processor connected to memory and devices">
+        <div class="art-caption"><span>THE BIG PICTURE</span><span>01 / 03</span></div>
+        <div class="art-grid">
+          <div class="art-chip"><span class="chip-icon">✳</span><strong>CPU</strong><small>executes instructions</small></div>
+          <div class="art-bus"><span></span><i>THE BUS</i><span></span></div>
+          <div class="art-devices"><div><b>▦</b><span>Memory<small>code + data</small></span></div><div><b>⌁</b><span>Devices<small>the outside world</small></span></div></div>
+        </div>
+        <div class="art-bottom"><span>ONE MACHINE, MANY WAYS TO LOOK</span><span>↗</span></div>
+      </div>
+    </section>
+    <section class="learning-paths" id="learn">
+      <div class="section-heading"><div><p class="eyebrow">PICK A STARTING POINT</p><h2>Follow your curiosity.</h2></div><p>Start anywhere. Each path gives you something to do, then somewhere to go deeper.</p></div>
+      <div class="path-grid">
+        <article class="path-card featured">
+          <div class="card-top"><span>01 / GET HANDS-ON</span><span>↗</span></div>
+          <div class="card-symbol">▶</div>
+          <h3>Run your first instruction.</h3>
+          <p>Step through the kernel, watch the program counter move, and see what changed.</p>
+          <a href="debugger.html">Enter the lab <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="path-card">
+          <div class="card-top"><span>02 / EXPLORE THE SYSTEM</span><span>↗</span></div>
+          <div class="card-symbol map-symbol">▦</div>
+          <h3>Find your way around.</h3>
+          <p>See how memory, devices, and registers fit together in one address space.</p>
+          <a href="14-zoom.html">Explore the machine <span aria-hidden="true">→</span></a>
+        </article>
+        <article class="path-card">
+          <div class="card-top"><span>03 / LOOK UNDERNEATH</span><span>↗</span></div>
+          <div class="card-symbol wire-symbol">⌁</div>
+          <h3>Follow the wires.</h3>
+          <p>Go from a hardware description to a design placed on a real FPGA.</p>
+          <a href="02-pipeline.html">See how it is built <span aria-hidden="true">→</span></a>
+        </article>
+      </div>
+    </section>
+    <section class="library-callout">
+      <div><p class="eyebrow">MORE TO DISCOVER</p><h2>Ready to go deeper?</h2><p>Explore the diagrams, experiments, manuals, and project notes in the reference library.</p></div>
+      <a class="button secondary" href="library.html">Browse the library <span aria-hidden="true">→</span></a>
+    </section>
+  </main>
+  <footer class="site-footer"><span>CRAWDAD <span>✳</span> LEARN BY LOOKING CLOSER</span><a href="https://github.com/packysauce/crawdad">Source on GitHub ↗</a></footer>
+</body>
+</html>

@@ -54,20 +54,23 @@ for (const [index, line] of commands.entries())
 assert.equal(command<{ pc: number }>("reset").pc, 0);
 assert.equal(wasm.execute(wasm.input_capacity() + 1), 0);
 const index = await readFile(resolve(site, "index.html"), "utf8");
-for (const name of [
-  "debugger.html",
-  "report.html",
-  "11-progress.html",
-  "15-timeline.html",
-  "CPU.html",
-]) {
+for (const name of ["debugger.html", "library.html", "14-zoom.html", "02-pipeline.html"]) {
   assert.ok(index.includes(`href="${name}"`), `${name} is missing from the index`);
+  await readFile(resolve(site, name));
+}
+const library = await readFile(resolve(site, "library.html"), "utf8");
+for (const name of ["report.html", "11-progress.html", "15-timeline.html", "CPU.html"]) {
+  assert.ok(library.includes(`href="${name}"`), `${name} is missing from the library`);
   await readFile(resolve(site, name));
 }
 for (const name of await readdir(resolve(root, "docs"))) {
   if (!name.endsWith(".html") && (!name.endsWith(".md") || name.endsWith(".tmpl.md"))) continue;
   const target = name.replace(/\.md$/, ".html");
-  assert.ok(index.includes(`href="${target}"`), `${name} is missing from the index`);
+  assert.ok(library.includes(`href="${target}"`), `${name} is missing from the library`);
   await readFile(resolve(site, target));
 }
-console.log("browser simulator matches the native engine; site entry points exist");
+const lab = await readFile(resolve(site, "debugger.html"), "utf8");
+for (const id of ["step", "run", "reset", "observation", "trace", "registers", "report"]) {
+  assert.ok(lab.includes(`id="${id}"`), `${id} is missing from the lab`);
+}
+console.log("browser simulator matches the native engine; learning paths and library exist");
