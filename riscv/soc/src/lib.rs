@@ -27,6 +27,10 @@ pub mod machine;
 #[path = "views/page/mod.rs"]
 pub mod page;
 #[cfg(feature = "std")]
+pub mod figures;
+#[cfg(feature = "std")]
+pub mod plot;
+#[cfg(feature = "std")]
 pub mod report;
 #[cfg(feature = "std")]
 pub mod random;

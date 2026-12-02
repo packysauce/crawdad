@@ -123,15 +123,6 @@ named!(Class {
     Note => "note",
     Reference => "reference",
     Card => "card",
-    Ladder => "ladder",
-    Seg => "seg",
-    SegName => "seg-name",
-    SegBits => "seg-bits",
-    Cat1 => "cat-1",
-    Cat2 => "cat-2",
-    Cat3 => "cat-3",
-    Cat4 => "cat-4",
-    Cat5 => "cat-5",
     Keys => "keys",
     Key => "key",
 });
@@ -215,6 +206,9 @@ pub enum Node {
     /// Text as a reader sees it. `to_html` escapes it; the JSON carries it as it is.
     Text(String),
     Element(Element),
+    /// A picture, as a model rather than as markup. The page renderer draws it; a target that
+    /// draws its own shapes receives [`crate::plot::Figure`] and never sees an `<svg>`.
+    Plot(Box<crate::plot::Figure>),
 }
 
 /// A typed tag: attributes replace, classes merge, one class per call.
@@ -281,6 +275,12 @@ impl From<Element> for Node {
     }
 }
 
+impl From<crate::plot::Figure> for Node {
+    fn from(figure: crate::plot::Figure) -> Self {
+        Node::Plot(Box::new(figure))
+    }
+}
+
 impl From<&str> for Node {
     fn from(text: &str) -> Self {
         Node::Text(text.to_string())
@@ -309,6 +309,9 @@ pub fn to_html(node: &Node) -> String {
 fn write_html(node: &Node, out: &mut String) {
     match node {
         Node::Text(text) => escape(text, out),
+        // The picture's geometry is the plot module's, and its colour is the stylesheet's: this
+        // walk hands over the model and nothing else.
+        Node::Plot(figure) => out.push_str(&crate::plot::svg(figure)),
         Node::Element(el) => {
             let _ = write!(out, "<{}", el.tag.as_str());
             for (name, value) in &el.attrs {
@@ -407,6 +410,14 @@ pub fn to_json(node: &Node) -> String {
 pub fn tree_to_json(node: &Node) -> Json {
     match node {
         Node::Text(text) => Json::Object(vec![("text", Json::text(text))]),
+        // A target that draws its own shapes wants the model, not a drawing: `figure` is the
+        // picture, `svg` is one renderer's opinion of it, and both travel so no target has to
+        // reverse-engineer the other.
+        Node::Plot(figure) => Json::Object(vec![
+            ("kind", Json::text("plot")),
+            ("figure", crate::plot::to_json(figure)),
+            ("svg", Json::text(crate::plot::svg(figure))),
+        ]),
         Node::Element(el) => {
             let mut pairs = vec![("tag", Json::text(el.tag.as_str()))];
             if !el.classes.is_empty() {

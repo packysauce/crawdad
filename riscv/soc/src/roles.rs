@@ -44,6 +44,12 @@ impl Role {
     ];
 
     /// The CSS custom property name: `surface`, `text-muted`, …
+    /// The category at `index`, cycling: a list of fields or spans needs a colour per row and
+    /// no opinion about which. Here rather than in a view, so the page and the plot agree.
+    pub const fn nth(index: usize) -> Category {
+        Category::ALL[index % Category::ALL.len()]
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Role::Surface => "surface",
@@ -114,6 +120,12 @@ impl Category {
         Category::Four,
         Category::Five,
     ];
+
+    /// The category at `index`, cycling: a list of fields or spans needs a colour per row and
+    /// no opinion about which. Here rather than in a view, so the page and the plot agree.
+    pub const fn nth(index: usize) -> Category {
+        Category::ALL[index % Category::ALL.len()]
+    }
 
     pub const fn name(self) -> &'static str {
         match self {
@@ -208,8 +220,9 @@ mod tests {
     }
 
     /// Every source of the page except this module: a hex in any of them is a second palette.
-    const PAGE_SOURCES: [(&str, &str); 2] = [
+    const PAGE_SOURCES: [(&str, &str); 3] = [
         ("style.css", include_str!("views/page/style.css")),
+        ("plot.css", include_str!("plot.css")),
         ("page/mod.rs", include_str!("views/page/mod.rs")),
     ];
 

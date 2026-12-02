@@ -34,7 +34,7 @@ pub const STYLE: &str = include_str!("style.css");
 /// The page's stylesheet: the palette this crate emits, then the rules. One definition, because
 /// the document and the model have to be the same page.
 pub fn stylesheet() -> String {
-    format!("{}{}", crate::roles::variables(":root"), STYLE)
+    format!("{}{}{}", crate::roles::variables(":root"), crate::plot::STYLE, STYLE)
 }
 
 /// The page's tabs. The webview builds its navigation from the tree, so the keys are the contract
@@ -165,16 +165,6 @@ fn kind_class(kind: Kind) -> Class {
 }
 
 /// The `cat-1`…`cat-5` cycle, without a `format!` in sight.
-fn cat_class(index: usize) -> Class {
-    match index % 5 {
-        0 => Class::Cat1,
-        1 => Class::Cat2,
-        2 => Class::Cat3,
-        3 => Class::Cat4,
-        _ => Class::Cat5,
-    }
-}
-
 /// A not-to-scale map: each block takes the row in proportion to log2 of its size, so 4 KiB and
 /// 64 MiB are both clickable and the exact address is never hidden.
 fn map(report: &Report) -> Node {
@@ -403,31 +393,9 @@ fn reference(report: &Report) -> Element {
         .child(address_space(report))
 }
 
-/// The packed device interface, one segment per field, widest first.
+/// The packed device interface: the picture the zoom page also draws, plus the note per field.
 fn ladder(report: &Report) -> Node {
-    let mut ladder = Element::new(Tag::Div).class(Class::Ladder);
-    for (i, field) in report.fields.iter().enumerate() {
-        ladder = ladder.child(
-            Element::new(Tag::Div)
-                .class(Class::Seg)
-                .class(cat_class(i))
-                .attr(Attr::Style, format!("flex-grow:{}", field.bits))
-                .attr(
-                    Attr::Title,
-                    format!("{} — {} bits", field.name, field.bits),
-                )
-                .child(
-                    Element::new(Tag::Span)
-                        .class(Class::SegName)
-                        .child(field.name),
-                )
-                .child(
-                    Element::new(Tag::Span)
-                        .class(Class::SegBits)
-                        .child(field.bits.to_string()),
-                ),
-        );
-    }
+    let figure = crate::figures::device_out(report.bus);
 
     let mut keys = Element::new(Tag::Div).class(Class::Keys);
     for field in &report.fields {
@@ -440,12 +408,7 @@ fn ladder(report: &Report) -> Node {
 
     Element::new(Tag::Section)
         .class(Class::Card)
-        .child(Element::new(Tag::Heading).child("Device bus reply"))
-        .child(Element::new(Tag::Paragraph).class(Class::Note).child(format!(
-            "{} bits, highest first. Every device hands back the same fields, packed into one word.",
-            report.bus_bits
-        )))
-        .child(ladder)
+        .child(figure)
         .child(keys)
         .into_node()
 }

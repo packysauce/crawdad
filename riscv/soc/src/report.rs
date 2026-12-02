@@ -21,6 +21,9 @@ pub struct Report {
     pub fields: Vec<FieldRow>,
     /// Bits in the packed device interface, summed from `fields`.
     pub bus_bits: u32,
+    /// The data bus it is packed from: a field's width is measured in these, so a picture that
+    /// lays the word out needs the bus and not the sum.
+    pub bus: u32,
     /// Spade files and lines under `riscv/src`.
     pub spade_files: usize,
     pub spade_lines: usize,
@@ -109,6 +112,7 @@ let regions: Vec<RegionRow> = M::REGIONS.iter().map(region_row).collect();
             clocks,
             fields,
             bus_bits,
+            bus: M::BUS,
             spade_files: spade.files,
             spade_lines: spade.lines,
             image: crate::image::source(),

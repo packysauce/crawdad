@@ -455,58 +455,6 @@ table.regions td {
   background: var(--raised);
 }
 
-.ladder {
-  display: flex;
-  gap: 3px;
-  margin: 10px 0 8px;
-}
-
-.seg {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  padding: 8px 4px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--cat-2) 18%, transparent);
-  border-bottom: 2px solid var(--cat-2);
-}
-
-.seg.cat-2 {
-  background: color-mix(in srgb, var(--cat-2) 18%, transparent);
-  border-bottom-color: var(--cat-2);
-}
-
-.seg.cat-1 {
-  background: color-mix(in srgb, var(--cat-1) 18%, transparent);
-  border-bottom-color: var(--cat-1);
-}
-
-.seg.cat-3 {
-  background: color-mix(in srgb, var(--cat-3) 18%, transparent);
-  border-bottom-color: var(--cat-3);
-}
-
-.seg.cat-4 {
-  background: color-mix(in srgb, var(--cat-4) 18%, transparent);
-  border-bottom-color: var(--cat-4);
-}
-
-.seg.cat-5 {
-  background: color-mix(in srgb, var(--cat-5) 18%, transparent);
-  border-bottom-color: var(--cat-5);
-}
-
-.seg-name {
-  font-weight: 600;
-}
-
-.seg-bits {
-  color: var(--text-muted);
-  font-size: 10.5px;
-}
-
 .keys {
   display: flex;
   flex-wrap: wrap;

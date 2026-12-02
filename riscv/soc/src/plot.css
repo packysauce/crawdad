@@ -1,0 +1,84 @@
+/* A picture's rules, next to the model that emits the classes `soc::plot` names. Every page that draws a figure includes this file, so a plot looks the same in the document, in the webview and in any pane that borrows the vocabulary. No colour literal: a cell is a category slot tinted the way the page tints its cards. */
+
+/* Pictures. One vocabulary, one palette: a cell is tinted the way a card is and stroked from the
+ * same category slot, so an SVG and a div are the same page. A plot names no colour. */
+.figure {
+  margin: 12px 0 2px;
+}
+
+.figure-title {
+  display: block;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.plot {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  overflow: visible;
+  margin-top: 2px;
+}
+
+.plot-well {
+  fill: var(--raised);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.plot-cell {
+  fill: color-mix(in srgb, var(--border) 26%, var(--surface));
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.plot-cell.cat-1 {
+  fill: color-mix(in srgb, var(--cat-1) 22%, var(--surface));
+  stroke: var(--cat-1);
+}
+
+.plot-cell.cat-2 {
+  fill: color-mix(in srgb, var(--cat-2) 22%, var(--surface));
+  stroke: var(--cat-2);
+}
+
+.plot-cell.cat-3 {
+  fill: color-mix(in srgb, var(--cat-3) 22%, var(--surface));
+  stroke: var(--cat-3);
+}
+
+.plot-cell.cat-4 {
+  fill: color-mix(in srgb, var(--cat-4) 22%, var(--surface));
+  stroke: var(--cat-4);
+}
+
+.plot-cell.cat-5 {
+  fill: color-mix(in srgb, var(--cat-5) 22%, var(--surface));
+  stroke: var(--cat-5);
+}
+
+.plot-value {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.plot-bits,
+.plot-tick {
+  fill: var(--text-muted);
+  font-size: 10px;
+  font-feature-settings: "tnum";
+  text-anchor: middle;
+}
+
+.plot-bits {
+  font-size: 9.5px;
+}
+
+.figure-caption {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  margin: 6px 0 0;
+}

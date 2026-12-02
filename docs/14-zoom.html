@@ -1,4 +1,105 @@
 <style>
+:root {
+  --surface: var(--vscode-editor-background, #f4f5f7);
+  --raised: var(--vscode-editorWidget-background, #ffffff);
+  --border: var(--vscode-panel-border, #d3d6dd);
+  --accent: var(--vscode-focusBorder, #b4531f);
+  --text: var(--vscode-editor-foreground, #16181d);
+  --text-muted: var(--vscode-descriptionForeground, #5b616e);
+  --well: var(--vscode-textCodeBlock-background, #1d1f23);
+  --well-text: var(--vscode-editor-foreground, #d8dbe2);
+  --cat-1: var(--vscode-charts-orange, #b4531f);
+  --cat-2: var(--vscode-charts-blue, #3f6aa8);
+  --cat-3: var(--vscode-charts-green, #2f7d57);
+  --cat-4: var(--vscode-charts-purple, #7a5ea8);
+  --cat-5: var(--vscode-charts-yellow, #a06a1f);
+}
+/* A picture's rules, next to the model that emits the classes `soc::plot` names. Every page that draws a figure includes this file, so a plot looks the same in the document, in the webview and in any pane that borrows the vocabulary. No colour literal: a cell is a category slot tinted the way the page tints its cards. */
+
+/* Pictures. One vocabulary, one palette: a cell is tinted the way a card is and stroked from the
+ * same category slot, so an SVG and a div are the same page. A plot names no colour. */
+.figure {
+  margin: 12px 0 2px;
+}
+
+.figure-title {
+  display: block;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.plot {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  overflow: visible;
+  margin-top: 2px;
+}
+
+.plot-well {
+  fill: var(--raised);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.plot-cell {
+  fill: color-mix(in srgb, var(--border) 26%, var(--surface));
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+.plot-cell.cat-1 {
+  fill: color-mix(in srgb, var(--cat-1) 22%, var(--surface));
+  stroke: var(--cat-1);
+}
+
+.plot-cell.cat-2 {
+  fill: color-mix(in srgb, var(--cat-2) 22%, var(--surface));
+  stroke: var(--cat-2);
+}
+
+.plot-cell.cat-3 {
+  fill: color-mix(in srgb, var(--cat-3) 22%, var(--surface));
+  stroke: var(--cat-3);
+}
+
+.plot-cell.cat-4 {
+  fill: color-mix(in srgb, var(--cat-4) 22%, var(--surface));
+  stroke: var(--cat-4);
+}
+
+.plot-cell.cat-5 {
+  fill: color-mix(in srgb, var(--cat-5) 22%, var(--surface));
+  stroke: var(--cat-5);
+}
+
+.plot-value {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.plot-bits,
+.plot-tick {
+  fill: var(--text-muted);
+  font-size: 10px;
+  font-feature-settings: "tnum";
+  text-anchor: middle;
+}
+
+.plot-bits {
+  font-size: 9.5px;
+}
+
+.figure-caption {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  margin: 6px 0 0;
+}
+</style>
+<style>
   #zm { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
         --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); }
   #zm { font-size: 13px; line-height: 1.5; color: var(--F); }
@@ -54,15 +155,18 @@
   <img src="images/machine-view.png" alt="the machine view drawn by the gpui window" style="max-width:680px;width:100%;border:1px solid #d3d6dd;border-radius:6px">
   <div class="h2">zoom 2 — a region: <span class="mono">timer0</span></div>
   <div class="note">CLINT-shaped 64-bit counter and compare register. — 4 KiB at 0x80040000, mmio. The bar is the first 64 B, where the registers are; a register's offset is measured from the region's base, which is why a device never has to know where it lives.</div>
-  <svg viewBox="0 0 640 76" width="100%" role="img" aria-label="the register map of timer0" style="max-width:640px;display:block;font-family:ui-monospace,Menlo,monospace">
-    <rect x="0" y="18" width="640" height="26" fill="#f4f5f7" stroke="#d3d6dd"/>
-    <rect x="0.0" y="18" width="80.0" height="26" fill="#b4531f" fill-opacity=".7"><title>mtime at +0 (64 bits)</title></rect>
-    <text x="0.0" y="58" font-size="9" fill="#5b616e">+0</text>
-    <text x="0.0" y="12" font-size="9" fill="#16181d">mtime</text>
-    <rect x="80.0" y="18" width="80.0" height="26" fill="#b4531f" fill-opacity=".7"><title>mtimecmp at +8 (64 bits)</title></rect>
-    <text x="80.0" y="58" font-size="9" fill="#5b616e">+8</text>
-    <text x="80.0" y="12" font-size="9" fill="#16181d">mtimecmp</text>
-  </svg>
+<figure class="figure">
+<figcaption class="figure-title">timer0 — the first 64 B</figcaption>
+<svg class="plot" viewBox="-10.0 0 740.0 76.0" width="100%" role="img" aria-label="timer0 — the first 64 B" preserveAspectRatio="xMidYMid meet">
+<rect class="plot-well" x="0" y="20.0" width="720.0" height="26.0" rx="2"/>
+<rect class="plot-cell cat-1" x="0.0" y="20.0" width="90.0" height="26.0" rx="2"><title>mtime at 0x0</title></rect>
+<text class="plot-value" x="45.0" y="36.5">mtime</text>
+<rect class="plot-cell cat-2" x="90.0" y="20.0" width="90.0" height="26.0" rx="2"><title>mtimecmp at 0x8</title></rect>
+<text class="plot-value" x="135.0" y="36.5">mtimecmp</text>
+<text class="plot-tick" x="0" y="58.0">0x0</text>
+<text class="plot-tick" x="720.0" y="58.0" text-anchor="end">0x40</text>
+</svg>
+</figure>
   <table>
     <tr><th>register</th><th>offset</th><th>width</th><th>access</th><th>what</th></tr>
     <tr><td class="mono">mtime</td><td class="addr">+0x0</td><td class="addr">64 bit</td><td class="mono dev">rw</td><td>Free-running counter, incremented every clock</td></tr>
@@ -82,6 +186,32 @@
   </svg>
   <div class="h2">zoom 4 — the wire</div>
   <div class="note">Every device returns the same struct, 52 bits packed in this order. The bench's offsets come from this list, so a field cannot sit in one place on the wire and another in the test.</div>
+<figure class="figure">
+<figcaption class="figure-title">Device bus reply</figcaption>
+<svg class="plot" viewBox="-10.0 0 852.0 76.0" width="100%" role="img" aria-label="Device bus reply" preserveAspectRatio="xMidYMid meet">
+<rect class="plot-cell cat-1" x="1.0" y="20.0" width="14.0" height="26.0" rx="2"><title>ready [51:51]</title></rect>
+<text class="plot-bits" x="8.0" y="14.0">51:51</text>
+<rect class="plot-cell cat-2" x="17.0" y="20.0" width="510.0" height="26.0" rx="2"><title>rdata [50:19]</title></rect>
+<text class="plot-value" x="272.0" y="36.5">rdata</text>
+<text class="plot-bits" x="272.0" y="14.0">50:19</text>
+<rect class="plot-cell cat-3" x="529.0" y="20.0" width="14.0" height="26.0" rx="2"><title>irq [18:18]</title></rect>
+<text class="plot-bits" x="536.0" y="14.0">18:18</text>
+<rect class="plot-cell cat-4" x="545.0" y="20.0" width="142.0" height="26.0" rx="2"><title>tx [17:9]</title></rect>
+<text class="plot-value" x="616.0" y="36.5">tx</text>
+<text class="plot-bits" x="616.0" y="14.0">17:9</text>
+<rect class="plot-cell cat-5" x="689.0" y="20.0" width="142.0" height="26.0" rx="2"><title>halt [8:0]</title></rect>
+<text class="plot-value" x="760.0" y="36.5">halt</text>
+<text class="plot-bits" x="760.0" y="14.0">8:0</text>
+<text class="plot-tick" x="816.0" y="58.0">0</text>
+<text class="plot-tick" x="688.0" y="58.0">8</text>
+<text class="plot-tick" x="560.0" y="58.0">16</text>
+<text class="plot-tick" x="432.0" y="58.0">24</text>
+<text class="plot-tick" x="304.0" y="58.0">32</text>
+<text class="plot-tick" x="176.0" y="58.0">40</text>
+<text class="plot-tick" x="48.0" y="58.0">48</text>
+</svg>
+<p class="figure-caption">52 bits, highest first. Every device hands back the same fields, packed into one word.</p>
+</figure>
   <table>
     <tr><th>field</th><th>bits</th><th>width</th><th>what</th></tr>
     <tr><td class="mono">ready</td><td class="addr">[51:51]</td><td class="addr">1 bit</td><td>a single wire</td></tr>

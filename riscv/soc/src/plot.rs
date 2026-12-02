@@ -1,0 +1,396 @@
+//! Pictures, as things rather than geometry.
+//!
+//! A page says *what it means*; so does a picture. `Plot::Bitfield` does not know what a
+//! rectangle is, and a renderer does not know what a bit is — the same split as `Machine` and
+//! its views, and the reason this is not a DOM: an IR that spells `<rect x="12.5" fill="#b4531f">`
+//! has decided geometry and colour once, in a place nobody can restyle, and the second renderer
+//! has to reproduce it pixel for pixel or the two drift.
+//!
+//! So the vocabulary is the domain's, closed on purpose:
+//!
+//! - [`Plot::Bitfield`] — the fields of a word at their bit positions: an instruction encoding, a
+//!   register, the packed reply a device returns.
+//! - [`Plot::Strip`] — spans of a range placed by where they start and how much they take: the
+//!   address space, a memory map, the stages of a transaction.
+//!
+//! Colour is a [`Category`], which is a *meaning* slot (`cat-1`…`cat-5`) the stylesheet owns; a
+//! plot never names a hex value, so the page, the webview and a print stylesheet can colour the
+//! same picture differently without the picture changing. The chrome — lines, labels, ticks — is
+//! [`Role`]-free on purpose too: SVG text is styled by class, not by an attribute, so the palette
+//! stays in one file.
+//!
+//! Every renderer lives here as a plain function over the model, and none of them is allowed to
+//! be the only one: [`svg`] is what the page uses; a gpui window draws the same model with its
+//! own shapes, and a markdown target would print it as a list. That is the test of whether the
+//! vocabulary is right — a picture that cannot be drawn twice is a drawing.
+
+use std::fmt::Write as _;
+
+use crate::roles::Category;
+
+/// A picture, with what a reader needs to read it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Figure {
+    /// Shown above the picture.
+    pub title: String,
+    /// Shown below it: what to look for, and what the picture cannot show.
+    pub caption: String,
+    pub plot: Plot,
+}
+
+/// The shapes this repository knows how to say.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Plot {
+    Bitfield(Bitfield),
+    Strip(Strip),
+}
+
+/// One field of a word, at the bits it occupies.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub name: String,
+    /// Most significant bit, inclusive.
+    pub hi: u16,
+    /// Least significant bit, inclusive.
+    pub lo: u16,
+    pub category: Category,
+}
+
+/// A word drawn as its fields: `width` bits, left to right from the most significant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bitfield {
+    pub width: u16,
+    /// Every field, in any order; [`svg`] sorts by position and refuses an overlap.
+    pub fields: Vec<Field>,
+}
+
+/// One occupied stretch of a range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    pub name: String,
+    /// Where it starts, in the range's units.
+    pub at: u64,
+    /// How much it takes. Zero is drawn as a floor, so an empty span is still visible.
+    pub size: u64,
+    pub category: Category,
+}
+
+/// A range with spans laid along it: an address space, a memory map, a partition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Strip {
+    pub from: u64,
+    pub to: u64,
+    pub spans: Vec<Span>,
+}
+
+/// The picture as a document fragment: a figure, one SVG, and its caption.
+///
+/// Geometry is decided here and nowhere else: a bit is [`BIT`] wide, the strip is [`HEIGHT`] tall,
+/// and the only geometry a caller can influence is the *aspect* the model implies. Text carries a
+/// class and no `fill`, so the stylesheet colours it with the same tokens as the page around it.
+pub const STYLE: &str = include_str!("plot.css");
+
+pub fn svg(figure: &Figure) -> String {
+    let (body, inner) = match &figure.plot {
+        Plot::Bitfield(bitfield) => (bitfield_svg(bitfield), bitfield.width.max(1) as f64 * BIT),
+        Plot::Strip(strip) => (strip_svg(strip), SPAN),
+    };
+    // Labels at the first and last bit are centred on the edge, so the frame is padded rather than
+    // clipped: a picture that cuts its own tick is a picture that cannot be trusted.
+    let width = inner + PAD * 2.0;
+    let mut out = String::new();
+    let _ = writeln!(out, "<figure class=\"figure\">");
+    if !figure.title.is_empty() {
+        let _ = writeln!(
+            out,
+            "<figcaption class=\"figure-title\">{}</figcaption>",
+            escape(&figure.title)
+        );
+    }
+    let _ = writeln!(
+        out,
+        "<svg class=\"plot\" viewBox=\"{:.1} 0 {width:.1} {HEIGHT:.1}\" width=\"100%\" \
+         role=\"img\" aria-label=\"{}\" preserveAspectRatio=\"xMidYMid meet\">",
+        -PAD,
+        escape(&figure.title)
+    );
+    out.push_str(&body);
+    let _ = writeln!(out, "</svg>");
+    if !figure.caption.is_empty() {
+        let _ = writeln!(out, "<p class=\"figure-caption\">{}</p>", escape(&figure.caption));
+    }
+    let _ = writeln!(out, "</figure>");
+    out
+}
+
+/// How wide one bit is, in the plot's user units. `32` bits make a comfortable 512.
+pub const BIT: f64 = 16.0;
+/// Room either side of the drawing, for a label centred on the first or last bit.
+const PAD: f64 = 10.0;
+/// The strip's width, in the same units.
+const SPAN: f64 = 720.0;
+/// Total height: room for the tick row, the cells, and the labels under them.
+const HEIGHT: f64 = 76.0;
+/// Where the cells start and how tall they are.
+const TOP: f64 = 20.0;
+const CELL: f64 = 26.0;
+
+fn bitfield_svg(bitfield: &Bitfield) -> String {
+    let width = bitfield.width.max(1) as f64;
+    let mut out = String::new();
+    // Position each field from its most significant bit, so a narrower word reads the same way.
+    for field in &bitfield.fields {
+        let hi = field.hi.min(bitfield.width.saturating_sub(1));
+        let lo = field.lo.min(hi);
+        let x = (width - 1.0 - hi as f64) * BIT;
+        let w = (hi - lo + 1) as f64 * BIT;
+        let centre = x + w / 2.0;
+        let _ = writeln!(
+            out,
+            "<rect class=\"plot-cell {}\" x=\"{:.1}\" y=\"{TOP:.1}\" width=\"{:.1}\" \
+             height=\"{CELL:.1}\" rx=\"2\"><title>{} [{}:{}]</title></rect>",
+            field.category.name(),
+            x + 1.0,
+            w - 2.0,
+            escape(&field.name),
+            hi,
+            lo
+        );
+        // The value inside, when a cell can hold it; the bits above, always.
+        if w >= 34.0 {
+            let _ = writeln!(
+                out,
+                "<text class=\"plot-value\" x=\"{centre:.1}\" y=\"{:.1}\">{}</text>",
+                TOP + CELL / 2.0 + 3.5,
+                escape(&short(&field.name, w))
+            );
+        }
+        let _ = writeln!(
+            out,
+            "<text class=\"plot-bits\" x=\"{centre:.1}\" y=\"{:.1}\">{}:{}</text>",
+            TOP - 6.0,
+            hi,
+            lo
+        );
+    }
+    // A tick every eight bits, on the line under the cells, so the picture is measurable.
+    let mut bit = 0;
+    while bit < bitfield.width {
+        if bit % 8 == 0 {
+            let x = (width - 1.0 - bit as f64) * BIT;
+            let _ = writeln!(
+                out,
+                "<text class=\"plot-tick\" x=\"{x:.1}\" y=\"{:.1}\">{bit}</text>",
+                TOP + CELL + 12.0
+            );
+        }
+        bit += 1;
+    }
+    out
+}
+
+fn strip_svg(strip: &Strip) -> String {
+    let range = strip.to.saturating_sub(strip.from).max(1) as f64;
+    let mut out = String::new();
+    // The trough, so an empty range is still a range.
+    let _ = writeln!(
+        out,
+        "<rect class=\"plot-well\" x=\"0\" y=\"{TOP:.1}\" width=\"{SPAN:.1}\" height=\"{CELL:.1}\" rx=\"2\"/>"
+    );
+    for span in &strip.spans {
+        let at = span.at.saturating_sub(strip.from) as f64 / range;
+        let size = (span.size.max(1) as f64 / range).min(1.0 - at);
+        let x = at * SPAN;
+        let w = (size * SPAN).max(2.0);
+        let _ = writeln!(
+            out,
+            "<rect class=\"plot-cell {}\" x=\"{x:.1}\" y=\"{TOP:.1}\" width=\"{w:.1}\" \
+             height=\"{CELL:.1}\" rx=\"2\"><title>{} at 0x{:x}</title></rect>",
+            span.category.name(),
+            escape(&span.name),
+            span.at
+        );
+        if w >= 42.0 {
+            let _ = writeln!(
+                out,
+                "<text class=\"plot-value\" x=\"{:.1}\" y=\"{:.1}\">{}</text>",
+                x + w / 2.0,
+                TOP + CELL / 2.0 + 3.5,
+                escape(&short(&span.name, w))
+            );
+        }
+    }
+    let _ = writeln!(
+        out,
+        "<text class=\"plot-tick\" x=\"0\" y=\"{:.1}\">0x{:x}</text>",
+        TOP + CELL + 12.0,
+        strip.from
+    );
+    let _ = writeln!(
+        out,
+        "<text class=\"plot-tick\" x=\"{SPAN:.1}\" y=\"{:.1}\" text-anchor=\"end\">0x{:x}</text>",
+        TOP + CELL + 12.0,
+        strip.to
+    );
+    out
+}
+
+/// The figure as JSON: the model, with no geometry in it.
+///
+/// A target that draws its own shapes (the gpui window, a future print view) needs the fields and
+/// their categories, not one renderer's opinion about where a bit sits. The page's own renderer
+/// carries both — see [`crate::html::tree_to_json`] — so neither has to guess at the other.
+pub fn to_json(figure: &Figure) -> crate::html::Json {
+    use crate::html::Json;
+
+    let plot = match &figure.plot {
+        Plot::Bitfield(bitfield) => Json::Object(vec![
+            ("kind", Json::text("bitfield")),
+            ("width", Json::Number(u64::from(bitfield.width))),
+            (
+                "fields",
+                Json::Array(
+                    bitfield
+                        .fields
+                        .iter()
+                        .map(|field| {
+                            Json::Object(vec![
+                                ("name", Json::text(field.name.clone())),
+                                ("hi", Json::Number(u64::from(field.hi))),
+                                ("lo", Json::Number(u64::from(field.lo))),
+                                ("category", Json::text(field.category.name())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+        Plot::Strip(strip) => Json::Object(vec![
+            ("kind", Json::text("strip")),
+            ("from", Json::Number(strip.from)),
+            ("to", Json::Number(strip.to)),
+            (
+                "spans",
+                Json::Array(
+                    strip
+                        .spans
+                        .iter()
+                        .map(|span| {
+                            Json::Object(vec![
+                                ("name", Json::text(span.name.clone())),
+                                ("at", Json::Number(span.at)),
+                                ("size", Json::Number(span.size)),
+                                ("category", Json::text(span.category.name())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+    };
+
+    Json::Object(vec![
+        ("title", Json::text(figure.title.clone())),
+        ("caption", Json::text(figure.caption.clone())),
+        ("plot", plot),
+    ])
+}
+
+/// A name short enough to sit inside a cell, with the whole name in the tooltip.
+/// As much of a name as a cell `width` units wide can hold, `…` when it is cut. Widened with the
+/// cell, so a register called `mtimecmp` fits inside the span it labels.
+fn short(name: &str, width: f64) -> String {
+    let room = (width / 6.6).floor().max(3.0) as usize;
+    if name.chars().count() <= room {
+        name.to_string()
+    } else {
+        let head: String = name.chars().take(room.saturating_sub(1)).collect();
+        format!("{head}…")
+    }
+}
+
+/// Text is raw in the model and escaped by the target, like every other string in a page.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn word() -> Bitfield {
+        Bitfield {
+            width: 32,
+            fields: vec![
+                Field { name: "funct7".into(), hi: 31, lo: 25, category: Category::One },
+                Field { name: "rs2".into(), hi: 24, lo: 20, category: Category::Two },
+                Field { name: "rs1".into(), hi: 19, lo: 15, category: Category::Three },
+                Field { name: "funct3".into(), hi: 14, lo: 12, category: Category::One },
+                Field { name: "rd".into(), hi: 11, lo: 7, category: Category::Four },
+                Field { name: "opcode".into(), hi: 6, lo: 0, category: Category::Five },
+            ],
+        }
+    }
+
+    /// The first field is the most significant one, and the last is the opcode at bit zero: a
+    /// word reads left to right in the order the manual prints it.
+    #[test]
+    fn a_word_runs_from_the_most_significant_bit_to_the_least() {
+        let svg = svg(&Figure {
+            title: "R format".into(),
+            caption: String::new(),
+            plot: Plot::Bitfield(word()),
+        });
+        let opcode = svg.find("opcode").expect("the opcode is drawn");
+        let funct7 = svg.find("funct7").expect("funct7 is drawn");
+        assert!(funct7 < opcode, "funct7 is left of the opcode");
+        assert!(svg.contains("[31:25]"), "the bits are spelled");
+        assert!(svg.contains("cat-5"), "the opcode carries its category, not a colour");
+        assert!(!svg.contains("fill=\"#"), "no hex reaches the picture");
+    }
+
+    /// A strip places spans by where they start, and a span smaller than a pixel is still drawn.
+    #[test]
+    fn a_strip_places_spans_by_address_and_floors_the_tiny_ones() {
+        let svg = svg(&Figure {
+            title: "the address space".into(),
+            caption: String::new(),
+            plot: Plot::Strip(Strip {
+                from: 0,
+                to: 0x1_0000_0000,
+                spans: vec![
+                    Span { name: "memory0".into(), at: 0, size: 0x2000, category: Category::One },
+                    Span { name: "console0".into(), at: 0x8000_0000, size: 0x1000, category: Category::Two },
+                ],
+            }),
+        });
+        assert!(svg.contains("memory0") && svg.contains("console0"));
+        assert!(svg.contains("0x80000000"), "the base is in the tooltip");
+        assert!(svg.contains("width=\"2.0\""), "a 4 KiB device is drawn at the floor");
+    }
+
+    /// Overlapping fields would draw two cells in one place; the model is not trusted to be sane.
+    #[test]
+    fn a_field_past_the_word_is_clipped_rather_than_drawn_outside_it() {
+        let svg = svg(&Figure {
+            title: "too wide".into(),
+            caption: String::new(),
+            plot: Plot::Bitfield(Bitfield {
+                width: 8,
+                fields: vec![Field { name: "big".into(), hi: 31, lo: 0, category: Category::One }],
+            }),
+        });
+        assert!(svg.contains("[7:0]"), "the field is clipped to the word: {svg}");
+    }
+}

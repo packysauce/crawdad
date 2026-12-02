@@ -8,7 +8,9 @@
 
 use std::fmt::Write as _;
 
+use soc::plot::{self, Figure, Plot, Span, Strip};
 use soc::report::size;
+use soc::roles::Category;
 use soc::{bus_bits, Board, Machine, Region, DEVICE_OUT};
 
 use super::hex32;
@@ -22,6 +24,13 @@ const MIN_TICK: f64 = 6.0;
 
 pub fn render<M: Board>() -> String {
     let mut out = String::new();
+    // A fragment is opened on its own as often as it is embedded, so it carries the palette it
+    // draws with: the same `:root` the webview emits, then the picture's rules, then its own.
+    out.push_str(&format!(
+        "<style>\n{}{}</style>\n",
+        soc::roles::variables(":root"),
+        plot::STYLE
+    ));
     out.push_str(STYLE);
     out.push('\n');
     let _ = writeln!(out, "<div id=\"zm\">");
@@ -146,42 +155,26 @@ fn region<M: Board>() -> String {
         size(span)
     );
 
-    let bar_width = 640.0;
-    let _ = writeln!(
-        out,
-        "  <svg viewBox=\"0 0 {bar_width} 76\" width=\"100%\" role=\"img\" \
-         aria-label=\"the register map of {}\" style=\"max-width:{bar_width}px;display:block;\
-         font-family:ui-monospace,Menlo,monospace\">",
-        r.name()
-    );
-    let _ = writeln!(
-        out,
-        "    <rect x=\"0\" y=\"18\" width=\"{bar_width}\" height=\"26\" fill=\"#f4f5f7\" \
-         stroke=\"#d3d6dd\"/>"
-    );
-    for reg in r.registers {
-        let x = reg.offset as f64 / span as f64 * bar_width;
-        let w = ((reg.width as f64 / 8.0) / span as f64 * bar_width).max(3.0);
-        let _ = writeln!(
-            out,
-            "    <rect x=\"{x:.1}\" y=\"18\" width=\"{w:.1}\" height=\"26\" fill=\"#b4531f\" \
-             fill-opacity=\".7\"><title>{} at +{} ({} bits)</title></rect>",
-            reg.name, reg.offset, reg.width
-        );
-        let _ = writeln!(
-            out,
-            "    <text x=\"{:.1}\" y=\"58\" font-size=\"9\" fill=\"#5b616e\">+{}</text>",
-            x.max(0.0),
-            reg.offset
-        );
-        let _ = writeln!(
-            out,
-            "    <text x=\"{:.1}\" y=\"12\" font-size=\"9\" fill=\"#16181d\">{}</text>",
-            x.max(0.0),
-            reg.name
-        );
-    }
-    let _ = writeln!(out, "  </svg>");
+    let figure = Figure {
+        title: format!("{} — the first {}", r.name(), size(span)),
+        caption: String::new(),
+        plot: Plot::Strip(Strip {
+            from: 0,
+            to: u64::from(span),
+            spans: r
+                .registers
+                .iter()
+                .enumerate()
+                .map(|(index, reg)| Span {
+                    name: reg.name.to_string(),
+                    at: u64::from(reg.offset),
+                    size: (u64::from(reg.width) / 8).max(1),
+                    category: Category::nth(index),
+                })
+                .collect(),
+        }),
+    };
+    out.push_str(&plot::svg(&figure));
 
     let _ = writeln!(out, "  <table>");
     let _ = writeln!(
@@ -295,6 +288,7 @@ fn wire<M: Machine>() -> String {
          and another in the test.</div>",
         total
     );
+    out.push_str(&plot::svg(&soc::figures::device_out(M::BUS)));
     let _ = writeln!(out, "  <table>");
     let _ = writeln!(out, "    <tr><th>field</th><th>bits</th><th>width</th><th>what</th></tr>");
     let mut offset = total;
