@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Crawdad · browser debugger</title>
+  <link rel="stylesheet" href="site.css">
+  <script type="module" src="debugger.js"></script>
+</head>
+<body>
+  <header><a href="index.html">← Documentation</a><h1>Browser debugger</h1></header>
+  <p>The published kernel runs locally in your browser on the instruction-level ISA simulator.
+    This is not a cycle-accurate RTL simulation or a kernel build.</p>
+  <p id="status" role="status">Loading simulator…</p>
+  <main class="debug-layout">
+    <section>
+      <h2>Machine</h2>
+      <div class="controls">
+        <button id="reset" disabled>Reset</button>
+        <button id="step" disabled>Step</button>
+        <button id="run" disabled>Run</button>
+        <label>Budget <input id="budget" type="number" min="1" max="100000" value="10000"></label>
+        <label>Breakpoints <input id="breakpoints" placeholder="0x4, 0x10"></label>
+      </div>
+      <pre id="state"></pre>
+      <h2>Registers</h2>
+      <div class="controls">
+        <label>Register <input id="register" type="number" min="1" max="31" value="5"></label>
+        <label>Value <input id="value" value="0x0"></label>
+        <button id="set" disabled>Set</button>
+      </div>
+      <pre id="registers"></pre>
+      <h2>Device registers</h2>
+      <pre id="devices"></pre>
+      <h2>Memory</h2>
+      <div class="controls">
+        <label>Address <input id="address" value="0x0"></label>
+        <button id="read" disabled>Read word</button>
+      </div>
+      <pre id="memory"></pre>
+    </section>
+    <section>
+      <h2>Report</h2>
+      <iframe id="report" title="Interactive SoC report" src="report.html"></iframe>
+      <h2>Disassembly</h2>
+      <pre id="disassembly"></pre>
+      <h2>Instruction trace</h2>
+      <pre id="trace"></pre>
+      <h2>Console</h2>
+      <pre id="console"></pre>
+    </section>
+  </main>
+</body>
+</html>

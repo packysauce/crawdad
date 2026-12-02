@@ -1,0 +1,55 @@
+name: pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: sim/vscode/package-lock.json
+      - name: Install pinned Rust toolchain and WebAssembly target
+        run: |
+          rustup show
+          rustup target add wasm32-unknown-unknown
+      - run: npm ci --prefix sim/vscode
+      - run: npm run format:check --prefix sim/vscode
+      - name: Regenerate documentation and kernel
+        run: make kernel && make machine && make report && make spans
+      - name: Build browser simulator and site
+        run: |
+          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path sim/web/Cargo.toml
+          node sim/vscode/scripts/build-site.mts
+          node sim/vscode/scripts/site-check.mts
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: riscv/build/site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
