@@ -122,6 +122,7 @@ pub fn render<M: Board>() -> String {
     out.push('\n');
     let _ = writeln!(out, "<div id=\"gt\" class=\"frag\">");
     let _ = writeln!(out, "  <div class=\"hd\">what each gate proves, and what it cannot</div>");
+    let _ = writeln!(out, "  <p class=\"note\">Choose a claim, then read across to what the test checks and what it cannot see. No single gate proves the whole machine.</p>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:10px\">");
     let _ = writeln!(
         out,

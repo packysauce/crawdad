@@ -36,6 +36,15 @@ jobs:
           cargo build --locked --release --target wasm32-unknown-unknown --manifest-path sim/web/Cargo.toml
           node sim/vscode/scripts/build-site.mts
           node sim/vscode/scripts/site-check.mts
+      - name: Capture PR preview
+        if: github.event_name == 'pull_request'
+        run: node sim/vscode/scripts/site-preview.mjs
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: field-guide-preview
+          path: riscv/build/preview/*.png
+          if-no-files-found: error
       - uses: actions/upload-pages-artifact@v3
         with:
           path: riscv/build/site

@@ -17,7 +17,25 @@ body {
   padding: 0 0 48px;
   background: var(--surface);
   color: var(--text);
-  font: 13px/1.5 -apple-system, ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  font: 15px/1.6 "Avenir Next", Avenir, system-ui, "Segoe UI", sans-serif;
+}
+
+.site-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 18px clamp(18px, 3vw, 40px);
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+
+.site-links a {
+  color: var(--text);
+}
+
+.site-links a:hover,
+.site-links a:focus-visible {
+  color: var(--accent);
 }
 
 .mono,
@@ -30,16 +48,13 @@ body {
 
 /* The bar stays put while a long page scrolls under it. */
 .bar {
-  position: sticky;
-  top: 0;
-  z-index: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 6px 16px;
-  padding: 12px 20px 10px;
-  background: var(--raised);
+  padding: 24px clamp(18px, 3vw, 40px);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
@@ -52,9 +67,9 @@ body {
 }
 
 .brand-name {
-  font-size: 15px;
+  font-size: clamp(24px, 3vw, 36px);
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.05em;
 }
 
 .brand-tag,
@@ -139,7 +154,19 @@ body {
 }
 
 .panel {
-  padding: 0 18px;
+  padding: 0 clamp(18px, 3vw, 40px);
+}
+
+.panel > section > .note {
+  max-width: 70ch;
+  margin: 20px 0 0;
+  font-size: 13px;
+}
+
+.block:focus-visible,
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Layout: map, regions, then the clocks beside them. */
@@ -148,7 +175,7 @@ body {
   grid-template-columns: 132px minmax(0, 1fr) 232px;
   gap: 14px;
   align-items: start;
-  margin-top: 12px;
+  margin-top: 24px;
 }
 
 @media (max-width: 900px) {
@@ -317,10 +344,10 @@ body {
 .row-body {
   display: grid;
   gap: 6px;
-  max-height: 420px;
+  max-height: none;
   overflow: hidden;
   opacity: 1;
-  transition: max-height 160ms ease, opacity 120ms ease, margin 160ms ease;
+  transition: opacity 120ms ease, margin 160ms ease;
   margin-top: 7px;
 }
 
