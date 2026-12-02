@@ -78,11 +78,6 @@ for (const name of [
   "01-timing.html",
   "02-pipeline.html",
   "03-verification.html",
-  "04-floorplan.html",
-  "05-wires.html",
-  "06-routing.html",
-  "07-budget.html",
-  "08-multicore.html",
   "10-spade.html",
 ]) {
   const page = await readFile(resolve(site, name), "utf8");

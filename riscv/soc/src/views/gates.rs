@@ -187,8 +187,9 @@ pub fn render<M: Board>() -> String {
         ),
         (
             "area and timing",
-            "507 ALMs and 5.85 ns were measured by Quartus on one machine, on one day. CI cannot \
-             run Quartus, so those numbers are always a measurement rather than a promise.",
+            "Quartus measures area and timing on one machine, on one day, and CI cannot run it. \
+             The numbers are a report, not a promise — and this tree has not measured the machine \
+             yet.",
         ),
     ] {
         let _ = writeln!(

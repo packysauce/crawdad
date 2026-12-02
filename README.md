@@ -253,9 +253,8 @@ real synthesizable RTL, not just simulatable.
   `didiermalenfant/quartus:22.1-apple-silicon` under `--platform linux/amd64`.
   In Docker Desktop enable *Virtualization framework* and *Rosetta for x86/amd64 emulation*.
 - Device is `5CEBA4F23C8` (Cyclone V), taken from the template's `ap_core.qsf`.
-- Full compile is ~80 s under Rosetta: **507/18,480 ALMs (3%), 799 registers, 1 PLL,
-  0 errors**, and the 74 MHz clock closes with **5.85 ns** of slack — measured on our own core,
-  where the vendor one took 483 ALMs and closed at 5.9 ns.
+- Full compile is ~80 s under Rosetta, 0 errors. The fit and timing numbers live in the report
+  the build writes, not in this file: the carrier's top does not instantiate the machine yet.
 - **Spade's escaped identifiers break Quartus**: it emits modules named
   `\core::ops::impl#76::wrapping_add[1539]`, and Quartus truncates the name at the `#`,
   producing "instantiates undefined entity core" errors. `soc sanitize` rewrites every escaped
@@ -264,57 +263,6 @@ real synthesizable RTL, not just simulatable.
 - Spade emits `(* src = ... *)` attributes Quartus ignores (warning 10335, harmless).
 - The Pocket needs the bitstream bit-reversed — that's the `pf reverse` step producing
   `bitstream.rbf_r`.
-
-## What the fit and the bitstream showed
-
-Two experiments, run once with throwaway scripts that have since been deleted; the findings are
-what survived, because they are the part worth keeping.
-
-**The placed design.** `docs/04-floorplan.html` and `docs/05-wires.html` draw the real fit as a
-3D skyline — one column per placement site, height = how many cells landed there, orange = cells
-generated from Spade. The data came straight from Quartus' chip database (`quartus_cdb -t
-<export.tcl>` for `name -> chip coordinates`, `quartus_cdb ap_core --vqm=ap_core.vqm` for the
-post-fit netlist), joined on cell name. VQM names cells with Quartus' suffixes (`~I`,
-`~feeder_I`, `~DUPLICATE_I`) and a hierarchy prefix while Chip Planner reports bare short names;
-peeling both until the name resolves took the join from 55% to 100% of logic cells.
-
-The arcs there are **logical nets** (cell to cell), drawn as idealized curves. Physical routing —
-which wire segments and muxes actually carry them — is not in the netlist, and there is no public
-routing model for this chip.
-
-## Decoding the bitstream (Mistral)
-
-The `.rbf` is not opaque after all. [Mistral](https://github.com/Ravenslofty/mistral) documents the
-Cyclone V bitstream, and `5CEBA4F23C8` (the Pocket's part, `e50f` die / `e50b` variant) is in its
-model table.
-
-```sh
-git clone https://github.com/Ravenslofty/mistral
-# build in Linux: libmistral embeds generated blobs with `ld -r -b binary`, which macOS ld rejects
-docker run --rm -v "$PWD:/src" -w /src debian:bookworm-slim bash -lc \
-  "apt-get update -qq && apt-get install -y -qq build-essential cmake liblzma-dev && \
-   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8"
-
-./build/mistral-cv/mistral-cv models                      # find your part
-./build/mistral-cv/mistral-cv decomp 5CEBA4F23C8 ap_core.rbf ap_core.bt
-```
-
-The `r` chains in that `.bt` are the routing resources; walking them gives complete block-to-block
-paths at real tile coordinates.
-
-What comes back from this design (788,224 byte bitstream):
-
-| kind | count | meaning |
-|---|---|---|
-| `r` | 5,760 | configured routing resources |
-| `s` | 7,088 | block mux / clock-select settings |
-| `i` | 484 | programmable inverters |
-
-Chained, the `r` lines become **2,608 complete block-to-block paths totalling 6,381 hops**.
-`docs/06-routing.html` draws them.
-
-Mistral is honest about its gaps: LAB clock/enable/clear routing, MLAB ram/rom modes, and the DSP
-and M10K port mapping are still unknown, so this is a good map, not a complete one.
 
 ## Licence
 

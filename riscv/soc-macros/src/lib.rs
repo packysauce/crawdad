@@ -86,17 +86,20 @@ fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
             pub const REGISTERS: &'static [::soc::machine::Register] = &[#(#rows),*];
 
             /// Register this device's window; a composite device calls its children with `t`.
-            pub const fn init<W: ::soc::cap::Window>(t: &mut ::soc::cap::Table) {
-                let _ = t.region::<Self>(W::BASE, W::SIZE, Self::REGISTERS);
+            pub const fn init<W: ::soc::cap::Window>(
+                t: &mut ::soc::cap::Table,
+            ) -> &mut ::soc::machine::Region {
+                t.region::<Self>(W::BASE, W::SIZE, Self::REGISTERS)
             }
 
             /// For a capability whose Spade module is a board fact (memory), not a device fact.
-            pub const fn init_device<W: ::soc::cap::Window>(
-                t: &mut ::soc::cap::Table,
+            pub const fn init_device<'a, W: ::soc::cap::Window>(
+                t: &'a mut ::soc::cap::Table,
                 device: Option<&'static str>,
-            ) {
+            ) -> &'a mut ::soc::machine::Region {
                 let r = t.region::<Self>(W::BASE, W::SIZE, Self::REGISTERS);
                 r.device = device;
+                r
             }
         }
     })

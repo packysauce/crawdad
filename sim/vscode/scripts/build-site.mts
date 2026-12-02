@@ -88,45 +88,6 @@ const guides: Record<string, Guide> = {
     context: "Historical experiment: this comparison documents the original video port.",
     next: ["12-gates.html", "Explore the verification gates"],
   },
-  "04-floorplan.html": {
-    title: "Find the logic",
-    question: "Where did an earlier design land on the FPGA?",
-    try: "Drag the chip to rotate it, then isolate the Spade logic and compare the sites.",
-    context:
-      "Historical fit: these coordinates describe an earlier video design, not a fresh fit of the current CPU.",
-    next: ["05-wires.html", "Follow the logical connections"],
-  },
-  "05-wires.html": {
-    title: "Follow the connections",
-    question: "How does placed logic connect across the chip?",
-    try: "Rotate the view and isolate the Spade nets. The curves show logical connections, not physical routes.",
-    context: "Historical fit: the cells and nets come from an earlier video design.",
-    next: ["06-routing.html", "See the decoded physical routes"],
-  },
-  "06-routing.html": {
-    title: "Trace the actual routes",
-    question: "What paths did the bitstream configure between blocks?",
-    try: "Explore the routed paths and compare them with the idealized logical wires.",
-    context:
-      "Historical bitstream: this is an earlier video design. The decoder has documented gaps, so the picture is not a complete routing model.",
-    next: ["05-wires.html", "Compare logical connections"],
-  },
-  "07-budget.html": {
-    title: "Make a resource budget",
-    question: "What might fit on the FPGA?",
-    try: "Change the choices and compare the estimate with the available resources.",
-    context:
-      "Exploratory estimate: these assumptions and fit numbers are historical, not measurements of the current machine.",
-    next: ["08-multicore.html", "Explore a multicore estimate"],
-  },
-  "08-multicore.html": {
-    title: "Imagine more cores",
-    question: "What changes when more processors share a machine?",
-    try: "Adjust the core count and compare the estimated cost and shared resources.",
-    context:
-      "Hypothetical experiment: this does not describe the current hardware or a measured fit.",
-    next: ["14-zoom.html", "Explore the current machine"],
-  },
   "09-machine.html": {
     title: "Meet the bus",
     question: "What answers when the CPU asks for an address?",
@@ -284,17 +245,6 @@ const sections = [
       ["03-verification.html", "Verifying the video port"],
       ["12-gates.html", "Verification gates"],
       ["15-timeline.html", "Scheduler timeline"],
-    ],
-  },
-  {
-    title: "Explore the chip",
-    description: "Placement, routing, and experiments in what might fit.",
-    pages: [
-      ["04-floorplan.html", "FPGA floorplan"],
-      ["05-wires.html", "Logical wires"],
-      ["06-routing.html", "Physical routing"],
-      ["07-budget.html", "Resource budget"],
-      ["08-multicore.html", "Multicore experiment"],
     ],
   },
   {

@@ -11,7 +11,7 @@ What follows is the record of what is built, and what each slice proved when it 
 
 - Spade video generator, cycle-identical to Analogue's timing; `make verify` passes
 - full pipeline: Spade → Verilog → Quartus (container) → `.rbf` → `pf reverse` → SD zip
-- 507 / 18,480 ALMs, 799 registers, timing closed with 5.85 ns slack — on our own core
+- fit numbers: not in this tree. The Quartus report is the source, and the carrier's top does not instantiate the machine yet
 - placed core, nets and real routed wires visible in `docs/`
 - devcontainer: rust + riscv target, spade, oss-cad-suite, qemu, pf — `make build|verify|sim`
 
