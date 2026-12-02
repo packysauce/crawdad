@@ -23,6 +23,7 @@ default = ["std"]
 [dependencies]
 hal = { path = "../../os/hal" }
 isa = { path = "../isa", default-features = false }
+soc-macros = { path = "../soc-macros" }
 
 # The Spade parser, at the revision `riscv/swim.lock` builds the hardware with — so the generated
 # Spade is checked by the same grammar the compiler uses. Dev-only: nothing a kernel links against

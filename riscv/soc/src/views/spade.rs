@@ -35,10 +35,18 @@ pub fn render<M: Layout>() -> String {
     );
     let _ = writeln!(
         out,
-        "// file: `src/soc/<region>.spade`. A missing one is a build error."
+        "// file: `src/soc/<module>.spade`. A missing one is a build error;"
     );
-    for r in M::REGIONS {
-        let _ = writeln!(out, "mod {};", r.name);
+    let _ = writeln!(out, "// a region with no device contributes no module.");
+    let mut modules: Vec<&str> = M::REGIONS
+        .iter()
+        .filter_map(|r| r.device)
+        .map(|path| path.split("::").next().unwrap_or(path))
+        .collect();
+    modules.sort_unstable();
+    modules.dedup();
+    for module in modules {
+        let _ = writeln!(out, "mod {module};");
     }
     // The datapath is `pub` so the core, which is a sibling of this module, can read it: the
     // bus and the core are two users of the same generated decode and arithmetic.
@@ -54,7 +62,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(out, "// address; the bus ANDs them with the CPU's request.");
     let _ = writeln!(out, "struct Decode {{");
     for r in M::REGIONS {
-        let _ = writeln!(out, "    {}: bool,", r.name);
+        let _ = writeln!(out, "    {}: bool,", r.name());
     }
     let _ = writeln!(out, "    unmapped: bool,");
     let _ = writeln!(out, "}}");
@@ -63,13 +71,13 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(out, "#[no_mangle]");
     let _ = writeln!(out, "entity bus_decode(addr: {}) -> Decode {{", crate::views::addr::<M>());
     for r in M::REGIONS {
-        let _ = writeln!(out, "    let {}: bool = {};", r.name, span::<M>(r.base.get(), r.size));
+        let _ = writeln!(out, "    let {}: bool = {};", r.name(), span::<M>(r.base.get(), r.size));
     }
-    let mapped: Vec<&str> = M::REGIONS.iter().map(|r| r.name).collect();
+    let mapped: Vec<String> = M::REGIONS.iter().map(|r| r.name()).collect();
     let _ = writeln!(out, "    let mapped: bool = {};", mapped.join(" || "));
     let _ = writeln!(out, "    Decode {{");
     for r in M::REGIONS {
-        let _ = writeln!(out, "        {}: {},", r.name, r.name);
+        let _ = writeln!(out, "        {}: {},", r.name(), r.name());
     }
     let _ = writeln!(out, "        unmapped: !mapped,");
     let _ = writeln!(out, "    }}");
@@ -86,7 +94,7 @@ pub fn render<M: Layout>() -> String {
     );
     let _ = writeln!(out, "struct RegionBases {{");
     for r in M::REGIONS {
-        let _ = writeln!(out, "    {}: {},", r.name, crate::views::addr::<M>());
+        let _ = writeln!(out, "    {}: {},", r.name(), crate::views::addr::<M>());
     }
     let _ = writeln!(out, "}}");
     out.push('\n');
@@ -94,7 +102,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(out, "fn region_bases() -> RegionBases {{");
     let _ = writeln!(out, "    RegionBases {{");
     for r in M::REGIONS {
-        let _ = writeln!(out, "        {}: {},", r.name, hex32(r.base.word()));
+        let _ = writeln!(out, "        {}: {},", r.name(), hex32(r.base.word()));
     }
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out, "}}");
@@ -147,16 +155,16 @@ fn bus<M: Layout>(out: &mut String) {
         let _ = writeln!(
             out,
             "    let {}_out = inst {}(clk, rst, valid && d.{}, write, addr -. base.{}, wdata, strb);",
-            r.name,
+            r.name(),
             r.device.unwrap(),
-            r.name,
-            r.name
+            r.name(),
+            r.name()
         );
     }
 
     out.push('\n');
     if !silent.is_empty() {
-        let names: Vec<&str> = silent.iter().map(|r| r.name).collect();
+        let names: Vec<String> = silent.iter().map(|r| r.name()).collect();
         let _ = writeln!(
             out,
             "    // No device answers for {} yet: the decode still claims the range,",
@@ -172,7 +180,7 @@ fn bus<M: Layout>(out: &mut String) {
     // empty expression.
     let terms: Vec<String> = live
         .iter()
-        .map(|r| format!("(d.{} && {}_out.ready)", r.name, r.name))
+        .map(|r| format!("(d.{} && {}_out.ready)", r.name(), r.name()))
         .collect();
     let ready = if terms.is_empty() {
         "false".to_string()
@@ -183,7 +191,7 @@ fn bus<M: Layout>(out: &mut String) {
 
     let irqs: Vec<String> = live
         .iter()
-        .map(|r| format!("(d.{} && {}_out.irq)", r.name, r.name))
+        .map(|r| format!("(d.{} && {}_out.irq)", r.name(), r.name()))
         .collect();
     let irq = if irqs.is_empty() {
         "false".to_string()
@@ -194,21 +202,21 @@ fn bus<M: Layout>(out: &mut String) {
 
     let mut tx_chain = String::new();
     for r in &live {
-        tx_chain.push_str(&format!("if d.{} {{ {}_out.tx }} else ", r.name, r.name));
+        tx_chain.push_str(&format!("if d.{} {{ {}_out.tx }} else ", r.name(), r.name()));
     }
     tx_chain.push_str("{ None }");
     let _ = writeln!(out, "    let tx: Option<uint<8>> = {tx_chain};");
 
     let mut halt_chain = String::new();
     for r in &live {
-        halt_chain.push_str(&format!("if d.{} {{ {}_out.halt }} else ", r.name, r.name));
+        halt_chain.push_str(&format!("if d.{} {{ {}_out.halt }} else ", r.name(), r.name()));
     }
     halt_chain.push_str("{ None }");
     let _ = writeln!(out, "    let halt: Option<uint<8>> = {halt_chain};");
 
     let mut chain = String::new();
     for r in &live {
-        chain.push_str(&format!("if d.{} {{ {}_out.rdata }} else ", r.name, r.name));
+        chain.push_str(&format!("if d.{} {{ {}_out.rdata }} else ", r.name(), r.name()));
     }
     chain.push_str("{ 0 }");
     let _ = writeln!(out, "    let rdata: {} = {chain};", crate::views::word::<M>());

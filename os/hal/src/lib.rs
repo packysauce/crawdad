@@ -14,6 +14,7 @@
 pub enum Need {
     Console,
     Timer,
+    Exit,
 }
 
 /// A device's claim on a [`Need`]. The machine wires by type, never by index:
@@ -28,6 +29,7 @@ pub use clock::{Clock, ClockDomain, Domain, Executor};
 
 pub struct Console;
 pub struct Timer;
+pub struct Exit;
 
 impl Driver for Console {
     const NEED: Need = Need::Console;
@@ -35,6 +37,10 @@ impl Driver for Console {
 
 impl Driver for Timer {
     const NEED: Need = Need::Timer;
+}
+
+impl Driver for Exit {
+    const NEED: Need = Need::Exit;
 }
 
 /// Where a device is and which interrupt it raises.
@@ -67,6 +73,7 @@ impl Bind {
 pub struct Hal {
     console: Bind,
     timer: Bind,
+    exit: Bind,
 }
 
 impl Hal {
@@ -74,6 +81,7 @@ impl Hal {
         Hal {
             console: Bind::EMPTY,
             timer: Bind::EMPTY,
+            exit: Bind::EMPTY,
         }
     }
     /// Bind a region to the device that needs it.
@@ -81,6 +89,7 @@ impl Hal {
         match D::NEED {
             Need::Console => self.console = self.console.at(base),
             Need::Timer => self.timer = self.timer.at(base),
+            Need::Exit => self.exit = self.exit.at(base),
         }
     }
 
@@ -89,6 +98,7 @@ impl Hal {
         match D::NEED {
             Need::Console => self.console = self.console.irq(code),
             Need::Timer => self.timer = self.timer.irq(code),
+            Need::Exit => self.exit = self.exit.irq(code),
         }
     }
 
@@ -100,10 +110,12 @@ impl Hal {
             self.timer.irq.is_some(),
             "the machine has no timer interrupt"
         );
+        assert!(self.exit.base.is_some(), "the machine has no exit");
         Soc {
             console: self.console.base.unwrap(),
             timer: self.timer.base.unwrap(),
             irq_timer: self.timer.irq.unwrap(),
+            exit: self.exit.base.unwrap(),
         }
     }
 }
@@ -120,6 +132,7 @@ pub struct Soc {
     pub console: u32,
     pub timer: u32,
     pub irq_timer: u32,
+    pub exit: u32,
 }
 
 #[cfg(test)]
@@ -131,6 +144,7 @@ mod tests {
         hal.region::<Console>(0x8000_0000);
         hal.region::<Timer>(0x8004_0000);
         hal.irq::<Timer>(7);
+        hal.region::<Exit>(0x8000_1000);
         hal
     };
 
@@ -142,7 +156,8 @@ mod tests {
             Soc {
                 console: 0x8000_0000,
                 timer: 0x8004_0000,
-                irq_timer: 7
+                irq_timer: 7,
+                exit: 0x8000_1000
             }
         );
     }
@@ -159,6 +174,7 @@ mod tests {
         hal.region::<Timer>(0x2000);
         hal.irq::<Timer>(3);
         hal.region::<Console>(0x1000);
+        hal.region::<Exit>(0x3000);
         let platform = hal.seal();
         assert_eq!(platform.console, 0x1000);
         assert_eq!(platform.timer, 0x2000);

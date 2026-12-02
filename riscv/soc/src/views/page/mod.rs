@@ -193,12 +193,12 @@ fn map(report: &Report) -> Node {
                 .class(kind_class(region.kind))
                 .class_if(Class::Dark, region.device.is_none())
                 .attr(Attr::Style, format!("flex-grow:{:.5}", weight / total))
-                .attr(Attr::Name, region.name)
+                .attr(Attr::Name, region.name.clone())
                 .attr(Attr::Title, range(region))
                 .child(
                     Element::new(Tag::Span)
                         .class(Class::BlockName)
-                        .child(region.name),
+                        .child(region.name.clone()),
                 )
                 .child(
                     Element::new(Tag::Span)
@@ -224,7 +224,7 @@ fn row(region: &RegionRow) -> Element {
         .child(
             Element::new(Tag::Span)
                 .class(Class::RowName)
-                .child(region.name),
+                .child(region.name.clone()),
         )
         .child(
             Element::new(Tag::Span)
@@ -260,7 +260,7 @@ fn row(region: &RegionRow) -> Element {
         .class_if(Class::Dark, region.device.is_none())
         // A closed row still says what it is; the app opens one at a time.
         .class(Class::Shut)
-        .attr(Attr::Name, region.name)
+        .attr(Attr::Name, region.name.clone())
         .attr(Attr::TabIndex, "0")
         .child(head)
         .child(body)
@@ -462,7 +462,7 @@ fn address_space(report: &Report) -> Node {
     for region in &report.regions {
         table = table.child(
             Element::new(Tag::TableRow)
-                .child(Element::new(Tag::TableCell).child(region.name))
+                .child(Element::new(Tag::TableCell).child(region.name.clone()))
                 .child(
                     Element::new(Tag::TableCell)
                         .class(Class::Mono)
@@ -504,7 +504,7 @@ fn range(region: &RegionRow) -> String {
 mod tests {
     use super::*;
     use crate::html::to_json;
-    use crate::Crawdad;
+    use crate::Pocket;
 
     fn report() -> Report {
         let facts = Facts::collect(
@@ -513,7 +513,7 @@ mod tests {
                 .nth(2)
                 .unwrap(),
         );
-        Report::of::<Crawdad>(&facts)
+        Report::of::<Pocket>(&facts)
     }
 
     #[test]

@@ -25,7 +25,7 @@ mod views;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use soc::{Crawdad, Invalid, Irq, Layout, Region};
+use soc::{Pocket, Invalid, Irq, Layout, Region};
 
 use soc::facts::Facts;
 
@@ -145,7 +145,7 @@ fn main() -> ExitCode {
             return help();
         }
         if first == "diagram" {
-            let page = diagram::mermaid(&diagram::model::<Crawdad>(&views::all::<Crawdad>()));
+            let page = diagram::mermaid(&diagram::model::<Pocket>(&views::all::<Pocket>()));
             match args.get(1) {
                 Some(path) => {
                     if let Err(e) = std::fs::write(path, page) {
@@ -175,7 +175,7 @@ fn main() -> ExitCode {
     if args.first().map(String::as_str) == Some("platform") {
         let check = args.iter().any(|a| a == "--check");
         let mut stale = 0;
-        for (name, text) in platform::files::<Crawdad>(&platform::CRAWDAD) {
+        for (name, text) in platform::files::<Pocket>(&platform::CRAWDAD) {
             let path = root.join("platform/pocket").join(name);
             if check {
                 if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
@@ -202,7 +202,7 @@ fn main() -> ExitCode {
         let want = args.get(1).map(String::as_str);
         let mut out = String::new();
         for (name, text) in [
-            ("crawdad", diagram::clocks::<Crawdad>()),
+            ("crawdad", diagram::clocks::<Pocket>()),
             ("hifive", diagram::clocks::<soc::Hifive>()),
             ("mos", diagram::clocks::<soc::Mos>()),
         ] {
@@ -257,27 +257,113 @@ fn main() -> ExitCode {
     // `--report` writes only the page that reads the world (the file tree).
     let report_only = named == Some("report") || args.iter().any(|a| a == "--report");
 
-    if let Err(invalid) = soc::check::<Crawdad>() {
-        eprintln!(
-            "machine: {}",
-            describe(invalid, Crawdad::REGIONS, Crawdad::IRQS)
-        );
+    let which = match machine_arg(&args) {
+        Ok(which) => which,
+        Err(e) => {
+            eprintln!("machine: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match which {
+        Which::Pocket => run_machine::<Pocket>(&root, true, check, json, report_only),
+        Which::Hifive => run_machine::<soc::Hifive>(&root, false, check, json, report_only),
+        Which::Mos => run_machine::<soc::Mos>(&root, false, check, json, report_only),
+    }
+}
+
+/// A machine the generator knows, by the name in its `Layout`.
+#[derive(Clone, Copy)]
+enum Which {
+    Pocket,
+    Hifive,
+    Mos,
+}
+
+impl Which {
+    fn parse(name: &str) -> Option<Which> {
+        match name {
+            // `crawdad` is the project; the board is the Pocket.
+            "pocket" | "crawdad" => Some(Which::Pocket),
+            "hifive" => Some(Which::Hifive),
+            "mos" => Some(Which::Mos),
+            _ => None,
+        }
+    }
+}
+
+/// `soc check hifive`, `soc machine mos`, or `--machine <name>`; `pocket` when absent.
+fn machine_arg(args: &[String]) -> Result<Which, String> {
+    let mut want: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--machine" {
+            want = args.get(i + 1).cloned();
+            i += 2;
+            continue;
+        }
+        if let Some(value) = args[i].strip_prefix("--machine=") {
+            want = Some(value.to_string());
+        }
+        i += 1;
+    }
+    if want.is_none() {
+        let named = args.first().map(String::as_str);
+        if matches!(named, Some("machine" | "check" | "json" | "report")) {
+            if let Some(second) = args.get(1) {
+                if !second.starts_with('-') && Which::parse(second).is_some() {
+                    want = Some(second.clone());
+                }
+            }
+        }
+    }
+    match want {
+        None => Ok(Which::Pocket),
+        Some(name) => Which::parse(&name)
+            .ok_or_else(|| format!("unknown machine `{name}` (known: pocket, hifive, mos)")),
+    }
+}
+
+/// Render or check one machine's views. The built machine owns the canonical paths; a sketch
+/// renders into `riscv/build/machines/<name>/`, and `check` there validates the table and proves
+/// every view renders rather than comparing files nobody committed.
+fn run_machine<M: Layout>(
+    root: &Path,
+    canonical: bool,
+    check: bool,
+    json: bool,
+    report_only: bool,
+) -> ExitCode {
+    if let Err(invalid) = soc::check::<M>() {
+        eprintln!("machine: {}", describe(invalid, M::REGIONS, M::IRQS));
         return ExitCode::FAILURE;
     }
 
-    let views = views::all::<Crawdad>();
+    let views = views::all::<M>();
 
     if json {
-        let facts = Facts::collect(&root);
-        print!("{}", soc::json::render::<Crawdad>(&facts));
+        print!("{}", soc::json::render::<M>(&Facts::collect(root)));
         return ExitCode::SUCCESS;
     }
 
+    if check && !canonical {
+        for view in &views {
+            let _ = (view.render)(&Facts::empty());
+        }
+        println!("machine: {} table is valid", M::NAME);
+        return ExitCode::SUCCESS;
+    }
+
+    let out = if canonical {
+        root.to_path_buf()
+    } else {
+        root.join("riscv/build/machines").join(M::NAME)
+    };
+
     // The progress page counts files on disk, so it is regenerated but never compared.
-    let facts = if check && views.iter().all(|v| v.stable) {
+    let facts = if check && views.iter().all(|view| view.stable) {
         Facts::empty()
     } else {
-        Facts::collect(&root)
+        Facts::collect(root)
     };
 
     let mut stale = Vec::new();
@@ -287,7 +373,7 @@ fn main() -> ExitCode {
             continue;
         }
         let rendered = (view.render)(&facts);
-        let path = root.join(view.path);
+        let path = out.join(view.path);
 
         if check {
             if view.stable
@@ -316,14 +402,14 @@ fn main() -> ExitCode {
     }
 
     if stale.is_empty() {
-        let stable = views.iter().filter(|v| v.stable).count();
-        println!("machine: {stable} stable views up to date");
+        let stable = views.iter().filter(|view| view.stable).count();
+        println!("machine: {stable} stable views up to date for {}", M::NAME);
         return ExitCode::SUCCESS;
     }
     for path in &stale {
         eprintln!("stale: {path}");
     }
-    eprintln!("run `make machine` to regenerate");
+    eprintln!("run `soc machine` to regenerate");
     ExitCode::FAILURE
 }
 
@@ -391,7 +477,7 @@ fn describe(bad: Invalid, regions: &[Region], irqs: &[Irq]) -> String {
     }
     if let Some(i) = bad.region {
         let r = regions[i];
-        out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base.get()));
+        out.push_str(&format!(" in region {} at {:#010x}", r.name(), r.base.get()));
     }
     if let Some(i) = bad.irq {
         out.push_str(&format!(" in interrupt {}", irqs[i].name));

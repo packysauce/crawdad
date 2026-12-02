@@ -134,7 +134,7 @@ fn info_txt(p: &Platform) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soc::Crawdad;
+    use soc::Pocket;
 
     fn spade() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -152,7 +152,7 @@ mod tests {
     /// 320x240, and nothing tied the two. Changing one would have left the other lying.
     #[test]
     fn the_platform_video_is_the_video_the_spade_draws() {
-        let Some(v) = <Crawdad as Layout>::VIDEO else {
+        let Some(v) = <Pocket as Layout>::VIDEO else {
             panic!("crawdad draws a picture");
         };
         let src = spade();

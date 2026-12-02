@@ -126,7 +126,7 @@ impl Space {
 
 /// Check the machine this crate ships.
 pub const fn check<M: Layout>() -> Result<(), Invalid> {
-    check_parts(M::REGIONS, M::IRQS, M::CLOCKS, Space::of::<M>())
+    check_parts(M::REGIONS, M::IRQS, M::CLOCKS, Space::of::<M>(), M::BUILDABLE)
 }
 
 pub const fn check_parts(
@@ -134,6 +134,7 @@ pub const fn check_parts(
     irqs: &[Irq],
     clocks: &[&Clock<'static>],
     space: Space,
+    buildable: bool,
 ) -> Result<(), Invalid> {
     if regions.is_empty() {
         return Err(Invalid::whole("no regions"));
@@ -169,10 +170,10 @@ pub const fn check_parts(
         if r.base.get() + r.size as u64 > space.addr_space {
             return Err(Invalid::at_region("ends past the 32-bit address space", i));
         }
-        if !is_ident(r.name) {
+        if !is_ident(r.capability.key) {
             return Err(Invalid::at_region("name is not a lowercase identifier", i));
         }
-        if matches!(r.kind, Kind::Mmio) && r.device.is_none() {
+        if buildable && matches!(r.kind, Kind::Mmio) && r.device.is_none() {
             return Err(Invalid::at_region("an mmio region has no device", i));
         }
         if let Some(path) = r.device {
@@ -224,9 +225,6 @@ pub const fn check_parts(
         let mut k = 0;
         while k < i {
             let other = regions[k];
-            if str_eq(other.name, r.name) {
-                return Err(Invalid::at_region("two regions share a name", i));
-            }
             let (a0, a1) = (other.base.get(), other.base.get() + other.size as u64);
             let (b0, b1) = (r.base.get(), r.base.get() + r.size as u64);
             if a0 < b1 && b0 < a1 {
@@ -408,7 +406,7 @@ const fn is_width(width: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{clock, irq, pin, region, register, Crawdad, Clock, KiB, Layout, Register, Source};
+    use crate::spec::{clock, irq, pin, region, register, Pocket, Clock, KiB, Layout, Register, Source};
 
     const PINNED: Clock<'static> = clock("core", pin("pin", 1));
     const CLOCKS: &[&Clock<'static>] = &[&PINNED];
@@ -422,7 +420,7 @@ mod tests {
         }
         if let Some(i) = bad.region {
             let r = regions[i];
-            out.push_str(&format!(" in region {} at {:#010x}", r.name, r.base.get()));
+            out.push_str(&format!(" in region {} at {:#010x}", r.capability.key, r.base.get()));
         }
         if let Some(i) = bad.irq {
             out.push_str(&format!(" in interrupt {}", irqs[i].name));
@@ -431,28 +429,28 @@ mod tests {
     }
 
     fn why(regions: &[Region], irqs: &[Irq]) -> String {
-        let bad = check_parts(regions, irqs, CLOCKS, Space::of::<Crawdad>()).unwrap_err();
+        let bad = check_parts(regions, irqs, CLOCKS, Space::of::<Pocket>(), false).unwrap_err();
         describe(bad, regions, irqs)
     }
 
     #[test]
     fn the_real_machine_is_valid() {
-        check::<Crawdad>().unwrap_or_else(|bad| {
+        check::<Pocket>().unwrap_or_else(|bad| {
             panic!(
                 "the shipped machine is invalid: {}",
-                describe(bad, Crawdad::REGIONS, Crawdad::IRQS)
+                describe(bad, Pocket::REGIONS, Pocket::IRQS)
             )
         });
-        let names: Vec<&str> = Crawdad::REGIONS.iter().map(|r| r.name).collect();
+        let keys: Vec<&str> = Pocket::REGIONS.iter().map(|r| r.capability.key).collect();
         assert_eq!(
-            names,
-            ["bram", "console", "timer", "exit", "mailbox", "sdram"]
+            keys,
+            ["memory", "console", "timer", "exit", "mailbox", "memory"]
         );
-        assert_eq!(Crawdad::REGIONS[2].registers.len(), 2);
+        assert_eq!(Pocket::REGIONS[2].registers.len(), 2);
         // every mmio region names a device; the ram ones may not
-        for r in Crawdad::REGIONS {
+        for r in Pocket::REGIONS {
             if matches!(r.kind, Kind::Mmio) {
-                assert!(r.device.is_some(), "{} has no device", r.name);
+                assert!(r.device.is_some(), "{} has no device", r.capability.key);
             }
         }
     }
@@ -472,7 +470,7 @@ mod tests {
             region("a").at(0x0000_0000).size(0x1000),
             region("b").at(0x0000_1000).size(0x1000),
         ];
-        assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok());
+        assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
     }
 
     #[test]
@@ -492,7 +490,7 @@ mod tests {
         // base + size == 2^32: the last byte of the address space is inside the region.
         let regions = [region("a").at(0xe000_0000).size(0x2000_0000)];
         assert!(
-            check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok(),
+            check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok(),
             "{}",
             why(&regions, &[])
         );
@@ -534,7 +532,7 @@ mod tests {
         ];
         let regions = [region("a").at(0x0000_0000).size(0x1000).registers(REGS)];
         assert!(
-            check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok(),
+            check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok(),
             "{}",
             why(&regions, &[])
         );
@@ -561,9 +559,9 @@ mod tests {
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
         let space = Space {
             page: 3000,
-            ..Space::of::<Crawdad>()
+            ..Space::of::<Pocket>()
         };
-        let bad = check_parts(&regions, &[], CLOCKS, space).unwrap_err();
+        let bad = check_parts(&regions, &[], CLOCKS, space, false).unwrap_err();
         assert_eq!(bad.align, Some(Align::Page));
     }
 
@@ -572,9 +570,9 @@ mod tests {
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
         let space = Space {
             page: 2,
-            ..Space::of::<Crawdad>()
+            ..Space::of::<Pocket>()
         };
-        let bad = check_parts(&regions, &[], CLOCKS, space).unwrap_err();
+        let bad = check_parts(&regions, &[], CLOCKS, space, false).unwrap_err();
         assert_eq!(bad.align, Some(Align::Page));
     }
 
@@ -595,7 +593,7 @@ mod tests {
             region("a").at(0x0000_0000).size(0x1000),
             region("a").at(0x0000_2000).size(0x1000),
         ];
-        assert!(why(&regions, &[]).contains("share a name"));
+        assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
     }
 
     #[test]
@@ -610,7 +608,8 @@ mod tests {
             .at(0x0000_0000)
             .size(0x1000)
             .kind(Kind::Mmio)];
-        assert!(why(&regions, &[]).contains("no device"));
+        let bad = check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), true).unwrap_err();
+        assert!(bad.what.contains("no device"));
     }
 
     #[test]
@@ -621,7 +620,7 @@ mod tests {
             .kind(Kind::Mmio)
             .device("console")];
         assert!(
-            check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok(),
+            check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok(),
             "a bare name is a path of one"
         );
 
@@ -642,7 +641,7 @@ mod tests {
     #[test]
     fn accepts_a_region_on_a_declared_clock() {
         let regions = [region("a").at(0x0000_0000).size(0x1000).clock("core")];
-        assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Crawdad>()).is_ok());
+        assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
     }
 
     // A tree that is wrong is not checked here any more, because it cannot be written: a derived
@@ -658,7 +657,7 @@ mod tests {
         const B: Clock<'static> = clock("pixel", pin("clk_74a", 12_288_000));
         let clocks = [&A, &B];
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
-        let bad = check_parts(&regions, &[], &clocks, Space::of::<Crawdad>()).unwrap_err();
+        let bad = check_parts(&regions, &[], &clocks, Space::of::<Pocket>(), false).unwrap_err();
         assert!(bad.what.contains("pin"), "{}", bad.what);
     }
 
@@ -678,7 +677,7 @@ mod tests {
         let clocks = [&BASE, &HALF];
         assert_eq!(clocks[1].hz(), 37_125_000);
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
-        assert!(check_parts(&regions, &[], &clocks, Space::of::<Crawdad>()).is_ok());
+        assert!(check_parts(&regions, &[], &clocks, Space::of::<Pocket>(), false).is_ok());
     }
 
     #[test]

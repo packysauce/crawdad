@@ -224,13 +224,13 @@ const STYLE: &str = r#"<style>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soc::spec::Crawdad;
+    use soc::spec::Pocket;
 
     /// Every gate has to say what it cannot see. A row with an empty "blind to" is a row that is
     /// claiming more than it can, and this test is the only thing that stops that.
     #[test]
     fn every_gate_admits_a_blind_spot() {
-        for g in gates::<Crawdad>() {
+        for g in gates::<Pocket>() {
             assert!(!g.blind.trim().is_empty(), "{} claims to see everything", g.name);
             assert!(!g.proves.trim().is_empty(), "{} proves nothing", g.name);
         }
@@ -239,7 +239,7 @@ mod tests {
     /// The counts that the generator owns are the ones the benches will run.
     #[test]
     fn the_counts_are_the_benches() {
-        let all = gates::<Crawdad>();
+        let all = gates::<Pocket>();
         let alu = all.iter().find(|g| g.name == "alu").unwrap();
         assert!(
             alu.cases.starts_with(&format!(

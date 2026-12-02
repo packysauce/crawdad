@@ -7,9 +7,11 @@
 //!
 //! `ram` regions are memory, not devices: the HAL has no opinion about them.
 
-use hal::{Console, Hal, Soc, Timer};
+use crate::cap::Capability;
+use crate::spec::{Console as ConsoleCap, Exit as ExitCap, Timer as TimerCap};
+use hal::{Console, Exit, Hal, Soc, Timer};
 
-use crate::spec::{Crawdad, Layout};
+use crate::spec::{Pocket, Layout};
 use crate::validate::str_eq;
 
 /// Bind every region the kernel needs to the device that needs it.
@@ -24,11 +26,13 @@ pub const fn wire<M: Layout>(hal: &mut Hal) {
     let mut i = 0;
     while i < M::REGIONS.len() {
         let region = M::REGIONS[i];
-        if str_eq(region.name, "console") {
+        if str_eq(region.capability.key, <ConsoleCap as Capability>::KEY) {
             hal.region::<Console>(region.base.word());
-        } else if str_eq(region.name, "timer") {
+        } else if str_eq(region.capability.key, <TimerCap as Capability>::KEY) {
             hal.region::<Timer>(region.base.word());
             hal.irq::<Timer>(irq_code::<M>("timer"));
+        } else if str_eq(region.capability.key, <ExitCap as Capability>::KEY) {
+            hal.region::<Exit>(region.base.word());
         }
         i += 1;
     }
@@ -46,9 +50,9 @@ const fn irq_code<M: Layout>(name: &str) -> u32 {
     panic!("the machine has no interrupt with that name")
 }
 
-impl Crawdad {
+impl Pocket {
     /// Bind every need the kernel has to the region that provides it.
-    pub const fn init(&self, hal: &mut Hal) {
+    pub const fn bind(&self, hal: &mut Hal) {
         wire::<Self>(hal)
     }
 }
@@ -59,7 +63,7 @@ impl Crawdad {
 /// a slot still empty, so a machine that forgets the console does not build.
 pub const READY: Soc = {
     let mut hal = Hal::new();
-    Crawdad.init(&mut hal);
+    Pocket.bind(&mut hal);
     hal.seal()
 };
 
@@ -75,21 +79,24 @@ mod tests {
             Soc {
                 console: 0x8000_0000,
                 timer: 0x8004_0000,
-                irq_timer: 7
+                irq_timer: 7,
+                exit: 0x8000_1000
             }
         );
     }
 
-    /// A second machine, to prove the wiring is a function of the table and not of `Crawdad`.
+    /// A second machine, to prove the wiring is a function of the table and not of `Pocket`.
     struct Tiny;
 
     impl Layout for Tiny {
         const NAME: &'static str = "tiny";
         const DOC: &'static str = "";
         type Shape = crate::Riscv<32>;
+        const TABLE: crate::cap::Table = crate::cap::Table::new();
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
+            region("exit").at(0x3000).size(0x1000).kind(Kind::Mmio),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
@@ -104,7 +111,8 @@ mod tests {
             Soc {
                 console: 0x1000,
                 timer: 0x2000,
-                irq_timer: 2
+                irq_timer: 2,
+                exit: 0x3000
             }
         );
     }
@@ -116,6 +124,7 @@ mod tests {
         const NAME: &'static str = "undriven";
         const DOC: &'static str = "";
         type Shape = crate::Riscv<32>;
+        const TABLE: crate::cap::Table = crate::cap::Table::new();
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
@@ -124,6 +133,7 @@ mod tests {
                 .size(0x1000)
                 .kind(Kind::Mmio)
                 .device("mailbox::mailbox"),
+            region("exit").at(0x4000).size(0x1000).kind(Kind::Mmio),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];

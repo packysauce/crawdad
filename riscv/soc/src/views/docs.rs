@@ -44,7 +44,7 @@ pub fn render<M: Layout>() -> String {
             out,
             "    <tr><td class=\"mono\">{}</td><td class=\"addr\">{}</td><td class=\"addr\">{}</td>\
              <td class=\"addr\">{}</td><td class=\"kind\">{}</td><td>{}</td></tr>",
-            r.name,
+            r.name(),
             hex32(r.base.word()),
             human_size(r.size),
             hex32(r.end().word()),
@@ -66,7 +66,7 @@ pub fn render<M: Layout>() -> String {
             let _ = writeln!(
                 out,
                 "    <tr><th colspan=\"5\" class=\"mono\">{} <span class=\"note\">at {}</span></th></tr>",
-                r.name,
+                r.name(),
                 hex32(r.base.word())
             );
             let _ = writeln!(
@@ -204,7 +204,7 @@ fn diagram<M: Layout>() -> String {
             spine_x + 4
         );
         let _ = writeln!(out, "    <rect x=\"{card_x}\" y=\"{y}\" width=\"{card_w}\" height=\"34\" rx=\"3\" fill=\"#ffffff\" stroke=\"{stroke}\"{dash}/>");
-        let _ = writeln!(out, "    <text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"600\" fill=\"#16181d\">{}</text>", card_x + 12, y + 15, r.name);
+        let _ = writeln!(out, "    <text x=\"{}\" y=\"{}\" font-size=\"12\" font-weight=\"600\" fill=\"#16181d\">{}</text>", card_x + 12, y + 15, r.name());
         let _ = writeln!(
             out,
             "    <text x=\"{}\" y=\"{}\" font-size=\"10\" fill=\"#5b616e\">{} .. {}  ·  {}</text>",
@@ -258,12 +258,12 @@ fn diagram<M: Layout>() -> String {
         );
     }
     // one tick per cluster, labelled with every region that lands on it
-    let mut cluster: Vec<(f64, Vec<&str>)> = Vec::new();
+    let mut cluster: Vec<(f64, Vec<String>)> = Vec::new();
     for r in M::REGIONS {
         let x = at(r.base.word());
         match cluster.last_mut() {
-            Some((last, names)) if (x - *last).abs() < 96.0 => names.push(r.name),
-            _ => cluster.push((x, vec![r.name])),
+            Some((last, names)) if (x - *last).abs() < 96.0 => names.push(r.name()),
+            _ => cluster.push((x, vec![r.name()])),
         }
     }
     for (x, names) in &cluster {
