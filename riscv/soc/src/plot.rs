@@ -112,6 +112,9 @@ pub struct Bar {
     pub start: f64,
     pub end: f64,
     pub label: String,
+    /// What this bar was about — the address a load touched, the edge a poll was on. Shown in a
+    /// tooltip, and as a column when there are few enough bars to read.
+    pub detail: String,
     pub category: Category,
 }
 
@@ -436,9 +439,10 @@ fn timeline_svg(timeline: &Timeline) -> (String, f64) {
             let _ = writeln!(
                 out,
                 "<rect class=\"plot-cell {}\" x=\"{x:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
-                 height=\"{TL_BAR:.1}\" rx=\"2\"><title>{} {:.0}–{:.0}</title></rect>",
+                 height=\"{TL_BAR:.1}\" rx=\"2\"><title>{} {} {:.0}–{:.0}</title></rect>",
                 bar.category.name(),
                 escape(&bar.label),
+                escape(&bar.detail),
                 bar.start,
                 bar.end
             );
@@ -742,6 +746,14 @@ pub fn native(figure: &Figure) -> String {
 
 fn timeline_native(timeline: &Timeline, figure: &Figure, out: &mut String) {
     let spans: usize = timeline.lanes.iter().map(|lane| lane.bars.len()).sum();
+
+    // A handful of spans is one thing that happened, and a chart of it is a chart of one row of
+    // numbers. The widget for that is the list itself: what it was, when it started, how long.
+    if spans <= 6 {
+        timeline_card(timeline, out);
+        return;
+    }
+
     let mut kinds: Vec<&str> = Vec::new();
     for lane in &timeline.lanes {
         for bar in &lane.bars {
@@ -795,6 +807,65 @@ fn timeline_native(timeline: &Timeline, figure: &Figure, out: &mut String) {
             let count = lane.bars.iter().filter(|bar| bar.label == *kind).count();
             out.push_str(&format!("    <Cell>{count}</Cell>\n"));
         }
+        out.push_str("  </Row>\n");
+    }
+    out.push_str("</Table>\n");
+}
+
+/// A run short enough to read as a list: the small widget.
+///
+/// One instruction's fetch and its transactions are three or four bars. Drawn full width they are
+/// a chart of nothing; listed, they are the instruction. This is what keeps a trace in the corner
+/// of a conversation instead of across it.
+fn timeline_card(timeline: &Timeline, out: &mut String) {
+    let mut bars: Vec<(&str, &Bar)> = Vec::new();
+    for lane in &timeline.lanes {
+        for bar in &lane.bars {
+            bars.push((lane.name.as_str(), bar));
+        }
+    }
+    bars.sort_by(|a, b| {
+        a.1.start
+            .partial_cmp(&b.1.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+
+    out.push_str("<Columns>\n");
+    out.push_str(&format!(
+        "  <Metric label=\"spans\" value=\"{}\" />\n",
+        bars.len()
+    ));
+    out.push_str(&format!(
+        "  <Metric label=\"time\" value=\"{:.0} {}\" />\n",
+        timeline.duration, timeline.unit
+    ));
+    if let Some((last, _)) = bars.last() {
+        let _ = last;
+    }
+    out.push_str("</Columns>\n");
+
+    out.push_str("<Table caption=\"what happened, in order\">\n");
+    out.push_str("  <Column>step</Column>\n");
+    out.push_str("  <Column>about</Column>\n");
+    out.push_str("  <Column align=\"end\">took</Column>\n");
+    for (lane, bar) in &bars {
+        // A single-lane trace is grouped by kind, so the lane already says what the bar is.
+        let step = if *lane == bar.label {
+            bar.label.clone()
+        } else {
+            format!("{lane} · {}", bar.label)
+        };
+        out.push_str("  <Row>\n");
+        out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&step)));
+        out.push_str(&format!(
+            "    <Cell>{}</Cell>\n",
+            escape(if bar.detail.is_empty() { "—" } else { &bar.detail })
+        ));
+        out.push_str(&format!(
+            "    <Cell>{:.0} {}</Cell>\n",
+            bar.end - bar.start,
+            timeline.unit
+        ));
         out.push_str("  </Row>\n");
     }
     out.push_str("</Table>\n");

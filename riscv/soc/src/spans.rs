@@ -148,8 +148,9 @@ pub fn figure(trace: &Trace) -> Figure {
                 .map(|event| Bar {
                     start: event.start,
                     end: event.start + event.duration.max(1.0),
-                    // The name is what a bar can hold; the detail goes in the picture's tooltip.
+                    // The name is what a bar can hold; the detail is what it was about.
                     label: event.name.clone(),
+                    detail: event.detail.clone(),
                     category: category(&event.name),
                 })
                 .collect();
@@ -375,20 +376,38 @@ mod tests {
         assert_eq!(task.bars[0].label, "poll");
     }
 
-    /// The chat block is the same census, and it is a *whole* block: a fenced visual with a row
-    /// per lane — an empty table is the failure mode a reader notices first.
+    /// A few spans are a card: one row each, with what the span was about. A chart of three
+    /// numbers is a chart of nothing.
     #[test]
-    fn the_chat_block_has_a_row_per_lane() {
+    fn a_short_trace_is_a_card() {
         let trace = parse(TRACE);
         let block = ui(&trace);
         assert!(block.starts_with("```vscode-ui\n"), "{block}");
         assert!(block.trim_end().ends_with("```"));
+        assert!(block.contains("<Column>about</Column>"), "{block}");
+        assert_eq!(block.matches("<Row>").count(), trace.events.len());
+        assert!(block.contains("<Cell>task 0 · poll</Cell>"), "{block}");
+        assert!(block.contains("<Cell>edge 1</Cell>"), "{block}");
+        assert!(!block.contains("<BarChart"), "three spans is not a chart");
+    }
+
+    /// A run is a chart: a bar per lane, and a row per lane under it.
+    #[test]
+    fn a_long_trace_is_a_chart() {
+        let mut trace = parse(TRACE);
+        for index in 0..5 {
+            trace.events.push(Event {
+                name: "poll".to_string(),
+                detail: format!("edge {index}"),
+                start: 10.0 + index as f64,
+                duration: 2.0,
+                lane: 1,
+            });
+        }
+        let block = ui(&trace);
+        assert!(block.contains("<BarChart title=\"spans per lane\""), "{block}");
+        assert!(block.contains("<Column>lane</Column>"), "{block}");
         assert_eq!(block.matches("<Row>").count(), trace.lanes().len());
-        assert!(block.contains("<Cell>task 0</Cell>"));
-        // `<Columns>` starts with `<Column` too; one aligned column per kind, plus the lane.
-        assert_eq!(block.matches("<Column ").count(), trace.census().len());
-        assert!(block.contains("<Column>lane</Column>"));
-        assert!(block.contains("<Metric label=\"spans\" value=\"3\" />"));
     }
 
     #[test]

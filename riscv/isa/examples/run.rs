@@ -208,10 +208,16 @@ fn main() {
         bus.ram[at..at + 4].copy_from_slice(&bytes);
     }
 
-    // Eight instructions: three that only touch the register file, a store, a load, and no spin —
-    // a spin is what a real program does, and would draw as a bar with no end. The last word is a
-    // padding `addi` so the body is exactly its capacity.
-    for _ in 0..6 {
+    // `--one` steps a single instruction: the trace of one instruction is the small widget, and
+    // a trace of six is a run.
+    let steps = if std::env::args().any(|arg| arg == "--one") {
+        1
+    } else {
+        6
+    };
+    // Six instructions: three that only touch the register file, a store, a load, and no spin — a
+    // spin is what a real program does, and would draw as a bar with no end.
+    for _ in 0..steps {
         match cpu.step(&mut bus) {
             Ok(()) => {}
             Err(trap) => {

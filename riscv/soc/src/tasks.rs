@@ -361,6 +361,12 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
         .map(|path| (*path).clone())
         .unwrap_or_else(|| "riscv/build/trace/scheduler.json".to_string());
 
+    // `--one` is the CPU harness with one step, which is the widget rather than the run: a single
+    // instruction is a card, and six are a chart.
+    if args.iter().any(|arg| arg == "--one") {
+        return one_instruction(root);
+    }
+
     // No path given: record first. A path given: read what is there, because the caller may have
     // a trace from somewhere else entirely — a real run, another machine, a profiler export.
     if positional.is_empty() {
@@ -453,4 +459,46 @@ fn figures(args: &[String]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// `soc spans --one` — one instruction, traced, as the card chat can draw.
+fn one_instruction(root: &Path) -> ExitCode {
+    let recorded = std::process::Command::new("cargo")
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", root.join("riscv/build/isa"))
+        .args([
+            "run",
+            "--quiet",
+            "--features",
+            "trace",
+            "--manifest-path",
+            "riscv/isa/Cargo.toml",
+            "--example",
+            "run",
+            "--",
+            "riscv/build/trace/one.json",
+            "--one",
+        ])
+        .status();
+    match recorded {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            eprintln!("spans: the CPU harness exited with {status}");
+            return ExitCode::FAILURE;
+        }
+        Err(e) => {
+            eprintln!("spans: could not run the CPU harness: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    match std::fs::read_to_string(root.join("riscv/build/trace/one.json")) {
+        Ok(text) => {
+            println!("{}", crate::spans::ui(&crate::spans::parse(&text)));
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("spans: the trace: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }

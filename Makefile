@@ -10,7 +10,7 @@ SHELL := /bin/bash
 # Pins the generator's build out of the tree it writes into.
 SOC := cargo run --quiet --manifest-path riscv/soc/Cargo.toml --
 
-.PHONY: help machine report check json board verify bench lint random tools targets spans kernel isa \
+.PHONY: help machine report check json board verify bench lint random tools targets spans spans1 kernel isa \
 	build sim vsim ui vscode bitstream quartus-image pkg clean
 
 help:          ; @$(SOC) help
@@ -27,6 +27,7 @@ random:        ; @$(SOC) sweep
 tools:         ; @$(SOC) tools
 targets:       ; @$(SOC) targets
 spans:         ; @$(SOC) spans
+spans1:        ; @$(SOC) spans --one
 isa:           ; @$(SOC) verify isa
 build:         ; @$(SOC) build
 sim:           ; @$(SOC) sim
