@@ -68,6 +68,10 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
 /// The kernel image the bram is loaded with. `RUSTFLAGS` carries the linker script, because the
 /// kernel is the one crate here that must land at a fixed address.
 pub fn kernel(root: &Path) -> Result<String> {
+    // The target must state the ISA the core *implements*, not one it declares: `riscv/src/core.spade`
+    // traps `Op::Mul`..`Remu` and every atomic (`illegal: true`), so the machine is RV32I + Zicsr and
+    // there is no `M` here to compile for. `docs/CPU.md:13` ("rv32i + Zicsr + M now") is the claim
+    // that is out of date; this constant is the one that is right.
     const TARGET: &str = "riscv32i-unknown-none-elf";
     let linker = root.join("os/kernel/link.ld");
 

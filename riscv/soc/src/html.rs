@@ -9,7 +9,7 @@
 //!
 //! `class("kind-mmio")` is a magic string: the compiler cannot see it, the stylesheet matches it
 //! by text, and the only thing that catches a typo is a test that reads two files looking for
-//! each other. [`Class`] is the same trick `spec.rs` plays on the machine — write the fact once,
+//! each other. [`Class`] is the same trick `machine.rs` plays on the machine — write the fact once,
 //! let `const` prove it — so a class is a value the compiler checks, and [`Class::ALL`] is what
 //! the stylesheet must cover.
 //!

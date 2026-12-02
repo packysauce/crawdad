@@ -9,7 +9,14 @@ cargo --version
 iverilog -V 2>&1 | head -1 || true
 verilator --version 2>&1 | head -1 || true
 yosys -V 2>&1 | head -1 || true
-qemu-system-riscv32 --version 2>&1 | head -1 || true
+# Four separate binaries, not one: `qemu-system-misc` carries aarch64 and both riscv machines, and
+# x86-64 needs `qemu-system-x86` beside it. Each line reports a version or MISSING and nothing here
+# fails the script — `set -u` and no `-e` is the whole error handling.
+for arch in aarch64 riscv32 riscv64 x86_64; do
+    bin="qemu-system-$arch"
+    ver="$(command -v "$bin" >/dev/null 2>&1 && "$bin" --version 2>/dev/null | head -1)"
+    printf '%-22s %s\n' "$bin" "${ver:-MISSING}"
+done
 swim --version 2>/dev/null || echo "swim: missing"
 pf --version 2>/dev/null | tail -1 || echo "pf: missing"
 

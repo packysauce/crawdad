@@ -273,8 +273,30 @@ assert.ok(
 assert.equal(reports.at(-1).code[0].addrHex, "0x00000004", "the code window starts at the pc");
 
 // Continue to the halt: whatever image is in the RAM runs to its exit device.
+//
+// A continue is *budgeted* — it reports back after `budget` instructions instead of running a
+// program forever — so reaching the end may take more than one, which is exactly what a person
+// pressing Continue twice does. The kernel renders a text screen before it exits, so this is no
+// longer one window: the harness drives until the machine says it left, and says how many
+// windows it took.
 send("continue", { threadId: 1 });
 await response("continue");
+let windows = 1;
+let exit;
+for (;;) {
+  const stopped = await event("stopped");
+  if (stopped.body.reason === "exited") {
+    exit = stopped;
+    break;
+  }
+  // A budgeted continue reports the machine back at the stop it reached; anything other than
+  // "still running" is a failure to explain, and a trap is the one worth naming.
+  assert.notEqual(stopped.body.reason, "exception", "the image trapped instead of exiting");
+  windows += 1;
+  assert.ok(windows < 100, "the image never reached its exit device");
+  send("continue", { threadId: 1 });
+  await response("continue");
+}
 // The program's console writes come out as output, and the halt is an exit with a code.
 const printed = await expect(
   (m) => m.event === "output" && m.body.category === "stdout" && m.body.output.length > 0,
@@ -282,7 +304,6 @@ const printed = await expect(
 );
 const exited = await event("exited");
 assert.equal(exited.body.exitCode, 0);
-const exit = await event("stopped");
 assert.equal(exit.body.reason, "exited");
 const final = reports.at(-1);
 // The console the debugger printed is the console the machine holds — one fact, two views.

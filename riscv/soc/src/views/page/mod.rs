@@ -8,7 +8,7 @@
 //! This is a *document* seam, and it is worth saying what it is not. The other two renderers do
 //! not walk this tree and should not: `sim/ui` reads [`crate::Report`] and draws gpui elements, and
 //! the Spade views render tables (`views/isa.rs`, `alu.rs`, `exec.rs`) straight to text. What all
-//! of them share is `spec.rs` / [`Facts`] and the [`crate::views::View`] registry — the tree is
+//! of them share is `machine.rs` / [`Facts`] and the [`crate::views::View`] registry — the tree is
 //! only what a document or a DOM can use.
 //!
 //! # The contract, for the next person writing a section
@@ -23,7 +23,7 @@
 
 use crate::facts::Facts;
 use crate::report::{mhz, size, RegionRow, Report};
-use crate::{Kind, Layout};
+use crate::{Board, Kind};
 
 use crate::html::{to_html, Attr, Class, Element, Node, Tag};
 use crate::html::hex32;
@@ -78,7 +78,7 @@ pub fn tree(report: &Report) -> Node {
 }
 
 /// The published document: the palette, the stylesheet, and the tree.
-pub fn render<M: Layout>(facts: &Facts) -> String {
+pub fn render<M: Board>(facts: &Facts) -> String {
     let report = Report::of::<M>(facts);
     let mut out = String::from("<style>\n");
     out.push_str(&stylesheet());

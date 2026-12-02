@@ -1,6 +1,6 @@
 //! What a machine has to satisfy before anything is generated from it.
 //!
-//! [`check`] is a `const fn`, so the table in `spec.rs` is verified by the compiler: a
+//! [`check`] is a `const fn`, so the table in `machine.rs` is verified by the compiler: a
 //! machine that cannot exist does not build. The same function backs `machine --check`,
 //! which can name the offending region — something the const evaluator cannot do, because
 //! it cannot format.
@@ -8,7 +8,7 @@
 //! The numbers a check measures against are the machine's own, read through [`Space`], so a
 //! check and the machine it checks cannot disagree about how wide a word is.
 
-use crate::spec::{fetch, lanes, space, Clock, Irq, Kind, Layout, Region, Source};
+use crate::machine::{fetch, lanes, space, Board, Clock, Irq, Kind, Machine, Region, Source};
 
 /// One of the four alignments a machine has at once, named so a message can say which one.
 ///
@@ -113,7 +113,7 @@ pub struct Space {
 
 impl Space {
     /// The numbers a machine derives, read from the machine.
-    pub const fn of<M: Layout>() -> Space {
+    pub const fn of<M: Machine>() -> Space {
         Space {
             xlen: M::XLEN,
             lanes: lanes::<M>(),
@@ -125,7 +125,7 @@ impl Space {
 }
 
 /// Check the machine this crate ships.
-pub const fn check<M: Layout>() -> Result<(), Invalid> {
+pub const fn check<M: Board>() -> Result<(), Invalid> {
     check_parts(M::REGIONS, M::IRQS, M::CLOCKS, Space::of::<M>(), M::BUILDABLE)
 }
 
@@ -406,7 +406,7 @@ const fn is_width(width: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{clock, irq, pin, region, register, Pocket, Clock, KiB, Layout, Register, Source};
+    use crate::machine::{clock, irq, pin, region, register, Clock, KiB, Pocket, Register, Source};
 
     const PINNED: Clock<'static> = clock("core", pin("pin", 1));
     const CLOCKS: &[&Clock<'static>] = &[&PINNED];

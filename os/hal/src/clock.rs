@@ -64,7 +64,7 @@ impl<'a> Domain<'a> {
     /// What it cannot do is tell two clocks apart *at compile time*: a domain carries the lifetime
     /// of the clock it branched from, and two clocks alive at once have the same lifetime. Making
     /// a cross-clock await a type error needs clocks to be types rather than the table of names in
-    /// `spec.rs` — data cannot do it.
+    /// `machine.rs` — data cannot do it.
     pub fn block_on<F: core::future::Future>(&self, future: F) -> (F::Output, u64) {
         match self.block_on_within(future, u64::MAX) {
             Ok(done) => done,

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use crawdad_ui::workbench::Workbench;
 use gpui::{px, size, AppContext};
-use soc::{Crawdad, Layout};
+use soc::{Board, Built};
 
 fn main() {
     it_renders_to_pixels();
@@ -93,7 +93,7 @@ fn it_renders_to_pixels() {
     );
 
     // The page is generated from the table, so the table's own claims are the assertion.
-    let regions = Crawdad::REGIONS.len();
+    let regions = Built::REGIONS.len();
     assert!(
         regions >= 6,
         "expected the machine's regions, got {regions}"
@@ -112,7 +112,7 @@ fn it_renders_to_pixels() {
 fn the_report_renders_to_pixels() {
     let mut cx = context();
     let facts = soc::facts::Facts::collect(&repo_root());
-    let report = soc::Report::of::<soc::Crawdad>(&facts);
+    let report = soc::Report::of::<soc::Built>(&facts);
     let regions = report.regions.len();
     let clocks = report.clocks.len();
 
@@ -159,7 +159,7 @@ fn repo_root() -> std::path::PathBuf {
 /// them expanded, and measurably more ink on the page.
 fn an_open_region_paints_more_than_a_closed_one() {
     let facts = soc::facts::Facts::collect(&repo_root());
-    let report = soc::Report::of::<soc::Crawdad>(&facts);
+    let report = soc::Report::of::<soc::Built>(&facts);
     let open = report
         .regions
         .iter()

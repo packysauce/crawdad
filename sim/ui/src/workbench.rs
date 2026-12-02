@@ -5,7 +5,7 @@
 //! Controls step and reset the machine — a debugger's first verbs, not a toy's.
 
 use gpui::{div, prelude::*, px, Context, Div, Render, SharedString, Window};
-use soc::{Crawdad, Kind, Layout};
+use soc::{Board, Built, Kind};
 
 use crate::model::{Snapshot, Stub, Target};
 use crate::theme::Tokens;
@@ -161,7 +161,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
             .child(controls);
 
         let mut map = div().flex().flex_col().gap_1();
-        for region in Crawdad::REGIONS {
+        for region in Built::REGIONS {
             let kind = match region.kind {
                 Kind::Ram => "ram",
                 Kind::Mmio => "mmio",
@@ -172,7 +172,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
             };
             map = map.child(chip(
                 &t,
-                format!("{kind} · {}", region.name),
+                format!("{kind} · {}", region.name()),
                 name,
                 region.device.is_some(),
             ));
@@ -207,7 +207,7 @@ impl<M: Target + 'static> Render for Workbench<M> {
             .child(
                 div()
                     .text_2xl()
-                    .child(format!("{} · SoC workbench", Crawdad::NAME)),
+                    .child(format!("{} · SoC workbench", Built::NAME)),
             )
             .child(panel(&t, "status", status))
             .child(

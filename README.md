@@ -112,8 +112,9 @@ docker run --rm -v "$PWD:/workspace" -w /workspace crawdad-dev bash -lc "make ve
 built with `docker build -f .devcontainer/Dockerfile -t crawdad-dev .` — or open the folder in VS
 Code and let the devcontainer do it.
 
-The SoC is a type in `riscv/soc/src/spec.rs` — `struct Crawdad`, implementing a
-`Machine` trait of associated consts, each entry built by a `const fn`. It is all checked at
+The SoC is a type in `riscv/soc/src/machine.rs` — `struct Pocket`, implementing a `Machine`
+trait of associated consts (what is cast) and a `Board` one (where it landed), each entry built by
+a `const fn`. It is all checked at
 compile time: a region that overlaps, a size that is not a power of two, or a base that is
 not aligned does not build. `make machine` regenerates its seventeen stable views — the Spade bus and
 devices, the ISA decoder and its vectors, the kernel's constants, the manual, and the pages — and

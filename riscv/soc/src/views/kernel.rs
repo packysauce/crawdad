@@ -4,9 +4,9 @@
 use std::fmt::Write as _;
 
 use crate::views::{banner, rust_hex, upper};
-use soc::Layout;
+use soc::Board;
 
-pub fn render<M: Layout>() -> String {
+pub fn render<M: Board>() -> String {
     let mut out = String::new();
     banner::<M>(&mut out, "//");
     out.push('\n');

@@ -11,7 +11,7 @@
 use std::fmt::Write as _;
 
 use isa::{Alu, AluImm, Instr, Op, Simm, UImm, Upper, Xreg, RV32IM};
-use soc::Layout;
+use soc::Machine;
 
 use super::isa::variant;
 use crate::emit::Spade;
@@ -67,7 +67,7 @@ fn effect(op: Op) -> String {
 }
 
 /// The unit, as Spade.
-pub fn spade<M: Layout>() -> String {
+pub fn spade<M: Machine>() -> String {
     let mut s = Spade::new(
         "riscv/isa/src/lib.rs",
         &[
@@ -128,7 +128,7 @@ pub fn spade<M: Layout>() -> String {
 }
 
 /// A row of a table this view does not render. The emitters render the machine the table in
-/// `spec.rs` describes; a row from a wider ISA reaching here means the view was pointed at the
+/// `machine.rs` describes; a row from a wider ISA reaching here means the view was pointed at the
 /// wrong table, and a panic names it.
 fn not_this_machine(name: &str) -> Alu {
     panic!("{name} is an RV64 form and this view renders RV32IM")

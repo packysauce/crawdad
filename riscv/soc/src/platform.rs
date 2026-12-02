@@ -6,7 +6,7 @@
 //! counters in `main.spade`, with nothing tying them.
 //!
 //! So: one model, rendered to eight files. What is *not* here is anything derivable from the
-//! table — the resolution comes from `Layout::VIDEO`, the data slots will come from `REGIONS`
+//! table — the resolution comes from `Machine::VIDEO`, the data slots will come from `REGIONS`
 //! when there are any. What is here is the packaging: the words a human reads in the core list.
 //!
 //! **None of it is checked in.** These are build outputs, like the bitstream they sit beside:
@@ -16,7 +16,7 @@
 
 use std::fmt::Write as _;
 
-use soc::Layout;
+use soc::Machine;
 
 /// The format every one of these files carries. One constant, seven files: it is a wire version,
 /// not a fact about this machine, and it should not be retyped.
@@ -47,7 +47,7 @@ pub const CRAWDAD: Platform = Platform {
 };
 
 /// The seven files, as (path, contents). The caller writes them; nothing here touches the disk.
-pub fn files<M: Layout>(p: &Platform) -> Vec<(&'static str, String)> {
+pub fn files<M: Machine>(p: &Platform) -> Vec<(&'static str, String)> {
     vec![
         ("core.json", core_json::<M>(p)),
         ("video.json", video_json::<M>()),
@@ -71,7 +71,7 @@ fn empty(section: &str, body: &str) -> String {
     )
 }
 
-fn core_json<M: Layout>(p: &Platform) -> String {
+fn core_json<M: Machine>(p: &Platform) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "{{");
     let _ = writeln!(out, "    \"core\": {{");
@@ -113,7 +113,7 @@ fn core_json<M: Layout>(p: &Platform) -> String {
     out
 }
 
-fn video_json<M: Layout>() -> String {
+fn video_json<M: Machine>() -> String {
     match M::VIDEO {
         None => "{\n    \"video\": {\n        \"magic\": \"APF_VER_1\",\n        \"scaler_modes\": []\n    }\n}\n".to_string(),
         Some(v) => format!(
@@ -134,7 +134,7 @@ fn info_txt(p: &Platform) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use soc::Pocket;
+    use soc::{Machine, Pocket};
 
     fn spade() -> String {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -152,7 +152,7 @@ mod tests {
     /// 320x240, and nothing tied the two. Changing one would have left the other lying.
     #[test]
     fn the_platform_video_is_the_video_the_spade_draws() {
-        let Some(v) = <Pocket as Layout>::VIDEO else {
+        let Some(v) = <Pocket as Machine>::VIDEO else {
             panic!("crawdad draws a picture");
         };
         let src = spade();

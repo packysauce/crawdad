@@ -1,4 +1,4 @@
-// Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit.
+// Generated from riscv/soc/src/machine.rs by the `machine` crate — do not edit.
 //
 // A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, no
 // memory management: the kernel is trusted and so is everything it runs.

@@ -10,7 +10,7 @@
 
 ## Project
 
-- Code generation is Rust: the SoC lives in `riscv/soc/src/spec.rs` as const data and
+- Code generation is Rust: the SoC lives in `riscv/soc/src/machine.rs` as const data and
   the views emit Spade, Rust constants and docs. No Python for code generation.
 - Compiler-guided development: declare what should exist, then follow the errors. A red build
   is a to-do list, and every error should name the next file or field.
@@ -56,9 +56,9 @@
 ## Two lanes
 
 - **Core lane** owns behaviour: `riscv/src/machine/*.spade`, `riscv/src/cpu.spade`, `os/`,
-  and `spec.rs` as the data.
+  and `machine.rs` as the data.
 - **Docs lane** owns presentation: `html.rs`, `views/page/*`, `docs/*.html`.
-- They meet at `spec.rs`: a region or field added there becomes a card on the map for free.
+- They meet at `machine.rs`: a region or field added there becomes a card on the map for free.
 - The docs lane may only render what the table or `facts.rs` knows — never a hand-typed number.
 - `make machine` writes the table's views; `make report` writes only the page that counts
   files on disk, so core work does not drag that churn into every commit.

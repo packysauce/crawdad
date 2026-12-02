@@ -6163,6 +6163,16 @@ version = "0.1.0"
 dependencies = [
  "hal",
  "isa",
+ "soc-macros",
+]
+
+[[package]]
+name = "soc-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

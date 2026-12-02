@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 
 use isa::word::{Arena, Sym};
 use isa::{Alu, Op, RV32IM};
-use soc::Layout;
+use soc::Machine;
 
 use crate::emit::Spade;
 use crate::expr as spade_expr;
@@ -36,7 +36,7 @@ pub fn members() -> Vec<Alu> {
 }
 
 /// The ALU, as Spade.
-pub fn spade<M: Layout>() -> String {
+pub fn spade<M: Machine>() -> String {
     let mut s = Spade::new(
         "riscv/isa/src/lib.rs",
         &[

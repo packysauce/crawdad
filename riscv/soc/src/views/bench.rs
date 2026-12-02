@@ -6,13 +6,13 @@
 
 use std::fmt::Write as _;
 
-use soc::{bus_bits, Field, Layout, DEVICE_OUT};
+use soc::{bus_bits, Board, Field, DEVICE_OUT};
 
-pub fn render<M: Layout>() -> String {
+pub fn render<M: Board>() -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "// Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit."
+        "// Generated from riscv/soc/src/machine.rs by the `machine` crate — do not edit."
     );
     let _ = writeln!(out, "//");
     let _ = writeln!(

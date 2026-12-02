@@ -1,0 +1,20 @@
+# One toolchain, so a build is the same on three boxes: the host, the container and CI. Without
+# this, `make verify` depends on whichever `rustc` was first on someone's PATH, and a green run on
+# one machine means nothing on another.
+#
+# `stable` is deliberate: the kernel is the crate that must stay buildable on released Rust, and
+# this file is where the six bare-metal targets are named once so `rustup` fetches them with the
+# compiler instead of at the first `cargo build --target`. A nightly is pinned later, per crate and
+# only for the test tooling; nothing reachable from the kernel may need it.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["rustfmt", "clippy", "llvm-tools-preview"]
+targets = [
+    "riscv32i-unknown-none-elf",
+    "riscv32im-unknown-none-elf",
+    "riscv32imac-unknown-none-elf",
+    "riscv64gc-unknown-none-elf",
+    "x86_64-unknown-none",
+    "aarch64-unknown-none-softfloat",
+]

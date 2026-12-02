@@ -13,10 +13,10 @@ use crate::facts::Facts;
 use crate::html::{hex32, tree_to_json, Json};
 use crate::page;
 use crate::report::{mhz, size};
-use crate::{ClockRow, Layout, RegionRow, Report};
+use crate::{Board, ClockRow, RegionRow, Report};
 
 /// The document a webview renderer reads.
-pub fn render<M: Layout>(facts: &Facts) -> String {
+pub fn render<M: Board>(facts: &Facts) -> String {
     let report = Report::of::<M>(facts);
 
     Json::object(vec![

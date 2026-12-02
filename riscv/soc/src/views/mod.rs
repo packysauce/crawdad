@@ -5,7 +5,7 @@
 //! table alone, which is what `machine --check` compares; the progress page counts files and
 //! the file tree, so it is regenerated rather than verified.
 
-use soc::{Layout, Shape};
+use soc::{Board, Machine, Shape};
 
 use soc::facts::Facts;
 use soc::page;
@@ -32,7 +32,7 @@ pub struct View {
     pub stable: bool,
 }
 
-pub fn all<M: Layout>() -> [View; 19] {
+pub fn all<M: Board>() -> [View; 19] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -135,12 +135,12 @@ pub fn all<M: Layout>() -> [View; 19] {
 /// How this machine spells its word in Spade: `uint<32>` here, `uint<64>` the day the table
 /// says so. Asked of the type, so the width the RTL is built at and the width the table states
 /// cannot drift apart.
-pub fn word<M: Layout>() -> String {
+pub fn word<M: Machine>() -> String {
     format!("uint<{}>", M::Shape::WORD)
 }
 
 /// How this machine spells an address in Spade.
-pub fn addr<M: Layout>() -> String {
+pub fn addr<M: Machine>() -> String {
     format!("uint<{}>", M::Shape::ADDR)
 }
 
@@ -158,11 +158,11 @@ pub fn upper(name: &str) -> String {
 }
 
 /// The "generated, do not edit" banner, with the machine's own description wrapped.
-pub fn banner<M: Layout>(out: &mut String, comment: &str) {
+pub fn banner<M: Board>(out: &mut String, comment: &str) {
     use std::fmt::Write as _;
     let _ = writeln!(
         out,
-        "{comment} Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit."
+        "{comment} Generated from riscv/soc/src/machine.rs by the `machine` crate — do not edit."
     );
     let _ = writeln!(out, "{comment}");
     for line in wrap(M::DOC, 88) {
@@ -193,12 +193,12 @@ mod tests {
     use super::*;
     use soc::facts::Facts;
 
-    /// Every view renders for every layout.
+    /// Every view renders for every board.
     ///
     /// This is the whole claim of the table being generic: a second platform is a second impl,
     /// not a second generator. What it does *not* prove is that the rendering is *right* for
     /// that platform — the hifive page is a sketch — only that nothing assumed `Pocket`'s shape.
-    fn render_all<M: Layout>() -> Vec<(&'static str, usize)> {
+    fn render_all<M: Board>() -> Vec<(&'static str, usize)> {
         all::<M>()
             .iter()
             .map(|view| (view.path, (view.render)(&Facts::empty()).len()))
@@ -206,9 +206,9 @@ mod tests {
     }
 
     #[test]
-    fn every_layout_renders_every_view() {
-        let ours = render_all::<soc::spec::Pocket>();
-        let theirs = render_all::<soc::spec::Hifive>();
+    fn every_board_renders_every_view() {
+        let ours = render_all::<soc::machine::Pocket>();
+        let theirs = render_all::<soc::machine::Hifive>();
         assert_eq!(
             ours.len(),
             theirs.len(),

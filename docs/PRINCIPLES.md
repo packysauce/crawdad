@@ -92,8 +92,8 @@ An address, an encoding, a device is written **once**. Everything else is a rend
 ## 8. The seam is the design
 
 - `riscv/isa` is a declaration; `riscv/soc` renders it. `os/hal` is the seam the kernel compiles
-  against. `spec.rs` is the single point where core and docs meet.
-- Two lanes: **behaviour** (`*.spade`, `os/`, `spec.rs` as data) and **presentation**
+  against. `machine.rs` is the single point where core and docs meet.
+- Two lanes: **behaviour** (`*.spade`, `os/`, `machine.rs` as data) and **presentation**
   (`views/`, `html.rs`, `docs/`). They touch only at the table, which is why a region added there
   becomes a card on the map for free.
 - The docs lane may only render what the table or the facts module knows. A hand-typed number in a

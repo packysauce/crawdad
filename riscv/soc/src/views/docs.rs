@@ -3,9 +3,9 @@
 use std::fmt::Write as _;
 
 use crate::views::hex32;
-use soc::{Layout, Region};
+use soc::{Board, Region};
 
-pub fn render<M: Layout>() -> String {
+pub fn render<M: Board>() -> String {
     let mut out = String::new();
     out.push_str(STYLE);
     out.push('\n');
@@ -18,7 +18,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:14px\">");
     let _ = writeln!(
         out,
-        "    Generated from <span class=\"mono\">riscv/soc/src/spec.rs</span> by the"
+        "    Generated from <span class=\"mono\">riscv/soc/src/machine.rs</span> by the"
     );
     let _ = writeln!(
         out,
@@ -149,7 +149,7 @@ const STYLE: &str = "<style>
 ///
 /// Every number in it comes from the table, so the picture cannot be a lie — and the
 /// picture is the fastest way to see that a region has no device yet.
-fn diagram<M: Layout>() -> String {
+fn diagram<M: Board>() -> String {
     use std::fmt::Write as _;
 
     let rows = M::REGIONS.len();

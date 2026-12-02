@@ -10,12 +10,12 @@
 //! console has no way to be read at all.
 
 use crate::cap::Capability;
-use crate::spec::{
+use crate::machine::{
     Console as ConsoleCap, Exit as ExitCap, Framebuffer as FramebufferCap, Timer as TimerCap,
 };
 use hal::{Console, Exit, Hal, Screen, Soc, Timer};
 
-use crate::spec::{Pocket, Layout};
+use crate::machine::{Board, Pocket};
 use crate::validate::str_eq;
 
 /// Bind every region the kernel needs to the device that needs it.
@@ -26,7 +26,7 @@ use crate::validate::str_eq;
 /// table refuses an mmio region without one. `wire` says what the *kernel* asks for: a
 /// machine may offer a mailbox the kernel does not use yet, and that is not an error.
 /// `Hal::seal` is what catches a needed device going unbound.
-pub const fn wire<M: Layout>(hal: &mut Hal) {
+pub const fn wire<M: Board>(hal: &mut Hal) {
     let mut i = 0;
     while i < M::REGIONS.len() {
         let region = M::REGIONS[i];
@@ -51,7 +51,7 @@ pub const fn wire<M: Layout>(hal: &mut Hal) {
 }
 
 /// Code of the interrupt called `name`.
-const fn irq_code<M: Layout>(name: &str) -> u32 {
+const fn irq_code<M: Board>(name: &str) -> u32 {
     let mut i = 0;
     while i < M::IRQS.len() {
         if str_eq(M::IRQS[i].name, name) {
@@ -82,7 +82,7 @@ pub const READY: Soc = {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::spec::{irq, region, Clock, Irq, Kind, Region};
+    use crate::machine::{irq, region, Clock, Irq, Kind, Machine, Region};
 
     #[test]
     fn the_platform_matches_the_table() {
@@ -101,10 +101,13 @@ mod tests {
     /// A second machine, to prove the wiring is a function of the table and not of `Pocket`.
     struct Tiny;
 
-    impl Layout for Tiny {
+    impl Machine for Tiny {
+        type Shape = crate::Riscv<32>;
+    }
+
+    impl Board for Tiny {
         const NAME: &'static str = "tiny";
         const DOC: &'static str = "";
-        type Shape = crate::Riscv<32>;
         const TABLE: crate::cap::Table = crate::cap::Table::new();
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
@@ -135,10 +138,13 @@ mod tests {
     /// ...and a device the wiring has never heard of does not.
     struct Undriven;
 
-    impl Layout for Undriven {
+    impl Machine for Undriven {
+        type Shape = crate::Riscv<32>;
+    }
+
+    impl Board for Undriven {
         const NAME: &'static str = "undriven";
         const DOC: &'static str = "";
-        type Shape = crate::Riscv<32>;
         const TABLE: crate::cap::Table = crate::cap::Table::new();
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
