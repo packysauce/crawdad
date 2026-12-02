@@ -418,6 +418,11 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
         println!("{}", crate::spans::ui(&trace));
         return ExitCode::SUCCESS;
     }
+    // The model, for a renderer that is not this one.
+    if args.iter().any(|arg| arg == "--json") {
+        println!("{}", json(&[crate::spans::figure(&trace)]));
+        return ExitCode::SUCCESS;
+    }
     // The bus lines, for a surface that wants an analyser rather than a schedule.
     if args.iter().any(|arg| arg == "--wave") {
         // With an output path, the picture; without one, the card.
@@ -473,13 +478,32 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
 /// one. Same models in every case: a picture shown in a conversation is the picture on the page.
 fn figures(args: &[String]) -> ExitCode {
     let mermaid = args.iter().any(|arg| arg == "--mermaid");
-    for figure in crate::views::docs::figures::<soc::Built>() {
+    let figures = crate::views::docs::figures::<soc::Built>();
+    if args.iter().any(|arg| arg == "--json") {
+        println!("{}", json(&figures));
+        return ExitCode::SUCCESS;
+    }
+    for figure in figures {
         match (mermaid, soc::plot::mermaid(&figure)) {
             (true, Some(text)) => println!("```mermaid\n{text}```"),
             _ => println!("{}", soc::plot::native(&figure)),
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Figures as the model, for a renderer that is not this one: the canvas draws these, so a picture
+/// in a panel is the same picture as on a page.
+pub fn json(figures: &[soc::plot::Figure]) -> String {
+    let mut out = String::from("{\"figures\":[");
+    for (index, figure) in figures.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str(&soc::plot::to_json(figure).render());
+    }
+    out.push_str("]}");
+    out
 }
 
 /// `soc spans --one` — one instruction, traced, as the card chat can draw.
@@ -540,6 +564,10 @@ fn floor(args: &[String], root: &Path) -> ExitCode {
     };
     let placement = crate::floor::parse(&text);
     let figure = crate::floor::figure(&placement);
+    if args.iter().any(|arg| arg == "--json") {
+        println!("{}", json(&[figure]));
+        return ExitCode::SUCCESS;
+    }
     if args.iter().any(|arg| arg == "--ui") {
         println!("{}", soc::plot::native(&figure));
         return ExitCode::SUCCESS;

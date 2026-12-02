@@ -1,0 +1,42 @@
+{
+	"version": 1,
+	"initialization": "module",
+	"canvases": [
+		{
+			"id": "crawdad-silicon",
+			"displayName": "Crawdad Silicon",
+			"description": "Draws the crawdad figure IR: floorplan, timeline, wave, bus, bitfield, strip.",
+			"actions": [
+				{
+					"name": "load",
+					"description": "Replace the figures the canvas is showing, from soc's JSON.",
+					"inputSchema": {
+						"type": "object",
+						"properties": {
+							"figures": {
+								"type": "array",
+								"items": {
+									"type": "object"
+								}
+							}
+						},
+						"required": [
+							"figures"
+						]
+					}
+				}
+			],
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"figures": {
+						"type": "array",
+						"items": {
+							"type": "object"
+						}
+					}
+				}
+			}
+		}
+	]
+}
