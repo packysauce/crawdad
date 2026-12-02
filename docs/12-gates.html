@@ -1,24 +1,278 @@
 <style>
-  #gt { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
-        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); }
-  #gt { font-size: 13px; line-height: 1.5; color: var(--F); }
-  #gt .hd { font-weight: 600; margin-bottom: 2px; }
-  #gt .note { color: var(--M); font-size: 12px; }
-  #gt .mono, #gt .cmd, #gt .cases { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  #gt table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
-  #gt th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase;
-           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B);
-           padding: 4px 12px 4px 0; }
-  #gt td { border-bottom: 1px solid var(--B); padding: 6px 12px 6px 0; vertical-align: top; }
+:root {
+  --surface: var(--vscode-editor-background, #f4f5f7);
+  --raised: var(--vscode-editorWidget-background, #ffffff);
+  --border: var(--vscode-panel-border, #d3d6dd);
+  --accent: var(--vscode-focusBorder, #b4531f);
+  --text: var(--vscode-editor-foreground, #16181d);
+  --text-muted: var(--vscode-descriptionForeground, #5b616e);
+  --well: var(--vscode-textCodeBlock-background, #1d1f23);
+  --well-text: var(--vscode-editor-foreground, #d8dbe2);
+  --cat-1: var(--vscode-charts-orange, #b4531f);
+  --cat-2: var(--vscode-charts-blue, #3f6aa8);
+  --cat-3: var(--vscode-charts-green, #2f7d57);
+  --cat-4: var(--vscode-charts-purple, #7a5ea8);
+  --cat-5: var(--vscode-charts-yellow, #a06a1f);
+}
+/* A picture's rules, next to the model that emits the classes `soc::plot` names. Every page that draws a figure includes this file, so a plot looks the same in the document, in the webview and in any pane that borrows the vocabulary. No colour literal: a cell is a category slot tinted the way the page tints its cards. */
+
+/* Pictures. One vocabulary, one palette: a cell is tinted the way a card is and stroked from the
+ * same category slot, so an SVG and a div are the same page. A plot names no colour. */
+.figure {
+  margin: 12px 0 2px;
+}
+
+.figure-title {
+  display: block;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.plot {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  overflow: visible;
+  margin-top: 2px;
+}
+
+.plot-well {
+  fill: var(--raised);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.plot-cell {
+  fill: color-mix(in srgb, var(--border) 26%, var(--surface));
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+
+/* A card nothing answers yet: the frame is there, the wire is missing, and the dash says so. */
+.plot-cell.plot-waiting {
+  fill: var(--raised);
+  stroke: var(--border);
+  stroke-dasharray: 4 3;
+}
+
+.plot-frame {
+  fill: var(--surface);
+  stroke: var(--border);
+}
+
+.plot-master {
+  fill: var(--raised);
+  stroke: var(--text-muted);
+}
+
+.plot-spine {
+  fill: var(--border);
+  stroke: var(--accent);
+  stroke-opacity: 0.35;
+}
+
+.plot-wire {
+  stroke: var(--text-muted);
+  stroke-opacity: 0.6;
+}
+
+.plot-dot {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+/* Text in a bus picture is anchored by its class, because a class beats an attribute: a shared
+ * `plot-bits` with `text-anchor: middle` silently moved every label to the card's centre. */
+.plot-master-name {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.plot-master-note {
+  fill: var(--text-muted);
+  font-size: 9px;
+  text-anchor: middle;
+}
+
+.plot-spine-label {
+  fill: var(--text-muted);
+  font-size: 9px;
+  text-anchor: middle;
+}
+
+.plot-card-name {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-anchor: start;
+}
+
+.plot-card-detail,
+.plot-card-tag,
+.plot-card-driver {
+  fill: var(--text-muted);
+  font-size: 10px;
+}
+
+.plot-card-detail {
+  text-anchor: start;
+}
+
+.plot-card-tag,
+.plot-card-driver {
+  text-anchor: end;
+}
+
+.plot-cell.cat-1 {
+  fill: color-mix(in srgb, var(--cat-1) 22%, var(--surface));
+  stroke: var(--cat-1);
+}
+
+.plot-cell.cat-2 {
+  fill: color-mix(in srgb, var(--cat-2) 22%, var(--surface));
+  stroke: var(--cat-2);
+}
+
+.plot-cell.cat-3 {
+  fill: color-mix(in srgb, var(--cat-3) 22%, var(--surface));
+  stroke: var(--cat-3);
+}
+
+.plot-cell.cat-4 {
+  fill: color-mix(in srgb, var(--cat-4) 22%, var(--surface));
+  stroke: var(--cat-4);
+}
+
+.plot-cell.cat-5 {
+  fill: color-mix(in srgb, var(--cat-5) 22%, var(--surface));
+  stroke: var(--cat-5);
+}
+
+.plot-value {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.plot-bits,
+.plot-tick {
+  fill: var(--text-muted);
+  font-size: 10px;
+  font-feature-settings: "tnum";
+  text-anchor: middle;
+}
+
+.plot-bits {
+  font-size: 9.5px;
+}
+
+/* Where a tick's text sits is a class, because the shared rule's `text-anchor` beats an
+ * attribute and a label at the frame's edge has to hang inside it. */
+.plot-tick-start {
+  text-anchor: start;
+}
+
+.plot-tick-middle {
+  text-anchor: middle;
+}
+
+.plot-tick-end {
+  text-anchor: end;
+}
+
+.figure-caption {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  margin: 6px 0 0;
+}
+/* The vocabulary every generated fragment shares.
+ *
+ * A doc page is a fragment: it is opened on its own as often as it is pasted into a shell, so it
+ * has to carry its own palette and its own typography and still look like the page next to it.
+ * The rules here were copied into four views before they were written down once — same font size,
+ * same table, same muted note, four times, drifting.
+ *
+ * A view adds `class="frag"` to its root and its own rules after this file; anything it needs that
+ * a sibling also needs belongs here instead. Colour is a role (`--text`, `--text-muted`,
+ * `--accent`, `--border`, `--raised`) and never a literal. */
+
+.frag {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.frag .hd {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.frag .h2 {
+  font-weight: 600;
+  margin: 18px 0 2px;
+}
+
+.frag .note {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.frag .mono,
+.frag .addr,
+.frag .cmd,
+.frag .cases {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.frag table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8px 0 16px;
+}
+
+.frag th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 12px 4px 0;
+}
+
+.frag td {
+  border-bottom: 1px solid var(--border);
+  padding: 5px 12px 5px 0;
+  vertical-align: top;
+}
+
+.frag td.addr {
+  white-space: nowrap;
+}
+
+/* The one line a page uses to name the machine or the thing it is about. */
+.frag .kind {
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
   #gt td.name { font-weight: 600; white-space: nowrap; }
-  #gt td.cmd { color: var(--A); font-size: 11.5px; white-space: nowrap; }
+  #gt td.cmd { color: var(--accent); font-size: 11.5px; white-space: nowrap; }
   #gt td.cases { font-size: 11.5px; }
-  #gt td.blind { color: var(--M); font-size: 12px; }
-  #gt .h2 { font-weight: 600; margin: 18px 0 2px; }
-  #gt .gap { color: var(--M); font-size: 12.5px; padding: 3px 0 3px 12px;
-             border-left: 2px solid var(--A); margin-bottom: 6px; }
+  #gt td.blind { color: var(--text-muted); font-size: 12px; }
+  #gt .gap { color: var(--text-muted); font-size: 12.5px; padding: 3px 0 3px 12px;
+             border-left: 2px solid var(--accent); margin-bottom: 6px; }
+
 </style>
-<div id="gt">
+
+<div id="gt" class="frag">
   <div class="hd">what each gate proves, and what it cannot</div>
   <div class="note" style="margin-bottom:10px">
     Every claim this repository makes about the machine is one of these. Each is a command with an exit code:

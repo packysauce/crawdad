@@ -49,6 +49,83 @@
   stroke-width: 1.5;
 }
 
+/* A card nothing answers yet: the frame is there, the wire is missing, and the dash says so. */
+.plot-cell.plot-waiting {
+  fill: var(--raised);
+  stroke: var(--border);
+  stroke-dasharray: 4 3;
+}
+
+.plot-frame {
+  fill: var(--surface);
+  stroke: var(--border);
+}
+
+.plot-master {
+  fill: var(--raised);
+  stroke: var(--text-muted);
+}
+
+.plot-spine {
+  fill: var(--border);
+  stroke: var(--accent);
+  stroke-opacity: 0.35;
+}
+
+.plot-wire {
+  stroke: var(--text-muted);
+  stroke-opacity: 0.6;
+}
+
+.plot-dot {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+/* Text in a bus picture is anchored by its class, because a class beats an attribute: a shared
+ * `plot-bits` with `text-anchor: middle` silently moved every label to the card's centre. */
+.plot-master-name {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.plot-master-note {
+  fill: var(--text-muted);
+  font-size: 9px;
+  text-anchor: middle;
+}
+
+.plot-spine-label {
+  fill: var(--text-muted);
+  font-size: 9px;
+  text-anchor: middle;
+}
+
+.plot-card-name {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-anchor: start;
+}
+
+.plot-card-detail,
+.plot-card-tag,
+.plot-card-driver {
+  fill: var(--text-muted);
+  font-size: 10px;
+}
+
+.plot-card-detail {
+  text-anchor: start;
+}
+
+.plot-card-tag,
+.plot-card-driver {
+  text-anchor: end;
+}
+
 .plot-cell.cat-1 {
   fill: color-mix(in srgb, var(--cat-1) 22%, var(--surface));
   stroke: var(--cat-1);
@@ -93,66 +170,147 @@
   font-size: 9.5px;
 }
 
+/* Where a tick's text sits is a class, because the shared rule's `text-anchor` beats an
+ * attribute and a label at the frame's edge has to hang inside it. */
+.plot-tick-start {
+  text-anchor: start;
+}
+
+.plot-tick-middle {
+  text-anchor: middle;
+}
+
+.plot-tick-end {
+  text-anchor: end;
+}
+
 .figure-caption {
   color: var(--text-muted);
   font-size: 11.5px;
   margin: 6px 0 0;
 }
-</style>
-<style>
-  #zm { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
-        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); }
-  #zm { font-size: 13px; line-height: 1.5; color: var(--F); }
-  #zm .hd { font-weight: 600; margin-bottom: 2px; }
-  #zm .note { color: var(--M); font-size: 12px; }
-  #zm .h2 { font-weight: 600; margin: 20px 0 2px; }
-  #zm .mono, #zm .addr, #zm .dev { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-                                  white-space: nowrap; }
-  #zm .dev { color: var(--A); font-size: 11.5px; }
-  #zm table { border-collapse: collapse; width: 100%; margin: 8px 0 14px; }
-  #zm th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase;
-           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B);
-           padding: 4px 12px 4px 0; }
-  #zm td { border-bottom: 1px solid var(--B); padding: 5px 12px 5px 0; vertical-align: top; }
-  #zm .split { display: flex; gap: 16px; align-items: flex-start; margin-top: 6px; }
-  #zm .strip { flex: 0 0 auto; }
+/* The vocabulary every generated fragment shares.
+ *
+ * A doc page is a fragment: it is opened on its own as often as it is pasted into a shell, so it
+ * has to carry its own palette and its own typography and still look like the page next to it.
+ * The rules here were copied into four views before they were written down once — same font size,
+ * same table, same muted note, four times, drifting.
+ *
+ * A view adds `class="frag"` to its root and its own rules after this file; anything it needs that
+ * a sibling also needs belongs here instead. Colour is a role (`--text`, `--text-muted`,
+ * `--accent`, `--border`, `--raised`) and never a literal. */
+
+.frag {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.frag .hd {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.frag .h2 {
+  font-weight: 600;
+  margin: 18px 0 2px;
+}
+
+.frag .note {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.frag .mono,
+.frag .addr,
+.frag .cmd,
+.frag .cases {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.frag table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8px 0 16px;
+}
+
+.frag th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 12px 4px 0;
+}
+
+.frag td {
+  border-bottom: 1px solid var(--border);
+  padding: 5px 12px 5px 0;
+  vertical-align: top;
+}
+
+.frag td.addr {
+  white-space: nowrap;
+}
+
+/* The one line a page uses to name the machine or the thing it is about. */
+.frag .kind {
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+  #zm .h2 { margin-top: 20px; }
+  #zm .mono, #zm .addr, #zm .dev { white-space: nowrap; }
+  #zm .dev { color: var(--accent); font-size: 11.5px; }
+  #zm table { margin: 8px 0 14px; }
   #zm table.regions { margin-top: 0; }
+
 </style>
-<div id="zm">
+<div id="zm" class="frag">
   <div class="hd">the same table, four zooms</div>
   <div class="note" style="margin-bottom:14px">
     Every pane below is generated from <span class="mono">machine.rs</span>. The address in the first is the same value as the register offset in the second and the bit range in the fourth — that is what "one table, many views" has to mean to be worth saying.
   </div>
   <div class="h2">zoom 1 — the machine</div>
-  <div class="note">0x0000_0000 to 0xFFFF_FFFF, the whole of pocket. The strip is the address space; each block is a region, positioned by its base and sized by its share of 4 GiB, with a floor so a 4 KiB device is not invisible.</div>
-  <div class="split">
-    <div class="strip">
-      <svg viewBox="0 0 28 260" width="72" height="260" role="img" aria-label="the address space, one block per region" style="display:block">
-        <rect x="0" y="0" width="28" height="260" fill="none" stroke="#d3d6dd"/>
-        <rect x="3" y="0.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>memory0 at 0x00000000</title></rect>
-        <rect x="3" y="0.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>framebuffer0 at 0x00002000</title></rect>
-        <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>console0 at 0x80000000</title></rect>
-        <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>timer0 at 0x80040000</title></rect>
-        <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>exit0 at 0x80001000</title></rect>
-        <rect x="3" y="130.0" width="22" height="6.0" fill="#b4531f" fill-opacity=".75" rx="1"><title>mailbox0 at 0x80080000</title></rect>
-        <rect x="3" y="146.2" width="22" height="6.0" fill="#8a8f9a" fill-opacity=".75" rx="1"><title>memory1 at 0x90000000</title></rect>
-      </svg>
-    </div>
-    <table class="regions">
-      <tr><th>region</th><th>base</th><th>size</th><th>answers</th></tr>
-      <tr><td class="mono">memory0</td><td class="addr">0x00000000</td><td class="addr">8 KiB</td><td class="mono dev">bram::bram</td></tr>
-      <tr><td class="mono">framebuffer0</td><td class="addr">0x00002000</td><td class="addr">8 KiB</td><td class="mono dev">framebuffer::framebuffer</td></tr>
-      <tr><td class="mono">console0</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="mono dev">console::console</td></tr>
-      <tr><td class="mono">timer0</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="mono dev">timer::timer</td></tr>
-      <tr><td class="mono">exit0</td><td class="addr">0x80001000</td><td class="addr">4 KiB</td><td class="mono dev">exit::exit</td></tr>
-      <tr><td class="mono">mailbox0</td><td class="addr">0x80080000</td><td class="addr">4 KiB</td><td class="mono dev">mailbox::mailbox</td></tr>
-      <tr><td class="mono">memory1</td><td class="addr">0x90000000</td><td class="addr">64 MiB</td><td class="mono dev">—</td></tr>
-    </table>
-  </div>
+  <div class="note">0x0000_0000 to 0xFFFF_FFFF, the whole of pocket.</div>
+<figure class="figure">
+<figcaption class="figure-title">pocket in 4 GiB</figcaption>
+<svg class="plot" viewBox="-10.0 0 740.0 92.0" width="100%" role="img" aria-label="pocket in 4 GiB" preserveAspectRatio="xMidYMid meet">
+<rect class="plot-well" x="0" y="20.0" width="720.0" height="26.0" rx="2"/>
+<rect class="plot-cell cat-2" x="0.0" y="20.0" width="2.0" height="26.0" rx="2"><title>memory0 at 0x0</title></rect>
+<rect class="plot-cell cat-2" x="0.0" y="20.0" width="2.0" height="26.0" rx="2"><title>framebuffer0 at 0x2000</title></rect>
+<rect class="plot-cell cat-1" x="360.0" y="20.0" width="2.0" height="26.0" rx="2"><title>console0 at 0x80000000</title></rect>
+<rect class="plot-cell cat-1" x="360.0" y="20.0" width="2.0" height="26.0" rx="2"><title>timer0 at 0x80040000</title></rect>
+<rect class="plot-cell cat-1" x="360.0" y="20.0" width="2.0" height="26.0" rx="2"><title>exit0 at 0x80001000</title></rect>
+<rect class="plot-cell cat-1" x="360.1" y="20.0" width="2.0" height="26.0" rx="2"><title>mailbox0 at 0x80080000</title></rect>
+<rect class="plot-cell cat-2" x="405.0" y="20.0" width="11.2" height="26.0" rx="2"><title>memory1 at 0x90000000</title></rect>
+<text class="plot-tick plot-tick-start" x="0" y="58.0">0x0</text>
+<text class="plot-tick plot-tick-end" x="720.0" y="58.0">0x100000000</text>
+<line class="plot-wire" x1="1.0" y1="46.0" x2="1.0" y2="50.0"/>
+<text class="plot-tick plot-tick-start" x="1.0" y="72.0">memory0 / framebuffer0</text>
+<line class="plot-wire" x1="361.0" y1="46.0" x2="361.0" y2="50.0"/>
+<text class="plot-tick plot-tick-middle" x="361.0" y="72.0">console0 / timer0 / exit0 / mailbox0 / memory1</text>
+</svg>
+<p class="figure-caption">Each block is a region, positioned by its base and sized by its share of the address space; a 4 KiB device is floored so it stays visible.</p>
+</figure>
+  <table class="regions">
+    <tr><th>region</th><th>base</th><th>size</th><th>answers</th></tr>
+    <tr><td class="mono">memory0</td><td class="addr">0x00000000</td><td class="addr">8 KiB</td><td class="mono dev">bram::bram</td></tr>
+    <tr><td class="mono">framebuffer0</td><td class="addr">0x00002000</td><td class="addr">8 KiB</td><td class="mono dev">framebuffer::framebuffer</td></tr>
+    <tr><td class="mono">console0</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="mono dev">console::console</td></tr>
+    <tr><td class="mono">timer0</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="mono dev">timer::timer</td></tr>
+    <tr><td class="mono">exit0</td><td class="addr">0x80001000</td><td class="addr">4 KiB</td><td class="mono dev">exit::exit</td></tr>
+    <tr><td class="mono">mailbox0</td><td class="addr">0x80080000</td><td class="addr">4 KiB</td><td class="mono dev">mailbox::mailbox</td></tr>
+    <tr><td class="mono">memory1</td><td class="addr">0x90000000</td><td class="addr">64 MiB</td><td class="mono dev">—</td></tr>
+  </table>
   <div class="note" style="margin-bottom:4px">
     The same zoom, painted by a second renderer: the gpui window, captured headlessly by its screenshot test. Different code, different toolkit, the same table.
   </div>
-  <img src="images/machine-view.png" alt="the machine view drawn by the gpui window" style="max-width:680px;width:100%;border:1px solid #d3d6dd;border-radius:6px">
+  <img src="images/machine-view.png" alt="the machine view drawn by the gpui window" style="max-width:680px;width:100%;border:1px solid var(--border);border-radius:6px">
   <div class="h2">zoom 2 — a region: <span class="mono">timer0</span></div>
   <div class="note">CLINT-shaped 64-bit counter and compare register. — 4 KiB at 0x80040000, mmio. The bar is the first 64 B, where the registers are; a register's offset is measured from the region's base, which is why a device never has to know where it lives.</div>
 <figure class="figure">
@@ -163,8 +321,8 @@
 <text class="plot-value" x="45.0" y="36.5">mtime</text>
 <rect class="plot-cell cat-2" x="90.0" y="20.0" width="90.0" height="26.0" rx="2"><title>mtimecmp at 0x8</title></rect>
 <text class="plot-value" x="135.0" y="36.5">mtimecmp</text>
-<text class="plot-tick" x="0" y="58.0">0x0</text>
-<text class="plot-tick" x="720.0" y="58.0" text-anchor="end">0x40</text>
+<text class="plot-tick plot-tick-start" x="0" y="58.0">0x0</text>
+<text class="plot-tick plot-tick-end" x="720.0" y="58.0">0x40</text>
 </svg>
 </figure>
   <table>

@@ -33,6 +33,83 @@
   stroke-width: 1.5;
 }
 
+/* A card nothing answers yet: the frame is there, the wire is missing, and the dash says so. */
+.plot-cell.plot-waiting {
+  fill: var(--raised);
+  stroke: var(--border);
+  stroke-dasharray: 4 3;
+}
+
+.plot-frame {
+  fill: var(--surface);
+  stroke: var(--border);
+}
+
+.plot-master {
+  fill: var(--raised);
+  stroke: var(--text-muted);
+}
+
+.plot-spine {
+  fill: var(--border);
+  stroke: var(--accent);
+  stroke-opacity: 0.35;
+}
+
+.plot-wire {
+  stroke: var(--text-muted);
+  stroke-opacity: 0.6;
+}
+
+.plot-dot {
+  fill: var(--accent);
+  stroke: var(--accent);
+}
+
+/* Text in a bus picture is anchored by its class, because a class beats an attribute: a shared
+ * `plot-bits` with `text-anchor: middle` silently moved every label to the card's centre. */
+.plot-master-name {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
+.plot-master-note {
+  fill: var(--text-muted);
+  font-size: 9px;
+  text-anchor: middle;
+}
+
+.plot-spine-label {
+  fill: var(--text-muted);
+  font-size: 9px;
+  text-anchor: middle;
+}
+
+.plot-card-name {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  text-anchor: start;
+}
+
+.plot-card-detail,
+.plot-card-tag,
+.plot-card-driver {
+  fill: var(--text-muted);
+  font-size: 10px;
+}
+
+.plot-card-detail {
+  text-anchor: start;
+}
+
+.plot-card-tag,
+.plot-card-driver {
+  text-anchor: end;
+}
+
 .plot-cell.cat-1 {
   fill: color-mix(in srgb, var(--cat-1) 22%, var(--surface));
   stroke: var(--cat-1);
@@ -75,6 +152,20 @@
 
 .plot-bits {
   font-size: 9.5px;
+}
+
+/* Where a tick's text sits is a class, because the shared rule's `text-anchor` beats an
+ * attribute and a label at the frame's edge has to hang inside it. */
+.plot-tick-start {
+  text-anchor: start;
+}
+
+.plot-tick-middle {
+  text-anchor: middle;
+}
+
+.plot-tick-end {
+  text-anchor: end;
 }
 
 .figure-caption {

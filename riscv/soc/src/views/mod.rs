@@ -24,6 +24,20 @@ pub mod spade;
 pub mod traps;
 pub mod zoom;
 
+/// The vocabulary every fragment shares: the base typography of a doc page.
+pub const DOC_CSS: &str = include_str!("doc.css");
+
+/// A fragment's `<style>`: the palette, the picture rules, the shared type, then whatever this
+/// view adds. One place decides what a fragment starts from, so four views cannot drift into four
+/// fonts and four spellings of the same border.
+pub fn head(own: &str) -> String {
+    format!(
+        "<style>\n{}{}{DOC_CSS}{own}\n</style>\n",
+        soc::roles::variables(":root"),
+        soc::plot::STYLE
+    )
+}
+
 pub struct View {
     /// Path relative to the repository root.
     pub path: &'static str,

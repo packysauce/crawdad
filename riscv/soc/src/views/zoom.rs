@@ -11,29 +11,16 @@ use std::fmt::Write as _;
 use soc::plot::{self, Bitfield, Field, Figure, Plot, Span, Strip};
 use soc::report::size;
 use soc::roles::Category;
-use soc::{bus_bits, Board, Machine, Region, DEVICE_OUT};
+use soc::{bus_bits, Board, Kind, Machine, Region, DEVICE_OUT};
 
 use super::hex32;
-
-/// The address space, in the same 4 GiB the machine numbers.
-const SPACE: f64 = 4_294_967_296.0;
-/// The strip's height in the drawing, in user units.
-const STRIP: f64 = 260.0;
-/// So a 4 KiB device is still visible.
-const MIN_TICK: f64 = 6.0;
 
 pub fn render<M: Board>() -> String {
     let mut out = String::new();
     // A fragment is opened on its own as often as it is embedded, so it carries the palette it
     // draws with: the same `:root` the webview emits, then the picture's rules, then its own.
-    out.push_str(&format!(
-        "<style>\n{}{}</style>\n",
-        soc::roles::variables(":root"),
-        plot::STYLE
-    ));
-    out.push_str(STYLE);
-    out.push('\n');
-    let _ = writeln!(out, "<div id=\"zm\">");
+    out.push_str(&super::head(EXTRA));
+    let _ = writeln!(out, "<div id=\"zm\" class=\"frag\">");
     let _ = writeln!(out, "  <div class=\"hd\">the same table, four zooms</div>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:14px\">");
     let _ = writeln!(
@@ -59,48 +46,45 @@ fn space<M: Board>() -> String {
     let _ = writeln!(out, "  <div class=\"h2\">zoom 1 — the machine</div>");
     let _ = writeln!(
         out,
-        "  <div class=\"note\">0x0000_0000 to 0xFFFF_FFFF, the whole of {}. The strip is the \
-         address space; each block is a region, positioned by its base and sized by its share of \
-         4 GiB, with a floor so a 4 KiB device is not invisible.</div>",
+        "  <div class=\"note\">0x0000_0000 to 0xFFFF_FFFF, the whole of {}.</div>",
         M::NAME
     );
 
-    let _ = writeln!(out, "  <div class=\"split\">");
-    let _ = writeln!(out, "    <div class=\"strip\">");
+    // One strip, the same model the machine page draws: a region is a span of the address space,
+    // and its kind is what colours it. No second idiom for the same table.
+    let figure = Figure {
+        title: format!("{} in 4 GiB", M::NAME),
+        caption: "Each block is a region, positioned by its base and sized by its share of the \
+                  address space; a 4 KiB device is floored so it stays visible."
+            .to_string(),
+        plot: Plot::Strip(Strip {
+            from: 0,
+            to: 4_294_967_296,
+            spans: M::REGIONS
+                .iter()
+                .map(|region| Span {
+                    name: region.name().to_string(),
+                    at: u64::from(region.base.word()),
+                    size: u64::from(region.size),
+                    category: match region.kind {
+                        Kind::Ram => Category::Two,
+                        Kind::Mmio => Category::One,
+                    },
+                })
+                .collect(),
+        }),
+    };
+    out.push_str(&plot::svg(&figure));
+
+    let _ = writeln!(out, "  <table class=\"regions\">");
     let _ = writeln!(
         out,
-        "      <svg viewBox=\"0 0 {} {STRIP}\" width=\"72\" height=\"{STRIP}\" role=\"img\" \
-         aria-label=\"the address space, one block per region\" style=\"display:block\">",
-        28
-    );
-    let _ = writeln!(
-        out,
-        "        <rect x=\"0\" y=\"0\" width=\"28\" height=\"{STRIP}\" fill=\"none\" \
-         stroke=\"#d3d6dd\"/>"
+        "    <tr><th>region</th><th>base</th><th>size</th><th>answers</th></tr>"
     );
     for r in M::REGIONS {
-        let top = (r.base.get() as f64 / SPACE * STRIP).min(STRIP - MIN_TICK);
-        let height = ((r.size as f64 / SPACE) * STRIP).max(MIN_TICK);
-        let fill = if r.device.is_some() { "#b4531f" } else { "#8a8f9a" };
         let _ = writeln!(
             out,
-            "        <rect x=\"3\" y=\"{top:.1}\" width=\"22\" height=\"{height:.1}\" fill=\"{fill}\" \
-             fill-opacity=\".75\" rx=\"1\"><title>{} at {}</title></rect>",
-            r.name(),
-            hex32(r.base.word())
-        );
-    }
-    let _ = writeln!(out, "      </svg>");
-    let _ = writeln!(out, "    </div>");
-    let _ = writeln!(out, "    <table class=\"regions\">");
-    let _ = writeln!(
-        out,
-        "      <tr><th>region</th><th>base</th><th>size</th><th>answers</th></tr>"
-    );
-    for r in M::REGIONS {
-        let _ = writeln!(
-            out,
-            "      <tr><td class=\"mono\">{}</td><td class=\"addr\">{}</td><td class=\"addr\">{}</td>\
+            "    <tr><td class=\"mono\">{}</td><td class=\"addr\">{}</td><td class=\"addr\">{}</td>\
              <td class=\"mono dev\">{}</td></tr>",
             r.name(),
             hex32(r.base.word()),
@@ -108,8 +92,7 @@ fn space<M: Board>() -> String {
             r.device.unwrap_or("—")
         );
     }
-    let _ = writeln!(out, "    </table>");
-    let _ = writeln!(out, "  </div>");
+    let _ = writeln!(out, "  </table>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:4px\">");
     let _ = writeln!(
         out,
@@ -120,7 +103,7 @@ fn space<M: Board>() -> String {
     let _ = writeln!(
         out,
         "  <img src=\"images/machine-view.png\" alt=\"the machine view drawn by the gpui window\" \
-         style=\"max-width:680px;width:100%;border:1px solid #d3d6dd;border-radius:6px\">"
+         style=\"max-width:680px;width:100%;border:1px solid var(--border);border-radius:6px\">"
     );
     out
 }
@@ -299,26 +282,13 @@ fn escape(text: &str) -> String {
         .replace('>', "&gt;")
 }
 
-const STYLE: &str = r#"<style>
-  #zm { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
-        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); }
-  #zm { font-size: 13px; line-height: 1.5; color: var(--F); }
-  #zm .hd { font-weight: 600; margin-bottom: 2px; }
-  #zm .note { color: var(--M); font-size: 12px; }
-  #zm .h2 { font-weight: 600; margin: 20px 0 2px; }
-  #zm .mono, #zm .addr, #zm .dev { font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-                                  white-space: nowrap; }
-  #zm .dev { color: var(--A); font-size: 11.5px; }
-  #zm table { border-collapse: collapse; width: 100%; margin: 8px 0 14px; }
-  #zm th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase;
-           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B);
-           padding: 4px 12px 4px 0; }
-  #zm td { border-bottom: 1px solid var(--B); padding: 5px 12px 5px 0; vertical-align: top; }
-  #zm .split { display: flex; gap: 16px; align-items: flex-start; margin-top: 6px; }
-  #zm .strip { flex: 0 0 auto; }
+const EXTRA: &str = r#"
+  #zm .h2 { margin-top: 20px; }
+  #zm .mono, #zm .addr, #zm .dev { white-space: nowrap; }
+  #zm .dev { color: var(--accent); font-size: 11.5px; }
+  #zm table { margin: 8px 0 14px; }
   #zm table.regions { margin-top: 0; }
-</style>"#;
-
+"#;
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -329,8 +299,14 @@ mod tests {
     #[test]
     fn every_region_is_on_the_strip() {
         let page = render::<Pocket>();
+        // The first figure is the address space; the panes after it are regions and registers.
+        let first = page
+            .split_once("<figure")
+            .and_then(|(_, rest)| rest.split_once("</figure>"))
+            .map(|(figure, _)| figure)
+            .expect("the page draws a strip");
         assert_eq!(
-            page.matches("<rect x=\"3\"").count(),
+            first.matches("class=\"plot-cell cat-").count(),
             Pocket::REGIONS.len(),
             "the strip must have one block per region"
         );

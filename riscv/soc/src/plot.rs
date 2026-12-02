@@ -43,6 +43,7 @@ pub struct Figure {
 pub enum Plot {
     Bitfield(Bitfield),
     Strip(Strip),
+    Bus(Bus),
 }
 
 /// One field of a word, at the bits it occupies.
@@ -83,6 +84,35 @@ pub struct Strip {
     pub spans: Vec<Span>,
 }
 
+/// A master, a spine, and what hangs off it: the shape of an interconnect.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bus {
+    /// What drives it, on the left of the spine.
+    pub master: String,
+    /// The line under the master's name.
+    pub master_note: String,
+    /// The spine's own label, read sideways.
+    pub spine: String,
+    /// One row per thing on the bus, in the order it should be read.
+    pub cards: Vec<Card>,
+}
+
+/// One thing on the bus.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Card {
+    pub name: String,
+    /// The line under the name: a range, a size, an address.
+    pub detail: String,
+    /// The tag in the card's other corner: `ram`, `mmio`.
+    pub tag: String,
+    /// What kind of thing it is. A bus picture colours by kind — memory next to a register window
+    /// is a different sort of box — and not by row order, which would say nothing.
+    pub category: Category,
+    /// What answers here, or `None` when nothing does — the card is then drawn waiting, because
+    /// an unanswered region is the most useful thing a machine diagram can say.
+    pub driver: Option<String>,
+}
+
 /// The picture as a document fragment: a figure, one SVG, and its caption.
 ///
 /// Geometry is decided here and nowhere else: a bit is [`BIT`] wide, the strip is [`HEIGHT`] tall,
@@ -91,9 +121,21 @@ pub struct Strip {
 pub const STYLE: &str = include_str!("plot.css");
 
 pub fn svg(figure: &Figure) -> String {
-    let (body, inner) = match &figure.plot {
-        Plot::Bitfield(bitfield) => (bitfield_svg(bitfield), bitfield.width.max(1) as f64 * BIT),
-        Plot::Strip(strip) => (strip_svg(strip), SPAN),
+    let (body, inner, height) = match &figure.plot {
+        Plot::Bitfield(bitfield) => (
+            bitfield_svg(bitfield),
+            bitfield.width.max(1) as f64 * BIT,
+            HEIGHT,
+        ),
+        Plot::Strip(strip) => {
+            let (body, height) = strip_svg(strip);
+            (body, SPAN, height)
+        }
+        Plot::Bus(bus) => (
+            bus_svg(bus),
+            BUS_W,
+            BUS_TOP + bus.cards.len().max(1) as f64 * BUS_ROW + 10.0,
+        ),
     };
     // Labels at the first and last bit are centred on the edge, so the frame is padded rather than
     // clipped: a picture that cuts its own tick is a picture that cannot be trusted.
@@ -109,7 +151,7 @@ pub fn svg(figure: &Figure) -> String {
     }
     let _ = writeln!(
         out,
-        "<svg class=\"plot\" viewBox=\"{:.1} 0 {width:.1} {HEIGHT:.1}\" width=\"100%\" \
+        "<svg class=\"plot\" viewBox=\"{:.1} 0 {width:.1} {height:.1}\" width=\"100%\" \
          role=\"img\" aria-label=\"{}\" preserveAspectRatio=\"xMidYMid meet\">",
         -PAD,
         escape(&figure.title)
@@ -127,6 +169,14 @@ pub fn svg(figure: &Figure) -> String {
 pub const BIT: f64 = 16.0;
 /// Room either side of the drawing, for a label centred on the first or last bit.
 const PAD: f64 = 10.0;
+/// The bus picture is its own frame: a wide one, with a row per card.
+const BUS_W: f64 = 720.0;
+const BUS_ROW: f64 = 46.0;
+const BUS_TOP: f64 = 20.0;
+const SPINE_X: f64 = 150.0;
+const MASTER_W: f64 = 104.0;
+const CARD_X: f64 = 196.0;
+const CARD_W: f64 = 500.0;
 /// The strip's width, in the same units.
 const SPAN: f64 = 720.0;
 /// Total height: room for the tick row, the cells, and the labels under them.
@@ -189,7 +239,7 @@ fn bitfield_svg(bitfield: &Bitfield) -> String {
     out
 }
 
-fn strip_svg(strip: &Strip) -> String {
+fn strip_svg(strip: &Strip) -> (String, f64) {
     let range = strip.to.saturating_sub(strip.from).max(1) as f64;
     let mut out = String::new();
     // The trough, so an empty range is still a range.
@@ -197,6 +247,10 @@ fn strip_svg(strip: &Strip) -> String {
         out,
         "<rect class=\"plot-well\" x=\"0\" y=\"{TOP:.1}\" width=\"{SPAN:.1}\" height=\"{CELL:.1}\" rx=\"2\"/>"
     );
+    // Spans too narrow to hold a name get a tick instead. Neighbours closer together than a
+    // label's width share one, which is what makes a sparse map — seven regions in 4 GiB —
+    // readable at all.
+    let mut ticks: Vec<(f64, Vec<&str>)> = Vec::new();
     for span in &strip.spans {
         let at = span.at.saturating_sub(strip.from) as f64 / range;
         let size = (span.size.max(1) as f64 / range).min(1.0 - at);
@@ -218,20 +272,168 @@ fn strip_svg(strip: &Strip) -> String {
                 TOP + CELL / 2.0 + 3.5,
                 escape(&short(&span.name, w))
             );
+        } else {
+            let centre = x + w / 2.0;
+            match ticks.last_mut() {
+                Some((last, names)) if centre - *last < 96.0 => names.push(&span.name),
+                _ => ticks.push((centre, vec![&span.name])),
+            }
         }
     }
     let _ = writeln!(
         out,
-        "<text class=\"plot-tick\" x=\"0\" y=\"{:.1}\">0x{:x}</text>",
+        "<text class=\"plot-tick plot-tick-start\" x=\"0\" y=\"{:.1}\">0x{:x}</text>",
         TOP + CELL + 12.0,
         strip.from
     );
     let _ = writeln!(
         out,
-        "<text class=\"plot-tick\" x=\"{SPAN:.1}\" y=\"{:.1}\" text-anchor=\"end\">0x{:x}</text>",
+        "<text class=\"plot-tick plot-tick-end\" x=\"{SPAN:.1}\" y=\"{:.1}\">0x{:x}</text>",
         TOP + CELL + 12.0,
         strip.to
     );
+    let height = if ticks.is_empty() {
+        HEIGHT
+    } else {
+        for (x, names) in &ticks {
+            let _ = writeln!(
+                out,
+                "<line class=\"plot-wire\" x1=\"{x:.1}\" y1=\"{:.1}\" x2=\"{x:.1}\" y2=\"{:.1}\"/>",
+                TOP + CELL,
+                TOP + CELL + 4.0
+            );
+            // A label at the edge of the frame hangs inside it rather than off it, so the anchor
+            // is a class too.
+            let anchor = if *x < 60.0 {
+                "plot-tick-start"
+            } else if *x > SPAN - 60.0 {
+                "plot-tick-end"
+            } else {
+                "plot-tick-middle"
+            };
+            let _ = writeln!(
+                out,
+                "<text class=\"plot-tick {anchor}\" x=\"{x:.1}\" y=\"{:.1}\">{}</text>",
+                TOP + CELL + 26.0,
+                escape(&names.join(" / "))
+            );
+        }
+        HEIGHT + 16.0
+    };
+    (out, height)
+}
+
+/// A bus is drawn as rows, not as a timeline: the spine is a rule down the left, the master sits
+/// beside it, and every card is a line of text at its own row. Nothing overlaps, so the height is
+/// the card count and the picture needs no collision rules.
+fn bus_svg(bus: &Bus) -> String {
+    let rows = bus.cards.len().max(1) as f64;
+    let height = BUS_TOP + rows * BUS_ROW + 10.0;
+    let spine_top = BUS_TOP - 8.0;
+    let spine_bottom = BUS_TOP + rows * BUS_ROW - 12.0;
+    let master_y = BUS_TOP + (rows - 1.0) * BUS_ROW / 2.0;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "<rect class=\"plot-frame\" x=\"0\" y=\"0\" width=\"{BUS_W:.1}\" height=\"{height:.1}\" rx=\"4\"/>"
+    );
+    // The master, and the wire from it into the spine.
+    let _ = writeln!(
+        out,
+        "<rect class=\"plot-master\" x=\"14\" y=\"{master_y:.1}\" width=\"{MASTER_W:.1}\" \
+         height=\"46\" rx=\"3\"/>"
+    );
+    let _ = writeln!(
+        out,
+        "<text class=\"plot-master-name\" x=\"{:.1}\" y=\"{:.1}\">{}</text>",
+        14.0 + MASTER_W / 2.0,
+        master_y + 20.0,
+        escape(&bus.master)
+    );
+    let _ = writeln!(
+        out,
+        "<text class=\"plot-master-note\" x=\"{:.1}\" y=\"{:.1}\">{}</text>",
+        14.0 + MASTER_W / 2.0,
+        master_y + 33.0,
+        escape(&bus.master_note)
+    );
+    let _ = writeln!(
+        out,
+        "<line class=\"plot-wire\" x1=\"{:.1}\" y1=\"{:.1}\" x2=\"{SPINE_X}\" y2=\"{:.1}\"/>",
+        14.0 + MASTER_W,
+        master_y + 23.0,
+        master_y + 23.0
+    );
+    // The spine, and its name.
+    let _ = writeln!(
+        out,
+        "<rect class=\"plot-spine\" x=\"{SPINE_X}\" y=\"{spine_top:.1}\" width=\"8\" \
+         height=\"{:.1}\" rx=\"2\"/>",
+        spine_bottom - spine_top
+    );
+    let _ = writeln!(
+        out,
+        "<text class=\"plot-spine-label\" x=\"{:.1}\" y=\"{:.1}\" \
+         transform=\"rotate(-90 {:.1} {:.1})\">{}</text>",
+        SPINE_X + 4.0,
+        spine_top - 6.0,
+        SPINE_X + 4.0,
+        spine_top - 6.0,
+        escape(&bus.spine)
+    );
+
+    for (index, card) in bus.cards.iter().enumerate() {
+        let y = BUS_TOP + index as f64 * BUS_ROW;
+        let mid = y + 17.0;
+        let category = if card.driver.is_some() {
+            format!("plot-cell {}", card.category.name())
+        } else {
+            "plot-cell plot-waiting".to_string()
+        };
+        let _ = writeln!(
+            out,
+            "<line class=\"plot-wire\" x1=\"{:.1}\" y1=\"{mid:.1}\" x2=\"{CARD_X}\" y2=\"{mid:.1}\"/>",
+            SPINE_X + 8.0
+        );
+        let _ = writeln!(
+            out,
+            "<circle class=\"plot-dot\" cx=\"{:.1}\" cy=\"{mid:.1}\" r=\"3\"/>",
+            SPINE_X + 4.0
+        );
+        let _ = writeln!(
+            out,
+            "<rect class=\"{category}\" x=\"{CARD_X}\" y=\"{y:.1}\" width=\"{CARD_W:.1}\" \
+             height=\"34\" rx=\"3\"/>"
+        );
+        let _ = writeln!(
+            out,
+            "<text class=\"plot-card-name\" x=\"{:.1}\" y=\"{:.1}\">{}</text>",
+            CARD_X + 12.0,
+            y + 15.0,
+            escape(&card.name)
+        );
+        let _ = writeln!(
+            out,
+            "<text class=\"plot-card-detail\" x=\"{:.1}\" y=\"{:.1}\">{}</text>",
+            CARD_X + 12.0,
+            y + 27.0,
+            escape(&card.detail)
+        );
+        let _ = writeln!(
+            out,
+            "<text class=\"plot-card-tag\" x=\"{:.1}\" y=\"{:.1}\">{}</text>",
+            CARD_X + CARD_W - 12.0,
+            y + 15.0,
+            escape(&card.tag)
+        );
+        let _ = writeln!(
+            out,
+            "<text class=\"plot-card-driver\" x=\"{:.1}\" y=\"{:.1}\">{}</text>",
+            CARD_X + CARD_W - 12.0,
+            y + 27.0,
+            escape(card.driver.as_deref().unwrap_or("no device yet"))
+        );
+    }
     out
 }
 
@@ -281,6 +483,35 @@ pub fn to_json(figure: &Figure) -> crate::html::Json {
                                 ("at", Json::Number(span.at)),
                                 ("size", Json::Number(span.size)),
                                 ("category", Json::text(span.category.name())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+        Plot::Bus(bus) => Json::Object(vec![
+            ("kind", Json::text("bus")),
+            ("master", Json::text(bus.master.clone())),
+            ("master_note", Json::text(bus.master_note.clone())),
+            ("spine", Json::text(bus.spine.clone())),
+            (
+                "cards",
+                Json::Array(
+                    bus.cards
+                        .iter()
+                        .map(|card| {
+                            Json::Object(vec![
+                                ("name", Json::text(card.name.clone())),
+                                ("detail", Json::text(card.detail.clone())),
+                                ("tag", Json::text(card.tag.clone())),
+                                ("category", Json::text(card.category.name())),
+                                (
+                                    "driver",
+                                    match &card.driver {
+                                        Some(driver) => Json::text(driver.clone()),
+                                        None => Json::Null,
+                                    },
+                                ),
                             ])
                         })
                         .collect(),

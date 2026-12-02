@@ -118,9 +118,9 @@ fn gates<M: Board>() -> Vec<Gate> {
 
 pub fn render<M: Board>() -> String {
     let mut out = String::new();
-    out.push_str(STYLE);
+    out.push_str(&super::head(EXTRA));
     out.push('\n');
-    let _ = writeln!(out, "<div id=\"gt\">");
+    let _ = writeln!(out, "<div id=\"gt\" class=\"frag\">");
     let _ = writeln!(out, "  <div class=\"hd\">what each gate proves, and what it cannot</div>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:10px\">");
     let _ = writeln!(
@@ -200,27 +200,14 @@ pub fn render<M: Board>() -> String {
     out
 }
 
-const STYLE: &str = r#"<style>
-  #gt { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
-        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); }
-  #gt { font-size: 13px; line-height: 1.5; color: var(--F); }
-  #gt .hd { font-weight: 600; margin-bottom: 2px; }
-  #gt .note { color: var(--M); font-size: 12px; }
-  #gt .mono, #gt .cmd, #gt .cases { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-  #gt table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
-  #gt th { text-align: left; font-weight: 600; font-size: 11px; text-transform: uppercase;
-           letter-spacing: .04em; color: var(--M); border-bottom: 1px solid var(--B);
-           padding: 4px 12px 4px 0; }
-  #gt td { border-bottom: 1px solid var(--B); padding: 6px 12px 6px 0; vertical-align: top; }
+const EXTRA: &str = r#"
   #gt td.name { font-weight: 600; white-space: nowrap; }
-  #gt td.cmd { color: var(--A); font-size: 11.5px; white-space: nowrap; }
+  #gt td.cmd { color: var(--accent); font-size: 11.5px; white-space: nowrap; }
   #gt td.cases { font-size: 11.5px; }
-  #gt td.blind { color: var(--M); font-size: 12px; }
-  #gt .h2 { font-weight: 600; margin: 18px 0 2px; }
-  #gt .gap { color: var(--M); font-size: 12.5px; padding: 3px 0 3px 12px;
-             border-left: 2px solid var(--A); margin-bottom: 6px; }
-</style>"#;
-
+  #gt td.blind { color: var(--text-muted); font-size: 12px; }
+  #gt .gap { color: var(--text-muted); font-size: 12.5px; padding: 3px 0 3px 12px;
+             border-left: 2px solid var(--accent); margin-bottom: 6px; }
+"#;
 #[cfg(test)]
 mod tests {
     use super::*;

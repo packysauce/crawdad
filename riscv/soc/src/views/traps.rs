@@ -83,9 +83,9 @@ const CAUSES: &[Cause] = &[
 
 pub fn render() -> String {
     let mut out = String::new();
-    out.push_str(STYLE);
+    out.push_str(&super::head(EXTRA));
     out.push('\n');
-    let _ = writeln!(out, "<div id=\"tp\">");
+    let _ = writeln!(out, "<div id=\"tp\" class=\"frag\">");
     let _ = writeln!(out, "  <div class=\"hd\">one frame, seven ways in</div>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:12px\">");
     let _ = writeln!(
@@ -174,26 +174,19 @@ pub fn render() -> String {
     out
 }
 
-const STYLE: &str = r#"<style>
-  #tp { --F: var(--foreground, #16181d); --M: var(--muted-foreground, #5b616e);
-        --A: var(--accent, #b4531f); --B: var(--border, #d3d6dd); --C: var(--card, #f4f5f7); }
-  #tp { font-size: 13px; line-height: 1.5; color: var(--F); }
-  #tp .hd { font-weight: 600; margin-bottom: 2px; }
-  #tp .note { color: var(--M); font-size: 12px; }
-  #tp .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+const EXTRA: &str = r#"
   #tp .causes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
   #tp button.cause { font: 12px ui-monospace, Menlo, monospace; padding: 5px 10px;
-                     border-radius: 4px; border: 1px solid var(--B); background: var(--C);
-                     color: var(--F); cursor: pointer; }
-  #tp button.cause:hover { border-color: var(--A); }
-  #tp button.cause.on { border-color: var(--A); color: var(--A); }
-  #tp .why { color: var(--M); font-size: 12.5px; padding: 0 0 8px 2px; }
-  #tp .frame { border: 1px solid var(--B); border-radius: 6px; padding: 10px 12px; }
+                     border-radius: 4px; border: 1px solid var(--border);
+                     background: var(--raised); color: var(--text); cursor: pointer; }
+  #tp button.cause:hover { border-color: var(--accent); }
+  #tp button.cause.on { border-color: var(--accent); color: var(--accent); }
+  #tp .why { color: var(--text-muted); font-size: 12.5px; padding: 0 0 8px 2px; }
+  #tp .frame { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; }
   #tp .row { display: flex; gap: 12px; align-items: baseline; padding: 3px 0; }
   #tp .key { width: 64px; font-weight: 600; }
-  #tp .val { width: 300px; color: var(--A); }
-</style>"#;
-
+  #tp .val { width: 300px; color: var(--accent); }
+"#;
 #[cfg(test)]
 mod tests {
     use super::*;

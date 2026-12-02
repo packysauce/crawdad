@@ -1,0 +1,73 @@
+/* The vocabulary every generated fragment shares.
+ *
+ * A doc page is a fragment: it is opened on its own as often as it is pasted into a shell, so it
+ * has to carry its own palette and its own typography and still look like the page next to it.
+ * The rules here were copied into four views before they were written down once — same font size,
+ * same table, same muted note, four times, drifting.
+ *
+ * A view adds `class="frag"` to its root and its own rules after this file; anything it needs that
+ * a sibling also needs belongs here instead. Colour is a role (`--text`, `--text-muted`,
+ * `--accent`, `--border`, `--raised`) and never a literal. */
+
+.frag {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.frag .hd {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.frag .h2 {
+  font-weight: 600;
+  margin: 18px 0 2px;
+}
+
+.frag .note {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.frag .mono,
+.frag .addr,
+.frag .cmd,
+.frag .cases {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.frag table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 8px 0 16px;
+}
+
+.frag th {
+  text-align: left;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 12px 4px 0;
+}
+
+.frag td {
+  border-bottom: 1px solid var(--border);
+  padding: 5px 12px 5px 0;
+  vertical-align: top;
+}
+
+.frag td.addr {
+  white-space: nowrap;
+}
+
+/* The one line a page uses to name the machine or the thing it is about. */
+.frag .kind {
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}

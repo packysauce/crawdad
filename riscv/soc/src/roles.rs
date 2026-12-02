@@ -220,10 +220,16 @@ mod tests {
     }
 
     /// Every source of the page except this module: a hex in any of them is a second palette.
-    const PAGE_SOURCES: [(&str, &str); 3] = [
+    const PAGE_SOURCES: [(&str, &str); 9] = [
         ("style.css", include_str!("views/page/style.css")),
         ("plot.css", include_str!("plot.css")),
+        ("doc.css", include_str!("views/doc.css")),
         ("page/mod.rs", include_str!("views/page/mod.rs")),
+        ("views/docs.rs", include_str!("views/docs.rs")),
+        ("views/gates.rs", include_str!("views/gates.rs")),
+        ("views/traps.rs", include_str!("views/traps.rs")),
+        ("views/zoom.rs", include_str!("views/zoom.rs")),
+        ("views/isa.rs", include_str!("views/isa.rs")),
     ];
 
     #[test]
