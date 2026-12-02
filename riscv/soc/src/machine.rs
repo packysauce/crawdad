@@ -1230,6 +1230,17 @@ mod tests {
         );
     }
 
+    /// A port is a token on an `input` line: `input wire clk_74a,`, however the columns are padded.
+    fn declares_port(top: &str, pin: &str) -> bool {
+        top.lines().any(|line| {
+            let decl = line.trim_start();
+            decl.starts_with("input")
+                && decl
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .any(|token| token == pin)
+        })
+    }
+
     /// A clock has to name something the carrier has. A pin that is not a port is a fact nothing
     /// can constrain, and a PLL output that is not in the top is a promise the fitter cannot keep.
     /// The period the vendor SDC states is then checked against the rate the table declares, so a
@@ -1248,7 +1259,7 @@ mod tests {
             match clock.source {
                 Source::Pin { pin, hz } => {
                     assert!(
-                        top.contains(&format!("input   wire            {pin}")),
+                        declares_port(&top, pin),
                         "{} names `{pin}`, which is not a port of core_top",
                         clock.name
                     );

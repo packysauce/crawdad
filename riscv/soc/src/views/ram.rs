@@ -14,24 +14,28 @@ use soc::{Board, Machine, WORDS};
 
 /// The machine's program memory: the block RAM the image is loaded into.
 pub fn bram<M: Board>() -> String {
+    let lanes = window_lanes::<M>("memory");
+    // A 32-bit port with byte granularity is four byte-wide memories, and `latency(0)` is what
+    // makes the read combinational. Both are the port's facts, not this view's opinion.
+    let memory_word = if lanes == 1 { "memory" } else { "memories" };
     let about = [
         format!("{} KiB of block RAM as the bus sees it: {WORDS} words with byte enables,", WORDS * 4 / 1024),
         format!("preloaded with the program: {}.", soc::image::source()),
         String::new(),
-        "Four byte-wide memories rather than one word-wide one, because a byte store must not"
+        format!("{lanes} byte-wide {memory_word}, not one word-wide one, because a byte store"),
+        "must not read-modify-write: each byte lane has its own write enable straight from the"
             .to_string(),
-        "read-modify-write: each lane has its own write enable straight from the strobe. The read"
+        "strobe. The read is combinational, so the answer lands in the same cycle as the request."
             .to_string(),
-        "is registered, so the device answers one cycle after it is asked.".to_string(),
     ];
-    let image = crate::image::bytes(M::LANES as usize);
-    let stride = M::LANES.max(4) as usize;
+    let image = crate::image::bytes(lanes);
+    let stride = lanes.max(4);
     memory::<M>(
         "bram",
         &about,
         |word, lane| image[word * stride + lane],
         WORDS,
-        window_lanes::<M>("memory"),
+        lanes,
     )
 }
 

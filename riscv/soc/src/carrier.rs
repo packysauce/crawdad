@@ -11,8 +11,8 @@
 //!
 //! **None of it is checked in.** These are build outputs, like the bitstream they sit beside:
 //! `soc package` renders them on the way to the zip, and `soc board` renders them by hand.
-//! Documentation is different — `docs/*.html` is committed so a reader does not have to build;
-//! a config file is not read by a reader.
+//! Documentation is not checked in either: the Pages workflow builds it from `make machine`, so a
+//! reader reads the site rather than a copy in git that can go stale.
 
 use std::fmt::Write as _;
 
