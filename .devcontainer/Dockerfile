@@ -17,17 +17,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake pkg-config git curl ca-certificates sudo \
         python3 python3-pip python3-venv \
         iverilog verilator yosys \
-        qemu-system-misc \
+        qemu-system-misc qemu-system-x86 \
         binutils-riscv64-unknown-elf \
         gdb-multiarch \
         liblzma-dev libssl-dev \
         vim less jq ripgrep \
     && rm -rf /var/lib/apt/lists/*
 
-# --- Rust: host toolchain + bare-metal RISC-V targets ----------------------------
+# --- Rust: host toolchain + bare-metal targets -----------------------------------
+# Same version and same six targets as rust-toolchain.toml at the repository root: the image is
+# built before the mount exists, so it cannot read that file, but the two must not disagree or the
+# container would spend its first `cargo build` downloading a toolchain it nearly has.
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
-        sh -s -- -y --no-modify-path --default-toolchain stable --profile minimal \
-    && rustup target add riscv32i-unknown-none-elf riscv32imac-unknown-none-elf riscv32imc-unknown-none-elf \
+        sh -s -- -y --no-modify-path --default-toolchain 1.100.1 --profile minimal \
+    && rustup target add riscv32i-unknown-none-elf riscv32im-unknown-none-elf \
+        riscv32imac-unknown-none-elf riscv64gc-unknown-none-elf \
+        x86_64-unknown-none aarch64-unknown-none-softfloat \
     && rustup component add rust-src llvm-tools-preview rustfmt clippy \
     && cargo install cargo-binutils --locked \
     && rustup component add rust-analyzer
