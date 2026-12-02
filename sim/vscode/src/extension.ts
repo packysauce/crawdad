@@ -26,8 +26,9 @@ import { liveOf, watchesOf, type Live } from "./workbench";
 const LAUNCH: vscode.DebugConfiguration = {
   type: "crawdad",
   request: "launch",
-  // The name is the answer to "what program?": there is one, it prints Hi, it exits 0.
-  name: "Crawdad: run the ROM (prints Hi, exits 0)",
+  // The name is the answer to "what program?" — the image the kernel builds, or the built-in one
+  // when it has not been built. It does not name a file: that fact belongs to the model.
+  name: "Crawdad: run the image (os/kernel)",
   stopOnEntry: true,
 };
 
@@ -98,6 +99,7 @@ export function activate(context: vscode.ExtensionContext): void {
       log: (message) => output.appendLine(message),
       report: (update) => void push(update),
       watches: watchesOf(model),
+      image: model.image,
     });
 
   // Everything the manifest promises, and the one place each promise is kept.

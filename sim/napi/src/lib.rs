@@ -9,12 +9,15 @@
 use napi_derive::napi;
 
 /// The model the editor draws: `cargo run -- --json`, without the `cargo run`.
+///
+/// The *machine* is not named here: `soc::built_json` is the same call the CLI makes with no
+/// machine argument, so the editor cannot show a different board than `soc json` prints, and a
+/// rename of the built machine is one edit in `soc`.
 #[napi]
 pub fn model_json(root: String) -> String {
-    use soc::{facts::Facts, Crawdad};
+    use soc::facts::Facts;
 
-    let facts = Facts::collect(std::path::Path::new(&root));
-    soc::json::render::<Crawdad>(&facts)
+    soc::built_json(&Facts::collect(std::path::Path::new(&root)))
 }
 
 /// The page's stylesheet, for a target that draws the tree itself.

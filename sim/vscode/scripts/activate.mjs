@@ -57,6 +57,20 @@ const type = contributed.debuggers[0].type;
 assert.deepEqual(record.factories.map(([id]) => id), [type], "one adapter factory, for the debug type");
 assert.deepEqual(record.configs, [type], "one configuration provider, for the debug type");
 
+// Every tree must be able to draw its first level. Registering a provider proves the editor was
+// told about a view; calling it proves the view has something to show, which is the difference
+// between "loads" and "loads but shows nothing".
+const drawn = [];
+for (const [id, provider] of record.trees) {
+  const top = await provider.getChildren();
+  assert.ok(top.length > 0, `${id} draws something`);
+  for (const entry of top) {
+    const item = provider.getTreeItem(entry);
+    assert.ok(item !== undefined && item.label !== undefined, `${id} names its items`);
+    drawn.push([id, String(item.label)]);
+  }
+}
+
 // The model the windows draw comes from the crate; if that runs, the pages have something to say.
 const source = new Source(root);
 const { model } = await source.load();
@@ -93,5 +107,5 @@ assert.throws(
   "refuses an implementation nothing asked for",
 );
 
-console.log(`activate: ok (${record.commands.length} commands, ${contributedCount} views)`);
+console.log(`activate: ok (${record.commands.length} commands, ${contributedCount} views, ${drawn.length} rows drawn)`);
 process.exit(0);

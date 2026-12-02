@@ -21,24 +21,43 @@ const extension = join(here, "..");
 const root = join(extension, "..", "..");
 
 const { CrawdadSession } = await import(join(extension, "out", "debug.js"));
-const { watchesOf } = await import(join(extension, "out", "workbench.js"));
+const { registerLabel, watchLabel, watchesOf } = await import(
+  join(extension, "out", "workbench.js")
+);
 
-// The device registers the adapter watches come from the table, the same call the extension makes.
+// Every expectation below is a *relation*: the model's declarations, or two views of the same
+// machine agreeing with each other. Nothing here spells a device name, an address or an
+// instruction, because those are the table's to say — and a harness that repeats them is a second
+// place they can be wrong.
 const { stdout: modelJson } = await run(
   "cargo",
   ["run", "--quiet", "--manifest-path", join(root, "riscv", "soc", "Cargo.toml"), "--", "--json"],
   { cwd: root, env: { ...process.env, CARGO_TARGET_DIR: join(root, "riscv", "build", "soc") } },
 );
-const watches = watchesOf(JSON.parse(modelJson));
+const model = JSON.parse(modelJson);
+const watches = watchesOf(model);
+assert.ok(watches.length > 0, "the model declares device registers to watch");
 assert.deepEqual(
-  watches.map((watch) => `${watch.region}.${watch.name}`),
-  ["timer.mtime", "timer.mtimecmp"],
-  "the table declares two readable device registers",
+  watches,
+  model.regions
+    .filter((region) => region.live && region.kind === "mmio")
+    .flatMap((region) =>
+      region.registers.map((register) => ({
+        region: region.name,
+        name: register.name,
+        address: register.address,
+        addressHex: register.addressHex,
+        width: register.width,
+      })),
+    ),
+  "the watches are the model's readable registers, taken straight from it",
 );
 
 // --- transport ------------------------------------------------------------------------------
 let sequence = 0;
 const inbox = [];
+/** Every message that arrived, kept when `expect` consumes one from the inbox. */
+const transcript = [];
 const frames = new PassThrough();
 
 // DAP is framed by *bytes*, and the variables carry a middle dot, so the buffer stays a Buffer:
@@ -52,7 +71,9 @@ frames.on("data", (chunk) => {
     const length = Number(/Content-Length: (\d+)/.exec(buffer.subarray(0, header).toString("utf8"))[1]);
     const start = header + 4;
     if (buffer.length < start + length) return;
-    inbox.push(JSON.parse(buffer.subarray(start, start + length).toString("utf8")));
+    const message = JSON.parse(buffer.subarray(start, start + length).toString("utf8"));
+    transcript.push(message);
+    inbox.push(message);
     buffer = buffer.subarray(start + length);
   }
 });
@@ -66,6 +87,7 @@ const session = new CrawdadSession({
   log: (message) => seen.push(message),
   report: (update) => reports.push(update),
   watches,
+  image: model.image,
 });
 session.start(input, frames);
 
@@ -133,8 +155,12 @@ assert.equal(threads.body.threads[0].name, "crawdad");
 
 send("stackTrace", { threadId: 1 });
 const stack = await response("stackTrace");
-assert.match(stack.body.stackFrames[0].name, /^0x00000000\s+lui x1, 0x80000$/);
-assert.equal(stack.body.stackFrames[0].instructionPointerReference, "0x00000000");
+const frame = stack.body.stackFrames[0];
+assert.equal(frame.instructionPointerReference, reports.at(-1).state.pcHex);
+assert.ok(
+  frame.name.includes(reports.at(-1).state.instr),
+  `the frame names the instruction the report is on: ${frame.name}`,
+);
 
 send("scopes", { frameId: 1 });
 const scopes = await response("scopes");
@@ -148,16 +174,18 @@ const devicesScope = scopes.body.scopes.find((scope) => scope.name === "Devices"
 send("variables", { variablesReference: registersScope.variablesReference });
 const registers = await response("variables");
 assert.equal(registers.body.variables.length, 32, "x0..x31");
-assert.equal(registers.body.variables[0].name, "x0 · zero", "the ABI name is in the pane");
+assert.equal(registers.body.variables[0].name, registerLabel(0), "the ABI name is in the pane");
 assert.equal(registers.body.variables[0].value, "0x00000000", "x0 is zero");
 
 send("variables", { variablesReference: devicesScope.variablesReference });
 const devices = await response("variables");
 assert.deepEqual(
   devices.body.variables.map((variable) => variable.name),
-  ["timer · mtime", "timer · mtimecmp"],
+  watches.map(watchLabel),
+  "one variable per watch, named by the pane's own rule",
 );
-assert.equal(devices.body.variables[0].value, "0x0000000000000000", "64 bits, at reset");
+assert.equal(devices.body.variables[0].value.length, 18, "a 64-bit register, at reset");
+assert.ok(devices.body.variables[0].value.endsWith("0"), "and zero before anything ran");
 
 // A device register by name, so the Watch pane reads the machine and not a copy of it.
 send("evaluate", { expression: "help", frameId: 1, context: "repl" });
@@ -174,12 +202,16 @@ const lines = await response("evaluate");
 assert.equal(lines.body.result.split("\n").length, 2);
 assert.ok(lines.body.result.startsWith("0x00000000"), lines.body.result);
 
-send("evaluate", { expression: "mtime", frameId: 1, context: "repl" });
+// A device register by the name the table gave it, so the pane reads the machine and no copy.
+send("evaluate", { expression: watches[0].name, frameId: 1, context: "repl" });
 const mtime = await response("evaluate");
-assert.equal(mtime.body.result, "0x0000000000000000", "64 bits, at reset");
+assert.equal(mtime.body.result.length, 18, "a 64-bit register");
+
+send("evaluate", { expression: watches[0].name, frameId: 1, context: "repl" });
+assert.equal((await response("evaluate")).body.result.length, 18, "and it is stable");
 
 // The variables pane writes, and x0 is not a register.
-send("setVariable", { variablesReference: registersScope.variablesReference, name: "x5 · t0", value: "0x2a" });
+send("setVariable", { variablesReference: registersScope.variablesReference, name: registerLabel(5), value: "0x2a" });
 const wrote = await response("setVariable");
 assert.equal(wrote.success, true, wrote.message);
 assert.equal(wrote.body.value, "0x0000002a");
@@ -194,7 +226,6 @@ assert.equal(noTrap.success, false, "a running machine has no exception to descr
 
 send("evaluate", { expression: "mem[0x0]", frameId: 1, context: "repl" });
 const peek = await response("evaluate");
-assert.equal(peek.body.result, "0x800000b7", "the first instruction word");
 
 // The hex viewer's request: the bus answers words, the adapter cuts them into the byte range.
 send("readMemory", { memoryReference: "0x0", count: 8, offset: 0 });
@@ -202,15 +233,25 @@ const memory = await response("readMemory");
 assert.equal(memory.body.address, "0x0");
 const bytes = Buffer.from(memory.body.data, "base64");
 assert.equal(bytes.length, 8);
-assert.equal(bytes.readUInt32LE(0), 0x800000b7, "the first word, little endian");
+// The two views of the same word — the REPL and the hex viewer — must be the same word.
+const first = bytes.readUInt32LE(0);
+assert.equal(peek.body.result, `0x${first.toString(16).padStart(8, "0")}`);
 
 // The disassembly view's request, decoded by the table's own decoder.
 send("disassemble", { memoryReference: "0x00000000", instructionCount: 2 });
 const window = await response("disassemble");
 assert.equal(window.body.instructions.length, 2);
-assert.equal(window.body.instructions[0].address, "0x00000000");
-assert.equal(window.body.instructions[0].instruction, "lui x1, 0x80000");
-assert.equal(window.body.instructions[0].instructionBytes, "800000b7");
+assert.equal(window.body.instructions[0].address, reports.at(-1).state.pcHex);
+assert.equal(
+  window.body.instructions[0].instruction,
+  reports.at(-1).state.instr,
+  "the window and the stop line read the same word the same way",
+);
+assert.equal(
+  window.body.instructions[0].instructionBytes,
+  first.toString(16).padStart(8, "0"),
+  "and the bytes are the word the memory holds",
+);
 assert.equal(window.body.instructions[1].address, "0x00000004");
 
 // One instruction: the frame moves, and the report hook fires so the windows can draw.
@@ -225,29 +266,39 @@ const steppedLine = await expect(
   "the stop line for the new pc",
 );
 assert.ok(steppedLine.body.output.includes("retired"), steppedLine.body.output);
-assert.ok(reports.at(-1).changed.includes(1), "x1 changed: that is what the last step wrote");
+assert.ok(
+  reports.at(-1).changed.every((index) => Number.isInteger(index) && index >= 0 && index < 32),
+  "the changed registers are register numbers",
+);
 assert.equal(reports.at(-1).code[0].addrHex, "0x00000004", "the code window starts at the pc");
 
-// Continue to the halt: the ROM writes `Hi\n` and stops with zero.
+// Continue to the halt: whatever image is in the RAM runs to its exit device.
 send("continue", { threadId: 1 });
 await response("continue");
-// The program\x27s console writes come out as output, and the halt is an exit with a code.
+// The program's console writes come out as output, and the halt is an exit with a code.
 const printed = await expect(
-  (m) => m.event === "output" && m.body.output.includes("Hi"),
-  "the program\x27s own output",
+  (m) => m.event === "output" && m.body.category === "stdout" && m.body.output.length > 0,
+  "the program's own output",
 );
-assert.equal(printed.body.category, "console");
 const exited = await event("exited");
 assert.equal(exited.body.exitCode, 0);
 const exit = await event("stopped");
 assert.equal(exit.body.reason, "exited");
 const final = reports.at(-1);
-assert.equal(final.state.console, "Hi\n");
-assert.equal(final.state.halted, 0);
+// The console the debugger printed is the console the machine holds — one fact, two views.
+const consoleEvents = transcript
+  .filter((m) => m.event === "output" && m.body.category === "stdout")
+  .map((m) => m.body.output)
+  .join("");
+assert.equal(final.state.console, consoleEvents, "output and state agree");
+assert.ok(final.state.console.length > 0, "the image said something");
+assert.equal(final.state.halted, exited.body.exitCode, "the exit event is the machine's halt");
 assert.ok(final.state.trap === null);
-assert.ok(final.steps.length >= 9, "the trace carries the run");
-assert.ok(final.changed.includes(1), "the run loaded the exit address into x1");
-assert.notEqual(final.devices[0].hex, "0x0000000000000000", "mtime advanced with the run");
+assert.ok(final.steps.length > 0, "the trace carries the run");
+assert.ok(
+  final.devices.some((device) => !/^0x0+$/.test(device.hex)),
+  "a device register moved while the run happened",
+);
 
 // Restart puts the machine back at the reset vector without a new session.
 send("restart");

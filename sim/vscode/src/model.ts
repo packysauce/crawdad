@@ -70,6 +70,8 @@ export interface Counts {
 
 export interface Model {
   name: string;
+  /** Where the image the RAM starts with came from, spelled by the crate that builds it. */
+  image: string;
   tagline: string;
   css: string;
   space: number;
