@@ -26,6 +26,7 @@ sim/vscode/out/
 sim/vscode/preview*.html
 riscv/isa/target/
 sim/dap/target/
+sim/web/target/
 sim/napi/target/
 
 # The carrier's files are generated from the machine by `soc board`, like the bitstream they

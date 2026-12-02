@@ -78,6 +78,31 @@ Inside them:
 
 ## Run it
 
+### 🌐 GitHub Pages
+
+The Pages workflow regenerates the docs and scheduler timeline on every push to `main`.
+It also publishes the interactive IR report and a browser debugger: step, run to address
+breakpoints, inspect or edit registers, read memory, and follow the trace and console.
+The kernel is built during publication and runs locally in WebAssembly on the ISA simulator;
+this is not the cycle-accurate RTL simulation.
+
+In repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
+To build the same site locally:
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm ci --prefix sim/vscode
+make kernel machine report spans
+cargo build --locked --release --target wasm32-unknown-unknown --manifest-path sim/web/Cargo.toml
+node sim/vscode/scripts/build-site.mjs
+node sim/vscode/scripts/site-check.mjs
+```
+
+Serve `riscv/build/site/` over HTTP. The existing VS Code extension uses native Node bindings
+and subprocesses, so the static site does not embed VS Code or build edited kernels. A browser
+version of the editor would need a web extension and browser-compatible replacements for those
+host APIs.
+
 ```sh
 make            # every job, one line each — the list lives in `soc`, not in the Makefile
 make verify     # the whole gate: kernel, unit tests, every bench, the core, random programs, lint

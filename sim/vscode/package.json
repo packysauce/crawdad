@@ -298,6 +298,7 @@
   "devDependencies": {
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
+    "marked": "^15.0.12",
     "typescript": "^5.4.0"
   },
   "dependencies": {
