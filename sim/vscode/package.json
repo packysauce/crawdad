@@ -291,6 +291,8 @@
     "compile": "node scripts/native.mjs && tsc -p tsconfig.json && tsc -p tsconfig.app.json && tsc -p tsconfig.ir.json",
     "watch": "tsc -p tsconfig.json --watch",
     "preview": "node scripts/preview.mjs",
+    "format": "prettier --write ../web/debugger.ts ../web/tsconfig.json scripts/build-site.mts scripts/site-check.mts tsconfig.site.json package.json",
+    "format:check": "prettier --check ../web/debugger.ts ../web/tsconfig.json scripts/build-site.mts scripts/site-check.mts tsconfig.site.json package.json",
     "check": "node scripts/check.mjs",
     "activate": "node scripts/activate.mjs",
     "native": "node scripts/native.mjs"
@@ -299,6 +301,7 @@
     "@types/node": "^20.11.0",
     "@types/vscode": "^1.85.0",
     "marked": "^15.0.12",
+    "prettier": "^3.6.2",
     "typescript": "^5.4.0"
   },
   "dependencies": {

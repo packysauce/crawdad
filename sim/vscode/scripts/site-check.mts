@@ -9,10 +9,18 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const site = resolve(root, "riscv/build/site");
 const bytes = await readFile(resolve(site, "simulator.wasm"));
 const { instance } = await WebAssembly.instantiate(bytes, {});
-const wasm = instance.exports;
+interface SimulatorExports extends WebAssembly.Exports {
+  memory: WebAssembly.Memory;
+  input_capacity(): number;
+  input_ptr(): number;
+  execute(length: number): number;
+  output_ptr(): number;
+  output_len(): number;
+}
+const wasm = instance.exports as SimulatorExports;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-function command(line) {
+function command<T = unknown>(line: string): T {
   const input = encoder.encode(line);
   assert.ok(input.length <= wasm.input_capacity());
   const inputPtr = wasm.input_ptr();
@@ -20,17 +28,39 @@ function command(line) {
   assert.equal(wasm.execute(input.length), 1);
   const outputPtr = wasm.output_ptr();
   const length = wasm.output_len();
-  return JSON.parse(decoder.decode(new Uint8Array(wasm.memory.buffer, outputPtr, length)));
+  return JSON.parse(decoder.decode(new Uint8Array(wasm.memory.buffer, outputPtr, length))) as T;
 }
-const commands = ["state", "run 100 0x4", "step", "set 5 0x2a", "mem 0x0", "disasm 0x0 4", "trace", "reset", "run 200000"];
-const native = execFileSync("cargo", [
-  "run", "--quiet", "--manifest-path", "sim/dap/Cargo.toml",
-], { cwd: root, input: `${commands.join("\n")}\n`, encoding: "utf8" }).trim().split("\n").map(JSON.parse);
-for (const [index, line] of commands.entries()) assert.deepEqual(command(line), native[index], line);
-assert.equal(command("reset").pc, 0);
+const commands = [
+  "state",
+  "run 100 0x4",
+  "step",
+  "set 5 0x2a",
+  "mem 0x0",
+  "disasm 0x0 4",
+  "trace",
+  "reset",
+  "run 200000",
+];
+const native = execFileSync("cargo", ["run", "--quiet", "--manifest-path", "sim/dap/Cargo.toml"], {
+  cwd: root,
+  input: `${commands.join("\n")}\n`,
+  encoding: "utf8",
+})
+  .trim()
+  .split("\n")
+  .map((line) => JSON.parse(line));
+for (const [index, line] of commands.entries())
+  assert.deepEqual(command(line), native[index], line);
+assert.equal(command<{ pc: number }>("reset").pc, 0);
 assert.equal(wasm.execute(wasm.input_capacity() + 1), 0);
 const index = await readFile(resolve(site, "index.html"), "utf8");
-for (const name of ["debugger.html", "report.html", "11-progress.html", "15-timeline.html", "CPU.html"]) {
+for (const name of [
+  "debugger.html",
+  "report.html",
+  "11-progress.html",
+  "15-timeline.html",
+  "CPU.html",
+]) {
   assert.ok(index.includes(`href="${name}"`), `${name} is missing from the index`);
   await readFile(resolve(site, name));
 }

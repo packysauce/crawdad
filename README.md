@@ -94,8 +94,8 @@ rustup target add wasm32-unknown-unknown
 npm ci --prefix sim/vscode
 make kernel machine report spans
 cargo build --locked --release --target wasm32-unknown-unknown --manifest-path sim/web/Cargo.toml
-node sim/vscode/scripts/build-site.mjs
-node sim/vscode/scripts/site-check.mjs
+node sim/vscode/scripts/build-site.mts
+node sim/vscode/scripts/site-check.mts
 ```
 
 Serve `riscv/build/site/` over HTTP. The existing VS Code extension uses native Node bindings
