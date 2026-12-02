@@ -45,6 +45,7 @@ pub enum Plot {
     Strip(Strip),
     Bus(Bus),
     Timeline(Timeline),
+    Wave(Wave),
 }
 
 /// One field of a word, at the bits it occupies.
@@ -118,6 +119,30 @@ pub struct Bar {
     pub category: Category,
 }
 
+/// A wire, as it lights up: one row per signal, a high stretch wherever it was asserted.
+///
+/// This is the picture a bus monitor draws and a logic analyser sells: no nesting, no labels
+/// inside bars, just *when* each line was high. It is the honest shape for a handshake — `valid`
+/// is a level, not an event — and it is why a transaction with wait states is a bar that is long
+/// rather than a bar that is fast.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wave {
+    /// The end of the window, in the trace's units.
+    pub until: f64,
+    pub unit: String,
+    pub rows: Vec<Level>,
+}
+
+/// One line, and the stretches it was high.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Level {
+    pub name: String,
+    /// High from `start` to `end`, in the trace's units. Empty is a line that never moved.
+    pub highs: Vec<(f64, f64)>,
+    /// What the line was doing, for a caption: the addresses it carried, in order.
+    pub note: String,
+}
+
 /// A master, a spine, and what hangs off it: the shape of an interconnect.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bus {
@@ -174,6 +199,10 @@ pub fn svg(figure: &Figure) -> String {
             let (body, height) = timeline_svg(timeline);
             (body, SPAN, height)
         }
+        Plot::Wave(wave) => {
+            let (body, height) = wave_svg(wave);
+            (body, SPAN, height)
+        }
     };
     // Labels at the first and last bit are centred on the edge, so the frame is padded rather than
     // clipped: a picture that cuts its own tick is a picture that cannot be trusted.
@@ -215,6 +244,10 @@ const SPINE_X: f64 = 150.0;
 const MASTER_W: f64 = 104.0;
 const CARD_X: f64 = 196.0;
 const CARD_W: f64 = 500.0;
+/// A wave is a gutter, a track, and a row per line.
+const WAVE_TOP: f64 = 14.0;
+const WAVE_ROW: f64 = 14.0;
+const TICK_LEFT: f64 = 96.0;
 /// A timeline is a gutter of names and a track of bars.
 const TL_LEFT: f64 = 96.0;
 const TL_TRACK: f64 = 600.0;
@@ -483,6 +516,48 @@ fn lane_rows(lane: &Lane) -> usize {
     depths.len().max(1)
 }
 
+/// A wave is a row per signal and a high bar where it was asserted — the one shape where the
+/// *length* of a bar is the wait it took.
+fn wave_svg(wave: &Wave) -> (String, f64) {
+    let until = if wave.until > 0.0 { wave.until } else { 1.0 };
+    let height = WAVE_TOP + wave.rows.len().max(1) as f64 * (WAVE_ROW + 8.0) + 10.0;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "<rect class=\"plot-frame\" x=\"0\" y=\"0\" width=\"{SPAN:.1}\" height=\"{height:.1}\" rx=\"4\"/>"
+    );
+    for (index, row) in wave.rows.iter().enumerate() {
+        let y = WAVE_TOP + index as f64 * (WAVE_ROW + 8.0);
+        let _ = writeln!(
+            out,
+            "<text class=\"plot-card-name\" x=\"8\" y=\"{:.1}\">{}</text>",
+            y + WAVE_ROW / 2.0 + 4.0,
+            escape(&row.name)
+        );
+        // The baseline: a line that never moved is still a line.
+        let _ = writeln!(
+            out,
+            "<line class=\"plot-wire\" x1=\"{TICK_LEFT:.1}\" y1=\"{:.1}\" x2=\"{:.1}\" y2=\"{:.1}\"/>",
+            y + WAVE_ROW,
+            SPAN - 6.0,
+            y + WAVE_ROW
+        );
+        for (start, end) in &row.highs {
+            let x = TICK_LEFT + start / until * (SPAN - TICK_LEFT - 6.0);
+            let w = ((end - start) / until * (SPAN - TICK_LEFT - 6.0)).max(1.5);
+            let _ = writeln!(
+                out,
+                "<rect class=\"plot-level\" x=\"{x:.1}\" y=\"{y:.1}\" width=\"{w:.1}\" \
+                 height=\"{WAVE_ROW:.1}\" rx=\"1\"><title>{} {:.0}–{:.0}</title></rect>",
+                escape(&row.name),
+                start,
+                end
+            );
+        }
+    }
+    (out, height)
+}
+
 /// A bus is drawn as rows, not as a timeline: the spine is a rule down the left, the master sits
 /// beside it, and every card is a line of text at its own row. Nothing overlaps, so the height is
 /// the card count and the picture needs no collision rules.
@@ -640,7 +715,9 @@ pub fn mermaid(figure: &Figure) -> Option<String> {
                 let _ = index;
             }
         }
-        Plot::Bitfield(_) | Plot::Strip(_) => return None,
+        // A wave is not a schedule Mermaid can draw: a gantt of a level would be a task per
+        // stretch, which is a picture of the same thing with the meaning squeezed out.
+        Plot::Bitfield(_) | Plot::Strip(_) | Plot::Wave(_) => return None,
     }
     Some(out)
 }
@@ -683,6 +760,27 @@ pub fn native(figure: &Figure) -> String {
     let mut out = String::from("```vscode-ui\n");
     match &figure.plot {
         Plot::Timeline(timeline) => timeline_native(timeline, figure, &mut out),
+        Plot::Wave(wave) => {
+            out.push_str("<Table caption=\"when each line was high\">\n");
+            out.push_str("  <Column>line</Column>\n");
+            out.push_str("  <Column align=\"end\">high for</Column>\n");
+            out.push_str("  <Column>carried</Column>\n");
+            for row in &wave.rows {
+                let high: f64 = row.highs.iter().map(|(a, b)| b - a).sum();
+                out.push_str("  <Row>\n");
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&row.name)));
+                out.push_str(&format!(
+                    "    <Cell>{:.0} {}</Cell>\n",
+                    high, wave.unit
+                ));
+                out.push_str(&format!(
+                    "    <Cell>{}</Cell>\n",
+                    escape(if row.note.is_empty() { "—" } else { &row.note })
+                ));
+                out.push_str("  </Row>\n");
+            }
+            out.push_str("</Table>\n");
+        }
         Plot::Bitfield(bitfield) => {
             out.push_str("<Table caption=\"the fields of the word\">\n");
             out.push_str("  <Column>field</Column>\n");
@@ -917,6 +1015,39 @@ pub fn to_json(figure: &Figure) -> crate::html::Json {
                                 ("at", Json::Number(span.at)),
                                 ("size", Json::Number(span.size)),
                                 ("category", Json::text(span.category.name())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+        Plot::Wave(wave) => Json::Object(vec![
+            ("kind", Json::text("wave")),
+            ("until", Json::Number(wave.until as u64)),
+            ("unit", Json::text(wave.unit.clone())),
+            (
+                "rows",
+                Json::Array(
+                    wave.rows
+                        .iter()
+                        .map(|row| {
+                            Json::Object(vec![
+                                ("name", Json::text(row.name.clone())),
+                                ("note", Json::text(row.note.clone())),
+                                (
+                                    "highs",
+                                    Json::Array(
+                                        row.highs
+                                            .iter()
+                                            .map(|(start, end)| {
+                                                Json::Array(vec![
+                                                    Json::Number(*start as u64),
+                                                    Json::Number(*end as u64),
+                                                ])
+                                            })
+                                            .collect(),
+                                    ),
+                                ),
                             ])
                         })
                         .collect(),

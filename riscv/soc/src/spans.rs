@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use soc::plot::{Bar, Figure, Lane, Plot, Timeline};
+use soc::plot::{Bar, Figure, Lane, Level, Plot, Timeline, Wave};
 use soc::roles::Category;
 
 /// The fragment vocabulary, so a trace page is the same page as its neighbours.
@@ -198,9 +198,73 @@ pub fn summary(trace: &Trace) -> String {
     )
 }
 
+/// The trace's bus, as a wave: `valid` was high for every transaction, `we` for the writes.
+///
+/// The spans are already the monitor: a transaction's start and end are its bar, and a wait state
+/// is what makes the bar long. This is that, with the nesting dropped so the levels can be read.
+pub fn bus_wave(trace: &Trace) -> Figure {
+    let bus: Vec<&Event> = trace
+        .events
+        .iter()
+        .filter(|event| event.name.starts_with("bus."))
+        .collect();
+    let is_write = |name: &str| name.contains("write");
+    let line = |name: &str, keep: &dyn Fn(&Event) -> bool| -> Level {
+        let highs: Vec<(f64, f64)> = bus
+            .iter()
+            .filter(|event| keep(event))
+            .map(|event| (event.start, event.start + event.duration))
+            .collect();
+        let note: Vec<String> = bus
+            .iter()
+            .filter(|event| keep(event))
+            .map(|event| {
+                if event.detail.is_empty() {
+                    event.name.clone()
+                } else {
+                    event.detail.clone()
+                }
+            })
+            .collect();
+        Level {
+            name: name.to_string(),
+            highs,
+            note: note.join(", "),
+        }
+    };
+
+    let reads = line("read", &|event| !is_write(&event.name));
+    let writes = line("write", &|event| is_write(&event.name));
+    let valid = Level {
+        name: "valid".to_string(),
+        highs: bus
+            .iter()
+            .map(|event| (event.start, event.start + event.duration))
+            .collect(),
+        note: format!("{} transactions", bus.len()),
+    };
+
+    Figure {
+        title: "the bus, as lines".to_string(),
+        caption: "valid was high for every transaction, read or write; a longer bar is a wait \
+                  state, which is what the bus costs."
+            .to_string(),
+        plot: Plot::Wave(Wave {
+            until: trace.duration(),
+            unit: "µs".to_string(),
+            rows: vec![valid, reads, writes],
+        }),
+    }
+}
+
 /// The trace as native chat components: the figure's third renderer, over the same model.
 pub fn ui(trace: &Trace) -> String {
     soc::plot::native(&figure(trace))
+}
+
+/// `soc spans --wave` — the bus lines the trace recorded.
+pub fn wave(trace: &Trace) -> String {
+    soc::plot::native(&bus_wave(trace))
 }
 
 /// The same figure as Mermaid, when the noun has a notation: a schedule is a `gantt`.
@@ -210,6 +274,17 @@ pub fn mermaid(trace: &Trace) -> String {
         Some(text) => format!("```mermaid\n{text}```"),
         None => soc::plot::native(&figure),
     }
+}
+
+/// A standalone fragment for the bus lines: the wave drawn, the numbers under it.
+pub fn wave_page(trace: &Trace) -> String {
+    format!(
+        "<style>\n{}{}{DOC_CSS}</style>\n<div class=\"frag\">\n{}</div>\n<p class=\"note\">{}</p>\n",
+        soc::roles::variables(":root"),
+        soc::plot::STYLE,
+        soc::plot::svg(&bus_wave(trace)),
+        summary(trace)
+    )
 }
 
 /// A standalone fragment: the picture, then the summary under it.
@@ -408,6 +483,37 @@ mod tests {
         assert!(block.contains("<BarChart title=\"spans per lane\""), "{block}");
         assert!(block.contains("<Column>lane</Column>"), "{block}");
         assert_eq!(block.matches("<Row>").count(), trace.lanes().len());
+    }
+
+    /// The wave is the handshake the spans recorded: every transaction pulls `valid` high, and
+    /// only a write pulls `write` high — the difference between a monitor and a chart.
+    #[test]
+    fn the_bus_wave_is_the_transactions() {
+        let mut trace = parse(TRACE);
+        trace.events.push(Event {
+            name: "bus.read32".to_string(),
+            detail: "0x80000000".to_string(),
+            start: 1.0,
+            duration: 4.0,
+            lane: 1,
+        });
+        trace.events.push(Event {
+            name: "bus.write32".to_string(),
+            detail: "0x80000000 <- 0x3".to_string(),
+            start: 6.0,
+            duration: 2.0,
+            lane: 1,
+        });
+        let figure = bus_wave(&trace);
+        let Plot::Wave(wave) = &figure.plot else {
+            panic!("a wave");
+        };
+        let row = |name: &str| wave.rows.iter().find(|row| row.name == name).unwrap();
+        assert_eq!(row("valid").highs.len(), 2);
+        assert_eq!(row("valid").highs[1], (6.0, 8.0));
+        assert_eq!(row("read").highs.len(), 1);
+        assert_eq!(row("write").highs.len(), 1);
+        assert!(row("write").note.contains("0x3"), "{}", row("write").note);
     }
 
     #[test]

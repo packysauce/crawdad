@@ -416,6 +416,25 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
         println!("{}", crate::spans::ui(&trace));
         return ExitCode::SUCCESS;
     }
+    // The bus lines, for a surface that wants an analyser rather than a schedule.
+    if args.iter().any(|arg| arg == "--wave") {
+        // With an output path, the picture; without one, the card.
+        match positional.get(1) {
+            None => println!("{}", crate::spans::wave(&trace)),
+            Some(out) => {
+                let out = root.join(out);
+                if let Some(dir) = out.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if let Err(e) = std::fs::write(&out, crate::spans::wave_page(&trace)) {
+                    eprintln!("spans: {}: {e}", out.display());
+                    return ExitCode::FAILURE;
+                }
+                eprintln!("wrote {}", out.display());
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
     // Mermaid, for a surface that renders it: the same figure, in a notation chat already speaks.
     if args.iter().any(|arg| arg == "--mermaid") {
         println!("{}", crate::spans::mermaid(&trace));

@@ -40,6 +40,13 @@
   stroke-dasharray: 4 3;
 }
 
+/* A level that was high: the wave's own shape, coloured from the palette like everything else. */
+.plot-level {
+  fill: color-mix(in srgb, var(--accent) 75%, var(--surface));
+  stroke: var(--accent);
+  stroke-width: 0.5;
+}
+
 .plot-frame {
   fill: var(--surface);
   stroke: var(--border);
