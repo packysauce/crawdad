@@ -80,9 +80,11 @@ Inside them:
 
 ### 🌐 GitHub Pages
 
-The Pages workflow regenerates the docs and scheduler timeline on every push to `main`.
-It also publishes the interactive IR report and a browser debugger: step, run to address
-breakpoints, inspect or edit registers, read memory, and follow the trace and console.
+The Pages workflow publishes a learning guide, a reference library, and an instruction lab.
+Start in the lab to step through the kernel and see the PC, registers, trace and console change;
+its expanded controls also offer address breakpoints, register edits, memory reads and the live
+SoC report. The library collects the generated views alongside diagrams and project notes.
+The workflow regenerates the docs and scheduler timeline on every push to `main`.
 The kernel is built during publication and runs locally in WebAssembly on the ISA simulator;
 this is not the cycle-accurate RTL simulation.
 

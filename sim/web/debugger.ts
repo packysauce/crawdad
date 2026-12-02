@@ -71,6 +71,7 @@ interface Elements {
   value: HTMLInputElement;
   address: HTMLInputElement;
   status: HTMLElement;
+  observation: HTMLElement;
   state: HTMLElement;
   registers: HTMLElement;
   devices: HTMLElement;
@@ -172,6 +173,7 @@ function deviceValue(register: Register): string {
 }
 
 function refresh(next: MachineState): void {
+  const previous = state;
   state = next;
   byId("status").textContent = state.trap
     ? `Trap: ${state.trap}`
@@ -180,6 +182,18 @@ function refresh(next: MachineState): void {
       : "Ready";
   byId("state").textContent =
     `PC ${state.pcHex}  ${state.instr}\nCycles ${state.cycles}  Retired ${state.retired}`;
+  if (previous) {
+    const changed = state.regs
+      .map((value, i) => (value !== previous.regs[i] ? `x${i} (${abi[i]})` : null))
+      .filter((name): name is string => name !== null);
+    const count = state.retired - previous.retired;
+    byId("observation").textContent =
+      count < 0
+        ? "Back at the beginning. Step once to see what changed."
+        : `${count} instruction${count === 1 ? "" : "s"} retired. PC: ${previous.pcHex} → ${state.pcHex}. ${
+            changed.length ? `Changed: ${changed.join(", ")}.` : "No registers changed."
+          }`;
+  }
   byId("registers").textContent = state.regs
     .map(
       (value, i) =>
@@ -198,14 +212,15 @@ function refresh(next: MachineState): void {
   byId("disassembly").textContent = command<Disassembly>(`disasm ${state.pcHex} 12`)
     .instructions.map((item) => `${item.addrHex}  ${item.wordHex}  ${item.text}`)
     .join("\n");
-  byId("trace").textContent = command<Trace>("trace")
-    .steps.slice()
-    .reverse()
-    .map(
-      (item) =>
-        `${item.cycle}  ${item.pcHex}  ${item.instr}${item.wrote ? " · store" : ""}${item.jumped ? " · jump" : ""}`,
-    )
-    .join("\n");
+  byId("trace").textContent =
+    command<Trace>("trace")
+      .steps.slice()
+      .reverse()
+      .map(
+        (item) =>
+          `${item.cycle}  ${item.pcHex}  ${item.instr}${item.wrote ? " · store" : ""}${item.jumped ? " · jump" : ""}`,
+      )
+      .join("\n") || "No instructions yet.";
   byId("console").textContent = state.console;
   paintReport();
 }
@@ -235,7 +250,12 @@ async function start(): Promise<void> {
   wasm = module.instance.exports as SimulatorExports;
   model = loadedModel;
   byId("report").addEventListener("load", paintReport);
-  byId("reset").addEventListener("click", () => action(() => refresh(command("reset"))));
+  byId("reset").addEventListener("click", () =>
+    action(() => {
+      refresh(command("reset"));
+      byId("observation").textContent = "Back at the beginning. Step once to see what changed.";
+    }),
+  );
   byId("step").addEventListener("click", () => action(() => refresh(command("step"))));
   byId("run").addEventListener("click", () =>
     action(() => {
