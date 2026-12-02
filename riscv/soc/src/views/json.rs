@@ -28,6 +28,9 @@ pub fn render<M: Layout>(facts: &Facts) -> String {
         ("space", Json::Number(M::ADDR_SPACE - 1)),
         ("busBits", Json::Number(u64::from(report.bus_bits))),
         ("counts", counts(&report)),
+        // Which program is in the RAM. The editor prints it when a session starts, so "am I
+        // debugging the kernel I just built?" is answered by the model, not by a comment.
+        ("image", Json::text(report.image)),
         (
             "regions",
             Json::Array(report.regions.iter().map(region).collect()),
@@ -185,7 +188,7 @@ mod tests {
         let json = render::<Pocket>(&facts());
         // Addresses, sizes and frequencies arrive as strings: the renderer never formats a fact.
         assert!(json.contains("\"baseHex\":\"0x00000000\""));
-        assert!(json.contains("\"size\":\"16 KiB\""));
+        assert!(json.contains("\"size\":\"8 KiB\""));
         assert!(json.contains("\"mhz\":\"74.250 MHz\""));
         // A register carries its own address, so `base + offset` is not left to the renderer.
         assert!(json.contains("\"addressHex\":\"0x80040008\""));

@@ -13,6 +13,7 @@
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Need {
     Console,
+    Display,
     Timer,
     Exit,
 }
@@ -24,12 +25,26 @@ pub trait Driver {
 }
 
 pub mod clock;
+pub mod display;
+pub mod schedule;
 
-pub use clock::{Clock, ClockDomain, Domain, Executor};
+pub use clock::{Clock, ClockDomain, Domain, Executor, Overrun};
+pub use display::Display;
+pub use schedule::{yield_now, Busy, Run, Scheduler, State, Task, Ticker, Wait, MAX_WAIT};
 
+/// The device a [`Display`] draws on: the window a kernel's text layer lives in.
+///
+/// It is not [`Console`]: the console is a byte stream with no geometry, and a machine may have
+/// one without the other. On this machine the display is the screen and the console is the log
+/// beside it, and a `Display` writes both.
+pub struct Screen;
 pub struct Console;
 pub struct Timer;
 pub struct Exit;
+
+impl Driver for Screen {
+    const NEED: Need = Need::Display;
+}
 
 impl Driver for Console {
     const NEED: Need = Need::Console;
@@ -72,6 +87,7 @@ impl Bind {
 #[derive(Clone, Copy)]
 pub struct Hal {
     console: Bind,
+    display: Bind,
     timer: Bind,
     exit: Bind,
 }
@@ -80,6 +96,7 @@ impl Hal {
     pub const fn new() -> Hal {
         Hal {
             console: Bind::EMPTY,
+            display: Bind::EMPTY,
             timer: Bind::EMPTY,
             exit: Bind::EMPTY,
         }
@@ -88,6 +105,7 @@ impl Hal {
     pub const fn region<D: Driver>(&mut self, base: u32) {
         match D::NEED {
             Need::Console => self.console = self.console.at(base),
+            Need::Display => self.display = self.display.at(base),
             Need::Timer => self.timer = self.timer.at(base),
             Need::Exit => self.exit = self.exit.at(base),
         }
@@ -97,6 +115,7 @@ impl Hal {
     pub const fn irq<D: Driver>(&mut self, code: u32) {
         match D::NEED {
             Need::Console => self.console = self.console.irq(code),
+            Need::Display => self.display = self.display.irq(code),
             Need::Timer => self.timer = self.timer.irq(code),
             Need::Exit => self.exit = self.exit.irq(code),
         }
@@ -105,6 +124,7 @@ impl Hal {
     /// Refuse to hand the kernel a platform with a hole in it.
     pub const fn seal(self) -> Soc {
         assert!(self.console.base.is_some(), "the machine has no console");
+        assert!(self.display.base.is_some(), "the machine has no screen");
         assert!(self.timer.base.is_some(), "the machine has no timer");
         assert!(
             self.timer.irq.is_some(),
@@ -113,6 +133,7 @@ impl Hal {
         assert!(self.exit.base.is_some(), "the machine has no exit");
         Soc {
             console: self.console.base.unwrap(),
+            display: self.display.base.unwrap(),
             timer: self.timer.base.unwrap(),
             irq_timer: self.timer.irq.unwrap(),
             exit: self.exit.base.unwrap(),
@@ -130,6 +151,7 @@ impl Default for Hal {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Soc {
     pub console: u32,
+    pub display: u32,
     pub timer: u32,
     pub irq_timer: u32,
     pub exit: u32,
@@ -142,6 +164,7 @@ mod tests {
     const COMPLETE: Hal = {
         let mut hal = Hal::new();
         hal.region::<Console>(0x8000_0000);
+        hal.region::<Screen>(0x8000_2000);
         hal.region::<Timer>(0x8004_0000);
         hal.irq::<Timer>(7);
         hal.region::<Exit>(0x8000_1000);
@@ -155,6 +178,7 @@ mod tests {
             platform,
             Soc {
                 console: 0x8000_0000,
+                display: 0x8000_2000,
                 timer: 0x8004_0000,
                 irq_timer: 7,
                 exit: 0x8000_1000
@@ -174,9 +198,11 @@ mod tests {
         hal.region::<Timer>(0x2000);
         hal.irq::<Timer>(3);
         hal.region::<Console>(0x1000);
+        hal.region::<Screen>(0x4000);
         hal.region::<Exit>(0x3000);
         let platform = hal.seal();
         assert_eq!(platform.console, 0x1000);
+        assert_eq!(platform.display, 0x4000);
         assert_eq!(platform.timer, 0x2000);
         assert_eq!(platform.irq_timer, 3);
     }
@@ -185,8 +211,20 @@ mod tests {
     #[should_panic(expected = "no console")]
     fn refuses_a_machine_without_a_console() {
         let mut hal = Hal::new();
+        hal.region::<Screen>(0x8000_2000);
         hal.region::<Timer>(0x8004_0000);
         hal.irq::<Timer>(7);
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "no screen")]
+    fn refuses_a_machine_without_a_screen() {
+        let mut hal = Hal::new();
+        hal.region::<Console>(0x8000_0000);
+        hal.region::<Timer>(0x8004_0000);
+        hal.irq::<Timer>(7);
+        hal.region::<Exit>(0x8000_1000);
         hal.seal();
     }
 
@@ -195,6 +233,7 @@ mod tests {
     fn refuses_a_timer_without_an_interrupt() {
         let mut hal = Hal::new();
         hal.region::<Console>(0x8000_0000);
+        hal.region::<Screen>(0x8000_2000);
         hal.region::<Timer>(0x8004_0000);
         hal.seal();
     }

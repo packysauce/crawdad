@@ -9,7 +9,7 @@ not require the layer above it. If a layer can only be tested on hardware, it is
 | # | plane | what you touch | harness | status |
 |---|---|---|---|---|
 | L6 | programs | Rust, syscalls, shell | emulator | — |
-| L5 | kernel | traps, paging, drivers, scheduler | QEMU virt | — |
+| L5 | kernel | traps, paging, drivers, scheduler | QEMU virt | run queue in `hal` (host tests + RTL sim); no traps yet |
 | L4 | SoC | bus, UART, timer, video scanout, DMA | RTL sim | — |
 | L3 | platform seam | APF clocks, bridges, pins (Verilog, vendor) | RTL sim | working |
 | L2 | RTL | Spade video + SDRAM | iverilog + models | working |

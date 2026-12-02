@@ -67,7 +67,7 @@
       },
       {
         "command": "crawdad.debug.start",
-        "title": "Crawdad: Debug the ROM",
+        "title": "Crawdad: Debug",
         "category": "Crawdad",
         "icon": "$(debug-start)"
       },
@@ -112,14 +112,14 @@
           {
             "id": "load",
             "title": "Load the program",
-            "description": "`riscv/soc/src/rom.rs`: ten instructions that print Hi and exit 0",
+            "description": "`os/kernel` builds it; the Memory map says where it lives and what is around it",
             "completionEvents": [
               "onView:crawdad.regions"
             ],
             "markdown": [
-              "There is one program today, and it is small enough to read: **`riscv/soc/src/rom.rs`**. Ten instructions. It loads the console at `0x8000_0000`, writes `H`, `i` and a newline, loads the exit device at `0x8000_1000`, stores zero there, and then sits in a branch to itself in case anything wakes it up.",
-              "In the **Memory map**, that is `bram` (where the ten instructions live), `console` (where the `Hi` goes) and `exit` (the store that halts the machine with exit code 0).",
-              "- `bram` — 16 KiB of block RAM, the program and its stacks.\n- `console` — write a byte, the testbench prints it.\n- `exit` — write a byte, the machine halts with it as the exit code.",
+              "The image the RAM starts with is built by **`make kernel`** from `os/kernel`: a Rust `no_std` binary, linked at address zero, that gives itself a stack and runs two tasks on the core clock. It is not a fixture — change the kernel and the next debug session is the new one.",
+              "The **Memory map** is the table: every window the machine decodes, with its base, its size and the registers the device declares. Nothing in the tree is a list someone kept up to date — the page, the editor and the RTL are rendered from the same declarations.",
+              "- A region whose kind is `ram` holds the image and the stacks; one whose kind is `mmio` answers with registers, which are listed under it.",
               "`make machine` regenerates the model from the table; `make verify` fails if a generated file is stale.",
               "Running *your* program — a `kernel.bin`, someone else's ELF — is not there yet: [#29](https://github.com/packysauce/crawdad/issues/29)."
             ],
@@ -131,15 +131,15 @@
           {
             "id": "debug",
             "title": "Debug it",
-            "description": "F5 runs those ten instructions; the debug view has the machine's insides",
+            "description": "F5 runs the image; the debug view has the machine's insides",
             "completionEvents": [
               "onCommand:crawdad.debug.start"
             ],
             "markdown": [
-              "The engine is `sim/dap`: the ROM on the ISA simulator, behind a line protocol, with a debug adapter in front of it. The editor brings the UI.",
-              "[Debug the ROM](command:crawdad.debug.start)",
+              "The engine is `sim/dap`: the image on the ISA simulator, behind a line protocol, with a debug adapter in front of it. The editor brings the UI.",
+              "[Debug it](command:crawdad.debug.start)",
               "**Run and Debug** opens because that is where the live things are:",
-              "- **Variables** — `Core` (pc, instruction, cycles, retired, trap), `Registers` (x0..x31, ABI names), `Devices` (the timer's registers, read from the bus at every stop). Every register is editable; `x0` refuses because it is the number zero.\n- **Watch** — `mtime` or `timer.mtimecmp`, evaluated by name.\n- **Disassembly** — from the decoder the hardware is built from.\n- **Debug Console** — `x5`, `pc`, `mem[0x80000000]`, and the program's own writes as it prints."
+              "- **Variables** — `Core` (pc, instruction, cycles, retired, trap), `Registers` (x0..x31, ABI names), `Devices` (every register the table marks readable, read from the bus at every stop). Every register is editable; `x0` refuses because it is the number zero.\n- **Watch** — any device register, by the name the table gave it.\n- **Disassembly** — from the decoder the hardware is built from.\n- **Debug Console** — `x5`, `pc`, `mem[0x0]`, and the program's own writes as they happen."
             ],
             "media": {
               "svg": "media/mark.svg",
@@ -156,7 +156,7 @@
             "markdown": [
               "There is no source, so a frame is an instruction and a breakpoint is an address — the one thing a ROM without a loader can offer.",
               "While stopped, open the **Disassembly** view and click the gutter beside an instruction, then continue with **F5**. Or pin it in `launch.json`:",
-              "```json\n{\n  \"type\": \"crawdad\",\n  \"request\": \"launch\",\n  \"name\": \"Crawdad: run the ROM\",\n  \"breakpoints\": [8]\n}\n```",
+              "```json\n{\n  \"type\": \"crawdad\",\n  \"request\": \"launch\",\n  \"name\": \"Crawdad: run the image\",\n  \"breakpoints\": [0]\n}\n```",
               "The session stops *before* the instruction at that address, the memory map marks the region it is in, and the variables are the machine's, not a copy."
             ],
             "media": {
@@ -202,7 +202,7 @@
             "properties": {
               "stopOnEntry": {
                 "type": "boolean",
-                "description": "Stop before the first instruction (the ROM starts with `lui t0, 0x80000`).",
+                "description": "Stop before the first instruction of the image.",
                 "default": true
               },
               "budget": {
@@ -224,18 +224,18 @@
           {
             "type": "crawdad",
             "request": "launch",
-            "name": "Crawdad: run the ROM (prints Hi, exits 0)",
+            "name": "Crawdad: run the image (os/kernel)",
             "stopOnEntry": true
           }
         ],
         "configurationSnippets": [
           {
-            "label": "Crawdad: run the ROM",
-            "description": "Run riscv/soc/src/rom.rs on the ISA simulator: ten instructions that print Hi and exit 0.",
+            "label": "Crawdad: run the image",
+            "description": "Run the image os/kernel builds on the ISA simulator.",
             "body": {
               "type": "crawdad",
               "request": "launch",
-              "name": "Crawdad: run the ROM",
+              "name": "Crawdad: run the image",
               "stopOnEntry": true
             }
           }

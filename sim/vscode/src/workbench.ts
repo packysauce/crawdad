@@ -16,6 +16,16 @@ export const ABI = [
   "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6",
 ];
 
+/** How a register is named in the variables pane: the number, then the ABI's name. */
+export function registerLabel(index: number): string {
+  return `x${index} · ${ABI[index] ?? "?"}`;
+}
+
+/** How a device register is named: the region's key, then the register's. */
+export function watchLabel(watch: Watch): string {
+  return `${watch.region} · ${watch.name}`;
+}
+
 /** Where the pc is, in the terms the report page already draws. */
 export interface Live {
   /** False before a session exists, and after it ends. */

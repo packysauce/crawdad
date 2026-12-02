@@ -168,17 +168,16 @@ impl<C: ClockDomain> Executor<C> {
 /// list.
 ///
 /// **Nothing calls this yet.** When it was written, `Cpu::step` was an `async fn` that something
-/// had to poll; the CPU drives its own bus now, so the only executor in use is `isa`'s. This one
-/// stays because it is the interface for the day something *else* is async — a task list, a timer,
-/// a second core — and because deleting it would mean rebuilding it then. If that day does not
-/// come, it is dead weight and should go.
+/// had to poll; the CPU drives its own bus now, so the only executor in use is `isa`'s. It stays as
+/// the one-future shape — the thing a generator, a bench or a driver uses when there is exactly one
+/// future and no other task to share the clock with — and [`crate::schedule`] is the many-future
+/// shape, built on the same rule.
 ///
 /// What it is deliberately *not*: no `spawn`, no `JoinHandle`, no `Spawner`, no timer queue. Those
-/// exist to schedule several futures and to sleep between polls. This machine drives one
-/// instruction at a time on a clock that never sleeps, so the smallest interface is the honest
-/// one — and the two things a real runtime adds that we would want first are a *task list* (so a
-/// waker can carry an index instead of a flag) and a *deadline* (so a `Pending` that is waiting on
-/// time costs no polls at all).
+/// exist to schedule several futures and to sleep between polls, and they are in
+/// [`crate::schedule`] instead: a *task list*, so a wake names one task instead of setting a flag
+/// everybody shares, and a *deadline*, so a `Pending` that is waiting on time costs no polls at
+/// all.
 ///
 /// Poll once per edge until the future is done, or until the edges run out.
 ///
@@ -283,7 +282,7 @@ impl<'a> core::borrow::Borrow<Clock> for Domain<'a> {
 mod trace {
     extern crate std;
 
-    use std::sync::{Mutex, OnceLock};
+    use std::cell::RefCell;
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct Edge {
@@ -291,27 +290,30 @@ mod trace {
         pub order: usize,
     }
 
-    fn edges() -> &'static Mutex<Vec<Edge>> {
-        static EDGES: OnceLock<Mutex<Vec<Edge>>> = OnceLock::new();
-        EDGES.get_or_init(|| Mutex::new(Vec::new()))
+    // Per thread, not per process. The trace exists to be asserted, and a test that asserted a
+    // process-wide list was asserting on the whole suite at once: any other test that branched a
+    // clock while it ran put an edge in the middle of its own, which is a flake that grows every
+    // time a test is added. A thread's own branches are the wiring that thread made, and a doc
+    // build — one thread — still sees exactly its own.
+    std::thread_local! {
+        static EDGES: RefCell<Vec<Edge>> = const { RefCell::new(Vec::new()) };
     }
 
     pub fn edge(clock: &'static str) {
-        let mut list = edges().lock().unwrap_or_else(|e| e.into_inner());
-        let order = list.len();
-        list.push(Edge { clock, order });
+        EDGES.with_borrow_mut(|list| {
+            let order = list.len();
+            list.push(Edge { clock, order });
+        });
     }
 
-    /// Every branch taken so far, in the order they were taken.
+    /// Every branch taken on this thread, in the order they were taken.
     pub fn taken() -> Vec<Edge> {
-        edges().lock().map(|e| e.clone()).unwrap_or_default()
+        EDGES.with_borrow(|list| list.clone())
     }
 
-    /// Forget every edge, so one test cannot see another's.
+    /// Forget every edge, so one trace cannot see another's.
     pub fn clear() {
-        if let Ok(mut list) = edges().lock() {
-            list.clear();
-        }
+        EDGES.with_borrow_mut(|list| list.clear());
     }
 }
 
@@ -320,7 +322,7 @@ mod trace {
     pub fn edge(_clock: &'static str) {}
 }
 
-/// The edges recorded so far, when tracing is on. Empty otherwise.
+/// The edges this thread recorded, when tracing is on. Empty otherwise.
 #[cfg(feature = "clock-trace")]
 pub fn edges() -> Vec<(&'static str, usize)> {
     #[cfg(feature = "clock-trace")]
@@ -342,15 +344,8 @@ pub fn clear_edges() {
 mod tests {
     use super::*;
 
-    /// The trace is process-wide, so these two tests cannot run at the same time:
-    /// `a_domain_lends_its_own_clock` branches, and that edge lands inside
-    /// `a_branch_is_an_edge`'s count when the test threads interleave — three becomes four, once
-    /// in a while. One mutex here is cheaper than serialising the whole suite.
-    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn a_branch_is_an_edge() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         clear_edges();
         let core = Clock::new("core", 74_250_000);
         let pixel = Clock::new("pixel", 12_288_000);
@@ -389,7 +384,6 @@ mod tests {
     /// beside the future.
     #[test]
     fn a_pending_future_costs_edges() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(domain.block_on(Yields(3)), (7, 4));
@@ -400,7 +394,6 @@ mod tests {
     /// waited.
     #[test]
     fn a_watchdog_turns_a_hang_into_an_error() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(
@@ -447,7 +440,6 @@ mod tests {
 
     #[test]
     fn a_woken_future_is_polled_on_its_edges() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let clock = Clock::new("core", 74_250_000);
         let domain = clock.branch();
         assert_eq!(domain.block_on_woken(Wakes(3), 20), Ok((9, 4)));
@@ -479,7 +471,6 @@ mod tests {
 
     #[test]
     fn a_domain_lends_its_own_clock() {
-        let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         use core::borrow::Borrow;
         let core = Clock::new("core", 74_250_000);
         let domain = core.branch();

@@ -78,6 +78,9 @@ module.exports = {
   ThemeColor,
   DebugAdapterInlineImplementation,
   StatusBarAlignment: { Left: 1 },
+  // A provider that draws a tree asks for these; without them `getTreeItem` throws and the view is
+  // empty in the editor with nothing in the log — the failure mode this stub exists to catch.
+  TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
   ViewColumn: { Active: -1 },
   ExtensionMode: { Development: 2, Production: 1, Test: 3 },
   window: {

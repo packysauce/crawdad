@@ -5,11 +5,15 @@
 //! compile-time panic — so adding a device to the table and forgetting to wire it fails the
 //! build, instead of leaving an address nothing can reach.
 //!
-//! `ram` regions are memory, not devices: the HAL has no opinion about them.
+//! `ram` regions are memory, not devices: the HAL has no opinion about them — except the one the
+//! kernel draws on, which it binds like any other need because a kernel with no screen and no
+//! console has no way to be read at all.
 
 use crate::cap::Capability;
-use crate::spec::{Console as ConsoleCap, Exit as ExitCap, Timer as TimerCap};
-use hal::{Console, Exit, Hal, Soc, Timer};
+use crate::spec::{
+    Console as ConsoleCap, Exit as ExitCap, Framebuffer as FramebufferCap, Timer as TimerCap,
+};
+use hal::{Console, Exit, Hal, Screen, Soc, Timer};
 
 use crate::spec::{Pocket, Layout};
 use crate::validate::str_eq;
@@ -28,6 +32,14 @@ pub const fn wire<M: Layout>(hal: &mut Hal) {
         let region = M::REGIONS[i];
         if str_eq(region.capability.key, <ConsoleCap as Capability>::KEY) {
             hal.region::<Console>(region.base.word());
+        } else if str_eq(region.capability.key, <FramebufferCap as Capability>::KEY) {
+            // The display draws a fixed layer, so a machine whose window cannot hold it is a
+            // machine whose kernel would write past the window — a build error, not a boot error.
+            assert!(
+                region.size >= hal::Display::BYTES,
+                "the framebuffer window is smaller than the text layer"
+            );
+            hal.region::<Screen>(region.base.word());
         } else if str_eq(region.capability.key, <TimerCap as Capability>::KEY) {
             hal.region::<Timer>(region.base.word());
             hal.irq::<Timer>(irq_code::<M>("timer"));
@@ -78,6 +90,7 @@ mod tests {
             READY,
             Soc {
                 console: 0x8000_0000,
+                display: 0x0000_2000,
                 timer: 0x8004_0000,
                 irq_timer: 7,
                 exit: 0x8000_1000
@@ -95,6 +108,7 @@ mod tests {
         const TABLE: crate::cap::Table = crate::cap::Table::new();
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
+            region("framebuffer").at(0x8000).size(0x2000).kind(Kind::Ram),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
             region("exit").at(0x3000).size(0x1000).kind(Kind::Mmio),
         ];
@@ -110,6 +124,7 @@ mod tests {
             hal.seal(),
             Soc {
                 console: 0x1000,
+                display: 0x8000,
                 timer: 0x2000,
                 irq_timer: 2,
                 exit: 0x3000
@@ -127,6 +142,7 @@ mod tests {
         const TABLE: crate::cap::Table = crate::cap::Table::new();
         const REGIONS: &'static [Region] = &[
             region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
+            region("framebuffer").at(0x8000).size(0x2000).kind(Kind::Ram),
             region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
             region("mailbox")
                 .at(0x3000)

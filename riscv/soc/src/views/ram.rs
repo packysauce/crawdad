@@ -1,40 +1,98 @@
-//! The block RAM, generated because its initial contents are data.
+//! The RAM windows, generated because their depth and their contents are data.
 //!
-//! Spade wants memory initial values as literals at the instantiation site (there is no
-//! `const`, and a function call is not known at compile time), so the one device whose
-//! contents come from Rust is the one device the generator writes.
+//! A `Memory` is declared by the entity that holds it, so each window the table gives a RAM device
+//! is its own entity here: the program memory is preloaded with the image, the text layer starts
+//! blank, and the video's read side will need somewhere to live that is not the program's.
+//!
+//! Spade wants memory initial values as literals at the instantiation site (there is no `const`,
+//! and a function call is not known at compile time), so a RAM whose contents come from Rust is
+//! a RAM the generator writes.
 
 use std::fmt::Write as _;
 
 use soc::{Layout, WORDS};
 
-pub fn render<M: Layout>() -> String {
+/// The machine's program memory: the block RAM the image is loaded into.
+pub fn bram<M: Layout>() -> String {
+    let about = [
+        format!("{} KiB of block RAM as the bus sees it: {WORDS} words with byte enables,", WORDS * 4 / 1024),
+        format!("preloaded with the program: {}.", soc::image::source()),
+        String::new(),
+        "Four byte-wide memories rather than one word-wide one, because a byte store must not"
+            .to_string(),
+        "read-modify-write: each lane has its own write enable straight from the strobe. The read"
+            .to_string(),
+        "is registered, so the device answers one cycle after it is asked.".to_string(),
+    ];
+    let image = crate::image::bytes(M::LANES as usize);
+    let stride = M::LANES.max(4) as usize;
+    memory::<M>(
+        "bram",
+        &about,
+        |word, lane| image[word * stride + lane],
+        WORDS,
+    )
+}
+
+/// The text layer: the top 320x120 of the picture, one bit per pixel, starting blank.
+///
+/// Its own memory rather than a window into the program's: the two are the same size and would
+/// share nothing but a name if one entity were instantiated twice, and the video will want a read
+/// side that the program's RAM must not have.
+pub fn framebuffer<M: Layout>() -> String {
+    let words = match window_words::<M>("framebuffer") {
+        Some(words) => words,
+        // A sketch machine has no picture to put text on, so it gets no module — and the machine
+        // page already draws the dashed card that says so.
+        None => {
+            return "// Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit.\n\
+                    //\n\
+                    // This machine declares no text layer.\n"
+                .to_string()
+        }
+    };
+    let about = [
+        format!("{} KiB of block RAM as the bus sees it: {words} words with byte enables,", words * 4 / 1024),
+        "starting blank: the text layer is the kernel's to draw.".to_string(),
+        String::new(),
+        "One bit per pixel, 40 bytes a row: 320x120, the top half of the 320x240 picture. The"
+            .to_string(),
+        "kernel draws glyphs here and the video entity will read them; the bottom half of the"
+            .to_string(),
+        "picture stays the video's own gradient.".to_string(),
+    ];
+    memory::<M>("framebuffer", &about, |_, _| 0, words)
+}
+
+/// Words in the window the table calls `key`, as the bus will see it.
+fn window_words<M: Layout>(key: &str) -> Option<usize> {
+    let region = M::REGIONS
+        .iter()
+        .find(|region| region.capability.key == key)?;
+    Some((region.size / 4) as usize)
+}
+
+/// One `DeviceOut`-shaped memory: byte enables, a combinational read and one acknowledge per
+/// request. `contents(w, lane)` is byte `lane` of word `w`.
+fn memory<M: Layout>(
+    entity: &str,
+    about: &[String],
+    contents: impl Fn(usize, usize) -> u8,
+    words: usize,
+) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "// Generated from riscv/machine/src/rom.rs by the `machine` crate — do not edit."
+        "// Generated from riscv/soc/src/spec.rs by the `machine` crate — do not edit."
     );
     let _ = writeln!(out, "//");
-    let _ = writeln!(
-        out,
-        "// 16 KiB of block RAM as the bus sees it: {} words with byte enables,",
-        WORDS
-    );
-    let _ = writeln!(
-        out,
-        "// preloaded with the program: {}.",
-        crate::image::source()
-    );
-    let _ = writeln!(out, "//");
-    let _ = writeln!(
-        out,
-        "// Four byte-wide memories rather than one word-wide one, because a byte store must not"
-    );
-    let _ = writeln!(out, "// read-modify-write: each lane has its own write enable straight from the strobe. The read");
-    let _ = writeln!(
-        out,
-        "// is registered, so the device answers one cycle after it is asked."
-    );
+    for line in about {
+        if line.is_empty() {
+            let _ = writeln!(out, "//");
+        } else {
+            let _ = writeln!(out, "// {line}");
+        }
+    }
 
     let _ = writeln!(
         out,
@@ -42,11 +100,10 @@ pub fn render<M: Layout>() -> String {
     );
 
     let _ = writeln!(out, "\n#[no_mangle]");
-    let _ = writeln!(out, "pub entity bram(");
-    let _ = writeln!(out, "    clk: clock,");
-    let _ = writeln!(out, "    rst: bool,");
-    let _ = writeln!(out, "    valid: bool,");
-    let _ = writeln!(out, "    write: bool,");
+    let _ = writeln!(out, "pub entity {entity}(");
+    for port in ["clk: clock,", "rst: bool,", "valid: bool,", "write: bool,"] {
+        let _ = writeln!(out, "    {port}");
+    }
     let _ = writeln!(out, "    addr: {},", crate::views::addr::<M>());
     let _ = writeln!(out, "    wdata: {},", crate::views::word::<M>());
     let lanes = M::LANES as usize;
@@ -55,7 +112,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(
         out,
         "    let word: uint<{}> = trunc(addr >> {});",
-        WORDS.trailing_zeros(),
+        words.trailing_zeros(),
         M::DATA_ALIGN
     );
     for lane in 0..lanes {
@@ -66,27 +123,26 @@ pub fn render<M: Layout>() -> String {
             lane * 8
         );
     }
-    let _ = writeln!(
-        out,
-        "\n    // The program, as the memory's initial contents."
-    );
-
-    let bytes = crate::image::bytes(lanes);
-    let stride = lanes.max(4);
 
     for lane in 0..lanes {
         let _ = writeln!(
             out,
-            "    let lane{lane}: Memory<uint<8>, {WORDS}> = inst clocked_memory_init("
+            "    let lane{lane}: Memory<uint<8>, {words}> = inst clocked_memory_init("
         );
         let _ = writeln!(out, "        clk,");
-        let _ = writeln!(out, "        [(write && (s{lane} == 1), word, b{lane})],");
+        // `valid` is this window's own decode ANDed with the request, so it is what keeps a store
+        // to another device from writing here too. Without it every byte the console took also
+        // landed in the program at `addr >> 2` truncated to the memory's width.
+        let _ = writeln!(
+            out,
+            "        [(valid && write && (s{lane} == 1), word, b{lane})],"
+        );
         let _ = write!(out, "        [");
-        for w in 0..WORDS {
+        for w in 0..words {
             if w > 0 {
                 out.push_str(", ");
             }
-            let _ = write!(out, "{}", bytes[w * stride + lane]);
+            let _ = write!(out, "{}", contents(w, lane));
         }
         let _ = writeln!(out, "],");
         let _ = writeln!(out, "    );");
@@ -102,12 +158,11 @@ pub fn render<M: Layout>() -> String {
     }
     let _ = writeln!(
         out,
-        "\n    // the read completes one cycle after the request"
+        "    // One cycle of acknowledge per request: picorv32 holds mem_valid until it sees ready,"
     );
     let _ = writeln!(
         out,
-        "    // One cycle of acknowledge per request: picorv32 holds mem_valid until it sees ready,
-    // so a level would make every subsequent cycle look like a fresh handshake."
+        "    // so a level would make every subsequent cycle look like a fresh handshake."
     );
     let _ = writeln!(
         out,

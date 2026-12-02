@@ -39,6 +39,17 @@ that also generates the RTL and the docs.
 | 7 | kernel: ecall surface and a first program | it is a platform, not an experiment |
 | 8 | soc: second core and a mailbox | what the crossbar and DRAM actually charge |
 
+## the run queue (landed, and not a rung)
+
+`hal`'s executor drove one future. It now also drives a queue — `os/hal/src/schedule.rs`: a task
+list, a waker per task, and a deadline, which are the two things the executor's own doc said a
+real runtime wants first. `os/kernel` runs two tasks on the core clock, and prints what the run
+cost: 222,751 edges for 8 polls, which is the deadline doing its job rather than a task being
+asked a quarter of a million times whether it is awake.
+
+It is not rung 13. Rung 13 switches stacks in assembly; this switches futures in Rust, and it is
+what a task has to be able to *ask* for a switch before rung 13 has anything to switch to.
+
 ## deliberately not doing (yet)
 
 - MMU, S-mode, user/kernel separation — see the decision above

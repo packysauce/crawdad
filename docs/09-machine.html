@@ -25,73 +25,82 @@
     decode and the kernel's constants, so an address here is that address everywhere.
   </div>
 
-  <svg viewBox="0 0 720 382" width="100%" role="img" aria-label="block diagram of the SoC" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 720px; display: block">
-    <rect width="720" height="382" rx="4" fill="#f4f5f7" stroke="#d3d6dd"/>
-    <rect x="14" y="187" width="104" height="46" rx="3" fill="#ffffff" stroke="#5b616e"/>
-    <text x="66" y="206" text-anchor="middle" font-size="13" font-weight="600" fill="#16181d">CPU</text>
-    <text x="66" y="219" text-anchor="middle" font-size="9" fill="#5b616e">bus master</text>
-    <line x1="118" y1="210" x2="150" y2="210" stroke="#5b616e"/>
-    <rect x="150" y="62" width="8" height="274" rx="2" fill="#d3d6dd" stroke="#b4531f" stroke-opacity=".35"/>
+  <svg viewBox="0 0 720 428" width="100%" role="img" aria-label="block diagram of the SoC" style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; max-width: 720px; display: block">
+    <rect width="720" height="428" rx="4" fill="#f4f5f7" stroke="#d3d6dd"/>
+    <rect x="14" y="210" width="104" height="46" rx="3" fill="#ffffff" stroke="#5b616e"/>
+    <text x="66" y="229" text-anchor="middle" font-size="13" font-weight="600" fill="#16181d">CPU</text>
+    <text x="66" y="242" text-anchor="middle" font-size="9" fill="#5b616e">bus master</text>
+    <line x1="118" y1="233" x2="150" y2="233" stroke="#5b616e"/>
+    <rect x="150" y="62" width="8" height="320" rx="2" fill="#d3d6dd" stroke="#b4531f" stroke-opacity=".35"/>
     <text x="154" y="56" font-size="9" fill="#5b616e" transform="rotate(-90 154 56)" text-anchor="middle">bus</text>
     <line x1="158" y1="89" x2="196" y2="89" stroke="#b4531f" stroke-opacity=".6"/>
     <circle cx="154" cy="89" r="3" fill="#b4531f" stroke="#b4531f"/>
     <rect x="196" y="72" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
     <text x="208" y="87" font-size="12" font-weight="600" fill="#16181d">memory0</text>
-    <text x="208" y="99" font-size="10" fill="#5b616e">0x00000000 .. 0x00003FFF  ·  16 KiB</text>
+    <text x="208" y="99" font-size="10" fill="#5b616e">0x00000000 .. 0x00001FFF  ·  8 KiB</text>
     <text x="692" y="99" text-anchor="end" font-size="10" fill="#b4531f">bram::bram</text>
     <text x="692" y="87" text-anchor="end" font-size="10" fill="#5b616e">ram</text>
     <line x1="158" y1="135" x2="196" y2="135" stroke="#b4531f" stroke-opacity=".6"/>
     <circle cx="154" cy="135" r="3" fill="#b4531f" stroke="#b4531f"/>
     <rect x="196" y="118" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
-    <text x="208" y="133" font-size="12" font-weight="600" fill="#16181d">console0</text>
-    <text x="208" y="145" font-size="10" fill="#5b616e">0x80000000 .. 0x80000FFF  ·  4 KiB</text>
-    <text x="692" y="145" text-anchor="end" font-size="10" fill="#b4531f">console::console</text>
-    <text x="692" y="133" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
+    <text x="208" y="133" font-size="12" font-weight="600" fill="#16181d">framebuffer0</text>
+    <text x="208" y="145" font-size="10" fill="#5b616e">0x00002000 .. 0x00003FFF  ·  8 KiB</text>
+    <text x="692" y="145" text-anchor="end" font-size="10" fill="#b4531f">framebuffer::framebuffer</text>
+    <text x="692" y="133" text-anchor="end" font-size="10" fill="#5b616e">ram</text>
     <line x1="158" y1="181" x2="196" y2="181" stroke="#b4531f" stroke-opacity=".6"/>
     <circle cx="154" cy="181" r="3" fill="#b4531f" stroke="#b4531f"/>
     <rect x="196" y="164" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
-    <text x="208" y="179" font-size="12" font-weight="600" fill="#16181d">timer0</text>
-    <text x="208" y="191" font-size="10" fill="#5b616e">0x80040000 .. 0x80040FFF  ·  4 KiB</text>
-    <text x="692" y="191" text-anchor="end" font-size="10" fill="#b4531f">timer::timer</text>
+    <text x="208" y="179" font-size="12" font-weight="600" fill="#16181d">console0</text>
+    <text x="208" y="191" font-size="10" fill="#5b616e">0x80000000 .. 0x80000FFF  ·  4 KiB</text>
+    <text x="692" y="191" text-anchor="end" font-size="10" fill="#b4531f">console::console</text>
     <text x="692" y="179" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
     <line x1="158" y1="227" x2="196" y2="227" stroke="#b4531f" stroke-opacity=".6"/>
     <circle cx="154" cy="227" r="3" fill="#b4531f" stroke="#b4531f"/>
     <rect x="196" y="210" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
-    <text x="208" y="225" font-size="12" font-weight="600" fill="#16181d">exit0</text>
-    <text x="208" y="237" font-size="10" fill="#5b616e">0x80001000 .. 0x80001FFF  ·  4 KiB</text>
-    <text x="692" y="237" text-anchor="end" font-size="10" fill="#b4531f">exit::exit</text>
+    <text x="208" y="225" font-size="12" font-weight="600" fill="#16181d">timer0</text>
+    <text x="208" y="237" font-size="10" fill="#5b616e">0x80040000 .. 0x80040FFF  ·  4 KiB</text>
+    <text x="692" y="237" text-anchor="end" font-size="10" fill="#b4531f">timer::timer</text>
     <text x="692" y="225" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
     <line x1="158" y1="273" x2="196" y2="273" stroke="#b4531f" stroke-opacity=".6"/>
     <circle cx="154" cy="273" r="3" fill="#b4531f" stroke="#b4531f"/>
     <rect x="196" y="256" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
-    <text x="208" y="271" font-size="12" font-weight="600" fill="#16181d">mailbox0</text>
-    <text x="208" y="283" font-size="10" fill="#5b616e">0x80080000 .. 0x80080FFF  ·  4 KiB</text>
-    <text x="692" y="283" text-anchor="end" font-size="10" fill="#b4531f">mailbox::mailbox</text>
+    <text x="208" y="271" font-size="12" font-weight="600" fill="#16181d">exit0</text>
+    <text x="208" y="283" font-size="10" fill="#5b616e">0x80001000 .. 0x80001FFF  ·  4 KiB</text>
+    <text x="692" y="283" text-anchor="end" font-size="10" fill="#b4531f">exit::exit</text>
     <text x="692" y="271" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
-    <line x1="158" y1="319" x2="196" y2="319" stroke="#9aa2b1" stroke-opacity=".6"/>
-    <circle cx="154" cy="319" r="3" fill="#ffffff" stroke="#9aa2b1"/>
-    <rect x="196" y="302" width="508" height="34" rx="3" fill="#ffffff" stroke="#9aa2b1" stroke-dasharray="4 3"/>
-    <text x="208" y="317" font-size="12" font-weight="600" fill="#16181d">memory1</text>
-    <text x="208" y="329" font-size="10" fill="#5b616e">0x90000000 .. 0x93FFFFFF  ·  64 MiB</text>
-    <text x="692" y="329" text-anchor="end" font-size="10" fill="#5b616e">no device yet</text>
-    <text x="692" y="317" text-anchor="end" font-size="10" fill="#5b616e">ram</text>
-    <line x1="20" y1="358" x2="700" y2="358" stroke="#d3d6dd"/>
-    <rect x="20.00" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
-    <rect x="360.00" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
-    <rect x="360.04" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
-    <rect x="360.00" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
-    <rect x="360.08" y="356" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
-    <rect x="402.50" y="356" width="10.62" height="5" fill="#b4531f" fill-opacity="0.3"/>
-    <line x1="20.00" y1="352" x2="20.00" y2="362" stroke="#b4531f" stroke-opacity=".55"/>
-    <text x="20.00" y="372" text-anchor="start" font-size="9" fill="#5b616e">memory0</text>
-    <line x1="360.00" y1="352" x2="360.00" y2="362" stroke="#b4531f" stroke-opacity=".55"/>
-    <text x="360.00" y="372" text-anchor="middle" font-size="9" fill="#5b616e">console0 / timer0 / exit0 / mailbox0 / memory1</text>
+    <line x1="158" y1="319" x2="196" y2="319" stroke="#b4531f" stroke-opacity=".6"/>
+    <circle cx="154" cy="319" r="3" fill="#b4531f" stroke="#b4531f"/>
+    <rect x="196" y="302" width="508" height="34" rx="3" fill="#ffffff" stroke="#b4531f"/>
+    <text x="208" y="317" font-size="12" font-weight="600" fill="#16181d">mailbox0</text>
+    <text x="208" y="329" font-size="10" fill="#5b616e">0x80080000 .. 0x80080FFF  ·  4 KiB</text>
+    <text x="692" y="329" text-anchor="end" font-size="10" fill="#b4531f">mailbox::mailbox</text>
+    <text x="692" y="317" text-anchor="end" font-size="10" fill="#5b616e">mmio</text>
+    <line x1="158" y1="365" x2="196" y2="365" stroke="#9aa2b1" stroke-opacity=".6"/>
+    <circle cx="154" cy="365" r="3" fill="#ffffff" stroke="#9aa2b1"/>
+    <rect x="196" y="348" width="508" height="34" rx="3" fill="#ffffff" stroke="#9aa2b1" stroke-dasharray="4 3"/>
+    <text x="208" y="363" font-size="12" font-weight="600" fill="#16181d">memory1</text>
+    <text x="208" y="375" font-size="10" fill="#5b616e">0x90000000 .. 0x93FFFFFF  ·  64 MiB</text>
+    <text x="692" y="375" text-anchor="end" font-size="10" fill="#5b616e">no device yet</text>
+    <text x="692" y="363" text-anchor="end" font-size="10" fill="#5b616e">ram</text>
+    <line x1="20" y1="404" x2="700" y2="404" stroke="#d3d6dd"/>
+    <rect x="20.00" y="402" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="20.00" y="402" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="360.00" y="402" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="360.04" y="402" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="360.00" y="402" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="360.08" y="402" width="2.00" height="5" fill="#b4531f" fill-opacity="0.85"/>
+    <rect x="402.50" y="402" width="10.62" height="5" fill="#b4531f" fill-opacity="0.3"/>
+    <line x1="20.00" y1="398" x2="20.00" y2="408" stroke="#b4531f" stroke-opacity=".55"/>
+    <text x="20.00" y="418" text-anchor="start" font-size="9" fill="#5b616e">memory0 / framebuffer0</text>
+    <line x1="360.00" y1="398" x2="360.00" y2="408" stroke="#b4531f" stroke-opacity=".55"/>
+    <text x="360.00" y="418" text-anchor="middle" font-size="9" fill="#5b616e">console0 / timer0 / exit0 / mailbox0 / memory1</text>
   </svg>
   <div class="note" style="margin:6px 0 14px">Every box above is a region the decoder claims; the strip places them in the 32-bit address space. A dashed box is a region with no device yet — the address decodes, and the access waits.</div>
 
   <table>
     <tr><th>region</th><th>base</th><th>size</th><th>end</th><th>kind</th><th>what</th></tr>
-    <tr><td class="mono">memory0</td><td class="addr">0x00000000</td><td class="addr">16 KiB</td><td class="addr">0x00003FFF</td><td class="kind">ram</td><td>System memory: a window with no register map of its own.</td></tr>
+    <tr><td class="mono">memory0</td><td class="addr">0x00000000</td><td class="addr">8 KiB</td><td class="addr">0x00001FFF</td><td class="kind">ram</td><td>System memory: a window with no register map of its own.</td></tr>
+    <tr><td class="mono">framebuffer0</td><td class="addr">0x00002000</td><td class="addr">8 KiB</td><td class="addr">0x00003FFF</td><td class="kind">ram</td><td>The text layer: the top 320x120 of the 320x240 picture, one bit per pixel, 40 bytes a row. Text, not a picture: 40 columns of 15 8x8 cells is 4,800 bytes, which fits the block RAM this machine has, where a 320x240 8bpp buffer (76,800 bytes) would have to live in the DRAM window nothing answers yet. The kernel draws the glyphs and the video reads one bit per pixel; a font in the pixel domain would be a ROM and a fetch per pixel that the kernel could not change. The bottom half of the picture stays the video's gradient, so a broken scanout cannot hide behind the text. Its own generated memory answers here and starts blank; what is missing is the other end, the video entity reading it, which is the next slice.</td></tr>
     <tr><td class="mono">console0</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="addr">0x80000FFF</td><td class="kind">mmio</td><td>Console.</td></tr>
     <tr><td class="mono">timer0</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="addr">0x80040FFF</td><td class="kind">mmio</td><td>CLINT-shaped 64-bit counter and compare register.</td></tr>
     <tr><td class="mono">exit0</td><td class="addr">0x80001000</td><td class="addr">4 KiB</td><td class="addr">0x80001FFF</td><td class="kind">mmio</td><td>Write a byte and the machine halts with it as its exit code.</td></tr>

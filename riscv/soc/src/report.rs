@@ -24,6 +24,10 @@ pub struct Report {
     /// Spade files and lines under `riscv/src`.
     pub spade_files: usize,
     pub spade_lines: usize,
+    /// Where the image the block RAM starts with came from. A debugger that cannot say which
+    /// program it is running is the drift this exists to stop: the editor prints this line, the
+    /// RAM view prints the same one, and both read it here.
+    pub image: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -107,6 +111,7 @@ let regions: Vec<RegionRow> = M::REGIONS.iter().map(region_row).collect();
             bus_bits,
             spade_files: spade.files,
             spade_lines: spade.lines,
+            image: crate::image::source(),
         }
     }
 }

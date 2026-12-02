@@ -6,22 +6,23 @@
 // the bench cannot silently pass against a decode it no longer describes.
 module tb_machine;
     reg  [31:0] addr = 32'h0;
-    wire [6:0]  sel;
+    wire [7:0]  sel;
 
     integer checks = 0;
     integer errors = 0;
 
     bus_decode dut (.addr_i(addr), .output__(sel));
 
-    localparam [6:0] BRAM     = 7'b1000000;
-    localparam [6:0] CONSOLE  = 7'b0100000;
-    localparam [6:0] TIMER    = 7'b0010000;
-    localparam [6:0] EXIT     = 7'b0001000;
-    localparam [6:0] MAILBOX  = 7'b0000100;
-    localparam [6:0] SDRAM    = 7'b0000010;
-    localparam [6:0] UNMAPPED = 7'b0000001;
+    localparam [7:0] BRAM     = 8'b1000_0000;
+    localparam [7:0] SCREEN   = 8'b0100_0000;
+    localparam [7:0] CONSOLE  = 8'b0010_0000;
+    localparam [7:0] TIMER    = 8'b0001_0000;
+    localparam [7:0] EXIT     = 8'b0000_1000;
+    localparam [7:0] MAILBOX  = 8'b0000_0100;
+    localparam [7:0] SDRAM    = 8'b0000_0010;
+    localparam [7:0] UNMAPPED = 8'b0000_0001;
 
-    task automatic check(input [31:0] a, input [6:0] want, input [8*32-1:0] what);
+    task automatic check(input [31:0] a, input [7:0] want, input [8*32-1:0] what);
         begin
             addr = a;
             #1;
@@ -34,12 +35,15 @@ module tb_machine;
     endtask
 
     initial begin
-        // bram: 0x0000_0000 .. 0x0000_3fff
+        // bram: 0x0000_0000 .. 0x0000_1fff, then the text layer
         check(32'h0000_0000, BRAM,     "bram base");
         check(32'h0000_0004, BRAM,     "bram word 1");
-        check(32'h0000_3ffc, BRAM,     "bram last word");
-        check(32'h0000_4000, UNMAPPED, "first byte past bram");
-        check(32'h0000_8000, UNMAPPED, "gap above bram");
+        check(32'h0000_1ffc, BRAM,     "bram last word");
+        check(32'h0000_2000, SCREEN,   "first byte past bram");
+        check(32'h0000_2004, SCREEN,   "text layer word 1");
+        check(32'h0000_3ffc, SCREEN,   "text layer last word");
+        check(32'h0000_4000, UNMAPPED, "first byte past the text layer");
+        check(32'h0000_8000, UNMAPPED, "gap above memory");
         check(32'h7fff_ffff, UNMAPPED, "top of the low half");
 
         // console: 0x8000_0000 .. 0x8000_0fff, then exit

@@ -14,7 +14,7 @@ make vscode     # compile, check the manifest, drive the debugger, render the pa
 ```
 
 Then `F5` in this folder (or `code --extensionDevelopmentPath=sim/vscode .`). In the editor:
-`F5` with the "Crawdad: run the ROM (prints Hi, exits 0)" configuration to debug — which opens
+`F5` with the "Crawdad: run the image (os/kernel)" configuration to debug — which opens
 **Run and Debug**, because that is where the variables, the disassembly and the console live. `Crawdad: Show
 SoC Report` opens the page in a tab, and the container's refresh icon regenerates the model.
 
@@ -97,10 +97,13 @@ carries that block. No renderer names a colour.
 
 ## The debugger
 
-`soc` has a ROM and no loader, so a frame is an instruction and a breakpoint is an address. The
-engine is [sim/dap](../dap): the ROM under the ISA simulator from `riscv/isa`, with the console,
-exit, timer and mailbox at the addresses the table declares, behind a line protocol (`step 3`,
-`run 1000 0x10`, `set 5 0x2a`, `trace`). [src/debug.ts](src/debug.ts) translates DAP to that.
+There is no loader, so a frame is an instruction and a breakpoint is an address. The engine is
+[sim/dap](../dap): *the image the block RAM starts with* — `riscv/build/kernel.bin`, built from
+`os/kernel`, or the crate's built-in program when it has not been built — under the ISA simulator
+from `riscv/isa`. The console, exit, timer and mailbox windows are looked up in the machine's table
+by capability, so a device that moves or is renamed needs no edit here; the line protocol is
+`step 3`, `run 1000 0x10`, `set 5 0x2a`, `trace`. [src/debug.ts](src/debug.ts) translates DAP to
+that.
 
 The point of writing an adapter rather than a panel is that the editor's debug UI is the
 inspection UI: the toolbar, the variables pane, the watch pane, the disassembly view, the hex
@@ -122,8 +125,10 @@ them.
 | `exceptionInfo` | a trap describes itself in the exception pane |
 | `restart`, `terminate`, `pause` | the toolbar, with a budgeted continue so pause can interrupt it |
 
-What is not there: source mapping (there is no source in the ROM), memory writes from the hex
-editor, and a cycle-accurate view — the engine steps instructions, not clocks.
+What is not there: source mapping (the image is a flat binary with no DWARF in it yet), memory
+writes from the hex editor, a cycle-accurate view (the engine steps instructions, not clocks), and
+any awareness of what the *kernel* is doing — tasks, the run queue and the ticker are visible only
+through whatever the kernel prints.
 
 ## The signal trace
 

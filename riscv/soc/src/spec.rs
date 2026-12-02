@@ -531,10 +531,29 @@ pub struct Mailbox;
 #[device(kind = Ram)]
 pub struct Memory;
 
+/// The text layer: the top 320x120 of the 320x240 picture, one bit per pixel, 40 bytes a row.
+///
+/// Text, not a picture: 40 columns of 15 8x8 cells is 4,800 bytes, which fits the block RAM this
+/// machine has, where a 320x240 8bpp buffer (76,800 bytes) would have to live in the DRAM window
+/// nothing answers yet. The kernel draws the glyphs and the video reads one bit per pixel; a font
+/// in the pixel domain would be a ROM and a fetch per pixel that the kernel could not change. The
+/// bottom half of the picture stays the video's gradient, so a broken scanout cannot hide behind
+/// the text. Its own generated memory answers here and starts blank; what is missing is the other
+/// end, the video entity reading it, which is the next slice.
+#[device(kind = Ram, spade = "framebuffer::framebuffer")]
+pub struct Framebuffer;
+
 impl Pocket {
     /// Register the Pocket's windows. The table is threaded into each device's `init`.
     const fn init(t: &mut cap::Table) {
-        Memory::init_device::<cap::At<0x0000_0000, { 16 * KiB }>>(t, Some("bram::bram"));
+        // Sixteen KiB of block RAM in two windows: the image and its stack in the low half, the
+        // text layer in the high half. Each window is its own generated memory, so the text layer
+        // starts blank and a screen write cannot be a program write.
+        Memory::init_device::<cap::At<0x0000_0000, { 8 * KiB }>>(t, Some("bram::bram"));
+        // TODO(#38): the video entity reads this window instead of drawing its gradient. It scans
+        // in the pixel clock domain while the CPU writes in the core domain, and
+        // `riscv/verify/run.sh` asserts the pattern cycle for cycle, so it is its own slice.
+        Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t);
         Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t);
         Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t);
         Exit::init::<cap::At<0x8000_1000, { 4 * KiB }>>(t);
@@ -581,6 +600,25 @@ const _: () = assert!(
     crate::validate::check::<Pocket>().is_ok(),
     "riscv/soc/src/spec.rs: the machine table is invalid (cargo test --lib says why)"
 );
+
+/// The text layer is a claim about *this* picture: as wide as it, no taller than it, and no wider
+/// than a cell divides evenly. A machine whose geometry disagrees does not build, which is the
+/// only way the display's constants and `VIDEO` can be kept from drifting.
+#[cfg(not(test))]
+const _: () = {
+    let picture = match Pocket::VIDEO {
+        Some(picture) => picture,
+        None => panic!("the display needs a picture to be drawn on"),
+    };
+    assert!(
+        hal::Display::WIDTH == picture.width as u32,
+        "the text layer is not as wide as the picture"
+    );
+    assert!(
+        hal::Display::HEIGHT <= picture.height as u32,
+        "the text layer is taller than the picture"
+    );
+};
 
 /// One field of the device bus interface. The Spade view emits `DeviceOut` from this list and
 /// the progress page draws its bit layout, so the two cannot disagree about what is on the wire.

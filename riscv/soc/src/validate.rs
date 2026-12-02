@@ -444,9 +444,21 @@ mod tests {
         let keys: Vec<&str> = Pocket::REGIONS.iter().map(|r| r.capability.key).collect();
         assert_eq!(
             keys,
-            ["memory", "console", "timer", "exit", "mailbox", "memory"]
+            [
+                "memory",
+                "framebuffer",
+                "console",
+                "timer",
+                "exit",
+                "mailbox",
+                "memory"
+            ]
         );
-        assert_eq!(Pocket::REGIONS[2].registers.len(), 2);
+        let timer = Pocket::REGIONS
+            .iter()
+            .find(|r| r.capability.key == "timer")
+            .expect("the machine has a timer");
+        assert_eq!(timer.registers.len(), 2);
         // every mmio region names a device; the ram ones may not
         for r in Pocket::REGIONS {
             if matches!(r.kind, Kind::Mmio) {

@@ -20,7 +20,7 @@ import {
 import { DebugProtocol } from "@vscode/debugprotocol";
 
 import { Engine, type State, type Step, type Word } from "./engine";
-import { ABI, hex32 } from "./workbench";
+import { hex32, registerLabel, watchLabel } from "./workbench";
 
 export interface LaunchArguments extends DebugProtocol.LaunchRequestArguments {
   /** Stop before the first instruction, the way a debugger usually starts. */
@@ -62,6 +62,8 @@ export interface SessionHooks {
   report: (report: Report) => void;
   /** The table's device registers, read on every stop. */
   watches: Watch[];
+  /** Where the image came from, from the model — the console says which program it is running. */
+  image: string;
 }
 
 const REGISTER = 1;
@@ -242,7 +244,7 @@ export class CrawdadSession extends LoggingDebugSession {
 
     if (args.variablesReference === REGISTER) {
       const variables = state.regs.map(
-        (value, index) => new Variable(`x${index} · ${ABI[index] ?? "?"}`, hex32(value)),
+        (value, index) => new Variable(registerLabel(index), hex32(value)),
       );
       response.body = { variables };
       this.sendResponse(response);
@@ -252,7 +254,7 @@ export class CrawdadSession extends LoggingDebugSession {
     if (args.variablesReference === DEVICES) {
       const variables = [];
       for (const watch of this.hooks.watches) {
-        variables.push(new Variable(`${watch.region} · ${watch.name}`, await this.reading(watch)));
+        variables.push(new Variable(watchLabel(watch), await this.reading(watch)));
       }
       response.body = { variables };
       this.sendResponse(response);
@@ -572,9 +574,10 @@ export class CrawdadSession extends LoggingDebugSession {
   private banner(): void {
     this.sendEvent(
       new OutputEvent(
-        // The program is the first thing a new console should say, then the verbs.
-        "Crawdad: running riscv/soc/src/rom.rs — ten instructions that print Hi and exit 0\n" +
-          "  xN · pc · mem[0x80000000] · mtime · regs · disasm [n]\n",
+        // Which program, then the verbs. Both sentences are the model's and the adapter's: the
+        // image line is the same string the RAM view prints, so a stale one is impossible.
+        `Crawdad: running ${this.hooks.image}\n` +
+          "  xN · pc · mem[0x0] · <device register> · regs · disasm [n]\n",
         "console",
       ),
     );
@@ -631,9 +634,11 @@ export class CrawdadSession extends LoggingDebugSession {
     }
     const state = this.state;
     // The console is output, so it leaves as output: the Debug Console shows a program print
-    // as it happens instead of an array re-read on every stop.
+    // as it happens instead of an array re-read on every stop. It is `stdout`, not `console`: the
+    // two channels are different facts — what the *program* said, and what the *debugger* is
+    // narrating — and a harness or a log filter can tell them apart without parsing prose.
     if (state.console.length > this.emitted) {
-      this.sendEvent(new OutputEvent(state.console.slice(this.emitted), "console"));
+      this.sendEvent(new OutputEvent(state.console.slice(this.emitted), "stdout"));
       this.emitted = state.console.length;
     }
     // …and the console is also the run log: one line per stop, so the console reads as a

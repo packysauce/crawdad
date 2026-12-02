@@ -9,7 +9,59 @@
 //! to the editor and this to the engine, so the engine can be driven by hand with `echo`.
 
 use isa::{disassemble, Bus, Cpu, Trap};
-use soc::{EXIT_BASE, MAILBOX_BASE, PROGRAM, TIMER_BASE, TIMER_MTIMECMP, TIMER_MTIME, WORDS};
+use soc::{image, Built, Layout, WORDS};
+
+/// The windows this machine's table declares, found by capability key.
+///
+/// Not one address is written here. A device that moves, gains a rank (`timer0`) or is renamed is a
+/// change in `spec.rs` and nothing else — which is the point of the table, and the reason this file
+/// went stale the last time a region was renamed.
+#[derive(Clone, Copy, Debug)]
+pub struct Windows {
+    ram: (u32, u32),
+    console: (u32, u32),
+    timer: (u32, u32),
+    exit: (u32, u32),
+    mailbox: Option<(u32, u32)>,
+    mtime: u32,
+    mtimecmp: u32,
+}
+
+/// The mailbox words this engine models. The table's window is a region; the debug view is sixteen
+/// words of it, which is what the device documents and what `Machine::mailbox` holds.
+const MAILBOX_WORDS: usize = 16;
+
+impl Windows {
+    /// The windows of `M`, or the first missing device by name.
+    pub fn of<M: Layout>() -> Result<Windows, &'static str> {
+        let region = |key: &'static str| {
+            M::REGIONS
+                .iter()
+                .find(|region| region.capability.key == key)
+                .map(|region| (region.base.get() as u32, region.size))
+        };
+        let register = |key: &'static str, name: &'static str| {
+            M::REGIONS
+                .iter()
+                .find(|region| region.capability.key == key)
+                .and_then(|region| region.registers.iter().find(|held| held.name == name))
+                .map(|held| held.offset)
+        };
+        Ok(Windows {
+            ram: region("memory").ok_or("memory")?,
+            console: region("console").ok_or("console")?,
+            timer: region("timer").ok_or("timer")?,
+            exit: region("exit").ok_or("exit")?,
+            mailbox: region("mailbox").map(|(base, size)| (base, size.min(MAILBOX_WORDS as u32 * 4))),
+            mtime: register("timer", "mtime").ok_or("timer.mtime")?,
+            mtimecmp: register("timer", "mtimecmp").ok_or("timer.mtimecmp")?,
+        })
+    }
+
+    fn holds(window: (u32, u32), addr: u32) -> bool {
+        addr >= window.0 && addr < window.0 + window.1
+    }
+}
 
 /// How many instructions the trace keeps. A window, not a log: enough to see the shape of the
 /// last few hundred cycles and no reason to grow.
@@ -29,6 +81,8 @@ pub struct Step {
 
 pub struct Machine {
     pub cpu: Cpu,
+    /// Where the devices are, from the table rather than from a copy of it.
+    pub windows: Windows,
     /// The block RAM, as bytes so a `sb` and a `sw` land in the same memory.
     ram: [u8; WORDS * 4],
     pub cycles: u64,
@@ -48,14 +102,19 @@ impl Default for Machine {
 }
 
 impl Machine {
-    /// The machine at reset: the ROM in place, the registers zero, nothing halted.
+    /// The machine at reset: the image in place, the registers zero, nothing halted.
+    ///
+    /// The image is `soc::image` — the same bytes the block RAM is loaded with, built from
+    /// `os/kernel` — so the debugger debugs what the hardware runs. Before this, the engine ran the
+    /// built-in `PROGRAM` and the two could differ without anything saying so.
     pub fn new() -> Machine {
+        let windows = Windows::of::<Built>()
+            .unwrap_or_else(|missing| panic!("the machine table declares no {missing}"));
         let mut ram = [0u8; WORDS * 4];
-        for (i, word) in PROGRAM.iter().enumerate() {
-            ram[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
-        }
+        ram.copy_from_slice(&image::bytes(4));
         Machine {
             cpu: Cpu::new(),
+            windows,
             ram,
             cycles: 0,
             out: Vec::new(),
@@ -145,27 +204,27 @@ impl Machine {
 }
 
 impl Bus for Machine {
-    fn read8(&mut self, addr: isa::Addr) -> u32 {
+    async fn read8(&mut self, addr: isa::Addr) -> u32 {
         self.read8_at(addr.get() as u32)
     }
 
-    fn read16(&mut self, addr: isa::Addr) -> u32 {
+    async fn read16(&mut self, addr: isa::Addr) -> u32 {
         self.read16_at(addr.get() as u32)
     }
 
-    fn read32(&mut self, addr: isa::Addr) -> u32 {
+    async fn read32(&mut self, addr: isa::Addr) -> u32 {
         self.read32_at(addr.get() as u32)
     }
 
-    fn write8(&mut self, addr: isa::Addr, value: u32) {
+    async fn write8(&mut self, addr: isa::Addr, value: u32) {
         self.write8_at(addr.get() as u32, value)
     }
 
-    fn write16(&mut self, addr: isa::Addr, value: u32) {
+    async fn write16(&mut self, addr: isa::Addr, value: u32) {
         self.write16_at(addr.get() as u32, value)
     }
 
-    fn write32(&mut self, addr: isa::Addr, value: u32) {
+    async fn write32(&mut self, addr: isa::Addr, value: u32) {
         self.write32_at(addr.get() as u32, value)
     }
 }
@@ -184,35 +243,48 @@ impl Machine {
     }
 
     fn read32_at(&mut self, addr: u32) -> u32 {
-        let in_ram = (addr as usize) < self.ram.len();
-        if in_ram {
+        let windows = self.windows;
+        if Windows::holds(windows.ram, addr) {
             let at = addr as usize;
-            return u32::from_le_bytes([self.ram[at], self.ram[at + 1], self.ram[at + 2], self.ram[at + 3]]);
+            return u32::from_le_bytes([
+                self.ram[at],
+                self.ram[at + 1],
+                self.ram[at + 2],
+                self.ram[at + 3],
+            ]);
         }
-        if addr >= TIMER_BASE && addr < TIMER_BASE + 0x1000 {
+        if Windows::holds(windows.timer, addr) {
             // 64-bit mtime, read as two words like the device does.
             let mtime = self.cycles;
-            return match addr - TIMER_BASE {
-                TIMER_MTIME => mtime as u32,
-                x if x == TIMER_MTIME + 4 => (mtime >> 32) as u32,
-                x if x == TIMER_MTIMECMP => self.mtimecmp as u32,
-                x if x == TIMER_MTIMECMP + 4 => (self.mtimecmp >> 32) as u32,
-                _ => 0,
+            let at = addr - windows.timer.0;
+            return if at == windows.mtime {
+                mtime as u32
+            } else if at == windows.mtime + 4 {
+                (mtime >> 32) as u32
+            } else if at == windows.mtimecmp {
+                self.mtimecmp as u32
+            } else if at == windows.mtimecmp + 4 {
+                (self.mtimecmp >> 32) as u32
+            } else {
+                0
             };
         }
-        if addr >= MAILBOX_BASE && addr < MAILBOX_BASE + 64 {
-            return self.mailbox[((addr - MAILBOX_BASE) / 4) as usize];
+        if let Some(mailbox) = windows.mailbox {
+            if Windows::holds(mailbox, addr) {
+                return self.mailbox[((addr - mailbox.0) / 4) as usize];
+            }
         }
         0
     }
 
     fn write8_at(&mut self, addr: u32, value: u32) {
+        let windows = self.windows;
         let byte = (value & 0xff) as u8;
-        if (addr as usize) < self.ram.len() {
+        if Windows::holds(windows.ram, addr) {
             self.ram[addr as usize] = byte;
-        } else if addr >= EXIT_BASE && addr < EXIT_BASE + 0x1000 {
+        } else if Windows::holds(windows.exit, addr) {
             self.halted = Some(byte);
-        } else {
+        } else if Windows::holds(windows.console, addr) {
             // The console: a write is output, and the only device whose write is visible.
             self.out.push(byte);
         }
@@ -224,20 +296,30 @@ impl Machine {
     }
 
     fn write32_at(&mut self, addr: u32, value: u32) {
-        if (addr as usize) < self.ram.len() {
+        let windows = self.windows;
+        let in_mailbox = windows
+            .mailbox
+            .is_some_and(|mailbox| Windows::holds(mailbox, addr));
+        if Windows::holds(windows.ram, addr) {
             self.ram[addr as usize..addr as usize + 4].copy_from_slice(&value.to_le_bytes());
-        } else if addr >= MAILBOX_BASE && addr < MAILBOX_BASE + 64 {
-            self.mailbox[((addr - MAILBOX_BASE) / 4) as usize] = value;
-        } else if addr >= TIMER_BASE && addr < TIMER_BASE + 0x1000 {
-            if addr - TIMER_BASE == TIMER_MTIMECMP {
+        } else if in_mailbox {
+            let mailbox = windows.mailbox.unwrap_or((0, 0));
+            self.mailbox[((addr - mailbox.0) / 4) as usize] = value;
+        } else if Windows::holds(windows.timer, addr) {
+            if addr - windows.timer.0 == windows.mtimecmp {
                 self.mtimecmp = (self.mtimecmp & !0xffff_ffff) | value as u64;
             }
         } else {
-            self.write8_at(addr, value);
-            self.write8_at(addr + 1, value >> 8);
-            self.write8_at(addr + 2, value >> 16);
-            self.write8_at(addr + 3, value >> 24);
+            self.write_bytewise(addr, value);
         }
+    }
+
+    /// A word written to a device that takes bytes: the exit device and the console.
+    fn write_bytewise(&mut self, addr: u32, value: u32) {
+        self.write8_at(addr, value);
+        self.write8_at(addr + 1, value >> 8);
+        self.write8_at(addr + 2, value >> 16);
+        self.write8_at(addr + 3, value >> 24);
     }
 }
 
@@ -414,24 +496,34 @@ fn quote(text: &str) -> String {
 mod tests {
     use super::*;
 
+    /// How many instructions a test may run before it gives up on the image. A debugger test says
+    /// nothing about *which* program is in the RAM, so this is only a guard against a hang.
+    const BUDGET: u64 = 200_000;
+
     #[test]
-    fn the_rom_says_hi_and_halts() {
+    fn the_image_runs_to_its_end() {
         let mut machine = Machine::new();
-        machine.run(10_000, &[]);
-        assert_eq!(machine.console(), "Hi\n");
-        assert_eq!(machine.halted, Some(0), "the ROM halts with zero");
-        assert!(machine.trap.is_none());
+        machine.run(BUDGET, &[]);
+        assert!(machine.trap.is_none(), "the image does not trap");
+        assert_eq!(
+            machine.halted,
+            Some(0),
+            "the image ends by writing the exit device, which is the kernel's contract"
+        );
+        assert!(
+            !machine.console().is_empty(),
+            "and it says something on the way"
+        );
     }
 
     #[test]
     fn a_breakpoint_stops_before_the_instruction() {
         let mut machine = Machine::new();
-        // The third instruction is the first store: `sb x2, 0(x1)`.
-        let target = 2 * 4;
-        let ran = machine.run(10_000, &[target]);
+        // One word in, whichever program is in the image: the point is the *stop*, not the address.
+        let target = 4;
+        let ran = machine.run(BUDGET, &[target]);
         assert_eq!(machine.cpu.pc.get(), target as u64);
-        assert_eq!(ran, 2, "the two instructions before it");
-        assert!(machine.console().is_empty(), "nothing has been written yet");
+        assert_eq!(ran, 1, "the instruction at zero ran, and nothing else");
     }
 
     #[test]
@@ -446,13 +538,21 @@ mod tests {
     }
 
     #[test]
-    fn the_trace_keeps_the_tail() {
+    fn the_trace_is_a_window_of_consecutive_instructions() {
         let mut machine = Machine::new();
-        machine.run(10_000, &[]);
+        machine.run(BUDGET, &[]);
         assert!(machine.steps.len() <= TRACE);
-        let last = machine.steps.last().unwrap();
-        // The halt store is the last thing that runs: the spin below it never gets a turn.
-        assert_eq!(last.pc, 8 * 4, "the store to the exit device");
+        assert!(!machine.steps.is_empty(), "the image ran something");
+        // A window, not a log: every step is the one before it plus a cycle, and the last is the
+        // instruction the machine stopped on. That holds for any image.
+        for pair in machine.steps.windows(2) {
+            assert_eq!(pair[0].cycle + 1, pair[1].cycle);
+        }
+        assert_eq!(
+            machine.steps.last().map(|step| step.cycle + 1),
+            Some(machine.cycles),
+            "the window ends on the last instruction that ran"
+        );
     }
 
     #[test]
@@ -467,8 +567,13 @@ mod tests {
     #[test]
     fn a_mailbox_word_survives_a_round_trip() {
         let mut machine = Machine::new();
-        machine.write32(isa::Addr((MAILBOX_BASE + 8) as u64), 0xdead_beef);
-        assert_eq!(machine.read32(isa::Addr((MAILBOX_BASE + 8) as u64)), 0xdead_beef);
+        let base = machine
+            .windows
+            .mailbox
+            .expect("the machine declares a mailbox")
+            .0;
+        machine.write32_at(base + 8, 0xdead_beef);
+        assert_eq!(machine.read32_at(base + 8), 0xdead_beef);
     }
 
     #[test]
@@ -493,11 +598,16 @@ mod tests {
     #[test]
     fn a_disassembly_window_reads_ahead_of_the_pc() {
         let mut machine = Machine::new();
+        // The expectation is the image and the decoder, not a copy of either: whatever word is at
+        // address 0 is the word the window must show, spelled the way the ISA spells it.
+        let first = machine.peek(0);
         let out = command(&mut machine, "disasm 0x0 3");
-        // Same decoder as the trace, so the first line is the instruction the pc starts on.
-        assert!(out.contains("\"text\":\"lui x1, 0x80000\""), "{out}");
+        assert!(
+            out.contains(&format!("\"text\":\"{}\"", disassemble(first))),
+            "{out}"
+        );
         assert!(out.contains("\"addrHex\":\"0x00000008\""), "{out}");
-        assert!(out.contains(&format!("\"wordHex\":\"0x{:08x}\"", soc::PROGRAM[2])));
+        assert!(out.contains(&format!("\"wordHex\":\"0x{:08x}\"", machine.peek(8))));
         // A window is capped, so one request cannot ask for the whole address space.
         let capped = command(&mut machine, "disasm 0 100000");
         assert_eq!(capped.matches("\"addrHex\":").count(), DISASM_MAX as usize + 1);
