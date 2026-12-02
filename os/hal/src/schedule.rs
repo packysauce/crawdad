@@ -165,6 +165,7 @@ impl<const CAP: usize> Task<CAP> {
     }
 
     /// Wake it: poll it on the next pass over the queue.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "wake", skip_all))]
     pub fn wake(&self) {
         self.woken.set(true);
     }
@@ -328,6 +329,7 @@ pub struct Wait<C: ClockDomain + 'static> {
 impl<C: ClockDomain + 'static> Future for Wait<C> {
     type Output = ();
 
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "wait", skip_all))]
     fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
         let this = self.get_mut();
         let now = this.ticker.now();
@@ -430,6 +432,7 @@ impl<'a, C: ClockDomain> Scheduler<'a, C> {
     /// The budget counts *edges*, not polls, so a task that is legitimately asleep spends its wait
     /// against it — a sleep past the budget is an overrun with the same error as a deadlock, which
     /// is what a generator running a program with a loop in it needs to hear.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "run", skip_all))]
     pub fn run_within<const CAP: usize>(
         &self,
         tasks: &[&'static Task<CAP>],
@@ -456,6 +459,13 @@ impl<'a, C: ClockDomain> Scheduler<'a, C> {
                 if !task.is_live() || !task.ready(edge) {
                     continue;
                 }
+                #[cfg(feature = "trace")]
+                let _polled = tracing::info_span!(
+                    "poll",
+                    task = (cursor + i) % tasks.len(),
+                    edge = edge as u64
+                )
+                .entered();
                 let waker = task.waker();
                 let mut cx = Context::from_waker(&waker);
                 // A note left by an earlier poll is not this poll's, and would be a deadline the

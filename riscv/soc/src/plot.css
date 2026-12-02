@@ -105,6 +105,15 @@
   text-anchor: start;
 }
 
+/* A label inside a bar: small, anchored to the bar's centre, and over a tinted chip so it has to
+ * carry the text colour rather than the muted one. */
+.plot-bar-label {
+  fill: var(--text);
+  font-size: 9.5px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+
 .plot-card-tag,
 .plot-card-driver {
   text-anchor: end;

@@ -16,6 +16,7 @@ board/sim/frame.png
 os/target/
 board/pocket/src/fpga/spade/
 docs/11-progress.html
+docs/15-timeline.html
 riscv/build/vsim/
 sim/ui/target/
 sim/ui/shots/*.png

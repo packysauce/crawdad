@@ -44,6 +44,7 @@ pub enum Plot {
     Bitfield(Bitfield),
     Strip(Strip),
     Bus(Bus),
+    Timeline(Timeline),
 }
 
 /// One field of a word, at the bits it occupies.
@@ -82,6 +83,36 @@ pub struct Strip {
     pub from: u64,
     pub to: u64,
     pub spans: Vec<Span>,
+}
+
+/// Lanes over time: what ran, in what order, and for how long.
+///
+/// This is the picture a span trace has: an actor per row, a bar per span, and time along the
+/// bottom. Bars in one lane that overlap are stacked, so a `wait` inside a `poll` sits under it
+/// rather than on top of it — the one piece of layout a timeline needs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Timeline {
+    /// The span of time the picture covers, in the trace's own units.
+    pub duration: f64,
+    /// What the time is measured in, for the axis: `µs`.
+    pub unit: String,
+    pub lanes: Vec<Lane>,
+}
+
+/// One actor, and what it did.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lane {
+    pub name: String,
+    pub bars: Vec<Bar>,
+}
+
+/// One span, from start to end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bar {
+    pub start: f64,
+    pub end: f64,
+    pub label: String,
+    pub category: Category,
 }
 
 /// A master, a spine, and what hangs off it: the shape of an interconnect.
@@ -136,6 +167,10 @@ pub fn svg(figure: &Figure) -> String {
             BUS_W,
             BUS_TOP + bus.cards.len().max(1) as f64 * BUS_ROW + 10.0,
         ),
+        Plot::Timeline(timeline) => {
+            let (body, height) = timeline_svg(timeline);
+            (body, SPAN, height)
+        }
     };
     // Labels at the first and last bit are centred on the edge, so the frame is padded rather than
     // clipped: a picture that cuts its own tick is a picture that cannot be trusted.
@@ -177,6 +212,11 @@ const SPINE_X: f64 = 150.0;
 const MASTER_W: f64 = 104.0;
 const CARD_X: f64 = 196.0;
 const CARD_W: f64 = 500.0;
+/// A timeline is a gutter of names and a track of bars.
+const TL_LEFT: f64 = 96.0;
+const TL_TRACK: f64 = 600.0;
+const TL_TOP: f64 = 30.0;
+const TL_BAR: f64 = 15.0;
 /// The strip's width, in the same units.
 const SPAN: f64 = 720.0;
 /// Total height: room for the tick row, the cells, and the labels under them.
@@ -321,6 +361,122 @@ fn strip_svg(strip: &Strip) -> (String, f64) {
         HEIGHT + 16.0
     };
     (out, height)
+}
+
+fn timeline_svg(timeline: &Timeline) -> (String, f64) {
+    let duration = if timeline.duration > 0.0 {
+        timeline.duration
+    } else {
+        1.0
+    };
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "<rect class=\"plot-frame\" x=\"0\" y=\"0\" width=\"{SPAN:.1}\" height=\"{:.1}\" rx=\"4\"/>",
+        timeline_height(timeline)
+    );
+    // The ruler: five marks, because a to-scale axis a reader can count is worth more than a grid.
+    for step in 0..=4 {
+        let at = step as f64 / 4.0;
+        let x = TL_LEFT + at * TL_TRACK;
+        let _ = writeln!(
+            out,
+            "<line class=\"plot-wire\" x1=\"{x:.1}\" y1=\"{TL_TOP:.1}\" x2=\"{x:.1}\" y2=\"{:.1}\"/>",
+            timeline_height(timeline) - 6.0
+        );
+        let _ = writeln!(
+            out,
+            "<text class=\"plot-tick\" x=\"{x:.1}\" y=\"{:.1}\">{:.0}</text>",
+            TL_TOP - 6.0,
+            at * duration
+        );
+    }
+    let mut y = TL_TOP;
+    for lane in &timeline.lanes {
+        // Overlapping bars stack; a lane is as tall as its deepest stack. Ordered by start first,
+        // because a trace lists spans in the order they *closed*: a wait inside a poll arrives
+        // before the poll it belongs to.
+        let mut ordered: Vec<&Bar> = lane.bars.iter().collect();
+        ordered.sort_by(|a, b| {
+            a.start
+                .partial_cmp(&b.start)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(
+                    b.end
+                        .partial_cmp(&a.end)
+                        .unwrap_or(std::cmp::Ordering::Equal),
+                )
+        });
+        let mut depths: Vec<f64> = Vec::new();
+        let placed: Vec<(&Bar, usize)> = ordered
+            .into_iter()
+            .map(|bar| {
+                let depth = depths
+                    .iter()
+                    .position(|end| *end <= bar.start)
+                    .unwrap_or_else(|| {
+                        depths.push(bar.start);
+                        depths.len() - 1
+                    });
+                depths[depth] = bar.end;
+                (bar, depth)
+            })
+            .collect();
+        let rows = depths.len().max(1) as f64;
+        let _ = writeln!(
+            out,
+            "<text class=\"plot-card-name\" x=\"8\" y=\"{:.1}\">{}</text>",
+            y + TL_BAR / 2.0 + 4.0,
+            escape(&lane.name)
+        );
+        for (bar, depth) in placed {
+            let x = TL_LEFT + bar.start / duration * TL_TRACK;
+            let w = ((bar.end - bar.start) / duration * TL_TRACK).max(1.5);
+            let top = y + depth as f64 * (TL_BAR + 3.0);
+            let _ = writeln!(
+                out,
+                "<rect class=\"plot-cell {}\" x=\"{x:.1}\" y=\"{top:.1}\" width=\"{w:.1}\" \
+                 height=\"{TL_BAR:.1}\" rx=\"2\"><title>{} {:.0}–{:.0}</title></rect>",
+                bar.category.name(),
+                escape(&bar.label),
+                bar.start,
+                bar.end
+            );
+            if w >= 34.0 {
+                let _ = writeln!(
+                    out,
+                    "<text class=\"plot-bar-label\" x=\"{:.1}\" y=\"{:.1}\">{}</text>",
+                    x + w / 2.0,
+                    top + TL_BAR / 2.0 + 3.5,
+                    escape(&short(&bar.label, w))
+                );
+            }
+        }
+        y += rows * (TL_BAR + 3.0) + 12.0;
+    }
+    (out, timeline_height(timeline))
+}
+
+fn timeline_height(timeline: &Timeline) -> f64 {
+    let rows: f64 = timeline
+        .lanes
+        .iter()
+        .map(|lane| lane_rows(lane) as f64)
+        .sum();
+    // The ruler's own numbers sit above the first bar, so the header is part of the height.
+    TL_TOP + rows * (TL_BAR + 3.0) + timeline.lanes.len() as f64 * 12.0 + 10.0
+}
+
+/// How many sub-rows a lane needs: the deepest overlap of its bars.
+fn lane_rows(lane: &Lane) -> usize {
+    let mut depths: Vec<f64> = Vec::new();
+    for bar in &lane.bars {
+        match depths.iter().position(|end| *end <= bar.start) {
+            Some(index) => depths[index] = bar.end,
+            None => depths.push(bar.end),
+        }
+    }
+    depths.len().max(1)
 }
 
 /// A bus is drawn as rows, not as a timeline: the spine is a rule down the left, the master sits
@@ -483,6 +639,40 @@ pub fn to_json(figure: &Figure) -> crate::html::Json {
                                 ("at", Json::Number(span.at)),
                                 ("size", Json::Number(span.size)),
                                 ("category", Json::text(span.category.name())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+        Plot::Timeline(timeline) => Json::Object(vec![
+            ("kind", Json::text("timeline")),
+            ("duration", Json::Number(timeline.duration as u64)),
+            ("unit", Json::text(timeline.unit.clone())),
+            (
+                "lanes",
+                Json::Array(
+                    timeline
+                        .lanes
+                        .iter()
+                        .map(|lane| {
+                            Json::Object(vec![
+                                ("name", Json::text(lane.name.clone())),
+                                (
+                                    "bars",
+                                    Json::Array(
+                                        lane.bars
+                                            .iter()
+                                            .map(|bar| {
+                                                Json::Object(vec![
+                                                    ("label", Json::text(bar.label.clone())),
+                                                    ("start", Json::Number(bar.start as u64)),
+                                                    ("end", Json::Number(bar.end as u64)),
+                                                ])
+                                            })
+                                            .collect(),
+                                    ),
+                                ),
                             ])
                         })
                         .collect(),

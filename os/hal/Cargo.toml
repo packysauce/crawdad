@@ -8,6 +8,12 @@ publish = false
 license-file = "../../LICENSE"
 
 [dependencies]
+# Host-only, behind `trace`: the kernel build never sees it, so the facade's cost on a target
+# with no atomics — `tracing-core` needs compare-exchange and an `Arc` dispatcher — is not paid.
+tracing = { version = "0.1", optional = true }
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
 
 [features]
 # Host-side only: an allocator, and with it the waker the clock-driven executor needs. A kernel
@@ -15,3 +21,12 @@ license-file = "../../LICENSE"
 std = []
 # Host-side only: records every clock branch so a doc build can draw the tree that was used.
 clock-trace = ["std"]
+# Host-side only: `#[cfg_attr(feature = "trace", instrument)]` on the scheduler, so a run writes
+# spans a tracing subscriber can turn into a timeline. The attribute is what is conditional, not
+# the call: a kernel build has no attribute, no `tracing`, and no span.
+trace = ["std", "dep:tracing"]
+
+[[example]]
+# A host program: it needs the spans, and the spans need `tracing`, which a target must not.
+name = "trace"
+required-features = ["trace"]

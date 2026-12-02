@@ -78,7 +78,7 @@ pub const STEPS: &[Step] = &[
                 "--quiet",
                 "--no-fail-fast",
                 "--features",
-                "clock-trace",
+                "clock-trace,trace",
                 "--manifest-path",
                 HAL,
             ],

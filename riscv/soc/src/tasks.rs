@@ -27,6 +27,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("sweep", "constrained-random programs against the simulator (SEEDS=, OPS=)"),
     ("tools", "what this box can build, and with which tool"),
     ("targets", "each machine's rustc target, against the ISA it declares"),
+    ("spans", "run the scheduler on the host, traced; draw the timeline it recorded"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
     ("bitstream", "Quartus in a container -> .sof -> .rbf"),
@@ -68,6 +69,7 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
             }
         }
         "targets" => crate::targets::run(root, args),
+        "spans" => spans(args, root),
         "quartus-image" => quartus_image(),
         "build" => script("board/build.sh", root),
         "bitstream" => script("board/quartus.sh", root),
@@ -343,4 +345,80 @@ fn report(outcome: Result<String>) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// `soc spans [trace.json] [out.html]` — run the host harness, then read what it recorded.
+///
+/// With no arguments this is the whole loop: build and run the scheduler on the host with the
+/// `trace` feature on, read the Chrome trace it wrote, and draw the page. The file is the same one
+/// Perfetto opens, so the picture on the page and the timeline in a profiler cannot disagree.
+fn spans(args: &[String], root: &Path) -> ExitCode {
+    let trace_path = args
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "riscv/build/trace/scheduler.json".to_string());
+
+    // No path given: record first. A path given: read what is there, because the caller may have
+    // a trace from somewhere else entirely — a real run, another machine, a profiler export.
+    if args.is_empty() {
+        let recorded = std::process::Command::new("cargo")
+            .current_dir(root)
+            .env("CARGO_TARGET_DIR", root.join("os/target"))
+            .args([
+                "run",
+                "--quiet",
+                "--features",
+                "trace",
+                "--manifest-path",
+                "os/hal/Cargo.toml",
+                "--example",
+                "trace",
+                "--",
+                &trace_path,
+            ])
+            .status();
+        match recorded {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                eprintln!("spans: the host harness exited with {status}");
+                return ExitCode::FAILURE;
+            }
+            Err(e) => {
+                eprintln!("spans: could not run the host harness: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let path = root.join(&trace_path);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("spans: {}: {e}", path.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let trace = crate::spans::parse(&text);
+    let out = args.get(1).cloned().unwrap_or_else(|| {
+        if args.is_empty() {
+            "docs/15-timeline.html".to_string()
+        } else {
+            String::new()
+        }
+    });
+    if out.is_empty() {
+        println!("{}", crate::spans::summary(&trace));
+        return ExitCode::SUCCESS;
+    }
+    let out = root.join(out);
+    if let Some(dir) = out.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = std::fs::write(&out, crate::spans::page(&trace)) {
+        eprintln!("spans: {}: {e}", out.display());
+        return ExitCode::FAILURE;
+    }
+    println!("{}", crate::spans::summary(&trace));
+    eprintln!("wrote {}", out.display());
+    ExitCode::SUCCESS
 }
