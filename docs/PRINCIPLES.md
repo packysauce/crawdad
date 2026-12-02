@@ -48,8 +48,8 @@ An address, an encoding, a device is written **once**. Everything else is a rend
 - The ISA table produces the decoder, the disassembler, the simulator, the Spade decode, and the
   vectors that check the Spade decode.
 - Views are **stable** (reproducible from the table alone) or **unstable** (read the world: the
-  file tree). `make machine --check` compares the stable ones; an unstable view is
-  regenerated, never verified.
+  file tree), and either may live in git. `make check` compares the committed stable ones; a
+  published page or an unstable view is regenerated, never verified.
 - Generated output is not committed when it can be reproduced. `spade.sv` left git; the report left
   git and became a CI artifact. What stays in git is what a human wrote or what cannot be rebuilt.
 

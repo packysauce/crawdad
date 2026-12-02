@@ -23,16 +23,17 @@ riscv/src/main.spade
 ## The map
 
 One machine, four zooms, every pane generated from the same table —
-[docs/14-zoom.html](docs/14-zoom.html) draws them all: the address space, a region's registers, one
-register's words, and the packed reply every device sends back. The point is that the address in
-the first is the same value as the offset in the second and the bit range in the fourth.
+[docs/14-zoom.html](https://packysauce.github.io/crawdad/14-zoom.html) draws them all: the address
+space, a region's registers, one register's words, and the packed reply every device sends back.
+The point is that the address in the first is the same value as the offset in the second and the
+bit range in the fourth.
 
 Different renderers, one value:
 
 | renderer | what it shows | where |
 |---|---|---|
-| HTML/SVG, generated | all four zooms | [docs/14-zoom.html](docs/14-zoom.html) |
-| markdown, generated | the manual, from the source it quotes | [docs/CPU.md](docs/CPU.md) |
+| HTML/SVG, generated | all four zooms | [docs/14-zoom.html](https://packysauce.github.io/crawdad/14-zoom.html) |
+| markdown, generated | the manual, from the source it quotes | [the CPU manual](https://packysauce.github.io/crawdad/CPU.html) |
 | JSON, generated | the same rows for a webview | `soc --json` |
 | gpui, live | zoom 1, with the plan and the console | [`make ui`](#run-it) |
 | PNG, headless | zoom 1 as pixels, asserted to have drawn | [docs/images/machine-view.png](docs/images/machine-view.png) |
@@ -131,9 +132,10 @@ Makefile is a shim: every target is one line onto `soc`. The scripts a task shel
 `cargo soc verify` keeps going after a failure and writes one log per step to
 `riscv/build/verify/`, so one run says everything that is broken rather than the first thing.
 
-`make verify` is the one that matters, and [docs/12-gates.html](docs/12-gates.html) says what each
-gate proves *and what it cannot see*. A bench that only printed `FAIL` was a bench the build could
-not see; they abort now, so a red bench is a red build.
+`make verify` is the one that matters, and
+[docs/12-gates.html](https://packysauce.github.io/crawdad/12-gates.html) says what each gate proves
+*and what it cannot see*. A bench that only printed `FAIL` was a bench the build could not see;
+they abort now, so a red bench is a red build.
 
 On a machine with nothing installed:
 
@@ -148,9 +150,11 @@ The SoC is a type in `riscv/soc/src/machine.rs` — `struct Pocket`, implementin
 trait of associated consts (what is cast) and a `Board` one (where it landed), each entry built by
 a `const fn`. It is all checked at
 compile time: a region that overlaps, a size that is not a power of two, or a base that is
-not aligned does not build. `make machine` regenerates its seventeen stable views — the Spade bus and
-devices, the ISA decoder and its vectors, the kernel's constants, the manual, and the pages — and
-`make verify` fails if any stable one is stale, so an address is written once.
+not aligned does not build. `make machine` writes the generated views — the Spade bus and devices,
+the ISA decoder and its vectors, the kernel's constants, the manual, and the pages — and
+`make check` fails if a view that lives in git is stale, so an address is written once. The pages
+are a build output: the [published site](https://packysauce.github.io/crawdad/) regenerates them on
+every push.
 
 The same table is also a program, twice over. In Rust, `Pocket::init` binds each region to
 the device that needs it and `soc::READY` is that wiring sealed at compile time by
@@ -160,11 +164,13 @@ for every region, so a region can be neither unwired nor unanswered. `docs/09-ma
 is the same table drawn as a block diagram.
 
 Four more pages are generated rather than written beside it:
-[docs/12-gates.html](docs/12-gates.html) is every gate with what it proves and what it cannot see,
-[docs/13-traps.html](docs/13-traps.html) is the trap path — seven causes, one frame, the cause
-numbers checked against `isa::Trap` by a test —
-[docs/14-zoom.html](docs/14-zoom.html) is the same machine at four zooms, and
-[docs/11-progress.html](docs/11-progress.html) reads the plan out of the repository itself.
+[docs/12-gates.html](https://packysauce.github.io/crawdad/12-gates.html) is every gate with what it
+proves and what it cannot see,
+[docs/13-traps.html](https://packysauce.github.io/crawdad/13-traps.html) is the trap path — seven
+causes, one frame, the cause numbers checked against `isa::Trap` by a test —
+[docs/14-zoom.html](https://packysauce.github.io/crawdad/14-zoom.html) is the same machine at four
+zooms, and [docs/11-progress.html](https://packysauce.github.io/crawdad/11-progress.html) reads the
+plan out of the repository itself.
 
 If you would rather not install anything: the container has all of it (below). On a host:
 `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools` (iverilog,
@@ -213,8 +219,8 @@ test never looked at the whole picture.
 
 ## Verification
 
-[docs/12-gates.html](docs/12-gates.html) is the matrix: thirteen gates, what each proves, and what
-each is blind to. The shape of it:
+[docs/12-gates.html](https://packysauce.github.io/crawdad/12-gates.html) is the matrix: thirteen
+gates, what each proves, and what each is blind to. The shape of it:
 
 - **Static** — verilator's full warning set and yosys's synthesis view on the generated Verilog. No
   width mismatch, no inferred latch, no multiple driver, no combinational loop.
