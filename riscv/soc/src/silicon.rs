@@ -553,6 +553,32 @@ Requirement : 13.468 ns
         assert_eq!(Depth::of(&timing).buckets, [(2, 1)]);
     }
 
+    /// The parsers against the files this repository actually carries. A fixture proves the
+    /// shape; the real file proves the shape is the one the tool writes.
+    #[test]
+    fn the_real_fit_parses() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let placement = Placement::parse_csv(
+            &std::fs::read_to_string(root.join("docs/placement.csv")).expect("the placement"),
+        );
+        assert!(placement.cells.len() > 1500, "{}", placement.cells.len());
+        let (first, last, ..) = placement.extent();
+        assert!(first >= 30 && last > first, "X{first}..{last}");
+        assert!(placement.sites().iter().all(|site| site.cells <= site.peak));
+
+        let routing = Routing::parse_bt(
+            &std::fs::read_to_string(root.join("docs/ap_core.bt")).expect("the bitstream"),
+        );
+        assert!(!routing.device.name.is_empty(), "the device is named in the file");
+        assert!(routing.nets.len() > 1000, "{}", routing.nets.len());
+        let congestion = Congestion::of(&routing);
+        assert!(!congestion.is_empty());
+        assert!(
+            congestion.windows(2).all(|pair| pair[0].touching >= pair[1].touching),
+            "busiest first"
+        );
+    }
+
     /// The resource table is the fit report's first table, derived rather than typed.
     #[test]
     fn utilisation_is_counted_by_kind() {
