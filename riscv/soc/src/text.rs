@@ -6,7 +6,7 @@
 //! the simulator's frame dump into something a viewer opens.
 //!
 //! They live here because the repository has one language. Each was an experiment once; being
-//! called by `platform/build.sh` or `platform/sim/run_pocket.sh` is what keeps it.
+//! called by `board/build.sh` or `board/sim/run_pocket.sh` is what keeps it.
 
 use std::fs;
 use std::path::Path;
@@ -242,7 +242,7 @@ pub fn pads_as_outputs(paths: &[&Path]) -> Result<usize, String> {
 
 /// The first string value in a JSON document at `key`, without a JSON parser.
 ///
-/// This exists for one job: `platform/package.sh` needs the version and the release date out of
+/// This exists for one job: `board/package.sh` needs the version and the release date out of
 /// `core.json` to name the zip. A real reader would be the right answer the moment anything else
 /// wants to read JSON on this side; until then, a needle and a quoted string is honest about its
 /// limits — and the keys it is asked for are unique in that file.

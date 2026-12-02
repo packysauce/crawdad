@@ -1,6 +1,6 @@
-//! The core's platform files, rendered from the machine instead of typed beside it.
+//! The carrier's files, rendered from the machine instead of typed beside it.
 //!
-//! `platform/pocket/*.json` is what the carrier reads: a name, a version, a scaler mode, and the
+//! `board/pocket/*.json` is what the carrier reads: a name, a version, a scaler mode, and the
 //! `APF_VER_1` magic that appears in every one of them. Half of that used to be a second copy of
 //! a fact the machine already stated — `video.json`'s 320x240 were the same two numbers as the
 //! counters in `main.spade`, with nothing tying them.
@@ -10,7 +10,7 @@
 //! when there are any. What is here is the packaging: the words a human reads in the core list.
 //!
 //! **None of it is checked in.** These are build outputs, like the bitstream they sit beside:
-//! `soc package` renders them on the way to the zip, and `soc platform` renders them by hand.
+//! `soc package` renders them on the way to the zip, and `soc board` renders them by hand.
 //! Documentation is different — `docs/*.html` is committed so a reader does not have to build;
 //! a config file is not read by a reader.
 
@@ -25,8 +25,14 @@ pub const APF: &str = "APF_VER_1";
 /// The file the carrier loads. Named by `core.json`, produced by `soc bitstream`.
 pub const BITSTREAM: &str = "bitstream.rbf_r";
 
-/// What the carrier is told about the core. Prose, so it is stated once, here.
-pub struct Platform {
+/// What the carrier is told about the core it loads. Prose, so it is stated once, here.
+///
+/// The APF files call the shipped package a *core* — `core.json`, the `"core"` object, the
+/// `Cores/<Author>.<Shortname>/` directory — but this tree already says *core* for the CPU
+/// (`riscv/src/core.spade`, `core_top.v`). One word per concept is what the machine/board split
+/// is for, so the type is named for what it describes, and the APF spelling survives only in the
+/// rendered text, where the format demands it.
+pub struct Carrier {
     pub name: &'static str,
     pub shortname: &'static str,
     pub description: &'static str,
@@ -36,7 +42,7 @@ pub struct Platform {
     pub date: &'static str,
 }
 
-pub const CRAWDAD: Platform = Platform {
+pub const CRAWDAD: Carrier = Carrier {
     name: "pocket-spade",
     shortname: "Spade Test",
     description: "Spade-language video test: scrolling RGB gradient, 320x240 @ 60Hz.",
@@ -47,7 +53,7 @@ pub const CRAWDAD: Platform = Platform {
 };
 
 /// The seven files, as (path, contents). The caller writes them; nothing here touches the disk.
-pub fn files<M: Machine>(p: &Platform) -> Vec<(&'static str, String)> {
+pub fn files<M: Machine>(p: &Carrier) -> Vec<(&'static str, String)> {
     vec![
         ("core.json", core_json::<M>(p)),
         ("video.json", video_json::<M>()),
@@ -71,7 +77,7 @@ fn empty(section: &str, body: &str) -> String {
     )
 }
 
-fn core_json<M: Machine>(p: &Platform) -> String {
+fn core_json<M: Machine>(p: &Carrier) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "{{");
     let _ = writeln!(out, "    \"core\": {{");
@@ -127,7 +133,7 @@ fn video_json<M: Machine>() -> String {
     }
 }
 
-fn info_txt(p: &Platform) -> String {
+fn info_txt(p: &Carrier) -> String {
     format!("{} - {}\n\n{}\n", p.shortname, p.name, p.description)
 }
 
@@ -151,7 +157,7 @@ mod tests {
     /// The bug this file exists to stop: `video.json` said 320x240 and the Spade counted
     /// 320x240, and nothing tied the two. Changing one would have left the other lying.
     #[test]
-    fn the_platform_video_is_the_video_the_spade_draws() {
+    fn the_carrier_video_is_the_video_the_spade_draws() {
         let Some(v) = <Pocket as Machine>::VIDEO else {
             panic!("crawdad draws a picture");
         };

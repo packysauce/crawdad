@@ -6,13 +6,13 @@
 # Zip name: <Author>.<Shortname>_<Version>_<ReleaseDate>.zip
 set -euo pipefail
 cd "$(dirname "$0")/.."
-CORE=platform/pocket
+CORE=board/pocket
 
 NAME="Packy.SpadeTest"
 SOC="cargo run --quiet --manifest-path riscv/soc/Cargo.toml --"
 # The carrier's files are rendered from the machine, not checked in: `core.json`'s version and
 # `video.json`'s scaler mode are facts the table already states.
-$SOC platform >/dev/null
+$SOC board >/dev/null
 VERSION="$($SOC field "$CORE/core.json" version)"
 DATE="$($SOC field "$CORE/core.json" date_release)"
 ZIP="${NAME}_${VERSION}_${DATE}.zip"

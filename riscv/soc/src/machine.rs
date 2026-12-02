@@ -207,7 +207,7 @@ pub trait Machine: Sized {
     /// The picture this machine produces, if it produces one.
     ///
     /// A resolution is a machine fact, not a packaging one: the counters in the Spade and the
-    /// scaler mode the platform reports are the same two numbers, and nothing was tying them.
+    /// scaler mode the board reports are the same two numbers, and nothing was tying them.
     const VIDEO: Option<Video> = None;
     /// Whether this machine is built into RTL here: every `mmio` region must then name the Spade
     /// module that answers. A sketch machine (`false`) may describe hardware we have no RTL for.
@@ -708,7 +708,7 @@ pub const fn bus_bits(bus: u32) -> u32 {
     sum
 }
 
-/// A second platform, for the day the same description has to describe different silicon.
+/// A second board, for the day the same description has to describe different silicon.
 ///
 /// The SiFive HiFive Unleashed (FU540): four RV64GC cores, 2 GiB of DDR, a UART and a PLIC at
 /// the addresses the ISA ecosystem expects. Nothing here is generated for it yet — the machine
@@ -720,7 +720,7 @@ pub const fn bus_bits(bus: u32) -> u32 {
 /// - **addresses wider than 32 bits.** `Region::base` is a `u32`, which covers 0x8000_0000 but
 ///   not a 56-bit physical address. `u64` is the fix, and it is a one-line change everywhere
 ///   that assumes a word.
-/// - **RV64.** `riscv/isa` is RV32I only. A second platform needs the ISA to be a parameter
+/// - **RV64.** `riscv/isa` is RV32I only. A second board needs the ISA to be a parameter
 ///   alongside the machine, which is the point of the table being data.
 /// - **real devices.** The UART here has a register map from the manual, not from our RTL:
 ///   the first evidence that the device shape generalises past what we wrote ourselves.
@@ -771,7 +771,7 @@ impl Board for Hifive {
 
     const DOC: &'static str =
         "A SiFive HiFive Unleashed: four RV64GC cores, 2 GiB of DDR, and the devices the \
-         ecosystem expects. A second platform, kept in the table so the abstraction is tested \
+         ecosystem expects. A second board, kept in the table so the abstraction is tested \
          by something other than the machine it was written for.";
 
     const TABLE: cap::Table = {

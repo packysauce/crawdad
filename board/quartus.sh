@@ -33,9 +33,9 @@ else
   }
 fi
 
-./platform/build.sh
+./board/build.sh
 
-cd platform/pocket/src/fpga
+cd board/pocket/src/fpga
 q() {
   if [ -z "$RT" ]; then "$@"; else
     "$RT" run --rm --platform linux/amd64 -e HOME=/tmp -v "$PWD:/work" -w /work "$IMG" "$@"
@@ -52,8 +52,8 @@ PF_BIN="${PF_BIN:-$(command -v pf || true)}"
 [ -n "$PF_BIN" ] || PF_BIN="$HOME/.venvs/pf/bin/pf"
 if [ ! -x "$PF_BIN" ]; then
     echo "error: pf-dev-tools not found (pip install pf-dev-tools); tried PATH and ~/.venvs/pf/bin/pf" >&2
-    echo "       the .rbf is built at platform/pocket/src/fpga/output_files/ap_core.rbf — only the reversal is missing" >&2
+    echo "       the .rbf is built at board/pocket/src/fpga/output_files/ap_core.rbf — only the reversal is missing" >&2
     exit 1
 fi
 "$PF_BIN" reverse output_files/ap_core.rbf ../../output/bitstream.rbf_r
-echo "ok: platform/pocket/output/bitstream.rbf_r"
+echo "ok: board/pocket/output/bitstream.rbf_r"
