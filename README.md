@@ -85,6 +85,7 @@ cargo soc verify alu  # only the steps whose tag matches (make takes targets, no
 make random     # constrained-random programs against the simulator (SEEDS=, OPS=)
 make vsim       # the machine as a C++ model: runs the kernel in milliseconds
 make sim        # the whole SoC in iverilog: APF, video, SDRAM, a captured frame
+make targets    # each machine's rustc target, checked against the ISA it declares
 make bitstream  # Quartus -> .sof -> .rbf -> bitstream.rbf_r (container on macOS)
 make pkg        # the SD-card zip
 ```

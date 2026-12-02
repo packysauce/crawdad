@@ -103,6 +103,10 @@ mod tests {
 
     impl Machine for Tiny {
         type Shape = crate::Riscv<32>;
+
+        // A wiring fixture: the table is the point, and it has no ISA of its own.
+        const ISA: Option<crate::Isa> = None;
+        const TARGET: Option<&'static str> = None;
     }
 
     impl Board for Tiny {
@@ -140,6 +144,10 @@ mod tests {
 
     impl Machine for Undriven {
         type Shape = crate::Riscv<32>;
+
+        // A wiring fixture: the table is the point, and it has no ISA of its own.
+        const ISA: Option<crate::Isa> = None;
+        const TARGET: Option<&'static str> = None;
     }
 
     impl Board for Undriven {

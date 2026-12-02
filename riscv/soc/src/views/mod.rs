@@ -121,7 +121,7 @@ pub fn all<M: Board>() -> [View; 19] {
         },
         View {
             path: "docs/CPU.md",
-            render: |_| manual::render(),
+            render: |_| manual::render::<M>(),
             stable: true,
         },
         View {

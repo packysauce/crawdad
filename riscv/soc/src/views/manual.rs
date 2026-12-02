@@ -12,29 +12,46 @@
 //!
 //! The generator splices the marked region out of the real source. A region that has been
 //! renamed or removed is a build failure, not a quiet lie.
+//!
+//! `{{isa}}` is the one fact that is not a code excerpt: the implemented ISA is `Machine::ISA`,
+//! so the manual states it from the declaration rather than retyping it — the retyped version
+//! said M for a core that traps it.
 
 use std::path::{Path, PathBuf};
+
+use soc::Machine;
 
 /// Where the prose lives, relative to the repository root.
 const TEMPLATE: &str = "docs/CPU.tmpl.md";
 
-pub fn render() -> String {
+pub fn render<M: Machine>() -> String {
     let root = repo_root();
     let template =
         std::fs::read_to_string(root.join(TEMPLATE)).unwrap_or_else(|e| panic!("{TEMPLATE}: {e}"));
 
     let mut out = String::with_capacity(template.len() + 2048);
     for line in template.lines() {
-        match directive(line) {
-            Some((path, region)) => match region_of(&root.join(path), region) {
+        if let Some((path, region)) = directive(line) {
+            match region_of(&root.join(path), region) {
                 Some(body) => out.push_str(&body),
                 None => panic!("{path}: no `region: {region}` marker"),
-            },
-            None => out.push_str(line),
+            }
+        } else if line.contains("{{isa}}") {
+            out.push_str(&line.replace("{{isa}}", &claim::<M>()));
+        } else {
+            out.push_str(line);
         }
         out.push('\n');
     }
     out
+}
+
+/// The implemented ISA, in the words the manual uses.
+fn claim<M: Machine>() -> String {
+    match M::ISA {
+        Some(isa) => isa.claim(),
+        None => "not a RISC-V core".to_string(),
+    }
 }
 
 /// `{{include path#region}}`, with the region optional.

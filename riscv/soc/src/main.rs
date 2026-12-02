@@ -15,6 +15,7 @@ mod carrier;
 mod diagram;
 mod emit;
 mod expr;
+mod targets;
 mod tasks;
 mod text;
 mod trace;

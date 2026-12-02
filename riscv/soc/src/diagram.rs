@@ -269,6 +269,10 @@ mod tests {
 
     impl Machine for Chain {
         type Shape = soc::Riscv<32>;
+
+        // A fixture for the clock tree: a shape, and nothing to say about an ISA.
+        const ISA: Option<soc::Isa> = None;
+        const TARGET: Option<&'static str> = None;
     }
 
     impl Board for Chain {
