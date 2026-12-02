@@ -1,0 +1,79 @@
+# Every target builds, so a toolchain bump is a test rather than a surprise.
+#
+# This is not the gate. `make verify` needs swim and oss-cad-suite (#42), and a second copy of the
+# hardware tooling here would be a second thing to keep in step. What this catches is the class of
+# break the toolchain slice found by hand: a target that stops having a `core`, or a crate that
+# stops being `no_std`-clean on one of the boxes we claim to build for.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    # The target list is declared once, in rust-toolchain.toml; the matrix is a view of it, so a
+    # target added there is built here without a second list to keep in step.
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.read.outputs.targets }}
+      toolchain: ${{ steps.read.outputs.toolchain }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        run: |
+          list=$(sed -n '/^targets[[:space:]]*=[[:space:]]*\[/,/\]/p' rust-toolchain.toml \
+            | grep -o '"[^"]*"' | tr -d '"' | paste -sd ',' -)
+          echo "targets=[\"${list//,/\",\"}\"]" >> "$GITHUB_OUTPUT"
+          channel=$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml)
+          echo "toolchain=$channel" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.plan.outputs.targets) }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pin from rust-toolchain.toml, passed in rather than `@stable`: the job is to say the
+      # pinned toolchain builds every target, so it has to be the pinned one.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+
+      - run: rustup target add ${{ matrix.target }}
+
+      # The two crates every machine links, on every target.
+      - name: isa
+        run: cargo build --quiet --target ${{ matrix.target }} --manifest-path riscv/isa/Cargo.toml
+
+      - name: hal
+        run: cargo build --quiet --target ${{ matrix.target }} --manifest-path os/hal/Cargo.toml
+
+      # The machine with `std` off — the same build the gate's kernel-target step makes, on a box
+      # that is not the one it was written on.
+      - name: soc
+        run: >
+          cargo build --quiet --lib --no-default-features --target ${{ matrix.target }}
+          --manifest-path riscv/soc/Cargo.toml
+
+      # The kernel's entry point is a RISC-V instruction word (`os/kernel/src/main.rs`), so it is
+      # built for the RISC-V targets. x86_64 and aarch64 are the libraries' business.
+      - name: kernel
+        if: startsWith(matrix.target, 'riscv')
+        run: >
+          cargo build --quiet --release --target ${{ matrix.target }}
+          --manifest-path os/kernel/Cargo.toml
+        env:
+          RUSTFLAGS: -C link-arg=-T${{ github.workspace }}/os/kernel/link.ld

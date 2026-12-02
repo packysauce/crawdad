@@ -19,19 +19,16 @@ say cargo      "$(found cargo && cargo --version || echo MISSING)"
 say rustc      "$(found rustc && rustc --version || echo MISSING)"
 say iverilog   "$(PATH="$bucket:$PATH" found iverilog && PATH="$bucket:$PATH" iverilog -V 2>/dev/null | head -1 || echo MISSING)"
 say verilator  "$(PATH="$bucket:$PATH" found verilator && PATH="$bucket:$PATH" verilator --version || echo MISSING)"
-say rust-riscv "$(rustup target list --installed 2>/dev/null | grep -q riscv32i && echo installed || echo MISSING)"
 say pf         "$(found pf && echo "$(command -v pf)" || ([ -x "$HOME/.venvs/pf/bin/pf" ] && echo "$HOME/.venvs/pf/bin/pf" || echo MISSING))"
 
-# The six bare-metal targets in rust-toolchain.toml, asked of the toolchain that file selects. A
-# target missing here is the difference between `make kernel` working and a link error naming a
-# newlib the box never had.
+# The bare-metal targets are declared once, in rust-toolchain.toml; read them rather than retype
+# them, so a target added there is reported here too. A target missing here is the difference
+# between `make kernel` working and a link error naming a newlib the box never had.
 echo "rust targets"
 channel="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' rust-toolchain.toml 2>/dev/null | head -1)"
 say channel    "${channel:-MISSING (rust-toolchain.toml)}"
 installed="$(rustup target list --installed 2>/dev/null)"
-for target in riscv32i-unknown-none-elf riscv32im-unknown-none-elf \
-              riscv32imac-unknown-none-elf riscv64gc-unknown-none-elf \
-              x86_64-unknown-none aarch64-unknown-none-softfloat; do
+for target in $(sed -n '/^targets[[:space:]]*=[[:space:]]*\[/,/\]/p' rust-toolchain.toml | grep -o '"[^"]*"' | tr -d '"'); do
   if printf '%s\n' "$installed" | grep -qx "$target"; then
     say "$target" installed
   else
@@ -40,6 +37,7 @@ for target in riscv32i-unknown-none-elf riscv32im-unknown-none-elf \
 done
 
 echo "bitstream (Quartus)"
+quartus=""
 if found quartus_sh; then
   say quartus "native: $(command -v quartus_sh)"
 else
@@ -51,8 +49,9 @@ else
       else
         say quartus "$rt, $img (not pulled: make quartus-image)"
       fi
-      exit 0
+      quartus=1
+      break
     fi
   done
-  say quartus "MISSING (install docker or podman, or build on Linux)"
+  [ -n "$quartus" ] || say quartus "MISSING (install docker or podman, or build on Linux)"
 fi

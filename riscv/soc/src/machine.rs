@@ -160,6 +160,125 @@ typed_domain!(
     domains::mos::Core,
 );
 
+/// What one core implements: the width, and the extensions beyond the integer base.
+///
+/// This is a different fact from the ISA table in `riscv/isa`, and the difference is the point. The
+/// table says what an instruction *means*: `mul` is a row because the decoder must decode it and
+/// the simulator must run it. This says which of those rows a *core* retires. Without the split,
+/// "the compiler may emit `mul`" is a claim nobody makes and nothing checks — `docs/CPU.md`
+/// promised M for a core that traps it, and the kernel was one line from being moved to
+/// `riscv32im` on the strength of the promise, which would emit `mul` writing a destination
+/// register the silicon never fills.
+///
+/// `soc targets` is the check: everything the rustc target says it has must be something this
+/// declaration says the machine implements.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Isa {
+    /// Bits in a register.
+    width: u16,
+    /// One bit per implemented extension.
+    exts: u32,
+}
+
+/// An extension a core may implement, beyond the integer base.
+///
+/// The base is not a variant: every machine here has it, so `Isa::rv32()` already means RV32I and a
+/// core cannot be written down without one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ext {
+    M,
+    A,
+    F,
+    D,
+    C,
+    V,
+    Zicsr,
+    Zifencei,
+}
+
+impl Ext {
+    /// The bit this extension takes in an [`Isa`]. One bit each, so the set stays a `u32` and the
+    /// whole declaration stays const.
+    const fn bit(self) -> u32 {
+        1 << self as u32
+    }
+
+    /// How the extension is spelled in prose and in a target triple.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Ext::M => "m",
+            Ext::A => "a",
+            Ext::F => "f",
+            Ext::D => "d",
+            Ext::C => "c",
+            Ext::V => "v",
+            Ext::Zicsr => "zicsr",
+            Ext::Zifencei => "zifencei",
+        }
+    }
+}
+
+impl Isa {
+    /// RV32I: a 32-bit integer core with nothing beyond the base.
+    pub const fn rv32() -> Isa {
+        Isa { width: 32, exts: 0 }
+    }
+
+    /// RV64I.
+    pub const fn rv64() -> Isa {
+        Isa { width: 64, exts: 0 }
+    }
+
+    /// The same core with one more extension.
+    pub const fn with(self, ext: Ext) -> Isa {
+        Isa {
+            exts: self.exts | ext.bit(),
+            ..self
+        }
+    }
+
+    /// Zicsr: the CSRs the trap model is built on, and the one extension every machine here has.
+    pub const fn zicsr(self) -> Isa {
+        self.with(Ext::Zicsr)
+    }
+
+    /// Zifencei: `fence.i`, which a machine with a write-back cache needs and this one does not.
+    pub const fn zifencei(self) -> Isa {
+        self.with(Ext::Zifencei)
+    }
+
+    pub const fn has(self, ext: Ext) -> bool {
+        self.exts & ext.bit() != 0
+    }
+
+    /// Bits in a register.
+    pub const fn width(self) -> u16 {
+        self.width
+    }
+
+    /// The ISA in the words a manual uses: `rv32i + zicsr`, `rv64imafdc + zicsr + zifencei`.
+    ///
+    /// Runtime only — it builds a `String`, which the kernel's build has no allocator for — and
+    /// only ever for prose, so the manual states the ISA the machine declares instead of retyping
+    /// it.
+    #[cfg(feature = "std")]
+    pub fn claim(self) -> String {
+        let mut out = format!("rv{}i", self.width);
+        for ext in [Ext::M, Ext::A, Ext::F, Ext::D, Ext::C, Ext::V] {
+            if self.has(ext) {
+                out.push_str(ext.as_str());
+            }
+        }
+        for ext in [Ext::Zicsr, Ext::Zifencei] {
+            if self.has(ext) {
+                out.push_str(" + ");
+                out.push_str(ext.as_str());
+            }
+        }
+        out
+    }
+}
+
 /// What is cast: the word, the address, the instruction, the bus, the page, the counter, and every
 /// number that follows from them.
 ///
@@ -184,6 +303,22 @@ pub trait Machine: Sized {
     const PAGE: u32 = 4096;
     /// Declared: bits in the timer's counter.
     const COUNTER: u32 = 64;
+
+    /// Declared: what this core implements.
+    ///
+    /// `None` is a machine that is not a RISC-V core at all — the 6502 sketch — and every reader
+    /// has to handle that answer rather than assume one. The Pocket's answer is RV32I + Zicsr
+    /// because that is what `riscv/src/core.spade` retires; the M and A rows in the table decode
+    /// and trap.
+    const ISA: Option<Isa>;
+
+    /// Declared: the rustc target this machine is built for; `None` when rustc cannot build for
+    /// it.
+    ///
+    /// One place. `soc kernel`, the gate's kernel-target step and `soc targets` all read this, so
+    /// the triple is not a string copied into three jobs — and the target cannot drift from the
+    /// ISA beside it without `soc targets` saying so.
+    const TARGET: Option<&'static str>;
 
     /// Derived: the pointer width.
     const XLEN: u32 = xlen::<Self>();
@@ -583,6 +718,13 @@ impl Pocket {
 impl Machine for Pocket {
     type Shape = Riscv<32>;
 
+    /// RV32I + Zicsr, which is what the Spade core retires. `core.spade` traps `Op::Mul`..`Remu`
+    /// and every atomic until the multiplier, the divider and a read-modify-write bus land, so
+    /// declaring M here would be a promise the compiler would keep on the silicon's behalf.
+    const ISA: Option<Isa> = Some(Isa::rv32().zicsr());
+    /// The target that expresses that ISA and nothing more: `riscv32im` would emit `mul`.
+    const TARGET: Option<&'static str> = Some("riscv32i-unknown-none-elf");
+
     const VIDEO: Option<Video> = Some(video(320, 240, (4, 3)));
     const BUILDABLE: bool = true;
 }
@@ -764,6 +906,22 @@ impl Hifive {
 
 impl Machine for Hifive {
     type Shape = Riscv<64, 56>;
+
+    /// RV64GC, which is what the four cores are: IMAFD, C, and the two extensions the G shorthand
+    /// folded in and later split back out. A sketch, but its manual says exactly this.
+    const ISA: Option<Isa> = Some(
+        Isa::rv64()
+            .with(Ext::M)
+            .with(Ext::A)
+            .with(Ext::F)
+            .with(Ext::D)
+            .with(Ext::C)
+            .zicsr()
+            .zifencei(),
+    );
+    /// The built-in target for that ISA. Nothing builds for it here; `soc targets` still checks
+    /// that the compiler agrees with the declaration.
+    const TARGET: Option<&'static str> = Some("riscv64gc-unknown-none-elf");
 }
 
 impl Board for Hifive {
@@ -828,6 +986,10 @@ mod tests {
 
     impl Machine for Wide {
         type Shape = Riscv<64, 56>;
+
+        // A fixture, not a board: it has a shape and nothing to say about an ISA.
+        const ISA: Option<Isa> = None;
+        const TARGET: Option<&'static str> = None;
     }
 
     impl Board for Wide {
@@ -906,6 +1068,65 @@ mod tests {
         assert_eq!(bus_bits(32), bus_bits(Pocket::BUS));
         assert_eq!(bus_bits(64), bus_bits(32) + 32);
     }
+
+    /// The declaration is what the silicon does, not what the table can describe: the core traps
+    /// M and every atomic, so the machine must not claim either. `soc targets` makes this same
+    /// claim against the compiler; here it is made against the machine.
+    #[test]
+    fn the_pocket_implements_what_the_core_retires() {
+        let isa = Pocket::ISA.expect("the Pocket is a RISC-V core");
+        assert_eq!(isa.width(), 32);
+        assert!(isa.has(Ext::Zicsr), "the trap model is built on the CSRs");
+        for ext in [Ext::M, Ext::A, Ext::C, Ext::F, Ext::D, Ext::V] {
+            assert!(!isa.has(ext), "the core traps {}", ext.as_str());
+        }
+    }
+
+    #[test]
+    fn an_extension_is_a_bit_and_the_set_grows() {
+        let base = Isa::rv32();
+        let some = base.with(Ext::M).with(Ext::A);
+        assert!(!base.has(Ext::M));
+        assert!(some.has(Ext::M) && some.has(Ext::A) && !some.has(Ext::C));
+        assert_eq!(some.width(), 32, "adding an extension does not change the width");
+        assert_ne!(base, some);
+    }
+
+    /// Each machine answers for itself, and `None` is an answer: the 6502 is not a RISC-V core
+    /// and rustc has no target for it.
+    #[test]
+    fn the_sketch_machines_declare_their_own() {
+        assert!(Hifive::ISA.expect("RV64GC").has(Ext::M));
+        assert_eq!(Hifive::TARGET, Some("riscv64gc-unknown-none-elf"));
+        assert_eq!(Mos::ISA, None);
+        assert_eq!(Mos::TARGET, None);
+        assert_eq!(Pocket::TARGET, Some("riscv32i-unknown-none-elf"));
+    }
+
+    /// The width is said twice — the shape the machine is cast at, and the ISA it declares — so
+    /// the two must agree. A 64-bit ISA on a 32-bit shape would satisfy every other check.
+    #[test]
+    fn the_declared_isa_is_the_shape_it_is_cast_at() {
+        for (name, width, isa) in [
+            ("pocket", Pocket::XLEN, Pocket::ISA),
+            ("hifive", Hifive::XLEN, Hifive::ISA),
+        ] {
+            if let Some(isa) = isa {
+                assert_eq!(u32::from(isa.width()), width, "{name}");
+            }
+        }
+    }
+
+    /// The prose is a view of the declaration: `docs/CPU.md` said M for a core that traps it, and
+    /// the manual now renders this instead of retyping it.
+    #[test]
+    fn the_claim_is_spelled_the_way_a_manual_spells_it() {
+        assert_eq!(Isa::rv32().zicsr().claim(), "rv32i + zicsr");
+        assert_eq!(
+            Hifive::ISA.expect("RV64GC").claim(),
+            "rv64imafdc + zicsr + zifencei"
+        );
+    }
 }
 
 // region: a-machine-that-is-not-this-one
@@ -929,6 +1150,11 @@ impl Mos {
 
 impl Machine for Mos {
     type Shape = Riscv<8, 16>;
+
+    /// Not a RISC-V core: there is no ISA to declare, and no rustc target that could build for it.
+    /// `None` is the honest answer, and `soc targets` says so rather than inventing one.
+    const ISA: Option<Isa> = None;
+    const TARGET: Option<&'static str> = None;
 
     /// The opcode is one byte, so a fetch is one byte and the fetch alignment is trivial.
     const INSTR: u32 = 8;

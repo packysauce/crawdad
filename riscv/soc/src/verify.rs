@@ -110,19 +110,7 @@ pub const STEPS: &[Step] = &[
     Step {
         tag: "kernel-target",
         name: "soc — the machine still builds for the kernel target",
-        cmd: Cmd::Cargo {
-            target: "riscv/build/soc",
-            args: &[
-                "build",
-                "--quiet",
-                "--lib",
-                "--no-default-features",
-                "--target",
-                "riscv32i-unknown-none-elf",
-                "--manifest-path",
-                SOCC,
-            ],
-        },
+        cmd: Cmd::Task(tasks::kernel_target),
     },
     Step {
         tag: "video",

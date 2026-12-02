@@ -26,6 +26,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("lint", "latches, drivers and widths in the generated Verilog"),
     ("sweep", "constrained-random programs against the simulator (SEEDS=, OPS=)"),
     ("tools", "what this box can build, and with which tool"),
+    ("targets", "each machine's rustc target, against the ISA it declares"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
     ("bitstream", "Quartus in a container -> .sof -> .rbf"),
@@ -53,7 +54,20 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         "lint" => script("riscv/verify/lint.sh", root),
         // Not `random`: that is the generator the sweep calls, one program at a time.
         "sweep" => script("riscv/verify/run_random.sh", root),
-        "tools" => script("board/tools.sh", root),
+        "tools" => {
+            // The box's tools, then the one question that has an answer: does each machine's
+            // target agree with the ISA it declares. Composed here rather than in the shell
+            // because `targets` is this binary, and a script calling back into `cargo run` would
+            // contend for the build lock the outer run already holds.
+            let report = script("board/tools.sh", root);
+            let targets = crate::targets::run(root, &[]);
+            if report == ExitCode::SUCCESS {
+                targets
+            } else {
+                report
+            }
+        }
+        "targets" => crate::targets::run(root, args),
         "quartus-image" => quartus_image(),
         "build" => script("board/build.sh", root),
         "bitstream" => script("board/quartus.sh", root),
@@ -97,11 +111,11 @@ fn board(args: &[String], root: &Path) -> ExitCode {
 /// The kernel image the bram is loaded with. `RUSTFLAGS` carries the linker script, because the
 /// kernel is the one crate here that must land at a fixed address.
 pub fn kernel(root: &Path) -> Result<String> {
-    // The target must state the ISA the core *implements*, not one it declares: `riscv/src/core.spade`
-    // traps `Op::Mul`..`Remu` and every atomic (`illegal: true`), so the machine is RV32I + Zicsr and
-    // there is no `M` here to compile for. `docs/CPU.md:13` ("rv32i + Zicsr + M now") is the claim
-    // that is out of date; this constant is the one that is right.
-    const TARGET: &str = "riscv32i-unknown-none-elf";
+    // The target is the machine's declaration, not a string here: `riscv/src/core.spade` traps
+    // `Op::Mul`..`Remu` and every atomic, so `Pocket::ISA` is RV32I + Zicsr and `riscv32im` would
+    // put a `mul` in the image whose destination register the silicon never fills. `soc targets`
+    // is what keeps the declaration and the triple from drifting apart.
+    let target = kernel_target_of_the_machine();
     let linker = root.join("os/kernel/link.ld");
 
     let built = Command::new("cargo")
@@ -112,7 +126,7 @@ pub fn kernel(root: &Path) -> Result<String> {
             "build",
             "--release",
             "--target",
-            TARGET,
+            target,
             "--manifest-path",
             "os/kernel/Cargo.toml",
         ])
@@ -124,7 +138,7 @@ pub fn kernel(root: &Path) -> Result<String> {
         ));
     }
 
-    let elf = root.join(format!("os/kernel/target/{TARGET}/release/kernel"));
+    let elf = root.join(format!("os/kernel/target/{target}/release/kernel"));
     let image = root.join("riscv/build/kernel.bin");
     if let Some(dir) = image.parent() {
         std::fs::create_dir_all(dir)?;
@@ -149,6 +163,40 @@ pub fn kernel(root: &Path) -> Result<String> {
 
     let bytes = std::fs::metadata(&image).map(|m| m.len()).unwrap_or(0);
     Ok(format!("{bytes} bytes -> riscv/build/kernel.bin\n"))
+}
+
+/// The rustc target of the machine this repository builds, from its one declaration.
+pub fn kernel_target_of_the_machine() -> &'static str {
+    <soc::Built as soc::Machine>::TARGET
+        .expect("the built machine is compiled by rustc, so it declares a target")
+}
+
+/// The library half of the kernel build: the machine crate with `std` off, for the declared
+/// target. The kernel itself is the `kernel` job; this is what catches a `String` — or anything
+/// else that needs an allocator — that drifted into something the kernel links.
+pub fn kernel_target(root: &Path) -> Result<String> {
+    let target = kernel_target_of_the_machine();
+    let built = Command::new("cargo")
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", root.join("riscv/build/soc"))
+        .args([
+            "build",
+            "--quiet",
+            "--lib",
+            "--no-default-features",
+            "--target",
+            target,
+            "--manifest-path",
+            "riscv/soc/Cargo.toml",
+        ])
+        .output()?;
+    if !built.status.success() {
+        return Err(Error::new(
+            ErrorKind::Other,
+            String::from_utf8_lossy(&built.stderr).into_owned(),
+        ));
+    }
+    Ok(format!("soc builds for {target} with std off\n"))
 }
 
 /// The toolchain's `llvm-objcopy`, which is the one that matches the linker that produced the ELF.

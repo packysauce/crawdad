@@ -12,6 +12,14 @@ regions, interrupts, clocks). A bound names the one it reads. Views in `riscv/so
 `riscv/src/soc/main.spade`, `riscv/soc/src/consts.rs` and `docs/09-machine.html`.
 `soc machine` regenerates; `soc check` fails if a view is stale.
 
+`Machine::ISA` is what the core *implements* — width and extensions — and `Machine::TARGET` is the
+rustc triple for it; both are declared once per machine, and `soc targets` is the check. It is a
+different fact from the ISA table in `riscv/isa`, which says what an instruction *means*: the
+table has an `M` row so the decoder and the simulator can handle `mul`, and the Pocket traps it.
+The target must claim no more than `ISA` does (`rustc --print cfg` is the compiler's opinion), and
+the kernel builds for `TARGET`. `docs/CPU.md`'s `{{isa}}` is rendered from `ISA`, so the prose
+cannot claim an extension the core does not retire.
+
 ## One entry point
 
 `soc` (`riscv/soc/src/main.rs`) is the front door for every job here: the generator, the gate, the

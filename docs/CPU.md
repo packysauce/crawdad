@@ -10,7 +10,8 @@ The shape is the one that has worked all session: **one table, several views**.
 
 ## Why
 
-- ✋ **ISA control.** rv32i + Zicsr + M now; A when async needs it; C only if BRAM pressure is real.
+- ✋ **ISA control.** rv32i + zicsr now; M and A decode and trap until the multiplier and the
+  read-modify-write bus land; C only if BRAM pressure is real.
 - 🧬 **One description.** The decoder is generated for the RTL and the emulator from the same table,
   so they cannot disagree about what an instruction means.
 - ⚡ **A fast oracle.** The instruction-set simulator runs the kernel on the host in microseconds —
