@@ -15,9 +15,9 @@ and the things that are borrowed are called out by name.
 ```
 riscv/src/main.spade
   -> swim build -> riscv/build/spade.sv
-    -> platform/pocket/src/fpga/spade/spade.sv
+    -> board/pocket/src/fpga/spade/spade.sv
       -> Quartus (Cyclone V) -> ap_core.sof -> .rbf -> .rbf_r
-        -> platform/pocket/output/bitstream.rbf_r -> SD card
+        -> board/pocket/output/bitstream.rbf_r -> SD card
 ```
 
 ## The map
@@ -48,7 +48,7 @@ Three concepts at the root, plus the two directories that span all of them.
 | path | what |
 |---|---|
 | `riscv/` | **the SoC** — Spade RTL including the CPU, the ISA crate, the generator, and every testbench |
-| `platform/` | **the Pocket** — APF seam, Quartus project, core JSONs, whole-core sim, bitstream scripts |
+| `board/` | **the Pocket** — APF seam, Quartus project, core JSONs, whole-core sim, bitstream scripts |
 | `os/` | **crawdad OS** — the kernel, and the HAL seam the SoC fills |
 | `docs/` | explainers, placement data, `PLAN.md`, `ROADMAP.md` |
 | `tools/` | scripts that serve all three |
@@ -69,11 +69,11 @@ Inside them:
 | `sim/ui/` | the gpui window: machine view, report, console — standalone, so `make verify` does not pay for gpui |
 | `sim/vscode/` | the debugger extension: tree views, preview pages, trace, an inline DAP |
 | `.devcontainer/` | one container that builds and tests everything above the bitstream |
-| `platform/pocket/` | Analogue `open-fpga/core-template` @ `da3a021` (core JSONs, APF framework, Quartus project) |
-| `platform/sim/` | whole-core simulation: APF + `core_top` + the Spade blocks |
-| `platform/build.sh` | `swim build` + copy generated Verilog into the Quartus project |
-| `platform/quartus.sh` | Quartus in an amd64 container, then `.sof` -> `.rbf` -> `bitstream.rbf_r` |
-| `platform/package.sh` | assemble the SD card folder and zip it |
+| `board/pocket/` | Analogue `open-fpga/core-template` @ `da3a021` (core JSONs, APF framework, Quartus project) |
+| `board/sim/` | whole-core simulation: APF + `core_top` + the Spade blocks |
+| `board/build.sh` | `swim build` + copy generated Verilog into the Quartus project |
+| `board/quartus.sh` | Quartus in an amd64 container, then `.sof` -> `.rbf` -> `bitstream.rbf_r` |
+| `board/package.sh` | assemble the SD card folder and zip it |
 | `riscv/soc/src/text.rs` | the host tools: `sanitize` (Spade's escaped identifiers, flattened for Quartus 22.1), `hoist` and `pads` (vendor RTL, made palatable to iverilog), `ppm2png` |
 
 ## Run it
@@ -94,7 +94,7 @@ make pkg        # the SD-card zip
 The jobs live in [`riscv/soc/src/main.rs`](riscv/soc/src/main.rs) — the generator, the gate, the
 builds and the sims — because a second entry point is a second place for the list to drift. The
 Makefile is a shim: every target is one line onto `soc`. The scripts a task shells out to
-(`platform/quartus.sh`, `riscv/vsim/run.sh`) still run on their own.
+(`board/quartus.sh`, `riscv/vsim/run.sh`) still run on their own.
 
 `cargo soc verify` keeps going after a failure and writes one log per step to
 `riscv/build/verify/`, so one run says everything that is broken rather than the first thing.
@@ -137,11 +137,11 @@ numbers checked against `isa::Trap` by a test —
 If you would rather not install anything: the container has all of it (below). On a host:
 `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools` (iverilog,
 verilator, yosys, sby and four solvers come with it), plus `pip install pf-dev-tools` for
-`pf reverse`. `platform/quartus.sh` looks for `pf` on PATH, then at `~/.venvs/pf/bin/pf`.
+`pf reverse`. `board/quartus.sh` looks for `pf` on PATH, then at `~/.venvs/pf/bin/pf`.
 
 ## What the seam looks like
 
-`platform/pocket/src/fpga/core/core_top.v` no longer contains the timing block; it instantiates the
+`board/pocket/src/fpga/core/core_top.v` no longer contains the timing block; it instantiates the
 generated module and unpacks it:
 
 ```verilog
@@ -154,8 +154,8 @@ video spade_video_inst (
 
 ## Simulation
 
-`make sim` (which runs `platform/sim/run_pocket.sh`) boots the whole thing in iverilog — APF framework, `core_top`, the Spade
-video generator and the SDRAM controller — captures a frame and writes `platform/sim/frame.png`. About
+`make sim` (which runs `board/sim/run_pocket.sh`) boots the whole thing in iverilog — APF framework, `core_top`, the Spade
+video generator and the SDRAM controller — captures a frame and writes `board/sim/frame.png`. About
 25 s for three frames.
 
 ```
@@ -167,10 +167,10 @@ RESULT: PASS - video frames captured, SDRAM initialised and refreshing
 
 Three things make this work without hardware:
 
-- `platform/sim/quartus_stubs.v` — behavioural stand-ins for `altera_pll`, `altsyncram`,
+- `board/sim/quartus_stubs.v` — behavioural stand-ins for `altera_pll`, `altsyncram`,
   `altddio_bidir` and `altddio_out`. Not vendor models, no timing meaning.
 - `soc hoist` — Quartus accepts signals used before they are declared, iverilog does not, so patched
-  copies are generated under `platform/sim/build/` instead of editing vendor RTL.
+  copies are generated under `board/sim/build/` instead of editing vendor RTL.
 - `force top.ic.reset_n` — the core's reset is released by a host command over the bridge, and
   there is no host in a testbench, so the harness asserts it directly.
 
@@ -217,7 +217,7 @@ real synthesizable RTL, not just simulatable.
 
 ## Quartus notes
 
-- Quartus doesn't run on macOS at all: `platform/quartus.sh` uses
+- Quartus doesn't run on macOS at all: `board/quartus.sh` uses
   `didiermalenfant/quartus:22.1-apple-silicon` under `--platform linux/amd64`.
   In Docker Desktop enable *Virtualization framework* and *Rosetta for x86/amd64 emulation*.
 - Device is `5CEBA4F23C8` (Cyclone V), taken from the template's `ap_core.qsf`.
@@ -227,7 +227,7 @@ real synthesizable RTL, not just simulatable.
 - **Spade's escaped identifiers break Quartus**: it emits modules named
   `\core::ops::impl#76::wrapping_add[1539]`, and Quartus truncates the name at the `#`,
   producing "instantiates undefined entity core" errors. `soc sanitize` rewrites every escaped
-  identifier to a plain `sp_*` name in both definitions and references; `platform/build.sh` always
+  identifier to a plain `sp_*` name in both definitions and references; `board/build.sh` always
   runs it. Simulation still passes after sanitising.
 - Spade emits `(* src = ... *)` attributes Quartus ignores (warning 10335, harmless).
 - The Pocket needs the bitstream bit-reversed — that's the `pf reverse` step producing
@@ -299,7 +299,7 @@ used to be, and now it is `riscv/src/core.spade`.
 
 ## Installing on the Pocket
 
-`./platform/package.sh` produces `Packy.SpadeTest_0.1.0_<date>.zip` at the repo root. Unzip it at the root of the
+`./board/package.sh` produces `Packy.SpadeTest_0.1.0_<date>.zip` at the repo root. Unzip it at the root of the
 Pocket's SD card; it lays out exactly what the Pocket expects:
 
 ```
@@ -309,6 +309,6 @@ Platforms/_images/ex_platform.bin
 ```
 
 The core shows up under the "Example Cores" platform. To rename it, change
-`metadata.author` / `metadata.shortname` in `platform/pocket/core.json` **and** `NAME` in
-`platform/package.sh` — the folder name has to match `<Author>.<Shortname>`.
+`metadata.author` / `metadata.shortname` in `board/pocket/core.json` **and** `NAME` in
+`board/package.sh` — the folder name has to match `<Author>.<Shortname>`.
 

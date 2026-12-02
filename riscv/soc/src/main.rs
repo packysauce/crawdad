@@ -11,9 +11,9 @@
 //! `make <task>` is a one-line shim onto this, for muscle memory and for scripts that already say
 //! `make`. The list of jobs lives in [`tasks`]; the gate's steps live in [`verify`].
 
+mod carrier;
 mod diagram;
 mod emit;
-mod platform;
 mod expr;
 mod tasks;
 mod text;
@@ -164,37 +164,12 @@ fn main() -> ExitCode {
         }
     }
 
-    // The three text tools the platform scripts call, so the repository needs one language.
+    // The three text tools the board scripts call, so the repository needs one language.
     if let Some(tool) = args.first().map(String::as_str) {
         let paths: Vec<&Path> = args[1..].iter().map(Path::new).collect();
         if let Some(done) = run_tool(tool, &paths) {
             return done;
         }
-    }
-
-    // `soc platform [--check]` — the carrier's files, rendered from the machine.
-    if args.first().map(String::as_str) == Some("platform") {
-        let check = args.iter().any(|a| a == "--check");
-        let mut stale = 0;
-        for (name, text) in platform::files::<Pocket>(&platform::CRAWDAD) {
-            let path = root.join("platform/pocket").join(name);
-            if check {
-                if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
-                    eprintln!("stale: platform/pocket/{name}");
-                    stale += 1;
-                }
-            } else if let Err(e) = std::fs::write(&path, &text) {
-                eprintln!("platform: {name}: {e}");
-                return ExitCode::FAILURE;
-            } else {
-                println!("ok: platform/pocket/{name}");
-            }
-        }
-        return if stale == 0 {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
     }
 
     // `soc clocks [machine]` — the clock tree of a machine, or of all three, as Mermaid. Fenced,
@@ -428,7 +403,7 @@ fn help() -> ExitCode {
     println!("  verify --list   every step in the gate, one per line");
     println!("  verify <tag>…   only the steps whose tag or name matches (`soc verify alu`)");
     println!("  trace <file>    read a bench trace written with +TRACEFILE=");
-    println!("  sanitize|hoist|pads|ppm2png|field   the text tools the platform scripts call");
+    println!("  sanitize|hoist|pads|ppm2png|field   the text tools the board scripts call");
     ExitCode::SUCCESS
 }
 

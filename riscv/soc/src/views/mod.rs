@@ -195,9 +195,9 @@ mod tests {
 
     /// Every view renders for every board.
     ///
-    /// This is the whole claim of the table being generic: a second platform is a second impl,
+    /// This is the whole claim of the table being generic: a second board is a second impl,
     /// not a second generator. What it does *not* prove is that the rendering is *right* for
-    /// that platform — the hifive page is a sketch — only that nothing assumed `Pocket`'s shape.
+    /// that board — the hifive page is a sketch — only that nothing assumed `Pocket`'s shape.
     fn render_all<M: Board>() -> Vec<(&'static str, usize)> {
         all::<M>()
             .iter()

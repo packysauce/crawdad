@@ -46,7 +46,7 @@ rustc --target riscv32i-unknown-none-elf --edition 2021 -O \
   || echo "make kernel: FAILED (see make tools)"
 
 echo "== what this box can build =="
-./platform/tools.sh 2>/dev/null || true
+./board/tools.sh 2>/dev/null || true
 
 echo "== project =="
 (cd riscv && swim build >/dev/null) && echo "spade core builds"

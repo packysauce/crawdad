@@ -3,18 +3,18 @@ riscv/soc/target/
 os/hal/target/
 pkg/
 *.zip
-platform/pocket/src/fpga/output_files/
-platform/pocket/src/fpga/db/
-platform/pocket/src/fpga/incremental_db/
+board/pocket/src/fpga/output_files/
+board/pocket/src/fpga/db/
+board/pocket/src/fpga/incremental_db/
 riscv/verify/sim*
 *.vqm
 .surfer/
-platform/sim/frame.ppm
-platform/sim/build/
-platform/sim/pocketsim
-platform/sim/frame.png
+board/sim/frame.ppm
+board/sim/build/
+board/sim/pocketsim
+board/sim/frame.png
 os/target/
-platform/pocket/src/fpga/spade/
+board/pocket/src/fpga/spade/
 docs/11-progress.html
 riscv/build/vsim/
 sim/ui/target/
@@ -27,13 +27,13 @@ riscv/isa/target/
 sim/dap/target/
 sim/napi/target/
 
-# The carrier's files are generated from the machine by `soc platform`, like the bitstream they
+# The carrier's files are generated from the machine by `soc board`, like the bitstream they
 # sit beside. Docs are checked in so a reader does not have to build; configs are not.
-platform/pocket/core.json
-platform/pocket/video.json
-platform/pocket/audio.json
-platform/pocket/data.json
-platform/pocket/input.json
-platform/pocket/interact.json
-platform/pocket/variants.json
-platform/pocket/info.txt
+board/pocket/core.json
+board/pocket/video.json
+board/pocket/audio.json
+board/pocket/data.json
+board/pocket/input.json
+board/pocket/interact.json
+board/pocket/variants.json
+board/pocket/info.txt

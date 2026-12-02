@@ -42,7 +42,7 @@ A state machine is a `struct` of state + one pure `fn step(c) -> C` + one `reg(c
 - **`trunc` needs a type in scope:** annotate once — `let sel: uint<4> = trunc(addr);` — or
   `error: Type of expression is not fully known`.
 - **`#[no_mangle]` matters.** Without it a module is named `\pocket_spade::machine::region_bases`
-  and Quartus 22.1 truncates at the `#`. `platform/build.sh` runs
+  and Quartus 22.1 truncates at the `#`. `board/build.sh` runs
   `soc sanitize` for the rest.
 - **Arithmetic widens.** `a + b` and `a - b` on `uint<32>` infer `uint<33>`; `+.` and `-.` stay
   in the width. The same goes for `a << s` — the shift is one bit wider than the left operand, so

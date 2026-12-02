@@ -5,7 +5,7 @@
 //! so the repository has one front door, and so a task can be argued about in the same language as
 //! the thing it builds.
 //!
-//! The scripts that remain — `platform/*.sh`, `riscv/vsim/run.sh` — are spawned rather than
+//! The scripts that remain — `board/*.sh`, `riscv/vsim/run.sh` — are spawned rather than
 //! reimplemented. A docker invocation or a `tsc` pipeline is shell's job; what was wrong was that
 //! you had to know they existed.
 
@@ -20,6 +20,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("check", "fail if a stable view is stale"),
     ("report", "write only the progress page (it counts files on disk)"),
     ("json", "print the report as JSON"),
+    ("board", "the carrier's APF files, rendered from the machine (--check)"),
     ("verify", "the whole gate: kernel, unit tests, every bench, ALU equivalence"),
     ("bench", "only the hardware benches"),
     ("lint", "latches, drivers and widths in the generated Verilog"),
@@ -30,7 +31,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("bitstream", "Quartus in a container -> .sof -> .rbf"),
     ("quartus-image", "fetch the Quartus container (about 19 GB, once)"),
     ("pkg", "the SD-card zip"),
-    ("sim", "whole-core sim, writes platform/sim/frame.png"),
+    ("sim", "whole-core sim, writes board/sim/frame.png"),
     ("vsim", "the machine as a C++ model (Verilator)"),
     ("ui", "the window's components, headless"),
     ("vscode", "the extension: compile, check the manifest, drive the debugger"),
@@ -41,6 +42,7 @@ pub const TASKS: &[(&str, &str)] = &[
 /// own flags and to the text tools.
 pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
     Some(match task {
+        "board" => board(args, root),
         "verify" => crate::verify::run(args, root),
         "bench" => {
             let mut args = args.to_vec();
@@ -51,18 +53,45 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         "lint" => script("riscv/verify/lint.sh", root),
         // Not `random`: that is the generator the sweep calls, one program at a time.
         "sweep" => script("riscv/verify/run_random.sh", root),
-        "tools" => script("platform/tools.sh", root),
+        "tools" => script("board/tools.sh", root),
         "quartus-image" => quartus_image(),
-        "build" => script("platform/build.sh", root),
-        "bitstream" => script("platform/quartus.sh", root),
-        "pkg" => script("platform/package.sh", root),
-        "sim" => script("platform/sim/run_pocket.sh", root),
+        "build" => script("board/build.sh", root),
+        "bitstream" => script("board/quartus.sh", root),
+        "pkg" => script("board/package.sh", root),
+        "sim" => script("board/sim/run_pocket.sh", root),
         "vsim" => script("riscv/vsim/run.sh", root),
         "ui" => ui(root),
         "vscode" => vscode(root),
         "clean" => clean(root),
         _ => return None,
     })
+}
+
+/// `soc board [--check]` — the carrier's APF files, rendered from the machine rather than typed
+/// beside it. They are build outputs, like the bitstream they sit beside, so there is nothing to
+/// commit and `--check` compares instead of writing.
+fn board(args: &[String], root: &Path) -> ExitCode {
+    let check = args.iter().any(|a| a == "--check");
+    let mut stale = 0;
+    for (name, text) in crate::carrier::files::<soc::Pocket>(&crate::carrier::CRAWDAD) {
+        let path = root.join("board/pocket").join(name);
+        if check {
+            if std::fs::read_to_string(&path).ok().as_deref() != Some(text.as_str()) {
+                eprintln!("stale: board/pocket/{name}");
+                stale += 1;
+            }
+        } else if let Err(e) = std::fs::write(&path, &text) {
+            eprintln!("board: {name}: {e}");
+            return ExitCode::FAILURE;
+        } else {
+            println!("ok: board/pocket/{name}");
+        }
+    }
+    if stale == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 /// The kernel image the bram is loaded with. `RUSTFLAGS` carries the linker script, because the
@@ -233,10 +262,10 @@ fn clean(root: &Path) -> ExitCode {
     for path in [
         "riscv/build",
         "os/target",
-        "platform/sim/build",
+        "board/sim/build",
         "pkg",
-        "platform/pocket/src/fpga/output_files",
-        "platform/pocket/src/fpga/db",
+        "board/pocket/src/fpga/output_files",
+        "board/pocket/src/fpga/db",
     ] {
         let path = root.join(path);
         let removed = if path.is_dir() {

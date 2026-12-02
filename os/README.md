@@ -12,6 +12,6 @@ The kernel never spells an address. A machine implements `Pocket::init`, which f
 from its own table by name and seals it — `soc::READY` — so the kernel holds a typed
 platform, and a machine that forgets a device fails to compile instead of reading zero.
 
-This is a peer of `riscv/` (the SoC) and `platform/` (the Pocket), not a subdirectory of
+This is a peer of `riscv/` (the SoC) and `board/` (the Pocket), not a subdirectory of
 either, because the kernel talks to the hardware through `hal` and to the board through
 nothing at all.
