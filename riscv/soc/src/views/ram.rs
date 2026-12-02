@@ -23,7 +23,7 @@ pub fn render<M: Layout>() -> String {
     let _ = writeln!(
         out,
         "// preloaded with the program: {}.",
-        crate::image::source()
+        soc::image::source()
     );
     let _ = writeln!(out, "//");
     let _ = writeln!(

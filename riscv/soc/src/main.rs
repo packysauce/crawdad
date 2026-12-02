@@ -15,7 +15,6 @@ mod diagram;
 mod emit;
 mod platform;
 mod expr;
-mod image;
 mod tasks;
 mod text;
 mod trace;
@@ -28,6 +27,8 @@ use std::process::ExitCode;
 use soc::{Pocket, Invalid, Irq, Layout, Region};
 
 use soc::facts::Facts;
+// The image is the library's now — the block RAM and the debugger must start from one definition.
+pub use soc::image;
 
 /// `sanitize`, `hoist` and `ppm2png`, each taking an input and an output path.
 fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
@@ -265,7 +266,7 @@ fn main() -> ExitCode {
         }
     };
     match which {
-        Which::Pocket => run_machine::<Pocket>(&root, true, check, json, report_only),
+        Which::Pocket => run_machine::<soc::Built>(&root, true, check, json, report_only),
         Which::Hifive => run_machine::<soc::Hifive>(&root, false, check, json, report_only),
         Which::Mos => run_machine::<soc::Mos>(&root, false, check, json, report_only),
     }

@@ -9,6 +9,8 @@ license-file = "../../LICENSE"
 
 [dependencies]
 soc = { path = "../../riscv/soc", default-features = false }
+hal = { path = "../hal" }
+isa = { path = "../../riscv/isa", default-features = false }
 
 [profile.release]
 panic = "abort"

@@ -16,6 +16,8 @@ pub mod consts;
 #[cfg(feature = "std")]
 pub mod facts;
 #[cfg(feature = "std")]
+pub mod image;
+#[cfg(feature = "std")]
 pub mod html;
 #[cfg(feature = "std")]
 #[path = "views/json.rs"]
@@ -53,4 +55,17 @@ pub use spec::{
     Layout, MiB, Mos, Region, Register, Repr, Riscv, Shape, Source, DEVICE_OUT,
 };
 pub use validate::{check, check_parts, Align, Invalid, Space};
+
+/// The machine this repository builds.
+///
+/// `spec.rs` declares the Pocket and two sketches (`Hifive`, `Mos`) that the table can describe but
+/// that have no RTL here. Everything that means "the machine" — the CLI's default, the editor's
+/// model, the bytes the block RAM starts with — names it here, so a rename happens once.
+pub type Built = Pocket;
+
+/// The model the editor draws and `soc json` prints, for the built machine.
+#[cfg(feature = "std")]
+pub fn built_json(facts: &facts::Facts) -> String {
+    json::render::<Built>(facts)
+}
 pub use wire::READY;
