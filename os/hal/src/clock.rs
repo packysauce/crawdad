@@ -168,17 +168,16 @@ impl<C: ClockDomain> Executor<C> {
 /// list.
 ///
 /// **Nothing calls this yet.** When it was written, `Cpu::step` was an `async fn` that something
-/// had to poll; the CPU drives its own bus now, so the only executor in use is `isa`'s. This one
-/// stays because it is the interface for the day something *else* is async — a task list, a timer,
-/// a second core — and because deleting it would mean rebuilding it then. If that day does not
-/// come, it is dead weight and should go.
+/// had to poll; the CPU drives its own bus now, so the only executor in use is `isa`'s. It stays as
+/// the one-future shape — the thing a generator, a bench or a driver uses when there is exactly one
+/// future and no other task to share the clock with — and [`crate::schedule`] is the many-future
+/// shape, built on the same rule.
 ///
 /// What it is deliberately *not*: no `spawn`, no `JoinHandle`, no `Spawner`, no timer queue. Those
-/// exist to schedule several futures and to sleep between polls. This machine drives one
-/// instruction at a time on a clock that never sleeps, so the smallest interface is the honest
-/// one — and the two things a real runtime adds that we would want first are a *task list* (so a
-/// waker can carry an index instead of a flag) and a *deadline* (so a `Pending` that is waiting on
-/// time costs no polls at all).
+/// exist to schedule several futures and to sleep between polls, and they are in
+/// [`crate::schedule`] instead: a *task list*, so a wake names one task instead of setting a flag
+/// everybody shares, and a *deadline*, so a `Pending` that is waiting on time costs no polls at
+/// all.
 ///
 /// Poll once per edge until the future is done, or until the edges run out.
 ///

@@ -24,8 +24,10 @@ pub trait Driver {
 }
 
 pub mod clock;
+pub mod schedule;
 
-pub use clock::{Clock, ClockDomain, Domain, Executor};
+pub use clock::{Clock, ClockDomain, Domain, Executor, Overrun};
+pub use schedule::{yield_now, Busy, Run, Scheduler, State, Task, Ticker, Wait, MAX_WAIT};
 
 pub struct Console;
 pub struct Timer;
