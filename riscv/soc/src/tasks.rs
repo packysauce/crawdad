@@ -538,8 +538,8 @@ fn floor(args: &[String], root: &Path) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let cells = crate::floor::parse(&text);
-    let figure = crate::floor::figure(&cells);
+    let placement = crate::floor::parse(&text);
+    let figure = crate::floor::figure(&placement);
     if args.iter().any(|arg| arg == "--ui") {
         println!("{}", soc::plot::native(&figure));
         return ExitCode::SUCCESS;
@@ -557,7 +557,7 @@ fn floor(args: &[String], root: &Path) -> ExitCode {
             if let Some(dir) = out.parent() {
                 let _ = std::fs::create_dir_all(dir);
             }
-            if let Err(e) = std::fs::write(&out, crate::floor::page(&cells)) {
+            if let Err(e) = std::fs::write(&out, crate::floor::page(&placement)) {
                 eprintln!("floor: {}: {e}", out.display());
                 return ExitCode::FAILURE;
             }

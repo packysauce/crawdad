@@ -33,6 +33,8 @@ pub mod plot;
 #[cfg(feature = "std")]
 pub mod report;
 #[cfg(feature = "std")]
+pub mod silicon;
+#[cfg(feature = "std")]
 pub mod random;
 #[cfg(feature = "std")]
 pub mod roles;
