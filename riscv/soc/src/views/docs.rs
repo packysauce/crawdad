@@ -136,7 +136,16 @@ fn human_size(size: u32) -> String {
 /// Every number in it comes from the table, so the picture cannot be a lie — and the
 /// picture is the fastest way to see that a region has no device yet.
 fn diagram<M: Board>() -> String {
-    let figure = Figure {
+    let mut out = String::new();
+    for figure in figures::<M>() {
+        out.push_str(&plot::svg(&figure));
+    }
+    out
+}
+
+/// The two pictures the machine page draws, as models: the bus, and where its regions sit.
+pub fn figures<M: Board>() -> Vec<Figure> {
+    let bus = Figure {
         title: "The bus, and what answers on it".to_string(),
         caption: "Every box is a region the decoder claims. A dashed card is a region with no \
                   device yet: the address decodes, and the access waits."
@@ -188,8 +197,5 @@ fn diagram<M: Board>() -> String {
         }),
     };
 
-    let mut out = String::new();
-    out.push_str(&plot::svg(&figure));
-    out.push_str(&plot::svg(&address));
-    out
+    vec![bus, address]
 }

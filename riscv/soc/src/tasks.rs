@@ -28,6 +28,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("tools", "what this box can build, and with which tool"),
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
+    ("figures", "the machine page's pictures, for a surface that draws them"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
     ("bitstream", "Quartus in a container -> .sof -> .rbf"),
@@ -70,6 +71,7 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         }
         "targets" => crate::targets::run(root, args),
         "spans" => spans(args, root),
+        "figures" => figures(args),
         "quartus-image" => quartus_image(),
         "build" => script("board/build.sh", root),
         "bitstream" => script("board/quartus.sh", root),
@@ -435,5 +437,20 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
     }
     println!("{}", crate::spans::summary(&trace));
     eprintln!("wrote {}", out.display());
+    ExitCode::SUCCESS
+}
+
+/// `soc figures [--mermaid|--ui]` — the machine page's pictures, for a surface that draws them.
+///
+/// The page draws them as SVG, chat as components, and Mermaid as a flowchart where the noun has
+/// one. Same models in every case: a picture shown in a conversation is the picture on the page.
+fn figures(args: &[String]) -> ExitCode {
+    let mermaid = args.iter().any(|arg| arg == "--mermaid");
+    for figure in crate::views::docs::figures::<soc::Built>() {
+        match (mermaid, soc::plot::mermaid(&figure)) {
+            (true, Some(text)) => println!("```mermaid\n{text}```"),
+            _ => println!("{}", soc::plot::native(&figure)),
+        }
+    }
     ExitCode::SUCCESS
 }

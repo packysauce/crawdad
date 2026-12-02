@@ -613,7 +613,7 @@ pub fn mermaid(figure: &Figure) -> Option<String> {
                     let _ = writeln!(
                         out,
                         "  {} :l{lane_index}t{bar_index}, {:.0}, {:.0}",
-                        clean(&bar.label),
+                        task(&bar.label),
                         bar.start,
                         bar.end
                     );
@@ -653,12 +653,18 @@ fn id(name: &str) -> String {
     out
 }
 
-/// Mermaid's own syntax eats `:` inside a task name and `[` inside a label.
+/// Inside a quoted label, Mermaid only needs the quotes and the brackets to be safe. A Rust path
+/// is written `module::item`, so a colon is a character here, not a delimiter.
 fn clean(text: &str) -> String {
-    text.replace(':', "·")
-        .replace('[', "(")
+    text.replace('[', "(")
         .replace(']', ")")
         .replace('"', "'")
+}
+
+/// A gantt task line is `name :id, start, end`, so a colon in the name has to become something else
+/// — the one place the notation's own punctuation is not free.
+fn task(text: &str) -> String {
+    clean(text).replace(':', "·")
 }
 
 /// The third renderer: the figure as native chat components.
