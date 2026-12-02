@@ -15,6 +15,7 @@ mod carrier;
 mod diagram;
 mod emit;
 mod expr;
+mod floor;
 mod targets;
 mod tasks;
 mod spans;

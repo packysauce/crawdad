@@ -34,6 +34,33 @@
 }
 
 /* A card nothing answers yet: the frame is there, the wire is missing, and the dash says so. */
+/* A floorplan tile is the resource's own colour, and how full the site is rides on top of it:
+ * a chip planner's heat map, not a second tint of a chip. */
+.plot-tile.cat-1 {
+  fill: var(--cat-1);
+}
+
+.plot-tile.cat-2 {
+  fill: var(--cat-2);
+}
+
+.plot-tile.cat-3 {
+  fill: var(--cat-3);
+}
+
+.plot-tile.cat-4 {
+  fill: var(--cat-4);
+}
+
+.plot-tile.cat-5 {
+  fill: var(--cat-5);
+}
+
+.plot-tile {
+  stroke: var(--surface);
+  stroke-width: 1;
+}
+
 .plot-cell.plot-waiting {
   fill: var(--raised);
   stroke: var(--border);

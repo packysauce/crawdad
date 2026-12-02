@@ -46,6 +46,7 @@ pub enum Plot {
     Bus(Bus),
     Timeline(Timeline),
     Wave(Wave),
+    Floor(Floor),
 }
 
 /// One field of a word, at the bits it occupies.
@@ -117,6 +118,34 @@ pub struct Bar {
     /// tooltip, and as a column when there are few enough bars to read.
     pub detail: String,
     pub category: Category,
+}
+
+/// Where the logic actually landed: the device's own grid, one tile per occupied site.
+///
+/// This is the floorplan an engineer reads first — the same picture a vendor's chip planner draws,
+/// with the two axes the fitter reports and a shade for how much of each site is used. It says
+/// nothing about *what* the logic is, which is the point: congestion is a property of the array,
+/// and a critical path is a line drawn across this grid.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Floor {
+    /// The device's columns and rows, inclusive, as coordinates rather than counts.
+    pub first_column: u32,
+    pub last_column: u32,
+    pub first_row: u32,
+    pub last_row: u32,
+    pub sites: Vec<Site>,
+}
+
+/// One occupied site: a coordinate, how much is in it, and which kind of resource it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Site {
+    pub column: u32,
+    pub row: u32,
+    pub count: u32,
+    /// The busiest count on the device, so a shade means the same thing on every tile.
+    pub peak: u32,
+    pub category: Category,
+    pub note: String,
 }
 
 /// A wire, as it lights up: one row per signal, a high stretch wherever it was asserted.
@@ -203,6 +232,10 @@ pub fn svg(figure: &Figure) -> String {
             let (body, height) = wave_svg(wave);
             (body, SPAN, height)
         }
+        Plot::Floor(floor) => {
+            let (body, height) = floor_svg(floor);
+            (body, SPAN, height)
+        }
     };
     // Labels at the first and last bit are centred on the edge, so the frame is padded rather than
     // clipped: a picture that cuts its own tick is a picture that cannot be trusted.
@@ -244,6 +277,9 @@ const SPINE_X: f64 = 150.0;
 const MASTER_W: f64 = 104.0;
 const CARD_X: f64 = 196.0;
 const CARD_W: f64 = 500.0;
+/// A floorplan's tiles are square and capped, so a wide device stays a grid and not a smear.
+const FLOOR_TOP: f64 = 8.0;
+const FLOOR_TILE_MAX: f64 = 30.0;
 /// A wave is a gutter, a track, and a row per line.
 const WAVE_TOP: f64 = 14.0;
 const WAVE_ROW: f64 = 14.0;
@@ -516,6 +552,58 @@ fn lane_rows(lane: &Lane) -> usize {
     depths.len().max(1)
 }
 
+/// The device as a grid: one tile per occupied site, at the coordinate the fitter reported.
+///
+/// The tile's *colour* is what kind of resource it is and its *opacity* is how much of it is used,
+/// so two facts fit in one square without a legend that has to be read twice.
+fn floor_svg(floor: &Floor) -> (String, f64) {
+    let columns = floor.last_column.saturating_sub(floor.first_column) + 1;
+    let rows = floor.last_row.saturating_sub(floor.first_row) + 1;
+    let tile = (SPAN / columns.max(1) as f64).min(FLOOR_TILE_MAX);
+    let width = tile * columns as f64;
+    let height = FLOOR_TOP + tile * rows as f64 + 16.0;
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "<rect class=\"plot-frame\" x=\"0\" y=\"0\" width=\"{width:.1}\" height=\"{height:.1}\" rx=\"3\"/>"
+    );
+    // The grid lines first, so an empty site is a place and not a hole.
+    for column in 0..=columns {
+        let x = column as f64 * tile;
+        let _ = writeln!(
+            out,
+            "<line class=\"plot-wire\" x1=\"{x:.1}\" y1=\"{FLOOR_TOP:.1}\" x2=\"{x:.1}\" y2=\"{:.1}\"/>",
+            FLOOR_TOP + tile * rows as f64
+        );
+    }
+    for row in 0..=rows {
+        let y = FLOOR_TOP + row as f64 * tile;
+        let _ = writeln!(
+            out,
+            "<line class=\"plot-wire\" x1=\"0\" y1=\"{y:.1}\" x2=\"{width:.1}\" y2=\"{y:.1}\"/>"
+        );
+    }
+    for site in &floor.sites {
+        let x = site.column.saturating_sub(floor.first_column) as f64 * tile;
+        let y = FLOOR_TOP + site.row.saturating_sub(floor.first_row) as f64 * tile;
+        // A full site is solid; a lone cell is a ghost of the same hue.
+        let fill = 0.12 + 0.83 * (site.count as f64 / site.peak.max(1) as f64).sqrt();
+        let _ = writeln!(
+            out,
+            "<rect class=\"plot-tile {}\" x=\"{x:.1}\" y=\"{y:.1}\" width=\"{:.1}\" \
+             height=\"{:.1}\" rx=\"1\" fill-opacity=\"{fill:.2}\"><title>X{} Y{} · {} cells · {}</title></rect>",
+            site.category.name(),
+            tile - 1.0,
+            tile - 1.0,
+            site.column,
+            site.row,
+            site.count,
+            escape(&site.note)
+        );
+    }
+    (out, height)
+}
+
 /// A wave is a row per signal and a high bar where it was asserted — the one shape where the
 /// *length* of a bar is the wait it took.
 fn wave_svg(wave: &Wave) -> (String, f64) {
@@ -715,6 +803,30 @@ pub fn mermaid(figure: &Figure) -> Option<String> {
                 let _ = index;
             }
         }
+        // A floorplan is a grid, and Mermaid has no grid worth 494 cells. What it has is a bar
+        // chart, so the plan becomes the question a floorplan is asked first: which columns are
+        // full. The grid itself stays in `svg` and `native`.
+        Plot::Floor(floor) => {
+            let first = floor.first_column;
+            let columns = (floor.last_column - first + 1) as usize;
+            let mut per_column = vec![0u32; columns];
+            for site in &floor.sites {
+                let index = (site.column - first) as usize;
+                if index < columns {
+                    per_column[index] += site.count;
+                }
+            }
+            let peak = per_column.iter().copied().max().unwrap_or(1);
+            let labels: Vec<String> = (0..columns)
+                .map(|index| format!("\"{}\"", first + index as u32))
+                .collect();
+            let values: Vec<String> = per_column.iter().map(u32::to_string).collect();
+            let _ = writeln!(out, "xychart-beta");
+            let _ = writeln!(out, "  title \"cells per column\"");
+            let _ = writeln!(out, "  x-axis [{}]", labels.join(", "));
+            let _ = writeln!(out, "  y-axis \"cells\" 0 --> {}", peak.max(1));
+            let _ = writeln!(out, "  bar [{}]", values.join(", "));
+        }
         // A wave is not a schedule Mermaid can draw: a gantt of a level would be a task per
         // stretch, which is a picture of the same thing with the meaning squeezed out.
         Plot::Bitfield(_) | Plot::Strip(_) | Plot::Wave(_) => return None,
@@ -760,6 +872,39 @@ pub fn native(figure: &Figure) -> String {
     let mut out = String::from("```vscode-ui\n");
     match &figure.plot {
         Plot::Timeline(timeline) => timeline_native(timeline, figure, &mut out),
+        Plot::Floor(floor) => {
+            let mut sites: Vec<&Site> = floor.sites.iter().collect();
+            sites.sort_by_key(|site| std::cmp::Reverse(site.count));
+            let total: u32 = floor.sites.iter().map(|site| site.count).sum();
+            out.push_str("<Columns>\n");
+            out.push_str(&format!(
+                "  <Metric label=\"cells\" value=\"{total}\" />\n"
+            ));
+            out.push_str(&format!(
+                "  <Metric label=\"occupied sites\" value=\"{}\" />\n",
+                floor.sites.len()
+            ));
+            out.push_str(&format!(
+                "  <Metric label=\"busiest\" value=\"{} cells\" />\n",
+                sites.first().map_or(0, |site| site.count)
+            ));
+            out.push_str("</Columns>\n");
+            out.push_str("<Table caption=\"where the logic landed\">\n");
+            out.push_str("  <Column>site</Column>\n");
+            out.push_str("  <Column align=\"end\">cells</Column>\n");
+            out.push_str("  <Column>what</Column>\n");
+            for site in sites.iter().take(8) {
+                out.push_str("  <Row>\n");
+                out.push_str(&format!(
+                    "    <Cell>X{} Y{}</Cell>\n",
+                    site.column, site.row
+                ));
+                out.push_str(&format!("    <Cell>{}</Cell>\n", site.count));
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&site.note)));
+                out.push_str("  </Row>\n");
+            }
+            out.push_str("</Table>\n");
+        }
         Plot::Wave(wave) => {
             out.push_str("<Table caption=\"when each line was high\">\n");
             out.push_str("  <Column>line</Column>\n");
@@ -1015,6 +1160,28 @@ pub fn to_json(figure: &Figure) -> crate::html::Json {
                                 ("at", Json::Number(span.at)),
                                 ("size", Json::Number(span.size)),
                                 ("category", Json::text(span.category.name())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+        Plot::Floor(floor) => Json::Object(vec![
+            ("kind", Json::text("floor")),
+            ("columns", Json::Number(u64::from(floor.last_column - floor.first_column + 1))),
+            ("rows", Json::Number(u64::from(floor.last_row - floor.first_row + 1))),
+            (
+                "sites",
+                Json::Array(
+                    floor
+                        .sites
+                        .iter()
+                        .map(|site| {
+                            Json::Object(vec![
+                                ("x", Json::Number(u64::from(site.column))),
+                                ("y", Json::Number(u64::from(site.row))),
+                                ("count", Json::Number(u64::from(site.count))),
+                                ("category", Json::text(site.category.name())),
                             ])
                         })
                         .collect(),
