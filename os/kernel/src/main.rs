@@ -19,14 +19,18 @@ use core::arch::naked_asm;
 use core::panic::PanicInfo;
 
 use hal::schedule::{Scheduler, Task, Ticker};
-use hal::Display;
 use isa::asm::Body;
 use isa::Xreg;
 use soc::machine::domains::crawdad::Core;
 
-/// The exit device, from the machine table — the same one the RTL is generated from, so the kernel
-/// cannot disagree with the bus about where it lives.
-const EXIT: *mut u8 = soc::READY.exit as *mut u8;
+/// The typed device consumers bound from the machine table. This is the kernel's one unsafe
+/// platform boundary; policy metadata does not grant these write-only MMIO handles.
+static mut PLATFORM: hal::MappedPlatform<'static> = unsafe { soc::READY.map() };
+
+fn platform() -> &'static hal::MappedPlatform<'static> {
+    // SAFETY: the platform is initialized in the static image and never mutated after startup.
+    unsafe { &*core::ptr::addr_of!(PLATFORM) }
+}
 
 /// The domain the tasks run on. `Core` is the table's marker and its `CLOCK` carries the rate, so
 /// the rate the scheduler measures time in is the rate the hardware is clocked at — the same two
@@ -38,14 +42,8 @@ static TICKER: Ticker<Core> = Ticker::new();
 static GREET: Task = Task::new();
 static BEAT: Task = Task::new();
 
-/// The screen both tasks write on. A `static` rather than a value in `main` because a task's
-/// future is `'static`: the screen has to outlive the scheduler that runs it, and two tasks that
-/// shared a `&mut` would not compile — which is the borrow checker saying the interesting thing
-/// about this kernel, that the cursor is contended.
-static SCREEN: Display = Display::new(soc::READY);
-
 fn exit(code: u8) -> ! {
-    unsafe { core::ptr::write_volatile(EXIT, code) };
+    platform().exit.write(code);
     loop {
         core::hint::spin_loop();
     }
@@ -115,7 +113,7 @@ pub extern "C" fn _start() -> ! {
 
 fn main() -> ! {
     zero_bss();
-    SCREEN.clear();
+    platform().display.clear();
 
     let domain = CLOCK.branch();
     let scheduler = Scheduler::new(&domain, &TICKER);
@@ -123,7 +121,7 @@ fn main() -> ! {
     GREET
         .spawn(async {
             for _ in 0..3 {
-                SCREEN.print("Hi\n");
+                platform().display.print("Hi\n");
                 TICKER.wait(1).await;
             }
         })
@@ -131,7 +129,7 @@ fn main() -> ! {
     BEAT.spawn(async {
         for _ in 0..3 {
             TICKER.wait(1).await;
-            SCREEN.print("beat\n");
+            platform().display.print("beat\n");
         }
     })
     .expect("one future per slot");
@@ -141,16 +139,16 @@ fn main() -> ! {
     // is not quietly wrong.
     let edges = run.edges.min(u32::MAX as u64) as u32;
     let polls = run.polls.min(u32::MAX as u64) as u32;
-    SCREEN.print("ran ");
-    SCREEN.number(edges);
-    SCREEN.print(" edges, ");
-    SCREEN.number(polls);
-    SCREEN.print(" polls\n");
+    platform().display.print("ran ");
+    platform().display.number(edges);
+    platform().display.print(" edges, ");
+    platform().display.number(polls);
+    platform().display.print(" polls\n");
     exit(0)
 }
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    SCREEN.print("panic\n");
+    platform().display.print("panic\n");
     exit(1)
 }

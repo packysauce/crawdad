@@ -145,6 +145,28 @@ pub struct MmioWindow<'a, P> {
 }
 
 impl<'a, P> MmioWindow<'a, P> {
+    /// Create a static-platform window from a machine address.
+    ///
+    /// This constructor is crate-private so raw integer addresses are only converted at the
+    /// platform binding boundary.
+    ///
+    /// # Safety
+    ///
+    /// `base..base + len` must be a non-null, live mapping for the entire lifetime `'a`, and the
+    /// caller must uphold the target's MMIO mapping and exclusivity requirements.
+    pub(crate) const unsafe fn from_address(base: usize, len: usize) -> Self {
+        assert!(base != 0, "MMIO windows cannot start at the null address");
+        assert!(
+            base.checked_add(len).is_some(),
+            "MMIO window address overflow"
+        );
+        Self {
+            base: unsafe { NonNull::new_unchecked(base as *mut u8) },
+            len,
+            _borrow: PhantomData,
+        }
+    }
+
     /// Create a bounded window over a platform-provided MMIO mapping.
     ///
     /// # Safety
