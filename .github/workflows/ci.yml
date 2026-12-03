@@ -54,6 +54,19 @@ jobs:
 
       - run: rustup target add ${{ matrix.target }}
 
+      # `riscv/isa/build.rs` reads the instruction database, which is downloaded rather than
+      # vendored, so a fresh checkout has no instruction set to compile against. The fetch is
+      # pinned to a commit and is a no-op once the database is there, so the cache is a shortcut
+      # and a miss is just the download.
+      - name: Cache the instruction database
+        uses: actions/cache@v4
+        with:
+          path: riscv/isa/spec/udb
+          key: udb-${{ hashFiles('riscv/isa/spec/fetch.sh') }}
+
+      - name: spec
+        run: riscv/isa/spec/fetch.sh
+
       # The two crates every machine links, on every target.
       - name: isa
         run: cargo build --quiet --target ${{ matrix.target }} --manifest-path riscv/isa/Cargo.toml
