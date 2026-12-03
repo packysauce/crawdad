@@ -19,7 +19,7 @@ import {
 } from "@vscode/debugadapter";
 import { DebugProtocol } from "@vscode/debugprotocol";
 
-import { Engine, type State, type Step, type Word } from "./engine";
+import { Engine, type ProtectionBackend, type State, type Step, type Word } from "./engine";
 import { hex32, registerLabel, watchLabel } from "./workbench";
 
 export interface LaunchArguments extends DebugProtocol.LaunchRequestArguments {
@@ -29,6 +29,8 @@ export interface LaunchArguments extends DebugProtocol.LaunchRequestArguments {
   breakpoints?: number[];
   /** How many instructions `continue` may run before it gives up and reports. */
   budget?: number;
+  /** A debugger-only backend; no option installs hardware protection. */
+  protectionBackend?: ProtectionBackend;
 }
 
 /** A device register the table declares, so the adapter can read it after every stop. */
@@ -69,6 +71,7 @@ export interface SessionHooks {
 const REGISTER = 1;
 const CORE = 2;
 const DEVICES = 3;
+const PROTECTION = 4;
 
 /** Enough code to see the next few instructions after the one the pc is on. */
 const CODE_LINES = 10;
@@ -123,11 +126,18 @@ export class CrawdadSession extends LoggingDebugSession {
     response: DebugProtocol.LaunchResponse,
     args: LaunchArguments,
   ): Promise<void> {
+    if (args.protectionBackend !== undefined && !isProtectionBackend(args.protectionBackend)) {
+      this.sendErrorResponse(response, 1001, "invalid debugger backend");
+      return;
+    }
     try {
       this.engine = new Engine(this.hooks.root, this.hooks.log);
       this.breakpoints = new Set(args.breakpoints ?? []);
       this.budget = args.budget ?? 10_000;
       this.state = await this.engine.reset();
+      if (args.protectionBackend !== undefined) {
+        this.state = await this.engine.protection(args.protectionBackend);
+      }
       // The entry state is the baseline: nothing has changed, nothing said, not exited.
       this.previous = [...this.state.regs];
       this.emitted = 0;
@@ -227,6 +237,7 @@ export class CrawdadSession extends LoggingDebugSession {
     if (this.hooks.watches.length > 0) {
       scopes.push(new Scope("Devices", DEVICES, false));
     }
+    scopes.push(new Scope("Protection", PROTECTION, false));
     response.body = { scopes };
     this.sendResponse(response);
   }
@@ -255,6 +266,50 @@ export class CrawdadSession extends LoggingDebugSession {
       const variables = [];
       for (const watch of this.hooks.watches) {
         variables.push(new Variable(watchLabel(watch), await this.reading(watch)));
+      }
+      response.body = { variables };
+      this.sendResponse(response);
+      return;
+    }
+
+    if (args.variablesReference === PROTECTION) {
+      const protection = state.protection;
+      const location = (value: number | null | undefined): string => value == null ? "unknown" : hex32(value);
+      const variables = [
+        new Variable("scope", protection?.scope ?? "unknown"),
+        new Variable("backend", protection?.backend === null ? "not-installed" : protection?.backend ?? "unknown"),
+        new Variable("availability", protection?.availability ?? "unknown"),
+        new Variable("backend enforcement", protection?.enforcement ?? "unknown"),
+        new Variable("fault", state.fault === null ? "none" : state.fault === undefined ? "unknown" :
+          `${state.fault.access ?? "unknown"} ${location(state.fault.address)} cause ${state.fault.cause ?? "unknown"} at ${location(state.fault.pc)}`),
+      ];
+      if (protection?.error !== undefined) variables.push(new Variable("error", protection.error));
+      variables.push(new Variable("result snapshot", protection?.snapshot ?? "unknown"));
+      if (protection?.complete === false) variables.push(new Variable("effective areas complete", "no"));
+      if (protection?.failureEffect !== undefined) variables.push(new Variable("failure effect", protection.failureEffect));
+      if (protection?.failureObserved) {
+        const area = protection.failureObserved;
+        variables.push(new Variable("failure observed", `${location(area.base)} + ${area.size ?? "unknown"}: ${area.rights ?? "unknown"} (${area.context ?? "unknown"})`));
+      } else if (protection?.failureEffect !== undefined) {
+        variables.push(new Variable("failure observed", protection.failureEffect === "not-applied" ? "none" : "unknown"));
+      }
+      if (protection?.requested == null) variables.push(new Variable("requested areas", "unknown"));
+      else if (protection.requested.length === 0) variables.push(new Variable("requested areas", "none"));
+      else for (const area of protection.requested) {
+        variables.push(new Variable(`requested ${area.name ?? "unknown"}`, `${location(area.base)} + ${area.size ?? "unknown"}: ${area.requestedRights ?? "unknown"}`));
+      }
+      if (protection?.effective == null) {
+        variables.push(new Variable("effective areas", protection?.effective === null ? "not available" : "unknown"));
+      } else {
+        for (const area of protection.effective) {
+          const label = protection.backend === "recording" ? "recorded" : "effective at install";
+          variables.push(new Variable(`${label} ${location(area.base)}`, `${area.size ?? "unknown"}: ${area.rights ?? "unknown"} (${area.context ?? "unknown"})`));
+        }
+        if (protection.effective.length === 0) variables.push(new Variable("effective areas", "none"));
+      }
+      if (protection?.pmp?.entries == null) variables.push(new Variable("simulator PMP", "unknown"));
+      else for (const entry of protection.pmp.entries) {
+        variables.push(new Variable(`simulator PMP ${entry.index ?? "unknown"}`, `config ${location(entry.config)} address CSR ${location(entry.address)}`));
       }
       response.body = { variables };
       this.sendResponse(response);
@@ -351,6 +406,25 @@ export class CrawdadSession extends LoggingDebugSession {
     }
 
     const text = args.expression.trim();
+    const backend = /^protection (none|recording|unsupported|pocket-pmp-sim)$/.exec(text);
+    const pmp = /^pmp (address|config) (\d+) (0x[0-9a-f]+|[0-9]+)$/i.exec(text);
+    if (backend !== null || pmp !== null) {
+      try {
+        if (backend !== null) {
+          const selection = backend[1];
+          if (!isProtectionBackend(selection)) throw new Error("invalid debugger backend");
+          this.state = await engine.protection(selection);
+        } else if (pmp !== null) {
+          const bank = pmp[1].toLowerCase() === "address" ? "address" : "config";
+          this.state = await engine.pmp(bank, Number(pmp[2]), pmp[3]);
+        }
+        await this.publish();
+        this.say(response, "simulator protection updated");
+      } catch (error) {
+        this.sendErrorResponse(response, 1003, String(error));
+      }
+      return;
+    }
     const register = /^x(\d{1,2})$/.exec(text);
     if (register !== null) {
       const value = state.regs[Number(register[1])] ?? 0;
@@ -678,10 +752,15 @@ function reasonAfter(state: State | undefined): string {
   if (state?.halted !== null && state?.halted !== undefined) {
     return "exited";
   }
+
   if (state?.trap !== null && state?.trap !== undefined) {
     return "exception";
   }
   return "step";
+}
+
+function isProtectionBackend(value: string): value is ProtectionBackend {
+  return value === "none" || value === "recording" || value === "unsupported" || value === "pocket-pmp-sim";
 }
 
 /** A DAP memory reference is a decimal or `0x` string, and it is the editor's to choose. */
