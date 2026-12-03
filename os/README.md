@@ -5,7 +5,7 @@ The kernel and the programs above it — the L5/L6 planes in [PLAN.md](../docs/P
 | path | what |
 |---|---|
 | `kernel/` | the first kernel: no_std, our own `_start`, `panic`, the screen and the exit port — built by `make kernel` to `riscv/build/kernel.bin`, which the generated RAM starts with. It runs two tasks on the core clock, so it also zeroes `.bss` and points `sp` at the top of the program memory before any Rust runs |
-| `hal/` | the seam between kernel and machine: `Need`, `Hal` (what a machine fills), `Soc` (what the kernel gets) — the clock, `Clock`/`Domain`/`Executor` for one future, `schedule` for a run queue with deadlines, `display` for the text layer, and an injectable protection policy/install contract with no built-in hardware backend |
+| `hal/` | the seam between kernel and machine: `Need`, `Hal` (what a machine fills), `Soc` (what the kernel gets) — the clock, `Clock`/`Domain`/`Executor` for one future, `schedule` for a run queue with deadlines, `display` for the text layer, and an injectable protection contract with an opt-in Pocket PMP backend |
 | `riscv/soc/src/consts.rs` | generated: the one table as constants, for the addresses and rates the kernel boots with |
 
 The kernel never spells an address. A machine implements `Pocket::init`, which fills the HAL
@@ -18,4 +18,5 @@ nothing at all.
 
 The protection contract reports requested and effective rights separately and rejects unsupported
 or unrepresentable policy rather than widening it. Its host recording test exercises the seam;
-it does not establish a hosted OS port or hardware enforcement.
+it does not establish a hosted OS port. The PMP backend is not installed at boot; see
+[PMP.md](../docs/PMP.md) for locking, readback and gap-coverage limitations.

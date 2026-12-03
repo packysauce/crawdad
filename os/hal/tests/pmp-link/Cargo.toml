@@ -1,0 +1,13 @@
+[package]
+name = "pmp-link-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+hal = { path = "../.." }
+
+[profile.release]
+panic = "abort"

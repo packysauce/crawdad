@@ -6,10 +6,11 @@
 //! is returned explicitly for the caller to inspect.
 //!
 //! Context is an associated backend type because privilege levels and fault records are not
-//! universal. This crate defines no hardware backend; the recording backend in the tests only
-//! exercises this seam and says nothing about hosted operating-system support. Preflight errors
+//! universal. The Pocket PMP backend is opt-in and does not establish hosted OS support. Preflight errors
 //! mean the backend was not called. Backend failures carry an explicit effect state; callers must
 //! not infer that a failed installation left hardware unchanged.
+
+pub mod pmp;
 
 /// Requested read, write and execute rights for a region.
 ///

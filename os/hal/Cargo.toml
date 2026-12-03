@@ -8,6 +8,7 @@ publish = false
 license-file = "../../LICENSE"
 
 [dependencies]
+isa = { path = "../../riscv/isa", default-features = false }
 # Host-only, behind `trace`: the kernel build never sees it, so the facade's cost on a target
 # with no atomics — `tracing-core` needs compare-exchange and an `Arc` dispatcher — is not paid.
 tracing = { version = "0.1", optional = true }
