@@ -119,6 +119,34 @@ pub const READY: Soc = {
 mod tests {
     use super::*;
     use crate::machine::{irq, region, Clock, Irq, Kind, Machine, Region};
+    use hal::protection::{pmp as pmp_backend, PolicyRequest, Region as PolicyRegion};
+    use isa::pmp::{self as pmp_matcher, Access, Decision, Denial, Entry, Parameters, Privilege};
+
+    fn pmp_policy(region: &Region) -> PolicyRequest<pmp_backend::Context> {
+        PolicyRequest {
+            region: PolicyRegion::new(region.base.get(), u64::from(region.size))
+                .expect("Pocket regions fit the protection address space"),
+            rights: region
+                .rights
+                .expect("Pocket regions declare requested rights"),
+            context: pmp_backend::Context::MachineLocked,
+        }
+    }
+
+    fn pmp_check(entries: &[Entry], access: Access, address: u64, size: u64) -> Decision {
+        pmp_matcher::check(
+            Parameters {
+                physical_address_bits: pmp_matcher::PHYSICAL_ADDRESS_BITS as u8,
+                grain: pmp_matcher::GRAIN,
+            },
+            entries,
+            Privilege::Machine,
+            access,
+            address,
+            size,
+        )
+        .expect("the generated Pocket PMP layout is valid")
+    }
 
     #[test]
     fn the_platform_matches_the_table() {
@@ -147,6 +175,234 @@ mod tests {
                     requested: Rights::new(false, true, false),
                 }
             }
+        );
+    }
+
+    #[test]
+    fn pocket_pmp_preflight_rejects_the_exact_map_without_widening() {
+        let policies: [PolicyRequest<pmp_backend::Context>; Pocket::REGIONS.len()] =
+            core::array::from_fn(|index| pmp_policy(&Pocket::REGIONS[index]));
+
+        assert_eq!(
+            pmp_backend::encode(&policies, pmp_matcher::ENTRIES - 1, true),
+            Err(pmp_backend::EncodeError::Rights)
+        );
+
+        let mut representable_regions = 0;
+        let mut representable_entries = 0;
+        let mut memory0_encodable = false;
+        let mut dataram_encodable = false;
+        let mut timer_encodable = false;
+        let mut mailbox_encodable = false;
+        let mut memory1_encodable = false;
+        let mut framebuffer_blocked = false;
+        let mut console_blocked = false;
+        let mut exit_blocked = false;
+        for region in Pocket::REGIONS {
+            let request = pmp_policy(region);
+            match pmp_backend::encode(core::slice::from_ref(&request), pmp_matcher::ENTRIES, true) {
+                Ok(layout) => {
+                    representable_regions += 1;
+                    representable_entries += layout.len;
+                    assert_eq!(layout.len, 1, "{}", region.capability.key);
+                    assert_eq!(layout.entries[0].cfg & 0x18, 0x18);
+                    match region.name().as_str() {
+                        "memory0" => memory0_encodable = true,
+                        "dataram0" => dataram_encodable = true,
+                        "timer0" => timer_encodable = true,
+                        "mailbox0" => mailbox_encodable = true,
+                        "memory1" => memory1_encodable = true,
+                        other => panic!("unexpected encodable Pocket region: {other}"),
+                    }
+                }
+                Err(pmp_backend::EncodeError::Rights) => {
+                    assert_eq!(request.rights, Rights::new(false, true, false));
+                    match region.capability.key {
+                        "framebuffer" => framebuffer_blocked = true,
+                        "console" => console_blocked = true,
+                        "exit" => exit_blocked = true,
+                        other => panic!("unexpected unrepresentable policy: {other}"),
+                    }
+
+                    let widened = PolicyRequest {
+                        rights: Rights::new(true, true, false),
+                        ..request
+                    };
+                    let layout = pmp_backend::encode(
+                        core::slice::from_ref(&widened),
+                        pmp_matcher::ENTRIES,
+                        true,
+                    )
+                    .expect("RW is encodable but is not the requested write-only policy");
+                    assert_eq!(layout.entries[0].cfg & 0x07, 0x03);
+                }
+                Err(error) => panic!("unexpected Pocket PMP preflight error: {error:?}"),
+            }
+        }
+
+        assert_eq!(representable_regions, 5);
+        assert_eq!(representable_entries, 5);
+        assert!(
+            memory0_encodable && dataram_encodable && timer_encodable
+                && mailbox_encodable && memory1_encodable
+        );
+        assert!(framebuffer_blocked && console_blocked && exit_blocked);
+
+        let catchall = PolicyRequest {
+            region: PolicyRegion::new(0, 1u64 << pmp_matcher::PHYSICAL_ADDRESS_BITS).unwrap(),
+            rights: Rights::new(false, false, false),
+            context: pmp_backend::Context::MachineLocked,
+        };
+        let layout =
+            pmp_backend::encode(core::slice::from_ref(&catchall), pmp_matcher::ENTRIES, true)
+                .unwrap();
+        assert_eq!(layout.len, 1);
+        assert_eq!(layout.entries[0].addr, 0x1fff_ffff);
+        assert_eq!(
+            pmp_check(&layout.entries, Access::Read, 0, 1),
+            Decision::Deny(Denial::Permission)
+        );
+        assert_eq!(
+            pmp_check(&layout.entries, Access::Write, u64::from(u32::MAX), 1),
+            Decision::Deny(Denial::Permission)
+        );
+    }
+
+    #[test]
+    fn pocket_code_data_stack_and_timer_subset_match_before_a_low_priority_catchall() {
+        let code_region = Pocket::REGIONS
+            .iter()
+            .find(|region| region.base.get() == u64::from(crate::MEMORY0_BASE))
+            .expect("the kernel image starts in MEMORY0");
+        let data_region = Pocket::REGIONS
+            .iter()
+            .find(|region| region.capability.key == "dataram")
+            .expect("the kernel data and stack have their own RAM");
+        let timer_region = Pocket::REGIONS
+            .iter()
+            .find(|region| region.capability.key == "timer")
+            .expect("the Pocket map has a timer");
+        let code = pmp_policy(code_region);
+        let data = pmp_policy(data_region);
+        let timer = pmp_policy(timer_region);
+        assert_eq!(code.rights, Rights::new(true, false, true));
+        assert_eq!(data.rights, Rights::new(true, true, false));
+        assert!(code.region.end() <= u128::from(data.region.base()));
+        let catchall = PolicyRequest {
+            region: PolicyRegion::new(0, 1u64 << pmp_matcher::PHYSICAL_ADDRESS_BITS).unwrap(),
+            rights: Rights::new(false, false, false),
+            context: pmp_backend::Context::MachineLocked,
+        };
+        let code_entry =
+            pmp_backend::encode(core::slice::from_ref(&code), pmp_matcher::ENTRIES, true)
+                .unwrap()
+                .entries[0];
+        let data_entry =
+            pmp_backend::encode(core::slice::from_ref(&data), pmp_matcher::ENTRIES, true)
+                .unwrap()
+                .entries[0];
+        let timer_entry =
+            pmp_backend::encode(core::slice::from_ref(&timer), pmp_matcher::ENTRIES, true)
+                .unwrap()
+                .entries[0];
+        let catchall_entry =
+            pmp_backend::encode(core::slice::from_ref(&catchall), pmp_matcher::ENTRIES, true)
+                .unwrap()
+                .entries[0];
+
+        let mut entries = [Entry::OFF; pmp_matcher::ENTRIES];
+        entries[0] = code_entry;
+        entries[1] = data_entry;
+        entries[2] = timer_entry;
+        entries[pmp_matcher::ENTRIES - 1] = catchall_entry;
+
+        let code_base = code.region.base();
+        let code_end = code.region.end() as u64;
+        let data_base = data.region.base();
+        let data_end = data.region.end() as u64;
+        let stack_bottom = data_end - u64::from(crate::machine::KERNEL_STACK_RESERVE);
+        assert!(stack_bottom >= data_base);
+        for address in [code_base, code_end - 4] {
+            assert_eq!(
+                pmp_check(&entries, Access::Execute, address, 4),
+                Decision::Allow
+            );
+            assert_eq!(
+                pmp_check(&entries, Access::Read, address, 4),
+                Decision::Allow
+            );
+            assert_eq!(
+                pmp_check(&entries, Access::Write, address, 4),
+                Decision::Deny(Denial::Permission)
+            );
+        }
+        for address in [data_base, stack_bottom, data_end - 4] {
+            assert_eq!(
+                pmp_check(&entries, Access::Read, address, 4),
+                Decision::Allow
+            );
+            assert_eq!(
+                pmp_check(&entries, Access::Write, address, 4),
+                Decision::Allow
+            );
+            assert_eq!(
+                pmp_check(&entries, Access::Execute, address, 4),
+                Decision::Deny(Denial::Permission)
+            );
+        }
+        for (access, end) in [(Access::Execute, code_end), (Access::Write, data_end)] {
+            assert_eq!(
+                pmp_check(&entries, access, end - 2, 4),
+                Decision::Deny(Denial::PartialMatch)
+            );
+        }
+
+        let timer_base = timer.region.base();
+        for (access, address) in [
+            (Access::Read, timer_base + u64::from(crate::TIMER0_MTIME)),
+            (
+                Access::Read,
+                timer_base + u64::from(crate::TIMER0_MTIME) + 4,
+            ),
+            (
+                Access::Write,
+                timer_base + u64::from(crate::TIMER0_MTIMECMP),
+            ),
+            (
+                Access::Write,
+                timer_base + u64::from(crate::TIMER0_MTIMECMP) + 4,
+            ),
+        ] {
+            assert_eq!(pmp_check(&entries, access, address, 4), Decision::Allow);
+        }
+
+        let gap = 0x8002_0000;
+        assert!(!Pocket::REGIONS.iter().any(|region| {
+            u128::from(region.base.get()) <= u128::from(gap)
+                && u128::from(gap) < u128::from(region.base.get()) + u128::from(region.size)
+        }));
+        assert_eq!(
+            pmp_check(&entries, Access::Read, gap, 4),
+            Decision::Deny(Denial::Permission)
+        );
+
+        let mut no_catchall = entries;
+        no_catchall[pmp_matcher::ENTRIES - 1] = Entry::OFF;
+        assert_eq!(
+            pmp_check(&no_catchall, Access::Read, gap, 4),
+            Decision::Allow
+        );
+
+        let mut catchall_first = entries;
+        catchall_first[0] = catchall_entry;
+        catchall_first[pmp_matcher::ENTRIES - 1] = code_entry;
+        assert_eq!(
+            pmp_check(&catchall_first, Access::Execute, code_base, 4),
+            Decision::Deny(Denial::Permission)
+        );
+        assert_eq!(
+            pmp_check(&catchall_first, Access::Write, data_end - 4, 4),
+            Decision::Deny(Denial::Permission)
         );
     }
 
