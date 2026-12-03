@@ -5,6 +5,10 @@ restates it, so nothing in the tree can disagree with it:
 
     gh issue list --state open
 
+One exception, and it is a measurement rather than a plan: `make roadmap` prints the gap between
+the instruction database and what this core executes — 213 of 1397 rows, by extension. That is not
+a promise about which gap closes next; it is the size of the gap now, generated from the download.
+
 What follows is the record of what is built, and what each slice proved when it landed.
 
 ## where we are
