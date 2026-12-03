@@ -12,7 +12,7 @@
 //! let window = unsafe {
 //!     MmioWindow::<ReadOnly>::from_raw_parts(NonNull::dangling(), 4)
 //! }.unwrap();
-//! let mut register = window.register::<u32, ReadOnly>(0).unwrap();
+//! let mut register = unsafe { window.register::<u32, ReadOnly>(0) }.unwrap();
 //! register.write(1);
 //! ```
 //!
@@ -25,7 +25,7 @@
 //! let window = unsafe {
 //!     MmioWindow::<WriteOnly>::from_raw_parts(NonNull::dangling(), 4)
 //! }.unwrap();
-//! let register = window.register::<u32, WriteOnly>(0).unwrap();
+//! let register = unsafe { window.register::<u32, WriteOnly>(0) }.unwrap();
 //! register.read();
 //! ```
 //!
@@ -38,7 +38,19 @@
 //! let window = unsafe {
 //!     MmioWindow::<ReadOnly>::from_raw_parts(NonNull::dangling(), 4)
 //! }.unwrap();
-//! window.register::<u32, WriteOnly>(0).unwrap();
+//! unsafe { window.register::<u32, WriteOnly>(0) }.unwrap();
+//! ```
+//!
+//! Establishing a device register contract is unsafe:
+//!
+//! ```compile_fail
+//! use core::ptr::NonNull;
+//! use hal::mmio::{MmioWindow, ReadOnly};
+//!
+//! let window = unsafe {
+//!     MmioWindow::<ReadOnly>::from_raw_parts(NonNull::dangling(), 4)
+//! }.unwrap();
+//! window.register::<u32, ReadOnly>(0).unwrap();
 //! ```
 
 use core::{cell::UnsafeCell, marker::PhantomData, mem::align_of, ptr::NonNull};
@@ -141,19 +153,14 @@ impl<'a, P> MmioWindow<'a, P> {
     /// `'a`. These requirements apply when this function returns `Ok`; an `Err` creates no window
     /// and performs no access through `base`. The mapping must remain at this address, and `base`
     /// must be a pointer valid for volatile accesses under the target's MMIO mapping model; an
-    /// integer-to-pointer cast alone does not establish that validity.
-    ///
-    /// The caller must ensure every register/access combination that safe methods can expose
-    /// through this window is permitted by the platform and device. `register` accepts any
-    /// in-bounds aligned offset and any register permission allowed by `P`, so the device must
-    /// support all those widths and read/write combinations, not just the combinations a
-    /// particular caller intends to use. Any read or write side effects must be acceptable.
-    /// No conflicting CPU-side access may race with these accesses, including through another
-    /// window. The range must not be accessed through ordinary Rust references while this window
-    /// is live; device-side changes must follow the platform's MMIO semantics.
+    /// integer-to-pointer cast alone does not establish that validity. No conflicting CPU-side
+    /// access may race with accesses through this window, including through another window. The
+    /// range must not be accessed through ordinary Rust references while this window is live;
+    /// device-side changes must follow the platform's MMIO semantics.
     ///
     /// This constructor checks address arithmetic only. It cannot establish that an address is
-    /// mapped, that a device responds there, or that its registers have the promised semantics.
+    /// mapped or that a device responds there. Each usable register must be established separately
+    /// with the unsafe [`MmioWindow::register`] constructor.
     pub unsafe fn from_raw_parts(base: NonNull<u8>, len: usize) -> Result<Self, MmioError> {
         (base.as_ptr() as usize)
             .checked_add(len)
@@ -167,7 +174,17 @@ impl<'a, P> MmioWindow<'a, P> {
     }
 
     /// Validate and create a typed register view at a byte offset into this window.
-    pub fn register<T: MmioValue, A: permission::Sealed>(
+    ///
+    /// # Safety
+    ///
+    /// These requirements apply if this function returns `Ok`; on `Err`, no register access is
+    /// performed. The device must define a register at this exact offset and support every safe
+    /// operation provided by `A` at the width and natural alignment of `T` for as long as the
+    /// returned handle is live. The caller must ensure any read/write side effects and every
+    /// operation sequence permitted by the handle are valid for that register. Window rights
+    /// still cap `A`; this contract is specific to this register and does not establish validity
+    /// for other offsets or rights.
+    pub unsafe fn register<T: MmioValue, A: permission::Sealed>(
         &self,
         offset: usize,
     ) -> Result<Register<'_, T, A>, MmioError>
@@ -241,9 +258,9 @@ mod tests {
             MmioWindow::<ReadWrite>::from_raw_parts(base, core::mem::size_of_val(&words))
         }
         .unwrap();
-        let mut register = window
-            .register::<u32, ReadWrite>(core::mem::size_of::<u32>())
-            .unwrap();
+        // SAFETY: the live backing array supports a u32 volatile read and write.
+        let mut register =
+            unsafe { window.register::<u32, ReadWrite>(core::mem::size_of::<u32>()) }.unwrap();
 
         register.write(0x1234_5678);
 
@@ -258,10 +275,11 @@ mod tests {
             MmioWindow::<ReadWrite>::from_raw_parts(base, core::mem::size_of_val(&words))
         }
         .unwrap();
-        let status: Register<'_, u32, ReadOnly> = window.register::<u32, ReadOnly>(0).unwrap();
-        let mut command: Register<'_, u32, WriteOnly> = window
-            .register::<u32, WriteOnly>(core::mem::size_of::<u32>())
-            .unwrap();
+        // SAFETY: the live backing array models one readable status and one writable command.
+        let status: Register<'_, u32, ReadOnly> =
+            unsafe { window.register::<u32, ReadOnly>(0) }.unwrap();
+        let mut command: Register<'_, u32, WriteOnly> =
+            unsafe { window.register::<u32, WriteOnly>(core::mem::size_of::<u32>()) }.unwrap();
 
         assert_eq!(status.read(), 0x1234_5678);
         command.write(0x8765_4321);
@@ -275,10 +293,11 @@ mod tests {
             MmioWindow::<ReadWrite>::from_raw_parts(base, core::mem::size_of_val(&words))
         }
         .unwrap();
-        let mut byte = window.register::<u8, ReadWrite>(0).unwrap();
-        let mut half = window.register::<u16, ReadWrite>(2).unwrap();
-        let mut word = window.register::<u32, ReadWrite>(4).unwrap();
-        let mut double = window.register::<u64, ReadWrite>(8).unwrap();
+        // SAFETY: the live backing array supports these aligned volatile accesses at every width.
+        let mut byte = unsafe { window.register::<u8, ReadWrite>(0) }.unwrap();
+        let mut half = unsafe { window.register::<u16, ReadWrite>(2) }.unwrap();
+        let mut word = unsafe { window.register::<u32, ReadWrite>(4) }.unwrap();
+        let mut double = unsafe { window.register::<u64, ReadWrite>(8) }.unwrap();
 
         byte.write(0x12);
         half.write(0x3456);
@@ -300,7 +319,7 @@ mod tests {
                 .unwrap();
 
         assert!(matches!(
-            window.register::<u32, ReadWrite>(core::mem::size_of::<u32>()),
+            unsafe { window.register::<u32, ReadWrite>(core::mem::size_of::<u32>()) },
             Err(MmioError::OutOfBounds)
         ));
     }
@@ -314,7 +333,7 @@ mod tests {
                 .unwrap();
 
         assert!(matches!(
-            window.register::<u32, ReadWrite>(usize::MAX),
+            unsafe { window.register::<u32, ReadWrite>(usize::MAX) },
             Err(MmioError::OffsetOverflow)
         ));
     }
@@ -327,7 +346,7 @@ mod tests {
         let window = unsafe { MmioWindow::<ReadWrite>::from_raw_parts(base, len) }.unwrap();
 
         assert!(matches!(
-            window.register::<u32, ReadWrite>(0),
+            unsafe { window.register::<u32, ReadWrite>(0) },
             Err(MmioError::Misaligned { .. })
         ));
     }
