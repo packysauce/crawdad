@@ -2691,6 +2691,8 @@ pub trait Bus {
     fn write8(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
     fn write16(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
     fn write32(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
+    /// Observe an instruction only after its complete fetch has succeeded.
+    fn fetched(&mut self, _word: Word) {}
 }
 
 /// The architectural state: the register file and the program counter.
@@ -2799,13 +2801,16 @@ impl Cpu {
         self.check_access(self.pc, 2, pmp::Access::Execute)?;
         let half = bus.read16(self.pc).await as u16;
         if half & 0b11 != 0b11 {
+            bus.fetched(half as Word);
             return match expand(half) {
                 Some(instr) => Ok((instr, 2)),
                 None => Err(Trap::Illegal(half as Word)),
             };
         }
         self.check_access(self.pc, 4, pmp::Access::Execute)?;
-        decode_in(table, bus.read32(self.pc).await).map(|instr| (instr, 4))
+        let word = bus.read32(self.pc).await;
+        bus.fetched(word);
+        decode_in(table, word).map(|instr| (instr, 4))
     }
 
     /// Take a trap: record where we were, then jump to `mtvec`.
