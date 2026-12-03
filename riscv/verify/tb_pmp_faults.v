@@ -105,14 +105,6 @@ module tb_pmp_faults;
         end
     endtask
 
-    task jump(input [31:0] target);
-        reg signed [20:0] imm;
-        begin
-            imm = target - (n * 4);
-            emit({imm[20], imm[10:1], imm[11], imm[19:12], 5'd0, 7'h6f});
-        end
-    endtask
-
     task build_program(input integer scenario);
         begin
             n = 0;
@@ -129,7 +121,14 @@ module tb_pmp_faults;
                 load_value(2, 32'h98);
             end
             csr_write(12'h3a0);
-            if (scenario == 0 || scenario == 3 || scenario == 4) begin
+            if (scenario == 2) begin
+                load_value(2, FETCH_ADDRESS);
+                csr_write(12'h341);
+                load_value(2, 32'h1880);
+                csr_write(12'h300);
+                fault_pc = FETCH_ADDRESS;
+                emit(32'h3020_0073);
+            end else if (scenario == 0 || scenario == 3 || scenario == 4) begin
                 fault_pc = n * 4;
                 emit((1 << 15) | ((scenario == 3 ? 0 : scenario == 4 ? 1 : 2) << 12)
                      | (3 << 7) | 32'h03);
@@ -138,8 +137,7 @@ module tb_pmp_faults;
                 fault_pc = n * 4;
                 store(2, 1, 0, scenario == 5 ? 0 : scenario == 6 ? 1 : 2);
             end else begin
-                fault_pc = FETCH_ADDRESS;
-                jump(FETCH_ADDRESS);
+                $fatal(1, "unknown PMP fault scenario %0d", scenario);
             end
             emit(32'h0000_006f);
 
@@ -202,7 +200,11 @@ module tb_pmp_faults;
                        run == 2 ? FETCH_ADDRESS : DATA_ADDRESS);
             trace_case("mepc", run, 0, mem[RESULT_ADDRESS[11:2] + 2],
                        run == 2 ? FETCH_ADDRESS : fault_pc);
-            trace_case("mstatus", run, 0, mem[RESULT_ADDRESS[11:2] + 3], 32'h1800);
+            trace_case("mstatus", run, 0, mem[RESULT_ADDRESS[11:2] + 3],
+                       run == 2 ? 32'h1880 : 32'h1800);
+            trace_case("mstatus-mie", run, 0, mem[RESULT_ADDRESS[11:2] + 3] & 32'h8, 0);
+            trace_case("mstatus-mpie", run, 0, (mem[RESULT_ADDRESS[11:2] + 3] >> 7) & 1,
+                       run == 2 ? 1 : 0);
             trace_case("trap-count", run, 0, trap_count, 1);
             trace_case("denied-requests", run, 0, denied_transactions, 0);
             trace_case("denied-writes", run, 0, denied_writes, 0);

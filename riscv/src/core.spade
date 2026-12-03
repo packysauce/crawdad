@@ -382,7 +382,7 @@ pub entity core(
     };
     let linking: bool = jump && (rd != 0);
     let returning: bool = match op {
-        Op::Mret => true,
+        Op::Mret => state.0 == act,
         _ => false,
     };
 
@@ -505,8 +505,10 @@ pub entity core(
     let csr_writing: bool = state.0 == act && is_csr && !faulting;
     set pmp_write.1 = csr_writing;
     let set_csr: bool = csr_writing;
-    let mstatus_next: uint<32> = if trapping || returning {
-        mstatus_across_trap(mstatus, !returning)
+    let mstatus_next: uint<32> = if trapping {
+        mstatus_across_trap(mstatus, true)
+    } else if returning {
+        mstatus_across_trap(mstatus, false)
     } else if set_csr && csr_addr == CSR_MSTATUS {
         csr_new & IMPLEMENTED
     } else {
