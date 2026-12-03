@@ -1,7 +1,47 @@
-struct Region {
+pub struct Region {
     active: bool,
     start: uint<33>,
     end: uint<33>,
+}
+
+/// The sixteen regions, as values. A region's bounds depend on the PMP CSRs and on nothing else,
+/// so this is the whole of the expensive part — the TOR shifts, the NAPOT trailing-ones search,
+/// the 33-bit adds — and none of it needs the address being checked.
+pub fn regions_of(configs: [uint<8>; 16], addresses: [uint<32>; 16]) -> [Region; 16] {
+    [
+        region(configs[0], addresses[0], 0, true),
+        region(configs[1], addresses[1], addresses[0], false),
+        region(configs[2], addresses[2], addresses[1], false),
+        region(configs[3], addresses[3], addresses[2], false),
+        region(configs[4], addresses[4], addresses[3], false),
+        region(configs[5], addresses[5], addresses[4], false),
+        region(configs[6], addresses[6], addresses[5], false),
+        region(configs[7], addresses[7], addresses[6], false),
+        region(configs[8], addresses[8], addresses[7], false),
+        region(configs[9], addresses[9], addresses[8], false),
+        region(configs[10], addresses[10], addresses[9], false),
+        region(configs[11], addresses[11], addresses[10], false),
+        region(configs[12], addresses[12], addresses[11], false),
+        region(configs[13], addresses[13], addresses[12], false),
+        region(configs[14], addresses[14], addresses[13], false),
+        region(configs[15], addresses[15], addresses[14], false),
+    ]
+}
+
+/// The regions, held in registers.
+///
+/// `region` was on the critical path: every access recomputed sixteen sets of TOR and NAPOT
+/// bounds before it could compare anything, and the measured path ran from the PMP bank through
+/// that arithmetic to the data RAM's write enable. The bounds change only when a `pmpcfg` or
+/// `pmpaddr` is written, so they can be a register and the access check can start from one.
+#[no_mangle]
+pub entity hold_regions(
+    clk: clock,
+    configs: [uint<8>; 16],
+    addresses: [uint<32>; 16],
+) -> [Region; 16] {
+    reg(clk) held: [Region; 16] = regions_of(configs, addresses);
+    held
 }
 
 fn region(cfg: uint<8>, address: uint<32>, previous: uint<32>, first: bool) -> Region {
@@ -75,27 +115,43 @@ pub fn check(
     address: uint<32>,
     size: uint<3>,
 ) -> uint<3> {
+    check_regions(regions_of(configs, addresses), configs, count, machine, access, address, size)
+}
+
+/// The check, against bounds that are already known.
+///
+/// This is the version the core calls: `regions` arrive from `hold_regions`, so the only thing
+/// between the address register and the answer is one add and sixteen comparisons.
+pub fn check_regions(
+    regions: [Region; 16],
+    configs: [uint<8>; 16],
+    count: uint<5>,
+    machine: bool,
+    access: uint<2>,
+    address: uint<32>,
+    size: uint<3>,
+) -> uint<3> {
     let start: uint<33> = zext(address);
     let size_ext: uint<33> = zext(size);
     let end: uint<33> = start +. size_ext;
     let limit: uint<33> = 0x1_0000_0000u33;
 
-    let r0 = region(configs[0], addresses[0], 0, true);
-    let r1 = region(configs[1], addresses[1], addresses[0], false);
-    let r2 = region(configs[2], addresses[2], addresses[1], false);
-    let r3 = region(configs[3], addresses[3], addresses[2], false);
-    let r4 = region(configs[4], addresses[4], addresses[3], false);
-    let r5 = region(configs[5], addresses[5], addresses[4], false);
-    let r6 = region(configs[6], addresses[6], addresses[5], false);
-    let r7 = region(configs[7], addresses[7], addresses[6], false);
-    let r8 = region(configs[8], addresses[8], addresses[7], false);
-    let r9 = region(configs[9], addresses[9], addresses[8], false);
-    let r10 = region(configs[10], addresses[10], addresses[9], false);
-    let r11 = region(configs[11], addresses[11], addresses[10], false);
-    let r12 = region(configs[12], addresses[12], addresses[11], false);
-    let r13 = region(configs[13], addresses[13], addresses[12], false);
-    let r14 = region(configs[14], addresses[14], addresses[13], false);
-    let r15 = region(configs[15], addresses[15], addresses[14], false);
+    let r0 = regions[0];
+    let r1 = regions[1];
+    let r2 = regions[2];
+    let r3 = regions[3];
+    let r4 = regions[4];
+    let r5 = regions[5];
+    let r6 = regions[6];
+    let r7 = regions[7];
+    let r8 = regions[8];
+    let r9 = regions[9];
+    let r10 = regions[10];
+    let r11 = regions[11];
+    let r12 = regions[12];
+    let r13 = regions[13];
+    let r14 = regions[14];
+    let r15 = regions[15];
 
     let hit0 = count > 0 && overlaps(r0, start, end);
     let hit1 = count > 1 && overlaps(r1, start, end);

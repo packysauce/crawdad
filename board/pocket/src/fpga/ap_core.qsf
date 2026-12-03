@@ -310,6 +310,10 @@ set_global_assignment -name ECO_OPTIMIZE_TIMING ON
 set_global_assignment -name PERIPHERY_TO_CORE_PLACEMENT_AND_ROUTING_OPTIMIZATION ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON
+# Retiming moves registers across combinational logic to balance a path. Measured both ways on this
+# design: OFF gave -10.428 ns of slack, ON gave -6.647. The tool balances better than a hand-placed
+# stage does, so it stays on — but it also means the split in `core.spade` is not what is being
+# measured; `map compare` on two runs is.
 set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON
 set_global_assignment -name PHYSICAL_SYNTHESIS_ASYNCHRONOUS_SIGNAL_PIPELINING ON
 set_global_assignment -name FITTER_EFFORT "AUTO FIT"
