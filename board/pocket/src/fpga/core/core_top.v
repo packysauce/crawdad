@@ -350,10 +350,11 @@ always @(*) begin
         bridge_rd_data <= 0;
     end
     32'h10xxxxxx: begin
-        // The core, for the host to read: `spade_core` is the Spade entity `core`, unpacked in
-        // `machine.vh`. Bit 0 is the trap flag; the rest is the RVFI reply, which is what keeps
-        // the logic alive long enough for the fitter to say what it costs.
-        bridge_rd_data <= spade_core[31:0];
+        // The machine, for the host to read: `spade_machine` is what `machine.spade`'s `pocket`
+        // packs, in `machine.vh`. The field order is the table's `MACHINE_OUT`: tx, halt, trap —
+        // so bit 18 is `tx`'s flag, bits 17:10 the `tx` byte, bit 0 the trap flag. Reading it
+        // here is what keeps the machine in the fit.
+        bridge_rd_data <= spade_machine;
     end
     32'hF8xxxxxx: begin
         bridge_rd_data <= cmd_bridge_rd_data;

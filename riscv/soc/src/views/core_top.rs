@@ -8,12 +8,12 @@
 //!
 //! So this renders a `.vh` that `core_top.v` includes inside its module. The widths are computed,
 //! which is the point: a port that changes in Spade changes here, and a fragment whose width no
-//! longer matches the compiled module is caught by
-//! [`super::core_top::tests`] rather than by Quartus silently truncating a bus.
+//! longer matches the compiled module is caught by [`tests`] rather than by Quartus silently
+//! truncating a bus.
 
 use std::fmt::Write as _;
 
-use soc::{packed_bits, Board, Field, Source, VIDEO_OUT};
+use soc::{packed_bits, Board, Field, Source, MACHINE_OUT, VIDEO_OUT};
 
 /// The Verilog net the carrier drives for a clock domain, as the table names it.
 fn net<M: Board>(domain: &str) -> String {
@@ -33,9 +33,6 @@ fn slice(field: &Field, high: u32, bus: u32) -> (u32, u32) {
     let bits = field.repr.bits(bus);
     (high - 1, high - bits)
 }
-
-/// Bits in `core.spade`'s reply: the RVFI port and the trap flag, as `swim build` emits it.
-pub const CORE_BITS: u32 = 483;
 
 pub fn render<M: Board>() -> String {
     // Only the Pocket has a carrier to sit in. Every other board is a table that exists to prove
@@ -86,34 +83,23 @@ pub fn render<M: Board>() -> String {
     let _ = writeln!(out, "wire        vidout_skip = 1'b0;");
     out.push('\n');
 
-    // -------------------------------------------------------------- the core
+    // ------------------------------------------------------------ the machine
     //
-    // `pocket` is the whole machine — core and bus — but the bus instantiates three preloaded
-    // block-RAM windows as byte-lane arrays, and Quartus cannot infer them as M10K yet, so it
-    // tries to build ~100k registers and the fit fails. The core alone has no memory: it is the
-    // datapath, the register file, the CSRs and the PMP, which is the number this measures.
-    let core_bits = CORE_BITS;
-    let _ = writeln!(out, "// the core: core.spade, {core_bits} bits of reply and RVFI");
-    let _ = writeln!(out, "wire [{}:0] spade_core;", core_bits - 1);
-    let _ = writeln!(
-        out,
-        "// Read by `core_top`'s bridge window at 0x1000_0000, which is what keeps the logic: an"
-    );
-    let _ = writeln!(
-        out,
-        "// output nothing reads is an output Quartus deletes, and a deleted core reports 0 ALMs."
-    );
-    let _ = writeln!(out, "core spade_core_inst (");
+    // The whole thing, not just the datapath: `pocket` is the core and the bus, and the bus holds
+    // the block RAM the program is already loaded into, so this is the design that *runs*.
+    //
+    // Its packed output goes to the bridge window at `0x1000_0000`, where the host reads `tx`,
+    // `halt` and `trap` out of it. That read is what keeps the machine in the fit: an output
+    // nothing reads is an output Quartus deletes, and a deleted machine reports 0 ALMs.
+    let machine_bits = packed_bits(MACHINE_OUT, M::BUS);
+    let _ = writeln!(out, "// the machine: machine.spade's `pocket`, {machine_bits} bits packed");
+    let _ = writeln!(out, "wire [{}:0] spade_machine;", machine_bits - 1);
+    let _ = writeln!(out, "pocket spade_machine_inst (");
     let _ = writeln!(out, "    .clk_i    ( {} ),", net::<M>("core"));
     let _ = writeln!(out, "    .rst_i    ( ~reset_n ),");
-    let _ = writeln!(out, "    .ready_i  ( 1'b1 ),");
-    let _ = writeln!(out, "    .rdata_i  ( 32'b0 ),");
-    let _ = writeln!(out, "    .irq_i    ( 1'b0 ),");
-    let _ = writeln!(out, "    .dbg_sel_i( 5'b0 ),");
-    let _ = writeln!(out, "    .output__ ( spade_core )");
+    let _ = writeln!(out, "    .output__ ( spade_machine )");
     let _ = writeln!(out, ");");
     out.push('\n');
-    let _ = writeln!(out, "wire soc_trap = spade_core[{}];", 0);
     out
 }
 
@@ -143,10 +129,9 @@ mod tests {
         let text = render::<Pocket>();
         for (module, width) in [
             ("video", packed_bits(VIDEO_OUT, Pocket::BUS)),
-            // The fragment instantiates the core, not the whole machine: the bus brings
-            // preloaded memories that Quartus cannot infer as M10K yet, and a fit that tries is
-            // a register explosion rather than a number.
-            ("core", CORE_BITS),
+            // The machine, whole: core and bus. The carrier instantiates `pocket`, so `pocket`'s
+            // packed port is the number that has to agree.
+            ("pocket", packed_bits(MACHINE_OUT, Pocket::BUS)),
         ] {
             let declared =
                 port_width(&verilog, module).unwrap_or_else(|| panic!("{module}: not in spade.sv"));

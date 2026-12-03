@@ -25,7 +25,9 @@ pub fn bram<M: Board>() -> String {
         format!("{lanes} byte-wide {memory_word}, not one word-wide one, because a byte store"),
         "must not read-modify-write: each byte lane has its own write enable straight from the"
             .to_string(),
-        "strobe. The read is combinational, so the answer lands in the same cycle as the request."
+        "strobe. The read is registered inside the lane, which is the shape M10K infers; the"
+            .to_string(),
+        "acknowledge is registered beside it so data and `ready` still arrive together."
             .to_string(),
     ];
     let image = crate::image::bytes(lanes);
@@ -116,7 +118,7 @@ fn window_lanes<M: Board>(key: &str) -> usize {
     }
 }
 
-/// One `DeviceOut`-shaped memory: byte enables, a combinational read and one acknowledge per
+/// One `DeviceOut`-shaped memory: byte enables, a registered read and one acknowledge per
 /// request. `contents(w, lane)` is byte `lane` of word `w`.
 fn memory<M: Machine>(
     entity: &str,
@@ -192,28 +194,23 @@ fn memory<M: Machine>(
         let _ = writeln!(out, "    );");
     }
 
-    // Combinational read: the acknowledge has to land in the same cycle as the data, which is
-    // what picorv32 waits for. A registered read would put data a cycle after the request.
+    // Registered read, and no reset on it. Both halves are the inference: a block RAM needs a
+    // register on its read to become M10K, and Quartus refuses to infer one whose read register
+    // has a reset at all, because a RAM's output register cannot. The core holds `valid` until it
+    // sees `ready`, so the extra cycle costs latency, not correctness.
     for lane in 0..lanes {
         let _ = writeln!(
             out,
-            "\n    let r{lane}: uint<8> = inst read_memory(lane{lane}, word);"
+            "\n    reg(clk) r{lane}: uint<8> = inst read_memory(lane{lane}, word);"
         );
     }
     let _ = writeln!(
         out,
-        "    // One cycle of acknowledge per request: picorv32 holds mem_valid until it sees ready,"
+        "    // One acknowledge per request, a cycle after it arrives: the same cycle the data does."
     );
-    let _ = writeln!(
-        out,
-        "    // so a level would make every subsequent cycle look like a fresh handshake."
-    );
-    let _ = writeln!(
-        out,
-        "    reg(clk) answered: bool reset(rst: false) = valid && !answered;"
-    );
+    let _ = writeln!(out, "    reg(clk) answered: bool reset(rst: false) = valid;");
     let _ = writeln!(out, "\n    DeviceOut {{");
-    let _ = writeln!(out, "        ready: valid,");
+    let _ = writeln!(out, "        ready: answered,");
     let _ = writeln!(
         out,
         "        rdata: zext(r0) | (zext(r1) << 8) | (zext(r2) << 16) | (zext(r3) << 24),"
