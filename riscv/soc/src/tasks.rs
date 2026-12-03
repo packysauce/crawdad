@@ -28,6 +28,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("tools", "what this box can build, and with which tool"),
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("roadmap", "what the instruction database defines and this machine does not"),
+    ("map", "text maps: address space, opcode space, instruction coverage"),
     ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("schematic", "the core as a block schematic, read out of core.spade"),
@@ -81,6 +82,7 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         }
         "targets" => crate::targets::run(root, args),
         "roadmap" => roadmap(args),
+        "map" => maps(args, root),
         "spans" => spans(args, root),
         "figures" => figures(args),
         "schematic" => schematic(args, root),
@@ -95,6 +97,45 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         "clean" => clean(root),
         _ => return None,
     })
+}
+
+/// `soc map [address|opcodes|isa]` — the shapes a table cannot show, in a character cell.
+///
+/// Each one is derived from something that already exists: the address map from the machine's
+/// regions, the opcode map from the generated decoder, the coverage map from the roadmap. Nothing
+/// here is a second source; `--fit <dir>` reads a Quartus report instead, which is a source this
+/// tree does not carry and cannot invent.
+fn maps(args: &[String], root: &Path) -> ExitCode {
+    let which = args.iter().find(|a| !a.starts_with("--")).map(String::as_str);
+    match which.unwrap_or("address") {
+        "address" => print!("{}", soc::map::address::<soc::Built>()),
+        "opcodes" => print!("{}", soc::map::opcodes()),
+        "isa" => print!("{}", soc::map::isa_coverage()),
+        "fit" => {
+            let directory = args
+                .iter()
+                .position(|a| a == "--fit")
+                .and_then(|at| args.get(at + 1))
+                .map(String::as_str);
+            let Some(directory) = directory else {
+                eprintln!("map fit: --fit <quartus output directory>");
+                eprintln!("         `make bitstream` writes board/pocket/src/fpga/output_files");
+                return ExitCode::FAILURE;
+            };
+            match soc::fit::occupancy(&root.join(directory)) {
+                Ok(text) => print!("{text}"),
+                Err(e) => {
+                    eprintln!("map fit: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
+        other => {
+            eprintln!("map: unknown map `{other}` (address, opcodes, isa, fit)");
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 /// `soc roadmap [--all]` — the gap between the database and this machine, by extension.

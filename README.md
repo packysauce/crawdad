@@ -97,6 +97,46 @@ Inside them:
 | `riscv/soc/src/text.rs` | the host tools: `sanitize` (Spade's escaped identifiers, flattened for Quartus 22.1), `hoist` and `pads` (vendor RTL, made palatable to iverilog), `ppm2png` |
 | `riscv/soc/src/tasks.rs` | every job, in one list — `make` is a shim onto it and `soc help` prints it |
 
+## Maps
+
+`soc map` draws the shapes a table cannot show, in text — the surface that is always there.
+
+```
+$ make map                      # the address space, with the holes named
+pocket address space
+
+  0x00000000-0x00001fff      8 KiB  ram   memory           bram::bram
+  0x00002000-0x00003fff      8 KiB  ram   framebuffer      framebuffer::framebuffer
+  0x00004000-0x00005fff      8 KiB  ram   dataram          dataram::dataram
+  ·       2 GiB unclaimed
+  0x80000000-0x80000fff      4 KiB  mmio  console          console::console
+  …
+
+$ cargo soc map opcodes         # what the decoder has to tell apart, and what is free
+$ cargo soc map isa             # a bar per extension: defined, executed
+$ cargo soc map fit --fit board/pocket/src/fpga/output_files
+fit — apf_top on 5CEBA4F23C8
+
+  Logic utilization (in ALMs)  507 / 18,480 ( 3 % )
+  Total registers              799
+
+  ALMs needed
+  apf_top                        ████████████████████████████████     506.5
+    core_top                       █████████████████████               328.6
+      core_bridge_cmd                ██████████                             163
+      sdram                           ████                                    71
+      video                           ███                                  53.5
+
+  the machine is not in this fit: `core_top` instantiates `sdram` and `video`,
+  not the CPU — these numbers are the carrier's, not the core's
+```
+
+`make` takes targets, not arguments, so the variants are `cargo soc map <what>`.
+
+The first three come from the table and the decoder, so they cannot drift. The last one is the
+fitter's report — external data, read tolerantly, and it says which design it fitted rather than
+pretending the numbers are the core's.
+
 ## Run it
 
 ### 🌐 GitHub Pages

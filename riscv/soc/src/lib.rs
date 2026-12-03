@@ -37,6 +37,10 @@ pub mod silicon;
 #[cfg(feature = "std")]
 pub mod random;
 #[cfg(feature = "std")]
+pub mod fit;
+#[cfg(feature = "std")]
+pub mod map;
+#[cfg(feature = "std")]
 pub mod schematic;
 #[cfg(feature = "std")]
 pub mod interchange;
