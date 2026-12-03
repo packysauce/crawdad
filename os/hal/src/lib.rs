@@ -6,9 +6,11 @@
 //! refuses to produce one with a slot still empty. Both sides are `const fn`, so the whole
 //! exchange happens at compile time and its completeness is a build error, not a boot error.
 //!
-//! The machine supplies addresses, bounds, and requested region policy from its own table.
-//! Requested policy is not a grant of access or proof that hardware enforces it; MMIO windows
-//! separately carry the operations their typed handles allow.
+//! The machine supplies addresses, bounds, and requested [`protection::Rights`] from its own
+//! table. Requested rights are policy metadata only, not a grant of access or proof of
+//! enforcement; MMIO windows separately carry the operations their typed handles allow.
+
+use crate::protection::Rights;
 
 /// What a kernel can ask a machine for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -20,7 +22,7 @@ pub enum Need {
 }
 
 /// A device's claim on a [`Need`]. The machine wires by type, never by index:
-/// `hal.region::<Console>(base, size, requested_policy)`.
+/// `hal.region::<Console>(base, size, requested_rights)`.
 pub trait Driver {
     const NEED: Need;
 }
@@ -64,33 +66,15 @@ impl Driver for Exit {
     const NEED: Need = Need::Exit;
 }
 
-/// The region policy requested by the machine table.
+/// A device's machine-table region: address, bounds, and its requested rights.
 ///
-/// These facts describe policy only. They neither grant access through [`mmio`] handles nor
-/// establish that a protection backend installed or enforced the request.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct RequestedPolicy {
-    pub read: bool,
-    pub write: bool,
-    pub execute: bool,
-}
-
-impl RequestedPolicy {
-    pub const fn new(read: bool, write: bool, execute: bool) -> Self {
-        Self {
-            read,
-            write,
-            execute,
-        }
-    }
-}
-
-/// A device's machine-table region: address, bounds, and its requested policy.
+/// `requested` is policy metadata only. It does not grant MMIO access or prove that a protection
+/// backend installed or enforced these rights.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Region {
     pub base: usize,
     pub size: usize,
-    pub requested: RequestedPolicy,
+    pub requested: Rights,
 }
 
 /// Where a device is and which interrupt it raises.
@@ -136,13 +120,13 @@ impl Hal {
             exit: Bind::EMPTY,
         }
     }
-    /// Bind a bounded machine region and retain its requested policy separately from access
+    /// Bind a bounded machine region and retain its requested rights separately from access
     /// permissions granted by MMIO handles.
     pub const fn region<D: Driver>(
         &mut self,
         base: usize,
         size: usize,
-        requested: RequestedPolicy,
+        requested: Rights,
     ) {
         let region = Region {
             base,
@@ -260,12 +244,13 @@ impl Soc {
     /// Safe code cannot turn arbitrary addresses into device handles:
     ///
     /// ```compile_fail
-    /// use hal::{Region, RequestedPolicy, Soc};
+    /// use hal::protection::Rights;
+    /// use hal::{Region, Soc};
     ///
     /// let device = Region {
     ///     base: 0x1000,
     ///     size: 0x1000,
-    ///     requested: RequestedPolicy::new(false, true, false),
+    ///     requested: Rights::new(false, true, false),
     /// };
     /// let platform = Soc {
     ///     console: device,
@@ -285,7 +270,7 @@ impl Soc {
     /// least one byte long. No conflicting CPU-side access may occur while the returned consumers
     /// exist. The console and exit regions must implement one-byte write ports at offset zero;
     /// the display region must permit byte and aligned word writes throughout the text layer.
-    /// `requested` policy is retained as machine intent only: this function does not install or
+    /// `requested` rights are retained as machine intent only: this function does not install or
     /// imply hardware protection.
     pub const unsafe fn map(&self) -> MappedPlatform<'static> {
         let console =
@@ -328,16 +313,16 @@ mod tests {
         hal.region::<Console>(
             console as usize,
             1,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
         hal.region::<Screen>(
             pixels as usize,
             Display::BYTES as usize,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
-        hal.region::<Timer>(0x4000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.region::<Timer>(0x4000, 0x1000, Rights::new(true, true, false));
         hal.irq::<Timer>(7);
-        hal.region::<Exit>(exit as usize, 1, RequestedPolicy::new(false, true, false));
+        hal.region::<Exit>(exit as usize, 1, Rights::new(false, true, false));
 
         {
             // SAFETY: the three buffers stay live and exclusively accessed by the mapped
@@ -368,19 +353,19 @@ mod tests {
         hal.region::<Console>(
             0x8000_0000,
             0x1000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
         hal.region::<Screen>(
             0x8000_2000,
             0x2000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
-        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(true, true, false));
         hal.irq::<Timer>(7);
         hal.region::<Exit>(
             0x8000_1000,
             0x1000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
         hal
     };
@@ -394,23 +379,23 @@ mod tests {
                 console: Region {
                     base: 0x8000_0000,
                     size: 0x1000,
-                    requested: RequestedPolicy::new(false, true, false),
+                    requested: Rights::new(false, true, false),
                 },
                 display: Region {
                     base: 0x8000_2000,
                     size: 0x2000,
-                    requested: RequestedPolicy::new(false, true, false),
+                    requested: Rights::new(false, true, false),
                 },
                 timer: Region {
                     base: 0x8004_0000,
                     size: 0x1000,
-                    requested: RequestedPolicy::new(true, true, false),
+                    requested: Rights::new(true, true, false),
                 },
                 irq_timer: 7,
                 exit: Region {
                     base: 0x8000_1000,
                     size: 0x1000,
-                    requested: RequestedPolicy::new(false, true, false),
+                    requested: Rights::new(false, true, false),
                 },
             }
         );
@@ -425,11 +410,11 @@ mod tests {
     #[test]
     fn drivers_touch_only_their_own_slot() {
         let mut hal = Hal::new();
-        hal.region::<Timer>(0x2000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.region::<Timer>(0x2000, 0x1000, Rights::new(true, true, false));
         hal.irq::<Timer>(3);
-        hal.region::<Console>(0x1000, 0x1000, RequestedPolicy::new(false, true, false));
-        hal.region::<Screen>(0x4000, 0x2000, RequestedPolicy::new(false, true, false));
-        hal.region::<Exit>(0x3000, 0x1000, RequestedPolicy::new(false, true, false));
+        hal.region::<Console>(0x1000, 0x1000, Rights::new(false, true, false));
+        hal.region::<Screen>(0x4000, 0x2000, Rights::new(false, true, false));
+        hal.region::<Exit>(0x3000, 0x1000, Rights::new(false, true, false));
         let platform = hal.seal();
         assert_eq!(platform.console.base, 0x1000);
         assert_eq!(platform.display.base, 0x4000);
@@ -444,9 +429,9 @@ mod tests {
         hal.region::<Screen>(
             0x8000_2000,
             0x2000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
-        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(true, true, false));
         hal.irq::<Timer>(7);
         hal.seal();
     }
@@ -458,14 +443,14 @@ mod tests {
         hal.region::<Console>(
             0x8000_0000,
             0x1000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
-        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(true, true, false));
         hal.irq::<Timer>(7);
         hal.region::<Exit>(
             0x8000_1000,
             0x1000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
         hal.seal();
     }
@@ -477,14 +462,14 @@ mod tests {
         hal.region::<Console>(
             0x8000_0000,
             0x1000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
         hal.region::<Screen>(
             0x8000_2000,
             0x2000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
-        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(true, true, false));
         hal.seal();
     }
 
@@ -495,19 +480,19 @@ mod tests {
         hal.region::<Console>(
             0x8000_0000,
             0x1000,
-            RequestedPolicy::new(true, false, false),
+            Rights::new(true, false, false),
         );
         hal.region::<Screen>(
             0x8000_2000,
             0x2000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
-        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(true, true, false));
         hal.irq::<Timer>(7);
         hal.region::<Exit>(
             0x8000_1000,
             0x1000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
         hal.seal();
     }
@@ -519,19 +504,19 @@ mod tests {
         hal.region::<Console>(
             0x8000_0000,
             0x1000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
         hal.region::<Screen>(
             0x8000_2000,
             Display::BYTES as usize - 1,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
-        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(true, true, false));
         hal.irq::<Timer>(7);
         hal.region::<Exit>(
             0x8000_1000,
             0x1000,
-            RequestedPolicy::new(false, true, false),
+            Rights::new(false, true, false),
         );
         hal.seal();
     }

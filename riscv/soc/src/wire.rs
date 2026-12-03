@@ -13,7 +13,8 @@ use crate::cap::Capability;
 use crate::machine::{
     Console as ConsoleCap, Exit as ExitCap, Framebuffer as FramebufferCap, Timer as TimerCap,
 };
-use hal::{Console, Exit, Hal, RequestedPolicy, Screen, Soc, Timer};
+use hal::protection::Rights;
+use hal::{Console, Exit, Hal, Screen, Soc, Timer};
 
 use crate::machine::{Board, Kind, Pocket};
 use crate::validate::str_eq;
@@ -39,7 +40,7 @@ pub const fn wire<M: Board>(hal: &mut Hal) {
             hal.region::<Console>(
                 region.base.word() as usize,
                 region.size as usize,
-                requested_policy(region),
+                requested_rights(region),
             );
         } else if str_eq(region.capability.key, <FramebufferCap as Capability>::KEY) {
             assert!(
@@ -49,7 +50,7 @@ pub const fn wire<M: Board>(hal: &mut Hal) {
             hal.region::<Screen>(
                 region.base.word() as usize,
                 region.size as usize,
-                requested_policy(region),
+                requested_rights(region),
             );
         } else if str_eq(region.capability.key, <TimerCap as Capability>::KEY) {
             assert!(
@@ -59,7 +60,7 @@ pub const fn wire<M: Board>(hal: &mut Hal) {
             hal.region::<Timer>(
                 region.base.word() as usize,
                 region.size as usize,
-                requested_policy(region),
+                requested_rights(region),
             );
             hal.irq::<Timer>(irq_code::<M>("timer"));
         } else if str_eq(region.capability.key, <ExitCap as Capability>::KEY) {
@@ -70,20 +71,19 @@ pub const fn wire<M: Board>(hal: &mut Hal) {
             hal.region::<Exit>(
                 region.base.word() as usize,
                 region.size as usize,
-                requested_policy(region),
+                requested_rights(region),
             );
         }
         i += 1;
     }
 }
 
-/// Copy machine policy as policy data; it does not create MMIO access permissions.
-const fn requested_policy(region: Region) -> RequestedPolicy {
-    let rights = match region.rights {
+/// Return the table's requested rights unchanged; they do not create MMIO access permissions.
+const fn requested_rights(region: Region) -> Rights {
+    match region.rights {
         Some(rights) => rights,
         None => panic!("a kernel-bound region has no requested rights"),
-    };
-    RequestedPolicy::new(rights.read, rights.write, rights.execute)
+    }
 }
 
 /// Code of the interrupt called `name`.
@@ -128,23 +128,23 @@ mod tests {
                 console: hal::Region {
                     base: 0x8000_0000,
                     size: 0x1000,
-                    requested: RequestedPolicy::new(false, true, false),
+                    requested: Rights::new(false, true, false),
                 },
                 display: hal::Region {
                     base: 0x0000_2000,
                     size: 0x2000,
-                    requested: RequestedPolicy::new(false, true, false),
+                    requested: Rights::new(false, true, false),
                 },
                 timer: hal::Region {
                     base: 0x8004_0000,
                     size: 0x1000,
-                    requested: RequestedPolicy::new(true, true, false),
+                    requested: Rights::new(true, true, false),
                 },
                 irq_timer: 7,
                 exit: hal::Region {
                     base: 0x8000_1000,
                     size: 0x1000,
-                    requested: RequestedPolicy::new(false, true, false),
+                    requested: Rights::new(false, true, false),
                 }
             }
         );
