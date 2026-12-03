@@ -39,6 +39,15 @@ const commands = [
   "disasm 0x0 4",
   "trace",
   "reset",
+  "protection recording",
+  "protection unsupported",
+  "protection pocket-pmp-sim",
+  "reset",
+  "protection none",
+  "pmp address 0 0",
+  "pmp config 0 0x90",
+  "step",
+  "reset",
   "run 200000",
 ];
 const native = execFileSync("cargo", ["run", "--quiet", "--manifest-path", "sim/dap/Cargo.toml"], {
@@ -51,6 +60,10 @@ const native = execFileSync("cargo", ["run", "--quiet", "--manifest-path", "sim/
   .map((line) => JSON.parse(line));
 for (const [index, line] of commands.entries())
   assert.deepEqual(command(line), native[index], line);
+const denied = native[commands.indexOf("step", commands.indexOf("pmp config 0 0x90"))];
+assert.deepEqual(denied.fault, { access: "execute", address: 0, cause: 1, pc: 0 });
+assert.equal(native[commands.indexOf("protection recording")].protection.availability, "recording");
+assert.equal(native[commands.indexOf("protection unsupported")].protection.effective, null);
 assert.equal(command<{ pc: number }>("reset").pc, 0);
 assert.equal(wasm.execute(wasm.input_capacity() + 1), 0);
 const index = await readFile(resolve(site, "index.html"), "utf8");
@@ -85,14 +98,36 @@ for (const name of [
 }
 const machine = await readFile(resolve(site, "09-machine.html"), "utf8");
 const model = JSON.parse(await readFile(resolve(site, "model.json"), "utf8")) as {
-  regions: { name: string; baseHex: string }[];
+  regions: { name: string; base: number; end: number; baseHex: string; requestedRights: string }[];
 };
+assert.deepEqual(
+  native[0].protection.requested,
+  model.regions.map((region) => ({
+    name: region.name,
+    base: region.base,
+    size: region.end - region.base + 1,
+    requestedRights: region.requestedRights,
+  })),
+);
 for (const region of model.regions) {
   assert.ok(machine.includes(region.name), `${region.name} is absent from the machine page`);
   assert.ok(machine.includes(region.baseHex), `${region.name} has no generated base address`);
 }
 const lab = await readFile(resolve(site, "debugger.html"), "utf8");
-for (const id of ["step", "run", "reset", "observation", "trace", "registers", "report"]) {
+for (const id of [
+  "step",
+  "run",
+  "reset",
+  "observation",
+  "trace",
+  "registers",
+  "report",
+  "protection",
+]) {
   assert.ok(lab.includes(`id="${id}"`), `${id} is missing from the lab`);
 }
 console.log("browser simulator matches the native engine; learning paths and library exist");
+execFileSync(process.execPath, [resolve(root, "sim/vscode/scripts/web-check.mjs")], {
+  cwd: root,
+  stdio: "inherit",
+});
