@@ -20,3 +20,5 @@ The protection contract reports requested and effective rights separately and re
 or unrepresentable policy rather than widening it. Its host recording test exercises the seam;
 it does not establish a hosted OS port. The PMP backend is not installed at boot; see
 [PMP.md](../docs/PMP.md) for locking, readback and gap-coverage limitations.
+Candidate x86-64 and AArch64 mappings and the current contract's limits are in
+[the protection design notes](../docs/protection.md).
