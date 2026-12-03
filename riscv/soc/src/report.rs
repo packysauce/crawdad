@@ -8,7 +8,7 @@
 //! This module is host-only: it needs `std`, and the kernel never asks for it.
 
 use crate::facts::Facts;
-use crate::machine::{Board, Clock, Kind, Region, Source, DEVICE_OUT};
+use crate::machine::{Board, Clock, Kind, Region, Rights, Source, DEVICE_OUT};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -37,6 +37,8 @@ pub struct Report {
 pub struct RegionRow {
     pub name: String,
     pub kind: Kind,
+    /// Requested policy, not a statement of installed protection.
+    pub rights: Rights,
     pub base: crate::Addr,
     pub size: u32,
     /// `Some` when a device answers for the region on the bus.
@@ -124,6 +126,7 @@ fn region_row(r: &Region) -> RegionRow {
     RegionRow {
         name: r.name(),
         kind: r.kind,
+        rights: r.rights.expect("region has no requested rights"),
         base: r.base,
         size: r.size,
         device: r.device,
@@ -216,6 +219,7 @@ mod tests {
         for (row, region) in report.regions.iter().zip(Pocket::REGIONS) {
             assert_eq!(row.end(), region.end());
             assert_eq!(row.device, region.device);
+            assert_eq!(Some(row.rights), region.rights);
         }
     }
 

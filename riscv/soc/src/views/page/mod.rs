@@ -272,6 +272,10 @@ fn facts(region: &RegionRow) -> Node {
         .class(Class::Facts)
         .child(fact("device", region.device.unwrap_or("nothing answers here")))
         .child(fact("kind", kind))
+        .child(fact(
+            "requested rights",
+            format!("{} (not evidence of enforcement)", region.rights.as_str()),
+        ))
         .child(fact("size", size(region.size)))
         .into_node()
 }

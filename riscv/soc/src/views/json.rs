@@ -97,6 +97,7 @@ fn region(row: &RegionRow) -> Json {
     Json::object(vec![
         ("name", Json::text(row.name.clone())),
         ("kind", Json::text(row.kind.as_str())),
+        ("requestedRights", Json::text(row.rights.as_str())),
         ("base", Json::Number(u64::from(row.base))),
         ("end", Json::Number(u64::from(row.end()))),
         ("baseHex", Json::text(hex32(row.base))),
@@ -192,6 +193,9 @@ mod tests {
         assert!(json.contains("\"mhz\":\"74.250 MHz\""));
         // A register carries its own address, so `base + offset` is not left to the renderer.
         assert!(json.contains("\"addressHex\":\"0x80040008\""));
+        assert!(json.contains("\"requestedRights\":\"rwx\""));
+        assert!(json.contains("\"requestedRights\":\"-w-\""));
+        assert!(json.contains("not evidence of enforcement"));
         // And the palette travels with it, so the renderer cannot invent one.
         assert!(json.contains("--text:"), "the role block is part of the document");
     }
@@ -208,6 +212,18 @@ mod tests {
             assert!(json.contains(&format!(
                 "\"endHex\":\"{}\"",
                 hex32(region.end())
+            )));
+        }
+    }
+
+    #[test]
+    fn each_region_reports_its_requested_rights() {
+        let report = Report::of::<Pocket>(&facts());
+        for (row, source) in report.regions.iter().zip(Pocket::REGIONS) {
+            let json = region(row).render();
+            assert!(json.contains(&format!(
+                "\"requestedRights\":\"{}\"",
+                source.rights.unwrap().as_str()
             )));
         }
     }
