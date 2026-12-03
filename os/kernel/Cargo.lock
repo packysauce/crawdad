@@ -5,6 +5,9 @@ version = 4
 [[package]]
 name = "hal"
 version = "0.1.0"
+dependencies = [
+ "isa",
+]
 
 [[package]]
 name = "isa"

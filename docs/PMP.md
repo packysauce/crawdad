@@ -132,11 +132,30 @@ and byte granularity; callers receive requested and effective policy separately.
 contexts, unrepresentable ranges or rights, no-ops, scope changes and widened rights are explicit
 errors.
 
-This contract does not install PMP. In M-mode, an unlocked PMP entry does not constrain the
-machine; a locked entry does enforce its R/W/X permissions there, but cannot be changed until
-reset. A future PMP backend must advertise M-mode only when it can meet that context's policy
-requirements. The test recorder is not a hardware backend, and host tests do not imply hosted OS
-support.
+[`hal::protection::pmp`](../os/hal/src/protection/pmp.rs) encodes Pocket's 16-entry,
+32-bit, grain-zero PMP as NA4, NAPOT, or a two-entry TOR. It rejects reserved rights,
+overlap, unaligned ranges, out-of-width addresses, TOR tops that do not fit, and exhausted
+capacity. The pure encoder can model both lock states; unlocked entries do not enforce M-mode
+rights. The injectable installer accepts only locked M-mode requests, one region at a time,
+and preserves existing entries. It refuses overlapping entries and does not reuse an OFF
+address that an existing TOR entry depends on.
+
+The direct CSR transport is exposed only for RV32 and has an unsafe constructor: its caller
+must establish Pocket's CSR parameters, exclusive ownership, and safe execution through every
+intermediate and final configuration. Writes can irrevocably lock entries or fault the running
+machine; a successful readback is not proof that the current code, stack or trap handler is
+safe. CSR traps themselves are not caught. There is no boot installation, discovery, rollback,
+or catch-all: unmatched M-mode addresses remain allowed, not denied. Host tests use Pocket's
+CSR reference and do not establish hosted OS support.
+
+The installer checks address writes and the complete CSR bank after configuration. Any
+readback mismatch reports the expected and observed register with `PossiblyPartial`, even if
+a lock has already taken effect. Preflight failures leave state unchanged. A successful result
+reports the requested region and rights only after exact readback; it does not claim coverage
+of unmapped gaps or a whole machine policy.
+
+The `pmp-target` verification step links the RV32 installer without an allocator. Its
+[`pmp-link`](../os/hal/tests/pmp-link/src/main.rs) harness retains the code but never calls it.
 
 Every backend `Err` and `Unsupported` or `Unrepresentable` rejection carries an
 `InstallEffect`. `NotApplied` is valid only when the backend can guarantee protection state was

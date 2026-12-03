@@ -123,6 +123,11 @@ pub const STEPS: &[Step] = &[
         cmd: Cmd::Task(tasks::kernel_target),
     },
     Step {
+        tag: "pmp-target",
+        name: "hal — the PMP installer links without an allocator",
+        cmd: Cmd::Task(tasks::pmp_target),
+    },
+    Step {
         tag: "video",
         name: "video — cycle-identical to the template",
         cmd: Cmd::Script("riscv/verify/run.sh"),
