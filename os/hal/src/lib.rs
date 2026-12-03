@@ -27,6 +27,7 @@ pub trait Driver {
 pub mod clock;
 pub mod display;
 pub mod mmio;
+pub mod protection;
 pub mod schedule;
 
 pub use clock::{Clock, ClockDomain, Domain, Executor, Overrun};
