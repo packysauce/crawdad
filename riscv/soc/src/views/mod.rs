@@ -53,7 +53,7 @@ pub struct View {
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
 pub const PROGRESS: &str = "docs/11-progress.html";
 
-pub fn all<M: Board>() -> [View; 21] {
+pub fn all<M: Board>() -> [View; 23] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -65,6 +65,12 @@ pub fn all<M: Board>() -> [View; 21] {
             path: "riscv/src/soc/bram.spade",
             committed: true,
             render: |_| ram::bram::<M>(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/soc/dataram.spade",
+            committed: true,
+            render: |_| ram::dataram::<M>(),
             stable: true,
         },
         View {
@@ -89,6 +95,12 @@ pub fn all<M: Board>() -> [View; 21] {
             path: "riscv/bench/core_io.vh",
             committed: true,
             render: |_| bench::core_io(),
+            stable: true,
+        },
+        View {
+            path: "riscv/bench/kernel_memory.vh",
+            committed: true,
+            render: |_| bench::kernel_memory::<M>(),
             stable: true,
         },
         View {

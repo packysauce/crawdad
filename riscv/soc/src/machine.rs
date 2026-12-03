@@ -28,6 +28,9 @@ pub const MiB: u32 = 1024 * 1024;
 #[allow(non_upper_case_globals)] // KiB and MiB are already spelled this way.
 pub const GiB: u32 = 1024 * MiB;
 
+/// Minimum space the kernel linker leaves above static data for its stack.
+pub const KERNEL_STACK_RESERVE: u32 = 2 * KiB;
+
 // region: scale
 /// The address itself, from the ISA crate: an address is a value, and [`Riscv`] is how wide a
 /// machine numbers them.
@@ -791,6 +794,10 @@ pub struct Mailbox;
 #[device(kind = Ram)]
 pub struct Memory;
 
+/// Writable kernel data and stack, physically separate from the program RAM.
+#[device(kind = Ram, spade = "dataram::dataram")]
+pub struct Dataram;
+
 /// The bus is the only accessor of the program and text windows today: word-wide, byte-granular,
 /// combinational. The lanes the RAM generator emits are read from this, not from a comment.
 const BUS_PORT: Port = port("cpu").width(32).granularity(8).latency(0);
@@ -811,18 +818,18 @@ pub struct Framebuffer;
 impl Pocket {
     /// Register the Pocket's windows. The table is threaded into each device's `init`.
     const fn init(t: &mut cap::Table) {
-        // Sixteen KiB of block RAM in two windows: the image and its stack in the low half, the
-        // text layer in the high half. Each window is its own generated memory, so the text layer
-        // starts blank and a screen write cannot be a program write.
+        // The program, text layer and writable kernel data are separate RAM instances.
         Memory::init_device::<cap::At<0x0000_0000, { 8 * KiB }>>(
             t,
-            Rights::new(true, true, true),
+            Rights::new(true, false, true),
             Some("bram::bram"),
         ).ports = BUS_PORTS;
         // TODO(#38): the video entity reads this window instead of drawing its gradient. It scans
         // in the pixel clock domain while the CPU writes in the core domain, and
         // `riscv/verify/run.sh` asserts the pattern cycle for cycle, so it is its own slice.
         Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t, Rights::new(false, true, false))
+            .ports = BUS_PORTS;
+        Dataram::init::<cap::At<0x0000_4000, { 8 * KiB }>>(t, Rights::new(true, true, false))
             .ports = BUS_PORTS;
         Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t, Rights::new(false, true, false));
         Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));

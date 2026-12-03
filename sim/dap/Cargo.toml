@@ -10,3 +10,6 @@ license-file = "../../LICENSE"
 [dependencies]
 isa = { path = "../../riscv/isa" }
 soc = { path = "../../riscv/soc" }
+
+[dev-dependencies]
+hal = { path = "../../os/hal" }

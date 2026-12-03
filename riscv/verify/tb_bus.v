@@ -109,6 +109,14 @@ module tb_bus;
         xact(1'b0, 32'h0000_0010, 32'd0, 4'b1111, got, acked);
         check(got, 32'hCAFE_F055, "bram byte");
 
+        // Distinct physical RAMs must not alias, even at the same local offset.
+        xact(1'b1, 32'h0000_4010, 32'h1234_5678, 4'b1111, got, acked);
+        check({31'd0, acked}, 1, "data ack");
+        xact(1'b0, 32'h0000_4010, 32'd0, 4'b1111, got, acked);
+        check(got, 32'h1234_5678, "data word");
+        xact(1'b0, 32'h0000_0010, 32'd0, 4'b1111, got, acked);
+        check(got, 32'hCAFE_F055, "no alias");
+
         // timer: mtime advances, and its offset is region-local
         xact(1'b0, 32'h8004_0000, 32'd0, 4'b1111, t0, acked);
         repeat (20) @(negedge clk);

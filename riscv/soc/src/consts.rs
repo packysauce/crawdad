@@ -7,13 +7,19 @@
 pub const MEMORY0_BASE: u32 = 0x0000_0000;
 pub const MEMORY0_SIZE: u32 = 0x0000_2000;
 /// Requested policy; not evidence of hardware enforcement.
-pub const MEMORY0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, true, true);
+pub const MEMORY0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, false, true);
 
 /// The text layer: the top 320x120 of the 320x240 picture, one bit per pixel, 40 bytes a row. Text, not a picture: 40 columns of 15 8x8 cells is 4,800 bytes, which fits the block RAM this machine has, where a 320x240 8bpp buffer (76,800 bytes) would have to live in the DRAM window nothing answers yet. The kernel draws the glyphs and the video reads one bit per pixel; a font in the pixel domain would be a ROM and a fetch per pixel that the kernel could not change. The bottom half of the picture stays the video's gradient, so a broken scanout cannot hide behind the text. Its own generated memory answers here and starts blank; what is missing is the other end, the video entity reading it, which is the next slice.
 pub const FRAMEBUFFER0_BASE: u32 = 0x0000_2000;
 pub const FRAMEBUFFER0_SIZE: u32 = 0x0000_2000;
 /// Requested policy; not evidence of hardware enforcement.
 pub const FRAMEBUFFER0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(false, true, false);
+
+/// Writable kernel data and stack, physically separate from the program RAM.
+pub const DATARAM0_BASE: u32 = 0x0000_4000;
+pub const DATARAM0_SIZE: u32 = 0x0000_2000;
+/// Requested policy; not evidence of hardware enforcement.
+pub const DATARAM0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, true, false);
 
 /// Console.
 pub const CONSOLE0_BASE: u32 = 0x8000_0000;

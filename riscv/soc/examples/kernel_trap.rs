@@ -2,7 +2,7 @@
 
 use isa::{Addr, Bus, Cpu, Interrupt};
 use soc::{
-    CONSOLE0_BASE, EXIT0_BASE, FRAMEBUFFER0_BASE, FRAMEBUFFER0_SIZE, MEMORY0_SIZE, TIMER0_BASE,
+    CONSOLE0_BASE, DATARAM0_BASE, DATARAM0_SIZE, EXIT0_BASE, MEMORY0_SIZE, TIMER0_BASE,
     TIMER0_MTIME, TIMER0_MTIMECMP,
 };
 
@@ -15,13 +15,18 @@ struct Machine {
     compare_writes: Vec<(u32, u32)>,
     output: Vec<u8>,
     exit: Option<u8>,
+    lowest_sp: u32,
 }
 
 impl Machine {
     fn new(image: &[u8]) -> Self {
-        assert!(image.len() <= MEMORY0_SIZE as usize);
-        let mut memory = vec![0; (FRAMEBUFFER0_BASE + FRAMEBUFFER0_SIZE) as usize];
-        memory[..image.len()].copy_from_slice(image);
+        assert!(image.len() <= (DATARAM0_BASE + DATARAM0_SIZE) as usize);
+        assert!(image.len() > DATARAM0_BASE as usize, "image must initialize data RAM");
+        let mut memory = vec![0; (DATARAM0_BASE + DATARAM0_SIZE) as usize];
+        memory[DATARAM0_BASE as usize..].fill(0xa5);
+        memory[..MEMORY0_SIZE as usize].copy_from_slice(&image[..MEMORY0_SIZE as usize]);
+        memory[DATARAM0_BASE as usize..image.len()]
+            .copy_from_slice(&image[DATARAM0_BASE as usize..]);
         Self {
             memory,
             time: 0,
@@ -31,6 +36,7 @@ impl Machine {
             compare_writes: Vec::new(),
             output: Vec::new(),
             exit: None,
+            lowest_sp: u32::MAX,
         }
     }
 
@@ -49,6 +55,9 @@ impl Machine {
             self.interrupts_taken += 1;
         }
         cpu.step(self).expect("kernel instruction");
+        if cpu.regs[2] != 0 {
+            self.lowest_sp = self.lowest_sp.min(cpu.regs[2]);
+        }
         self.time += 1;
     }
 }
@@ -118,6 +127,7 @@ fn main() {
         budget -= 1;
     }
     assert_eq!(machine.output, b"H", "interrupt between foreground bytes");
+    assert!(cpu.regs[2] > DATARAM0_BASE && cpu.regs[2] <= DATARAM0_BASE + DATARAM0_SIZE);
     assert!(cpu.csrs.mstatus.interrupts_enabled());
     let foreground = cpu.regs;
     for (index, register) in cpu.regs.iter_mut().enumerate().skip(1) {
@@ -224,6 +234,11 @@ fn main() {
         budget -= 1;
     }
     assert_eq!(machine.exit, Some(0), "kernel must exit normally");
+    assert!(
+        machine.lowest_sp >= DATARAM0_BASE + DATARAM0_SIZE - soc::machine::KERNEL_STACK_RESERVE,
+        "kernel and trap stack exceeded the reserved stack range: {:#x}",
+        machine.lowest_sp
+    );
     assert_eq!(
         machine.interrupts_taken, taken_at_shutdown,
         "no interrupt may race final drain"

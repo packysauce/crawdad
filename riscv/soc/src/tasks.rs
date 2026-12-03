@@ -121,11 +121,21 @@ pub fn kernel(root: &Path) -> Result<String> {
     // is what keeps the declaration and the triple from drifting apart.
     let target = kernel_target_of_the_machine();
     let linker = root.join("os/kernel/link.ld");
+    let regions = <soc::Built as soc::Board>::REGIONS;
+    let window = |key| regions.iter().find(|r| r.capability.key == key)
+        .expect("kernel memory window missing from machine table");
+    let code = window("memory");
+    let data = window("dataram");
+    let flags = format!(
+        "-C link-arg=-T{} -C link-arg=--defsym=__code_base={} -C link-arg=--defsym=__code_size={} -C link-arg=--defsym=__data_base={} -C link-arg=--defsym=__data_size={} -C link-arg=--defsym=__stack_reserve={}",
+        linker.display(), code.base.word(), code.size, data.base.word(), data.size,
+        soc::machine::KERNEL_STACK_RESERVE
+    );
 
     let built = Command::new("cargo")
         .current_dir(root)
         .env("CARGO_TARGET_DIR", root.join("os/kernel/target"))
-        .env("RUSTFLAGS", format!("-C link-arg=-T{}", linker.display()))
+        .env("RUSTFLAGS", flags)
         .args([
             "build",
             "--release",

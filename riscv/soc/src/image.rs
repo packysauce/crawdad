@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use soc::{PROGRAM, WORDS};
+use soc::{Board, Built, PROGRAM};
 
 /// Bytes of the program image, padded to the RAM's size.
 ///
@@ -21,26 +21,35 @@ pub fn bytes(lanes: usize) -> Vec<u8> {
         .expect("the crate lives two levels below the root")
         .join("riscv/build/kernel.bin");
 
-    let mut image = vec![0u8; WORDS * stride];
+    let regions = Built::REGIONS;
+    let code = regions.iter().find(|r| r.capability.key == "memory")
+        .expect("program RAM missing");
+    let data = regions.iter().find(|r| r.capability.key == "dataram")
+        .expect("kernel data RAM missing");
+    let end = (data.base.word() + data.size) as usize;
+    assert_eq!(code.base.word(), 0, "image must begin at reset address");
+    assert!(code.base.word() + code.size <= data.base.word(), "kernel RAM windows overlap");
+    let mut image = vec![0u8; (end / 4) * stride];
     match std::fs::read(&path) {
-        Ok(bytes) if stride == 4 => {
-            let n = bytes.len().min(image.len());
-            image[..n].copy_from_slice(&bytes[..n]);
-        }
         Ok(bytes) => {
+            assert!(bytes.len() <= end, "kernel image exceeds writable RAM");
+            let gap_start = code.size as usize;
+            let gap_end = (data.base.word() as usize).min(bytes.len());
+            if gap_start < gap_end {
+                assert!(bytes[gap_start..gap_end].iter().all(|&b| b == 0),
+                    "kernel image occupies memory outside its code and data windows");
+            }
             for (i, chunk) in bytes.chunks(4).enumerate() {
                 let at = i * stride;
-                if at + chunk.len() > image.len() {
-                    break;
-                }
                 image[at..at + chunk.len()].copy_from_slice(chunk);
             }
         }
-        Err(_) => {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             for (i, word) in PROGRAM.iter().enumerate() {
                 image[i * stride..i * stride + 4].copy_from_slice(&word.to_le_bytes());
             }
         }
+        Err(e) => panic!("{}: {e}", path.display()),
     }
     image
 }

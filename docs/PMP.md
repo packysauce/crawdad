@@ -74,6 +74,10 @@ anchors.
   entry OFF, so enforcement starts with
   unrestricted M-mode accesses; software must configure and lock policy explicitly before relying
   on PMP. The core does not install a boot policy or assume entries are locked.
+- Kernel code and writable data/stack now occupy distinct aligned RAM windows and the requested
+  RX and RW rights encode as separate PMP entries. This is a representable layout, not installed
+  or enforced W^X. The current write-only framebuffer, console and exit requests cannot be
+  represented exactly by base PMP; whole-machine boot policy remains #71.
 - Denied fetch, load and store operations raise access-fault causes 1, 5 and 7 respectively.
   `mepc` names the denied fetch address or faulting instruction, and `mtval` names the denied
   address.

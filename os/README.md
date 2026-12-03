@@ -12,6 +12,19 @@ The kernel never spells an address. A machine implements `Pocket::init`, which f
 from its own table by name and seals it — `soc::READY` — so the kernel holds a typed
 platform, and a machine that forgets a device fails to compile instead of reading zero.
 
+The machine table gives the kernel an 8 KiB code RAM at `0x0000–0x1fff` and a separate 8 KiB
+data/stack RAM at `0x4000–0x5fff`; the framebuffer remains between them. The linker takes its
+bounds from that table, puts reset, trap entry, code and read-only data in the first RAM, and
+initialized data and BSS in the second. The image preloads both RAMs; startup clears BSS and
+checks initialized data, BSS and a stack write before running the scheduler. The linker reserves
+at least 2 KiB for stack, but there is no runtime stack-overflow guard.
+
+The requested code rights are RX and the data/stack rights are RW. They are separately encodable
+in Pocket PMP, but neither the RAM devices nor reset PMP state enforce these rights. The kernel
+does not install a boot policy, so this layout is **not enforced W^X**. Exact whole-machine PMP
+policy is still blocked by the table's write-only framebuffer, console and exit requests, which
+base PMP cannot represent; see #71.
+
 This is a peer of `riscv/` (the SoC) and `board/` (the Pocket), not a subdirectory of
 either, because the kernel talks to the hardware through `hal` and to the board through
 nothing at all.

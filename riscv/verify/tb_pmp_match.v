@@ -3,6 +3,7 @@
 
 module tb_pmp_match;
     `include "trace.vh"
+    `include "../bench/kernel_memory.vh"
 
     reg [127:0] configs = 0;
     reg [511:0] addresses = 0;
@@ -201,6 +202,27 @@ module tb_pmp_match;
         if (have_case)
             run_case();
         $fclose(fd);
+        configs = 0;
+        addresses = 0;
+        configs[7:0] = KERNEL_CODE_CFG;
+        configs[15:8] = KERNEL_DATA_CFG;
+        addresses[31:0] = KERNEL_CODE_PMPADDR;
+        addresses[63:32] = KERNEL_DATA_PMPADDR;
+        count = 16;
+        machine = 1;
+        size = 4;
+        address = KERNEL_CODE_BASE;
+        access = 2; #1; trace_case("code fetch", address, size, got, 0);
+        access = 1; #1; trace_case("code store", address, size, got, 3);
+        address = KERNEL_CODE_BASE + KERNEL_CODE_SIZE - 4;
+        access = 2; #1; trace_case("code top", address, size, got, 0);
+        access = 1; #1; trace_case("code top store", address, size, got, 3);
+        address = KERNEL_DATA_BASE;
+        access = 1; #1; trace_case("data store", address, size, got, 0);
+        access = 2; #1; trace_case("data fetch", address, size, got, 3);
+        address = KERNEL_DATA_BASE + KERNEL_DATA_SIZE - 4;
+        access = 1; #1; trace_case("stack store", address, size, got, 0);
+        access = 2; #1; trace_case("stack fetch", address, size, got, 3);
         trace_case("supported", supported, skipped, supported != 0, 1);
         trace_end("Spade PMP matcher agrees with its supported shared spec fixtures");
         $finish;

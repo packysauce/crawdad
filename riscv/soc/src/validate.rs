@@ -559,6 +559,7 @@ mod tests {
             [
                 "memory",
                 "framebuffer",
+                "dataram",
                 "console",
                 "timer",
                 "exit",
@@ -641,8 +642,8 @@ mod tests {
             .iter()
             .map(|r| r.rights.unwrap().as_str())
             .collect();
-        assert_eq!(rights, ["rwx", "-w-", "-w-", "rw-", "-w-", "rw-", "rw-"]);
-        for region in &Pocket::REGIONS[..2] {
+        assert_eq!(rights, ["r-x", "-w-", "rw-", "-w-", "rw-", "-w-", "rw-", "rw-"]);
+        for region in &Pocket::REGIONS[..3] {
             assert_eq!(region.ports, &[crate::machine::port("cpu")]);
         }
         check::<crate::Hifive>().unwrap();

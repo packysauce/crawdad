@@ -39,6 +39,25 @@ pub fn bram<M: Board>() -> String {
     )
 }
 
+/// Writable kernel RAM, initialized from the data portion of the linked image.
+pub fn dataram<M: Board>() -> String {
+    let Some(region) = M::REGIONS.iter().find(|r| r.capability.key == "dataram") else {
+        return "// This machine declares no kernel data RAM.\n".to_string();
+    };
+    let lanes = window_lanes::<M>("dataram");
+    let words = (region.size / 4) as usize;
+    let image = crate::image::bytes(lanes);
+    let stride = lanes.max(4);
+    let first = region.base.word() as usize / 4;
+    memory::<M>(
+        "dataram",
+        &["Writable kernel data and stack; initial data comes from the kernel image.".to_string()],
+        |word, lane| image[(first + word) * stride + lane],
+        words,
+        lanes,
+    )
+}
+
 /// The text layer: the top 320x120 of the picture, one bit per pixel, starting blank.
 ///
 /// Its own memory rather than a window into the program's: the two are the same size and would
