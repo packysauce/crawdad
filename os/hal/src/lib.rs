@@ -6,8 +6,9 @@
 //! refuses to produce one with a slot still empty. Both sides are `const fn`, so the whole
 //! exchange happens at compile time and its completeness is a build error, not a boot error.
 //!
-//! Nothing in here knows an address. That is the point: the machine supplies them, by name,
-//! from its own table.
+//! The machine supplies addresses, bounds, and requested region policy from its own table.
+//! Requested policy is not a grant of access or proof that hardware enforces it; MMIO windows
+//! separately carry the operations their typed handles allow.
 
 /// What a kernel can ask a machine for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -19,19 +20,22 @@ pub enum Need {
 }
 
 /// A device's claim on a [`Need`]. The machine wires by type, never by index:
-/// `hal.region::<Console>(addr)`.
+/// `hal.region::<Console>(base, size, requested_policy)`.
 pub trait Driver {
     const NEED: Need;
 }
 
 pub mod clock;
 pub mod display;
+pub mod exit;
 pub mod mmio;
 pub mod protection;
 pub mod schedule;
 
 pub use clock::{Clock, ClockDomain, Domain, Executor, Overrun};
-pub use display::Display;
+pub use display::{ConsolePort, Display};
+pub use exit::ExitPort;
+pub use mmio::{MmioError, MmioWindow, ReadOnly, ReadWrite, WriteOnly};
 pub use schedule::{yield_now, Busy, Run, Scheduler, State, Task, Ticker, Wait, MAX_WAIT};
 
 /// The device a [`Display`] draws on: the window a kernel's text layer lives in.
@@ -60,21 +64,50 @@ impl Driver for Exit {
     const NEED: Need = Need::Exit;
 }
 
+/// The region policy requested by the machine table.
+///
+/// These facts describe policy only. They neither grant access through [`mmio`] handles nor
+/// establish that a protection backend installed or enforced the request.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RequestedPolicy {
+    pub read: bool,
+    pub write: bool,
+    pub execute: bool,
+}
+
+impl RequestedPolicy {
+    pub const fn new(read: bool, write: bool, execute: bool) -> Self {
+        Self {
+            read,
+            write,
+            execute,
+        }
+    }
+}
+
+/// A device's machine-table region: address, bounds, and its requested policy.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Region {
+    pub base: usize,
+    pub size: usize,
+    pub requested: RequestedPolicy,
+}
+
 /// Where a device is and which interrupt it raises.
 #[derive(Clone, Copy)]
 pub struct Bind {
-    base: Option<u32>,
+    region: Option<Region>,
     irq: Option<u32>,
 }
 
 impl Bind {
     const EMPTY: Bind = Bind {
-        base: None,
+        region: None,
         irq: None,
     };
 
-    pub const fn at(mut self, base: u32) -> Bind {
-        self.base = Some(base);
+    pub const fn region(mut self, region: Region) -> Bind {
+        self.region = Some(region);
         self
     }
 
@@ -103,13 +136,24 @@ impl Hal {
             exit: Bind::EMPTY,
         }
     }
-    /// Bind a region to the device that needs it.
-    pub const fn region<D: Driver>(&mut self, base: u32) {
+    /// Bind a bounded machine region and retain its requested policy separately from access
+    /// permissions granted by MMIO handles.
+    pub const fn region<D: Driver>(
+        &mut self,
+        base: usize,
+        size: usize,
+        requested: RequestedPolicy,
+    ) {
+        let region = Region {
+            base,
+            size,
+            requested,
+        };
         match D::NEED {
-            Need::Console => self.console = self.console.at(base),
-            Need::Display => self.display = self.display.at(base),
-            Need::Timer => self.timer = self.timer.at(base),
-            Need::Exit => self.exit = self.exit.at(base),
+            Need::Console => self.console = self.console.region(region),
+            Need::Display => self.display = self.display.region(region),
+            Need::Timer => self.timer = self.timer.region(region),
+            Need::Exit => self.exit = self.exit.region(region),
         }
     }
 
@@ -125,20 +169,63 @@ impl Hal {
 
     /// Refuse to hand the kernel a platform with a hole in it.
     pub const fn seal(self) -> Soc {
-        assert!(self.console.base.is_some(), "the machine has no console");
-        assert!(self.display.base.is_some(), "the machine has no screen");
-        assert!(self.timer.base.is_some(), "the machine has no timer");
+        assert!(self.console.region.is_some(), "the machine has no console");
+        assert!(self.display.region.is_some(), "the machine has no screen");
+        assert!(self.timer.region.is_some(), "the machine has no timer");
         assert!(
             self.timer.irq.is_some(),
             "the machine has no timer interrupt"
         );
-        assert!(self.exit.base.is_some(), "the machine has no exit");
+        assert!(self.exit.region.is_some(), "the machine has no exit");
+        let console = self.console.region.unwrap();
+        let display = self.display.region.unwrap();
+        let timer = self.timer.region.unwrap();
+        let exit = self.exit.region.unwrap();
+        assert!(
+            console.base != 0 && console.base.checked_add(console.size).is_some(),
+            "the console region has an invalid address range"
+        );
+        assert!(
+            display.base != 0 && display.base.checked_add(display.size).is_some(),
+            "the screen region has an invalid address range"
+        );
+        assert!(
+            timer.base != 0 && timer.base.checked_add(timer.size).is_some(),
+            "the timer region has an invalid address range"
+        );
+        assert!(
+            exit.base != 0 && exit.base.checked_add(exit.size).is_some(),
+            "the exit region has an invalid address range"
+        );
+        assert!(console.size > 0, "the console region is empty");
+        assert!(
+            display.size >= Display::BYTES as usize,
+            "the screen window is smaller than the text layer"
+        );
+        assert!(
+            display.base.is_multiple_of(core::mem::align_of::<u32>()),
+            "the screen window is not word-aligned"
+        );
+        assert!(timer.size > 0, "the timer region is empty");
+        assert!(exit.size > 0, "the exit region is empty");
+        assert!(
+            console.requested.write,
+            "the console's requested policy does not allow writes"
+        );
+        assert!(
+            display.requested.write,
+            "the screen's requested policy does not allow writes"
+        );
+        assert!(
+            exit.requested.write,
+            "the exit device's requested policy does not allow writes"
+        );
         Soc {
-            console: self.console.base.unwrap(),
-            display: self.display.base.unwrap(),
-            timer: self.timer.base.unwrap(),
+            console,
+            display,
+            timer,
             irq_timer: self.timer.irq.unwrap(),
-            exit: self.exit.base.unwrap(),
+            exit,
         }
     }
 }
@@ -152,24 +239,149 @@ impl Default for Hal {
 /// What the kernel gets: every need filled.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Soc {
-    pub console: u32,
-    pub display: u32,
-    pub timer: u32,
+    pub console: Region,
+    pub display: Region,
+    pub timer: Region,
     pub irq_timer: u32,
-    pub exit: u32,
+    pub exit: Region,
+}
+
+/// A running platform's typed device consumers.
+pub struct MappedPlatform<'a> {
+    pub display: Display<'a>,
+    pub exit: ExitPort<'a>,
+    /// The table's timer interrupt code, unchanged by MMIO binding.
+    pub irq_timer: u32,
+}
+
+impl Soc {
+    /// Turn the machine's descriptors into the kernel's typed device consumers.
+    ///
+    /// Safe code cannot turn arbitrary addresses into device handles:
+    ///
+    /// ```compile_fail
+    /// use hal::{Region, RequestedPolicy, Soc};
+    ///
+    /// let device = Region {
+    ///     base: 0x1000,
+    ///     size: 0x1000,
+    ///     requested: RequestedPolicy::new(false, true, false),
+    /// };
+    /// let platform = Soc {
+    ///     console: device,
+    ///     display: device,
+    ///     timer: device,
+    ///     irq_timer: 7,
+    ///     exit: device,
+    /// };
+    /// platform.map();
+    /// ```
+    ///
+    /// # Safety
+    ///
+    /// Each region must be a live mapping of its declared device for the machine's lifetime and
+    /// valid for volatile access under the target's MMIO model. The display region must be at
+    /// least `Display::BYTES` long and word-aligned; the console and exit regions must each be at
+    /// least one byte long. No conflicting CPU-side access may occur while the returned consumers
+    /// exist. The console and exit regions must implement one-byte write ports at offset zero;
+    /// the display region must permit byte and aligned word writes throughout the text layer.
+    /// `requested` policy is retained as machine intent only: this function does not install or
+    /// imply hardware protection.
+    pub const unsafe fn map(&self) -> MappedPlatform<'static> {
+        let console =
+            unsafe { MmioWindow::<WriteOnly>::from_address(self.console.base, self.console.size) };
+        let display_window =
+            unsafe { MmioWindow::<WriteOnly>::from_address(self.display.base, self.display.size) };
+        let exit_window =
+            unsafe { MmioWindow::<WriteOnly>::from_address(self.exit.base, self.exit.size) };
+        let display = unsafe { Display::from_mmio(display_window, Some(console)) };
+        let exit = unsafe { ExitPort::from_mmio(exit_window) };
+        MappedPlatform {
+            display,
+            exit,
+            irq_timer: self.irq_timer,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[repr(align(4))]
+    struct TestScreen([u8; Display::BYTES as usize]);
+
+    static mut PIXELS: TestScreen = TestScreen([0; Display::BYTES as usize]);
+    static mut CONSOLE: [u8; 1] = [0];
+    static mut EXIT: [u8; 1] = [0];
+
+    #[test]
+    fn mapped_devices_use_the_bound_windows_and_keep_timer_irq() {
+        let (pixels, console, exit) = unsafe {
+            (
+                core::ptr::addr_of_mut!(PIXELS.0).cast::<u8>(),
+                core::ptr::addr_of_mut!(CONSOLE).cast::<u8>(),
+                core::ptr::addr_of_mut!(EXIT).cast::<u8>(),
+            )
+        };
+        let mut hal = Hal::new();
+        hal.region::<Console>(
+            console as usize,
+            1,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Screen>(
+            pixels as usize,
+            Display::BYTES as usize,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Timer>(0x4000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.irq::<Timer>(7);
+        hal.region::<Exit>(exit as usize, 1, RequestedPolicy::new(false, true, false));
+
+        {
+            // SAFETY: the three buffers stay live and exclusively accessed by the mapped
+            // platform until it is dropped; each models the corresponding device's write port.
+            let platform = unsafe { hal.seal().map() };
+            assert!(platform.display.console().is_some());
+            platform.display.console().unwrap().write(b'!');
+            platform.display.clear();
+            platform.display.print("T\n");
+            platform.exit.write(0x5a);
+            assert_eq!(platform.irq_timer, 7);
+        }
+
+        let (first_pixel, console_byte, exit_byte) = unsafe {
+            (
+                core::ptr::read_volatile(pixels),
+                core::ptr::read_volatile(console),
+                core::ptr::read_volatile(exit),
+            )
+        };
+        assert_ne!(first_pixel, 0);
+        assert_eq!(console_byte, b'\n');
+        assert_eq!(exit_byte, 0x5a);
+    }
+
     const COMPLETE: Hal = {
         let mut hal = Hal::new();
-        hal.region::<Console>(0x8000_0000);
-        hal.region::<Screen>(0x8000_2000);
-        hal.region::<Timer>(0x8004_0000);
+        hal.region::<Console>(
+            0x8000_0000,
+            0x1000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Screen>(
+            0x8000_2000,
+            0x2000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
         hal.irq::<Timer>(7);
-        hal.region::<Exit>(0x8000_1000);
+        hal.region::<Exit>(
+            0x8000_1000,
+            0x1000,
+            RequestedPolicy::new(false, true, false),
+        );
         hal
     };
 
@@ -179,11 +391,27 @@ mod tests {
         assert_eq!(
             platform,
             Soc {
-                console: 0x8000_0000,
-                display: 0x8000_2000,
-                timer: 0x8004_0000,
+                console: Region {
+                    base: 0x8000_0000,
+                    size: 0x1000,
+                    requested: RequestedPolicy::new(false, true, false),
+                },
+                display: Region {
+                    base: 0x8000_2000,
+                    size: 0x2000,
+                    requested: RequestedPolicy::new(false, true, false),
+                },
+                timer: Region {
+                    base: 0x8004_0000,
+                    size: 0x1000,
+                    requested: RequestedPolicy::new(true, true, false),
+                },
                 irq_timer: 7,
-                exit: 0x8000_1000
+                exit: Region {
+                    base: 0x8000_1000,
+                    size: 0x1000,
+                    requested: RequestedPolicy::new(false, true, false),
+                },
             }
         );
     }
@@ -191,21 +419,21 @@ mod tests {
     #[test]
     fn the_same_wiring_works_in_a_const() {
         const PLATFORM: Soc = COMPLETE.seal();
-        assert_eq!(PLATFORM.console, 0x8000_0000);
+        assert_eq!(PLATFORM.console.base, 0x8000_0000);
     }
 
     #[test]
     fn drivers_touch_only_their_own_slot() {
         let mut hal = Hal::new();
-        hal.region::<Timer>(0x2000);
+        hal.region::<Timer>(0x2000, 0x1000, RequestedPolicy::new(true, true, false));
         hal.irq::<Timer>(3);
-        hal.region::<Console>(0x1000);
-        hal.region::<Screen>(0x4000);
-        hal.region::<Exit>(0x3000);
+        hal.region::<Console>(0x1000, 0x1000, RequestedPolicy::new(false, true, false));
+        hal.region::<Screen>(0x4000, 0x2000, RequestedPolicy::new(false, true, false));
+        hal.region::<Exit>(0x3000, 0x1000, RequestedPolicy::new(false, true, false));
         let platform = hal.seal();
-        assert_eq!(platform.console, 0x1000);
-        assert_eq!(platform.display, 0x4000);
-        assert_eq!(platform.timer, 0x2000);
+        assert_eq!(platform.console.base, 0x1000);
+        assert_eq!(platform.display.base, 0x4000);
+        assert_eq!(platform.timer.base, 0x2000);
         assert_eq!(platform.irq_timer, 3);
     }
 
@@ -213,8 +441,12 @@ mod tests {
     #[should_panic(expected = "no console")]
     fn refuses_a_machine_without_a_console() {
         let mut hal = Hal::new();
-        hal.region::<Screen>(0x8000_2000);
-        hal.region::<Timer>(0x8004_0000);
+        hal.region::<Screen>(
+            0x8000_2000,
+            0x2000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
         hal.irq::<Timer>(7);
         hal.seal();
     }
@@ -223,10 +455,18 @@ mod tests {
     #[should_panic(expected = "no screen")]
     fn refuses_a_machine_without_a_screen() {
         let mut hal = Hal::new();
-        hal.region::<Console>(0x8000_0000);
-        hal.region::<Timer>(0x8004_0000);
+        hal.region::<Console>(
+            0x8000_0000,
+            0x1000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
         hal.irq::<Timer>(7);
-        hal.region::<Exit>(0x8000_1000);
+        hal.region::<Exit>(
+            0x8000_1000,
+            0x1000,
+            RequestedPolicy::new(false, true, false),
+        );
         hal.seal();
     }
 
@@ -234,9 +474,65 @@ mod tests {
     #[should_panic(expected = "no timer interrupt")]
     fn refuses_a_timer_without_an_interrupt() {
         let mut hal = Hal::new();
-        hal.region::<Console>(0x8000_0000);
-        hal.region::<Screen>(0x8000_2000);
-        hal.region::<Timer>(0x8004_0000);
+        hal.region::<Console>(
+            0x8000_0000,
+            0x1000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Screen>(
+            0x8000_2000,
+            0x2000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "the console's requested policy does not allow writes")]
+    fn refuses_a_console_whose_requested_policy_is_read_only() {
+        let mut hal = Hal::new();
+        hal.region::<Console>(
+            0x8000_0000,
+            0x1000,
+            RequestedPolicy::new(true, false, false),
+        );
+        hal.region::<Screen>(
+            0x8000_2000,
+            0x2000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.irq::<Timer>(7);
+        hal.region::<Exit>(
+            0x8000_1000,
+            0x1000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "the screen window is smaller than the text layer")]
+    fn refuses_a_screen_region_too_small_for_the_consumer() {
+        let mut hal = Hal::new();
+        hal.region::<Console>(
+            0x8000_0000,
+            0x1000,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Screen>(
+            0x8000_2000,
+            Display::BYTES as usize - 1,
+            RequestedPolicy::new(false, true, false),
+        );
+        hal.region::<Timer>(0x8004_0000, 0x1000, RequestedPolicy::new(true, true, false));
+        hal.irq::<Timer>(7);
+        hal.region::<Exit>(
+            0x8000_1000,
+            0x1000,
+            RequestedPolicy::new(false, true, false),
+        );
         hal.seal();
     }
 }

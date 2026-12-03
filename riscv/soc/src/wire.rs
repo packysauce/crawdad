@@ -13,10 +13,11 @@ use crate::cap::Capability;
 use crate::machine::{
     Console as ConsoleCap, Exit as ExitCap, Framebuffer as FramebufferCap, Timer as TimerCap,
 };
-use hal::{Console, Exit, Hal, Screen, Soc, Timer};
+use hal::{Console, Exit, Hal, RequestedPolicy, Screen, Soc, Timer};
 
-use crate::machine::{Board, Pocket};
+use crate::machine::{Board, Kind, Pocket};
 use crate::validate::str_eq;
+use crate::Region;
 
 /// Bind every region the kernel needs to the device that needs it.
 ///
@@ -31,23 +32,58 @@ pub const fn wire<M: Board>(hal: &mut Hal) {
     while i < M::REGIONS.len() {
         let region = M::REGIONS[i];
         if str_eq(region.capability.key, <ConsoleCap as Capability>::KEY) {
-            hal.region::<Console>(region.base.word());
-        } else if str_eq(region.capability.key, <FramebufferCap as Capability>::KEY) {
-            // The display draws a fixed layer, so a machine whose window cannot hold it is a
-            // machine whose kernel would write past the window — a build error, not a boot error.
             assert!(
-                region.size >= hal::Display::BYTES,
-                "the framebuffer window is smaller than the text layer"
+                matches!(region.kind, Kind::Mmio),
+                "the console is not an mmio region"
             );
-            hal.region::<Screen>(region.base.word());
+            hal.region::<Console>(
+                region.base.word() as usize,
+                region.size as usize,
+                requested_policy(region),
+            );
+        } else if str_eq(region.capability.key, <FramebufferCap as Capability>::KEY) {
+            assert!(
+                matches!(region.kind, Kind::Ram),
+                "the framebuffer is not a ram region"
+            );
+            hal.region::<Screen>(
+                region.base.word() as usize,
+                region.size as usize,
+                requested_policy(region),
+            );
         } else if str_eq(region.capability.key, <TimerCap as Capability>::KEY) {
-            hal.region::<Timer>(region.base.word());
+            assert!(
+                matches!(region.kind, Kind::Mmio),
+                "the timer is not an mmio region"
+            );
+            hal.region::<Timer>(
+                region.base.word() as usize,
+                region.size as usize,
+                requested_policy(region),
+            );
             hal.irq::<Timer>(irq_code::<M>("timer"));
         } else if str_eq(region.capability.key, <ExitCap as Capability>::KEY) {
-            hal.region::<Exit>(region.base.word());
+            assert!(
+                matches!(region.kind, Kind::Mmio),
+                "the exit device is not an mmio region"
+            );
+            hal.region::<Exit>(
+                region.base.word() as usize,
+                region.size as usize,
+                requested_policy(region),
+            );
         }
         i += 1;
     }
+}
+
+/// Copy machine policy as policy data; it does not create MMIO access permissions.
+const fn requested_policy(region: Region) -> RequestedPolicy {
+    let rights = match region.rights {
+        Some(rights) => rights,
+        None => panic!("a kernel-bound region has no requested rights"),
+    };
+    RequestedPolicy::new(rights.read, rights.write, rights.execute)
 }
 
 /// Code of the interrupt called `name`.
@@ -89,11 +125,27 @@ mod tests {
         assert_eq!(
             READY,
             Soc {
-                console: 0x8000_0000,
-                display: 0x0000_2000,
-                timer: 0x8004_0000,
+                console: hal::Region {
+                    base: 0x8000_0000,
+                    size: 0x1000,
+                    requested: RequestedPolicy::new(false, true, false),
+                },
+                display: hal::Region {
+                    base: 0x0000_2000,
+                    size: 0x2000,
+                    requested: RequestedPolicy::new(false, true, false),
+                },
+                timer: hal::Region {
+                    base: 0x8004_0000,
+                    size: 0x1000,
+                    requested: RequestedPolicy::new(true, true, false),
+                },
                 irq_timer: 7,
-                exit: 0x8000_1000
+                exit: hal::Region {
+                    base: 0x8000_1000,
+                    size: 0x1000,
+                    requested: RequestedPolicy::new(false, true, false),
+                }
             }
         );
     }
@@ -114,10 +166,26 @@ mod tests {
         const DOC: &'static str = "";
         const TABLE: crate::cap::Table = crate::cap::Table::new();
         const REGIONS: &'static [Region] = &[
-            region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
-            region("framebuffer").at(0x8000).size(0x2000).kind(Kind::Ram),
-            region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
-            region("exit").at(0x3000).size(0x1000).kind(Kind::Mmio),
+            region("console")
+                .at(0x1000)
+                .size(0x1000)
+                .kind(Kind::Mmio)
+                .rights(crate::Rights::new(false, true, false)),
+            region("framebuffer")
+                .at(0x8000)
+                .size(0x2000)
+                .kind(Kind::Ram)
+                .rights(crate::Rights::new(false, true, false)),
+            region("timer")
+                .at(0x2000)
+                .size(0x1000)
+                .kind(Kind::Mmio)
+                .rights(crate::Rights::new(true, true, false)),
+            region("exit")
+                .at(0x3000)
+                .size(0x1000)
+                .kind(Kind::Mmio)
+                .rights(crate::Rights::new(false, true, false)),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
@@ -127,16 +195,12 @@ mod tests {
     fn another_machine_wires_the_same_way() {
         let mut hal = Hal::new();
         wire::<Tiny>(&mut hal);
-        assert_eq!(
-            hal.seal(),
-            Soc {
-                console: 0x1000,
-                display: 0x8000,
-                timer: 0x2000,
-                irq_timer: 2,
-                exit: 0x3000
-            }
-        );
+        let platform = hal.seal();
+        assert_eq!(platform.console.base, 0x1000);
+        assert_eq!(platform.display.base, 0x8000);
+        assert_eq!(platform.timer.base, 0x2000);
+        assert_eq!(platform.irq_timer, 2);
+        assert_eq!(platform.exit.base, 0x3000);
     }
 
     /// ...and a device the wiring has never heard of does not.
@@ -155,15 +219,32 @@ mod tests {
         const DOC: &'static str = "";
         const TABLE: crate::cap::Table = crate::cap::Table::new();
         const REGIONS: &'static [Region] = &[
-            region("console").at(0x1000).size(0x1000).kind(Kind::Mmio),
-            region("framebuffer").at(0x8000).size(0x2000).kind(Kind::Ram),
-            region("timer").at(0x2000).size(0x1000).kind(Kind::Mmio),
+            region("console")
+                .at(0x1000)
+                .size(0x1000)
+                .kind(Kind::Mmio)
+                .rights(crate::Rights::new(false, true, false)),
+            region("framebuffer")
+                .at(0x8000)
+                .size(0x2000)
+                .kind(Kind::Ram)
+                .rights(crate::Rights::new(false, true, false)),
+            region("timer")
+                .at(0x2000)
+                .size(0x1000)
+                .kind(Kind::Mmio)
+                .rights(crate::Rights::new(true, true, false)),
             region("mailbox")
                 .at(0x3000)
                 .size(0x1000)
                 .kind(Kind::Mmio)
+                .rights(crate::Rights::new(true, true, false))
                 .device("mailbox::mailbox"),
-            region("exit").at(0x4000).size(0x1000).kind(Kind::Mmio),
+            region("exit")
+                .at(0x4000)
+                .size(0x1000)
+                .kind(Kind::Mmio)
+                .rights(crate::Rights::new(false, true, false)),
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
