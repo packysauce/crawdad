@@ -119,7 +119,7 @@ pub entity bus(
     // No device answers for memory1 yet: the decode still claims the range,
     // so an access there waits rather than landing somewhere else.
     let ready: bool = (d.memory0 && memory0_out.ready) || (d.framebuffer0 && framebuffer0_out.ready) || (d.console0 && console0_out.ready) || (d.timer0 && timer0_out.ready) || (d.exit0 && exit0_out.ready) || (d.mailbox0 && mailbox0_out.ready);
-    let irq: bool = (d.memory0 && memory0_out.irq) || (d.framebuffer0 && framebuffer0_out.irq) || (d.console0 && console0_out.irq) || (d.timer0 && timer0_out.irq) || (d.exit0 && exit0_out.irq) || (d.mailbox0 && mailbox0_out.irq);
+    let irq: bool = memory0_out.irq || framebuffer0_out.irq || console0_out.irq || timer0_out.irq || exit0_out.irq || mailbox0_out.irq;
     let tx: Option<uint<8>> = if d.memory0 { memory0_out.tx } else if d.framebuffer0 { framebuffer0_out.tx } else if d.console0 { console0_out.tx } else if d.timer0 { timer0_out.tx } else if d.exit0 { exit0_out.tx } else if d.mailbox0 { mailbox0_out.tx } else { None };
     let halt: Option<uint<8>> = if d.memory0 { memory0_out.halt } else if d.framebuffer0 { framebuffer0_out.halt } else if d.console0 { console0_out.halt } else if d.timer0 { timer0_out.halt } else if d.exit0 { exit0_out.halt } else if d.mailbox0 { mailbox0_out.halt } else { None };
     let rdata: uint<32> = if d.memory0 { memory0_out.rdata } else if d.framebuffer0 { framebuffer0_out.rdata } else if d.console0 { console0_out.rdata } else if d.timer0 { timer0_out.rdata } else if d.exit0 { exit0_out.rdata } else if d.mailbox0 { mailbox0_out.rdata } else { 0 };

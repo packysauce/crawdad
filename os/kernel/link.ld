@@ -4,7 +4,7 @@ ENTRY(_start)
 SECTIONS
 {
     . = 0x00000000;
-    .text : { *(.text.entry) *(.text .text.*) }
+    .text : { *(.text.entry) . = ALIGN(4); *(.text.trap) *(.text .text.*) }
     .rodata : { *(.rodata .rodata.*) }
     .data : { *(.data .data.*) }
     /* The kernel zeroes this range itself: an image ends at its last non-zero byte, so nothing
