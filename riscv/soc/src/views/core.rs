@@ -7,7 +7,7 @@
 
 use std::fmt::Write as _;
 
-use isa::{AluImm, Branch, Csr, CsrOp, Instr, Load, Offset, Simm, Store, Xreg};
+use isa::{Alu, AluImm, AluOp, Auipc, Beq, Bne, Csr, Csrrs, Csrrsi, Csrrw, Ecall, Instr, Jal, Jalr, Load, Mret, Offset, Op, Simm, Store, Xreg};
 
 use super::exec::simulate_with;
 
@@ -17,23 +17,14 @@ pub const DATA: u32 = 0x400;
 /// Sixteen instructions, one for each thing that can go wrong: a store at each width, a load at
 /// each width and signedness, and a lane that is not zero.
 fn memory_program() -> Vec<Instr> {
-    let addi = |rd: u8, imm: i32| Instr::AluImm {
-        k: AluImm::Add,
-        rd: Xreg::new(rd),
-        rs1: Xreg::ZERO,
-        imm: Simm(imm),
+    let addi = |rd: u8, imm: i32| {
+        Instr::of(Op::AluImm(AluImm::Add), Xreg::new(rd), Xreg::ZERO, Xreg::ZERO, imm)
     };
-    let store = |k: Store, base: u8, src: u8, offset: i32| Instr::Store {
-        k,
-        base: Xreg::new(base),
-        src: Xreg::new(src),
-        offset: Simm(offset),
+    let store = |k: Store, base: u8, src: u8, offset: i32| {
+        Instr::of(Op::Store(k), Xreg::ZERO, Xreg::new(base), Xreg::new(src), offset)
     };
-    let load = |k: Load, rd: u8, base: u8, offset: i32| Instr::Load {
-        k,
-        rd: Xreg::new(rd),
-        base: Xreg::new(base),
-        offset: Simm(offset),
+    let load = |k: Load, rd: u8, base: u8, offset: i32| {
+        Instr::of(Op::Load(k), Xreg::new(rd), Xreg::new(base), Xreg::ZERO, offset)
     };
     vec![
         addi(1, DATA as i32),      // x1 = the base
@@ -62,71 +53,34 @@ fn memory_program() -> Vec<Instr> {
 /// and the control-flow half proves the pc is data.
 pub fn program() -> Vec<Instr> {
     let mut instrs = memory_program();
-    let addi = |rd: u8, imm: i32| Instr::AluImm {
-        k: AluImm::Add,
-        rd: Xreg::new(rd),
-        rs1: Xreg::ZERO,
-        imm: Simm(imm),
-    };
+    let addi = |rd: u8, imm: i32| Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(rd), a: Xreg::ZERO, b: Simm(imm) });
 
     // x13 counts down from three; x14 accumulates five each time round; then a taken branch,
     // a skipped instruction, a `jal` that skips one more and links into x16.
     instrs.push(addi(13, 3));
     instrs.push(addi(14, 0));
     let body = instrs.len();
-    instrs.push(Instr::AluImm {
-        k: AluImm::Add,
-        rd: Xreg::new(14),
-        rs1: Xreg::new(14),
-        imm: Simm(5),
-    });
-    instrs.push(Instr::AluImm {
-        k: AluImm::Add,
-        rd: Xreg::new(13),
-        rs1: Xreg::new(13),
-        imm: Simm(-1),
-    });
+    instrs.push(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(14), a: Xreg::new(14), b: Simm(5) }));
+    instrs.push(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(13), a: Xreg::new(13), b: Simm(-1) }));
     let here = instrs.len();
-    instrs.push(Instr::Branch {
-        k: Branch::Ne,
-        rs1: Xreg::new(13),
-        rs2: Xreg::ZERO,
-        target: Offset(((body as i32) - (here as i32)) * 4),
-    });
+    instrs.push(Instr::Bne(Bne { rs1: Xreg::new(13), rs2: Xreg::ZERO, target: Offset(((body as i32) - (here as i32)) * 4) }));
     let here = instrs.len();
-    instrs.push(Instr::Branch {
-        k: Branch::Eq,
-        rs1: Xreg::ZERO,
-        rs2: Xreg::ZERO,
-        target: Offset(((here as i32 + 2) - here as i32) * 4),
-    });
+    instrs.push(Instr::Beq(Beq { rs1: Xreg::ZERO, rs2: Xreg::ZERO, target: Offset(((here as i32 + 2) - here as i32) * 4) }));
     instrs.push(addi(15, 99)); // skipped by the branch above
-    instrs.push(Instr::Jump {
-        rd: Xreg::new(16),
-        target: Offset(8),
-    });
+    instrs.push(Instr::Jal(Jal { rd: Xreg::new(16), target: Offset(8) }));
     instrs.push(addi(17, 99)); // skipped by the jump
 
     instrs.push(addi(18, 42));
 
     // `auipc` then `jalr`: the second way to reach an address, and the one that depends on the
     // program counter being readable as a value.
-    instrs.push(Instr::Upper {
-        k: isa::Upper::Auipc,
-        rd: Xreg::new(20),
-        imm: isa::UImm(0),
-    });
-    instrs.push(Instr::AluImm {
-        k: AluImm::Add,
-        rd: Xreg::new(20),
-        rs1: Xreg::new(20),
-        imm: Simm(12),
-    });
-    instrs.push(Instr::Jalr {
+    instrs.push(Instr::Auipc(Auipc { rd: Xreg::new(20), imm: isa::UImm(0) }));
+    instrs.push(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(20), a: Xreg::new(20), b: Simm(12) }));
+    instrs.push(Instr::Jalr(Jalr {
         rd: Xreg::new(21),
-        base: Xreg::new(20),
-        offset: Simm(0),
-    });
+        rs1: Xreg::new(20),
+        imm: Simm(0),
+    }));
     instrs.push(addi(23, 7));
 
     // And a trap: a handler, a call that lands in it, and a return past the call.
@@ -136,85 +90,55 @@ pub fn program() -> Vec<Instr> {
     // handler also disarms the timer, because the interrupt below is a level and a returning
     // handler that left it armed would be taken again immediately.
     let over = instrs.len();
-    instrs.push(Instr::Jump {
-        rd: Xreg::ZERO,
-        target: Offset(0),
-    });
+    instrs.push(Instr::Jal(Jal { rd: Xreg::ZERO, target: Offset(0) }));
     let handler = instrs.len();
     instrs.push(addi(28, 9)); // the handler ran
     // Branch on the cause: an `ecall` is stepped over, an interrupt is not. That is what a real
     // handler does, and it is also what makes the test independent of *which* instruction the
     // pending interrupt happens to land on — an interrupt may be taken before or after any
     // instruction, and both are legal.
-    instrs.push(Instr::Csr {
-        k: CsrOp::Rs,
+    instrs.push(Instr::Csrrs(Csrrs {
         rd: Xreg::new(30),
         csr: Csr::Mcause,
-        src: Xreg::ZERO,
-    });
+        rs1: Xreg::ZERO,
+    }));
     instrs.push(addi(5, 11)); // the `ecall` cause
-    instrs.push(Instr::Branch {
-        k: Branch::Ne,
-        rs1: Xreg::new(30),
-        rs2: Xreg::new(5),
-        target: Offset(16),
-    });
-    instrs.push(Instr::Csr {
-        k: CsrOp::Rs,
+    instrs.push(Instr::Bne(Bne { rs1: Xreg::new(30), rs2: Xreg::new(5), target: Offset(16) }));
+    instrs.push(Instr::Csrrs(Csrrs {
         rd: Xreg::new(29),
         csr: Csr::Mepc,
-        src: Xreg::ZERO,
-    });
-    instrs.push(Instr::AluImm {
-        k: AluImm::Add,
-        rd: Xreg::new(29),
-        rs1: Xreg::new(29),
-        imm: Simm(4),
-    });
-    instrs.push(Instr::Csr {
-        k: CsrOp::Rw,
+        rs1: Xreg::ZERO,
+    }));
+    instrs.push(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(29), a: Xreg::new(29), b: Simm(4) }));
+    instrs.push(Instr::Csrrw(Csrrw {
         rd: Xreg::ZERO,
         csr: Csr::Mepc,
-        src: Xreg::new(29),
-    });
+        rs1: Xreg::new(29),
+    }));
     // Both paths: disarm the timer, because the level the bench holds is taken again the moment
     // `mret` restores the enable.
-    instrs.push(Instr::Csr {
-        k: CsrOp::Rw,
+    instrs.push(Instr::Csrrw(Csrrw {
         rd: Xreg::ZERO,
         csr: Csr::Mie,
-        src: Xreg::ZERO,
-    });
-    instrs.push(Instr::Mret);
+        rs1: Xreg::ZERO,
+    }));
+    instrs.push(Instr::Mret(Mret));
     let main = instrs.len();
-    instrs[over] = Instr::Jump {
-        rd: Xreg::ZERO,
-        target: Offset(((main - over) as i32) * 4),
-    };
+    instrs[over] = Instr::Jal(Jal { rd: Xreg::ZERO, target: Offset(((main - over) as i32) * 4) });
 
     // The main path: point `mtvec` back at the handler, call the environment, and prove the
     // instruction after the call ran.
-    instrs.push(Instr::Upper {
-        k: isa::Upper::Auipc,
-        rd: Xreg::new(24),
-        imm: isa::UImm(0),
-    });
+    instrs.push(Instr::Auipc(Auipc { rd: Xreg::new(24), imm: isa::UImm(0) }));
     // `auipc` names the instruction *after* itself, so the offset is measured from `main`, not
     // from this instruction.
-    instrs.push(Instr::AluImm {
-        k: AluImm::Add,
-        rd: Xreg::new(24),
-        rs1: Xreg::new(24),
-        imm: Simm(((handler as i32) - (main as i32)) * 4),
-    });
-    instrs.push(Instr::Csr {
-        k: CsrOp::Rw,
+    instrs.push(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(24), a: Xreg::new(24), b: Simm(((handler as i32) - (main as i32)) * 4) }));
+    instrs.push(Instr::Csrrw(Csrrw {
         rd: Xreg::ZERO,
         csr: Csr::Mtvec,
-        src: Xreg::new(24),
-    });
+        rs1: Xreg::new(24),
+    }));
     instrs.push(addi(25, 1));
-    instrs.push(Instr::Ecall);
+    instrs.push(Instr::Ecall(Ecall));
     instrs.push(addi(26, 5));
     instrs.push(addi(27, 6));
 
@@ -224,18 +148,16 @@ pub fn program() -> Vec<Instr> {
     // `csrrsi` takes a five-bit immediate, and the timer is bit seven of `mie`: a register is
     // the only way to set it.
     instrs.push(addi(1, 0x80));
-    instrs.push(Instr::Csr {
-        k: CsrOp::Rw,
+    instrs.push(Instr::Csrrw(Csrrw {
         rd: Xreg::ZERO,
         csr: Csr::Mie,
-        src: Xreg::new(1),
-    });
-    instrs.push(Instr::CsrImm {
-        k: CsrOp::Rsi,
+        rs1: Xreg::new(1),
+    }));
+    instrs.push(Instr::Csrrsi(Csrrsi {
         rd: Xreg::ZERO,
         csr: Csr::Mstatus,
         zimm: 0x8,
-    });
+    }));
     instrs.push(addi(0, 0)); // the instruction the interrupt lands on, and skips
     instrs.push(addi(31, 7));
     instrs
@@ -314,36 +236,28 @@ mod tests {
         assert!(program.len() >= 26);
         let loads = program
             .iter()
-            .filter(|i| matches!(i, Instr::Load { .. }))
+            .filter(|i| matches!(i.op(), Op::Load(_)))
             .count();
         let stores = program
             .iter()
-            .filter(|i| matches!(i, Instr::Store { .. }))
+            .filter(|i| matches!(i.op(), Op::Store(_)))
             .count();
         assert_eq!(loads, 8, "every width, both signednesses, and two words");
         assert_eq!(stores, 4, "b twice, h and w");
-        assert!(program.iter().any(|i| matches!(
-            i,
-            Instr::Load {
-                offset: Simm(4) | Simm(5) | Simm(8),
-                ..
-            }
-        )));
+        assert!(program.iter().any(|i| matches!(i.op(), Op::Load(_))
+            && matches!(i.operands().imm, 4 | 5 | 8)));
         // Every way the pc can move: a taken branch, a jump with a link, and an indirect jump.
         assert!(program
             .iter()
-            .any(|i| matches!(i, Instr::Branch { k: Branch::Eq, .. })));
+            .any(|i| matches!(i, Instr::Beq(Beq { .. }))));
         assert!(program
             .iter()
-            .any(|i| matches!(i, Instr::Branch { k: Branch::Ne, .. })));
-        assert!(program.iter().any(|i| matches!(i, Instr::Jump { .. })));
-        assert!(program.iter().any(|i| matches!(i, Instr::Jalr { .. })));
+            .any(|i| matches!(i, Instr::Bne(Bne { .. }))));
+        assert!(program.iter().any(|i| matches!(i, Instr::Jal(Jal { .. }))));
+        assert!(program.iter().any(|i| matches!(i, Instr::Jalr(Jalr { .. }))));
         assert!(program.iter().any(|i| matches!(
             i,
-            Instr::Upper {
-                k: isa::Upper::Auipc,
-                ..
-            }
+            Instr::Auipc(Auipc { .. })
         )));
     }
 

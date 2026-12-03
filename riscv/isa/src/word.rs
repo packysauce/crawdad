@@ -27,7 +27,7 @@
 
 use core::ops::{Add, BitAnd, BitOr, BitXor, Not, Shl, Shr, Sub};
 
-use crate::Mul;
+use crate::MulDiv;
 
 /// The graph half is a build tool, not a kernel type: it needs `alloc` for its arena, so it is
 /// behind `std` exactly as `rom.rs`'s text path is. A kernel that links this crate for its
@@ -198,7 +198,7 @@ impl<const BITS: u32> Val<BITS> {
     /// divide and no wide-multiply node, so `Sym` must not be able to claim it can compute one.
     /// The boundary between what can be rendered and what only the simulator can do is drawn by
     /// which type the method sits on.
-    pub fn mul(k: Mul, a: Self, b: Self) -> Self {
+    pub fn mul(k: MulDiv, a: Self, b: Self) -> Self {
         let (ua, ub) = (a.0, b.0);
         let (sa, sb) = (a.signed(), b.signed());
         // The most negative number at this width, and the low half read as thirty-two-bit
@@ -211,27 +211,27 @@ impl<const BITS: u32> Val<BITS> {
         let (wa, wb) = (ua as u32, ub as u32);
         let widen = |v: u64| <Self as Word>::widen(Val(v));
         match k {
-            Mul::Mul => Val(ua.wrapping_mul(ub) & Self::mask()),
-            Mul::Mulh => a.from_signed(((sa as i128 * sb as i128) >> BITS) as i64),
-            Mul::Mulhsu => a.from_signed(((sa as i128 * ub as i128) >> BITS) as i64),
-            Mul::Mulhu => Val((((ua as u128 * ub as u128) >> BITS) as u64) & Self::mask()),
+            MulDiv::Mul => Val(ua.wrapping_mul(ub) & Self::mask()),
+            MulDiv::Mulh => a.from_signed(((sa as i128 * sb as i128) >> BITS) as i64),
+            MulDiv::Mulhsu => a.from_signed(((sa as i128 * ub as i128) >> BITS) as i64),
+            MulDiv::Mulhu => Val((((ua as u128 * ub as u128) >> BITS) as u64) & Self::mask()),
             // Division is total: dividing by zero has a defined answer and signed overflow does
             // not trap. Those two rules written once is how a simulator gets them right.
-            Mul::Div => a.from_signed(match (sa, sb) {
+            MulDiv::Div => a.from_signed(match (sa, sb) {
                 (_, 0) => -1,
                 (x, -1) if x == min => min,
                 (x, y) => x / y,
             }),
-            Mul::Divu => Val(if ub == 0 { Self::mask() } else { ua / ub }),
-            Mul::Rem => a.from_signed(match (sa, sb) {
+            MulDiv::Divu => Val(if ub == 0 { Self::mask() } else { ua / ub }),
+            MulDiv::Rem => a.from_signed(match (sa, sb) {
                 (x, 0) => x,
                 (x, -1) if x == min => 0,
                 (x, y) => x % y,
             }),
-            Mul::Remu => Val(if ub == 0 { ua } else { ua % ub }),
+            MulDiv::Remu => Val(if ub == 0 { ua } else { ua % ub }),
             // The word forms: thirty-two bits of arithmetic, sign-extended back.
-            Mul::Mulw => widen(ua.wrapping_mul(ub) & 0xffff_ffff),
-            Mul::Divw => {
+            MulDiv::Mulw => widen(ua.wrapping_mul(ub) & 0xffff_ffff),
+            MulDiv::Divw => {
                 let (x, y) = (wa as i32 as i64, wb as i32 as i64);
                 let q = match (x, y) {
                     (_, 0) => -1,
@@ -240,8 +240,8 @@ impl<const BITS: u32> Val<BITS> {
                 };
                 widen(q as u32 as u64)
             }
-            Mul::Divuw => widen(if wb == 0 { u32::MAX } else { wa / wb } as u64),
-            Mul::Remw => {
+            MulDiv::Divuw => widen(if wb == 0 { u32::MAX } else { wa / wb } as u64),
+            MulDiv::Remw => {
                 let (x, y) = (wa as i32 as i64, wb as i32 as i64);
                 let r = match (x, y) {
                     (x, 0) => x,
@@ -250,7 +250,7 @@ impl<const BITS: u32> Val<BITS> {
                 };
                 widen(r as u32 as u64)
             }
-            Mul::Remuw => widen(if wb == 0 { wa } else { wa % wb } as u64),
+            MulDiv::Remuw => widen(if wb == 0 { wa } else { wa % wb } as u64),
         }
     }
 }

@@ -1,0 +1,584 @@
+//! The instruction layer, generated from the RISC-V unified database.
+//!
+//! `spec/fetch.sh` downloads the database's instruction definitions (`spec/udb/`, pinned to a
+//! commit, ignored by git); this reads them and emits the trait, the `Instr` enum, the decoder, the
+//! encoder, the disassembly, the mnemonic table and the dispatch. Transcribing those bits by hand
+//! is a place a wrong instruction hides until a vector happens to cover it.
+//!
+//! The database supplies what no encoding file does: each instruction's `long_name`, its
+//! `description`, and its `assembly` spelling — which is what the generated documentation says.
+//!
+//! What stays hand-written here is the *grouping*: which opcode class an instruction belongs to,
+//! which extension trait it joins, and the family tag the Spade views read. Adding an extension is
+//! a `Group` and its mnemonics in `FAMILIES`.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::PathBuf;
+
+#[path = "build/inst.rs"]
+mod inst;
+
+/// One line of an extension file, as the decoder wants it.
+struct Spec {
+    name: String,
+    opcode: u32,
+    funct3: Option<u32>,
+    /// The five bits an atomic splits on, without the `aq`/`rl` flags above them: this core does
+    /// not reorder memory, and a program may set them.
+    funct5: Option<u32>,
+    funct7: Option<u32>,
+    /// Bits `31..20`, for the privileged instructions told apart by the whole field.
+    imm12: Option<u32>,
+    bits: u32,
+    mask: u32,
+    /// The operand tokens, in the order the assembly names them: `rd`, `rs1`, `imm`.
+    operands: Vec<String>,
+    /// The database's one-line name: "Add immediate".
+    long_name: String,
+    /// Its prose, cut to the first sentence, for a hover.
+    summary: String,
+    /// True where the database requires a sixty-four-bit machine (`xlen: 64`).
+    wide: bool,
+}
+
+/// One opcode class: what the table says it is, and which files contribute its rows.
+struct Group {
+    name: &'static str,
+    opcode: u32,
+    format: &'static str,
+    /// The word the class is decoded at. A shift's `funct7` ends where the shift amount begins,
+    /// so a thirty-two-bit class masks one bit more than the same row in a sixty-four-bit file.
+    xlen: u32,
+    sources: &'static [&'static str],
+}
+
+// region: groups
+/// The classes. A row is any instruction in a source file whose opcode is this group's, so a
+/// class is never a list of mnemonics that can fall out of step with the file.
+const GROUPS: &[Group] = &[
+    Group { name: "CLASS_LUI", opcode: 0b0110111, format: "U", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_AUIPC", opcode: 0b0010111, format: "U", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_JAL", opcode: 0b1101111, format: "J", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_JALR", opcode: 0b1100111, format: "I", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_BRANCH", opcode: 0b1100011, format: "B", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_LOAD32", opcode: 0b0000011, format: "I", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_LOAD64", opcode: 0b0000011, format: "I", xlen: 64, sources: &["I"] },
+    Group { name: "CLASS_STORE32", opcode: 0b0100011, format: "S", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_STORE64", opcode: 0b0100011, format: "S", xlen: 64, sources: &["I"] },
+    Group { name: "CLASS_ALU_IMM", opcode: 0b0010011, format: "I", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_ALU_IMM_W", opcode: 0b0011011, format: "I", xlen: 64, sources: &["I"] },
+    Group { name: "CLASS_ALU", opcode: 0b0110011, format: "R", xlen: 32, sources: &["I", "M"] },
+    Group { name: "CLASS_ALU_W", opcode: 0b0111011, format: "R", xlen: 64, sources: &["I", "M"] },
+    Group { name: "CLASS_AMO32", opcode: 0b0101111, format: "R", xlen: 32, sources: &["Zalrsc", "Zaamo"] },
+    Group { name: "CLASS_AMO64", opcode: 0b0101111, format: "R", xlen: 64, sources: &["Zalrsc", "Zaamo"] },
+    Group { name: "CLASS_FENCE", opcode: 0b0001111, format: "I", xlen: 32, sources: &["I"] },
+    Group { name: "CLASS_SYSTEM", opcode: 0b1110011, format: "I", xlen: 32, sources: &["I", "Zicsr"] },
+];
+// endregion: groups
+
+/// `RV32IM`, in decode order: the same order the hand-written table had.
+const RV32IM: &[&str] = &[
+    "CLASS_LUI",
+    "CLASS_AUIPC",
+    "CLASS_JAL",
+    "CLASS_JALR",
+    "CLASS_BRANCH",
+    "CLASS_LOAD32",
+    "CLASS_STORE32",
+    "CLASS_ALU_IMM",
+    "CLASS_ALU",
+    "CLASS_AMO32",
+    "CLASS_FENCE",
+    "CLASS_SYSTEM",
+];
+
+/// `RV64IM`: the same machine at sixty-four bits, with the classes that differ replaced.
+const RV64IM: &[&str] = &[
+    "CLASS_LUI",
+    "CLASS_AUIPC",
+    "CLASS_JAL",
+    "CLASS_JALR",
+    "CLASS_BRANCH",
+    "CLASS_LOAD64",
+    "CLASS_STORE64",
+    "CLASS_ALU_IMM",
+    "CLASS_ALU_IMM_W",
+    "CLASS_ALU",
+    "CLASS_ALU_W",
+    "CLASS_AMO32",
+    "CLASS_AMO64",
+    "CLASS_FENCE",
+    "CLASS_SYSTEM",
+];
+
+/// Instructions the spec names that this machine deliberately does not implement.
+///
+/// A row here is a decision, not a gap: remove one and the build fails until an `Op` exists for it.
+const ABSENT: &[(&str, &str)] = &[("wfi", "the core has no wait-for-interrupt state")];
+
+
+// region: families
+/// One instruction family: the members, and the mnemonic the specification gives each.
+///
+/// This is the one list that is ours rather than the spec's. What an instruction *means* is a
+/// Rust variant; which bits encode it is `riscv-opcodes`. Everything else here is derived from
+/// this list: the enums in the generated file, the decoder rows, and the `FromStr` that reads a
+/// mnemonic back.
+struct Family {
+    name: &'static str,
+    doc: &'static str,
+    members: &'static [(&'static str, &'static str)],
+}
+
+const FAMILIES: &[Family] = &[
+    Family {
+        name: "Upper",
+        doc: "`lui`, `auipc`: the U format, the immediate in the top twenty bits.",
+        members: &[("Lui", "lui"), ("Auipc", "auipc")],
+    },
+    Family {
+        name: "Jump",
+        doc: "`jal`, `jalr`: the two ways to write the program counter.",
+        members: &[("Jal", "jal"), ("Jalr", "jalr")],
+    },
+    Family {
+        name: "Branch",
+        doc: "The six conditional branches.",
+        members: &[("Eq", "beq"), ("Ne", "bne"), ("Lt", "blt"), ("Ge", "bge"), ("Ltu", "bltu"), ("Geu", "bgeu")],
+    },
+    Family {
+        name: "Load",
+        doc: "The integer loads.",
+        members: &[("B", "lb"), ("H", "lh"), ("W", "lw"), ("Bu", "lbu"), ("Hu", "lhu"), ("D", "ld"), ("Wu", "lwu")],
+    },
+    Family {
+        name: "Store",
+        doc: "The integer stores.",
+        members: &[("B", "sb"), ("H", "sh"), ("W", "sw"), ("D", "sd")],
+    },
+    Family {
+        name: "AluImm",
+        doc: "Register-immediate arithmetic.",
+        members: &[("Add", "addi"), ("Slt", "slti"), ("Sltu", "sltiu"), ("Xor", "xori"), ("Or", "ori"), ("And", "andi"), ("Addw", "addiw")],
+    },
+    Family {
+        name: "Shift",
+        doc: "The register-immediate shifts, whose immediate is an amount rather than a value.",
+        members: &[("Sll", "slli"), ("Srl", "srli"), ("Sra", "srai"), ("Sllw", "slliw"), ("Srlw", "srliw"), ("Sraw", "sraiw")],
+    },
+    Family {
+        name: "Alu",
+        doc: "Register-register arithmetic, including the shifts.",
+        members: &[("Add", "add"), ("Sub", "sub"), ("Sll", "sll"), ("Slt", "slt"), ("Sltu", "sltu"), ("Xor", "xor"), ("Srl", "srl"), ("Sra", "sra"), ("Or", "or"), ("And", "and"), ("Addw", "addw"), ("Subw", "subw"), ("Sllw", "sllw"), ("Srlw", "srlw"), ("Sraw", "sraw")],
+    },
+    Family {
+        name: "MulDiv",
+        doc: "The M extension: multiply and divide.",
+        members: &[("Mul", "mul"), ("Mulh", "mulh"), ("Mulhsu", "mulhsu"), ("Mulhu", "mulhu"), ("Div", "div"), ("Divu", "divu"), ("Rem", "rem"), ("Remu", "remu"), ("Mulw", "mulw"), ("Divw", "divw"), ("Divuw", "divuw"), ("Remw", "remw"), ("Remuw", "remuw")],
+    },
+    Family {
+        name: "Amo",
+        doc: "The A extension: load-reserved, store-conditional, and the atomics.",
+        members: &[("Lr", "lr.w"), ("Sc", "sc.w"), ("Swap", "amoswap.w"), ("Add", "amoadd.w"), ("Xor", "amoxor.w"), ("And", "amoand.w"), ("Or", "amoor.w"), ("Min", "amomin.w"), ("Max", "amomax.w"), ("Minu", "amominu.w"), ("Maxu", "amomaxu.w"), ("LrD", "lr.d"), ("ScD", "sc.d"), ("SwapD", "amoswap.d"), ("AddD", "amoadd.d"), ("XorD", "amoxor.d"), ("AndD", "amoand.d"), ("OrD", "amoor.d"), ("MinD", "amomin.d"), ("MaxD", "amomax.d"), ("MinuD", "amominu.d"), ("MaxuD", "amomaxu.d")],
+    },
+    Family {
+        name: "CsrOp",
+        doc: "The six CSR instructions.",
+        members: &[("Rw", "csrrw"), ("Rs", "csrrs"), ("Rc", "csrrc"), ("Rwi", "csrrwi"), ("Rsi", "csrrsi"), ("Rci", "csrrci")],
+    },
+    Family {
+        name: "Misc",
+        doc: "A hint, the two environment calls, and the return from a trap.",
+        members: &[("Fence", "fence"), ("Ecall", "ecall"), ("Ebreak", "ebreak"), ("Mret", "mret")],
+    },
+];
+// endregion: families
+
+fn main() {
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("a manifest directory"));
+    let spec_dir = manifest.join("spec");
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("an output directory"));
+
+    let udb = spec_dir.join("udb");
+    if !udb.is_dir() {
+        panic!(
+            "{}: the instruction database is not here\n\
+             run `make spec` (or `riscv/isa/spec/fetch.sh`) to download it",
+            udb.display()
+        );
+    }
+    println!("cargo:rerun-if-changed=spec/udb");
+
+    // Every instruction definition, keyed by the directory the database files it in.
+    let mut sources: BTreeMap<&str, Vec<Spec>> = BTreeMap::new();
+    for group in GROUPS {
+        for source in group.sources {
+            if sources.contains_key(source) {
+                continue;
+            }
+            let directory = udb.join(source);
+            let mut rows = Vec::new();
+            for entry in fs::read_dir(&directory)
+                .unwrap_or_else(|e| panic!("{}: {e}", directory.display()))
+            {
+                let path = entry.expect("a directory entry").path();
+                if path.extension().and_then(|e| e.to_str()) != Some("yaml") {
+                    continue;
+                }
+                let text = fs::read_to_string(&path)
+                    .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                if let Some(row) = parse(&text) {
+                    rows.push(row);
+                }
+            }
+            assert!(!rows.is_empty(), "{}: no instructions", directory.display());
+            sources.insert(source, rows);
+        }
+    }
+
+    let mut out = String::from("// Generated by riscv/isa/build.rs from `riscv/isa/spec` — do not edit.\n\n");
+    emit_families(&mut out);
+    let instructions = inst::collect(&sources, GROUPS);
+    inst::emit(&mut out, &instructions);
+    for group in GROUPS {
+        let mut rows: Vec<&Spec> = group
+            .sources
+            .iter()
+            .flat_map(|source| sources[*source].iter())
+            .filter(|row| in_class(group, row))
+            .collect();
+        // Encoding order, which is also the order the manual lists them in and the order the views
+        // draw. A directory listing is not an order: without this, two machines generate two
+        // different tables from the same database.
+        rows.sort_by_key(|row| {
+            (
+                row.funct7.unwrap_or(0),
+                row.funct5.unwrap_or(0),
+                row.funct3.unwrap_or(0),
+                row.imm12.unwrap_or(0),
+                row.name.clone(),
+            )
+        });
+        assert!(!rows.is_empty(), "{}: no rows in its source files", group.name);
+        let _ = writeln!(
+            out,
+            "const {}: Class = Class::new(0b{:07b}, Format::{}, &[",
+            group.name, group.opcode, group.format
+        );
+        for row in &rows {
+            match op_expression(&row.name) {
+                Some(expression) => {
+                    let _ = writeln!(out, "    {},", constructor(row, &expression, group));
+                }
+                None if ABSENT.iter().any(|(name, _)| *name == row.name) => {}
+                None => panic!(
+                    "spec: `{}` has no member in FAMILIES and is not declared ABSENT",
+                    row.name
+                ),
+            }
+        }
+        let _ = writeln!(out, "]);");
+    }
+
+    let _ = writeln!(
+        out,
+        "\npub const RV32IM: &[Class] = &[{}];",
+        RV32IM.join(", ")
+    );
+    let _ = writeln!(
+        out,
+        "pub const RV64IM: &[Class] = &[{}];",
+        RV64IM.join(", ")
+    );
+
+    fs::write(out_dir.join("decoder.rs"), out).expect("write decoder.rs");
+}
+
+/// The families, as the enums the crate uses. The mnemonic is on the variant, so `strum` gives the
+/// spelling, the parse and the iteration, and nothing in the crate writes a mnemonic twice.
+fn emit_families(out: &mut String) {
+    for family in FAMILIES {
+        let _ = writeln!(out, "/// {}", family.doc);
+        let _ = writeln!(
+            out,
+            "#[derive(Clone, Copy, PartialEq, Eq, Debug, strum::IntoStaticStr, strum::EnumString, strum::EnumIter, strum::VariantArray)]"
+        );
+        let _ = writeln!(out, "pub enum {} {{", family.name);
+        for (variant, mnemonic) in family.members {
+            let _ = writeln!(out, "    #[strum(serialize = \"{mnemonic}\")]");
+            let _ = writeln!(out, "    {variant},");
+        }
+        let _ = writeln!(out, "}}\n");
+        // The crate's own spelling of the same thing: `strum` owns the strings, this is the call
+        // site every match arm already had.
+        let _ = writeln!(
+            out,
+            "impl {name} {{\n    /// The mnemonic the ISA gives this member.\n    pub fn name(self) -> &'static str {{\n        self.into()\n    }}\n\n    /// How many members the family has — the spec's count, not a literal.\n    pub const COUNT: usize = <{name} as strum::VariantArray>::VARIANTS.len();\n}}",
+            name = family.name
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "/// Any instruction: the row tag, so a table stays one const array of one type.\n#[derive(Clone, Copy, PartialEq, Eq, Debug)]\npub enum Op {{"
+    );
+    for family in FAMILIES {
+        let _ = writeln!(out, "    {}({}),", op_variant(family.name), family.name);
+    }
+    let _ = writeln!(out, "}}\n");
+
+    let _ = writeln!(
+        out,
+        "impl Op {{\n    /// The mnemonic the ISA gives this instruction.\n    pub fn name(self) -> &'static str {{\n        match self {{"
+    );
+    for family in FAMILIES {
+        let _ = writeln!(
+            out,
+            "            Op::{}(k) => k.into(),",
+            op_variant(family.name)
+        );
+    }
+    let _ = writeln!(out, "        }}\n    }}\n}}\n");
+
+    let _ = writeln!(
+        out,
+        "impl core::str::FromStr for Op {{\n    type Err = strum::ParseError;\n\n    /// A mnemonic back to the instruction it names.\n    fn from_str(text: &str) -> Result<Op, Self::Err> {{"
+    );
+    for family in FAMILIES {
+        let _ = writeln!(
+            out,
+            "        if let Ok(k) = text.parse::<{}>() {{\n            return Ok(Op::{}(k));\n        }}",
+            family.name,
+            op_variant(family.name)
+        );
+    }
+    let _ = writeln!(
+        out,
+        "        Err(strum::ParseError::VariantNotFound)\n    }}\n}}\n"
+    );
+
+    let _ = writeln!(
+        out,
+        "impl core::fmt::Display for Op {{\n    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n        f.write_str(self.name())\n    }}\n}}\n"
+    );
+}
+
+/// The `Op` variant a family becomes. Everything is the family's own name but one: `CsrOp` is
+/// `Op::Csr`, because the operation and the family are the same word in the ISA's prose.
+fn op_variant(family: &str) -> &str {
+    match family {
+        "CsrOp" => "Csr",
+        other => other,
+    }
+}
+
+/// Whether a row belongs to a class. The opcode decides, except for the atomics: word and
+/// doubleword share `0b0101111`, so the width decides between them.
+pub(crate) fn in_class(group: &Group, row: &Spec) -> bool {
+    if row.opcode != group.opcode {
+        return false;
+    }
+    if !(known(&row.name) || ABSENT.iter().any(|(name, _)| *name == row.name)) {
+        return false;
+    }
+    // A sixty-four-bit class is a superset — it decodes everything the thirty-two-bit one does —
+    // except for the atomics, where the two halves are separate classes and neither is a superset.
+    if group.name == "CLASS_AMO64" {
+        return row.wide;
+    }
+    group.xlen == 64 || !row.wide
+}
+
+/// Whether this machine implements a mnemonic. The database carries more instructions than this
+/// crate does — `fence.tso`, the `aq`/`rl` spellings, `sret` — and the ones outside `FAMILIES` are
+/// simply not this machine's.
+pub(crate) fn known(mnemonic: &str) -> bool {
+    FAMILIES
+        .iter()
+        .any(|family| family.members.iter().any(|(_, name)| *name == mnemonic))
+}
+
+/// The constructor for a mnemonic: `Op::Alu(Alu::Add)`.
+fn op_expression(mnemonic: &str) -> Option<String> {
+    for family in FAMILIES {
+        for (variant, name) in family.members {
+            if *name == mnemonic {
+                return Some(format!("Op::{}({}::{variant})", op_variant(family.name), family.name));
+            }
+        }
+    }
+    None
+}
+
+/// The constructor a row needs, in the order of what discriminates it.
+///
+/// The atomics are the one class told apart above `funct3` (by `funct5`), and that is a property of
+/// the class, not of a line: `mret` also pins bits 28..27, inside its `31..20` field.
+fn constructor(row: &Spec, op: &str, group: &Group) -> String {
+    let funct3 = row.funct3.unwrap_or(0);
+    if let Some(funct5) = row.funct5.filter(|_| group.opcode == 0b0101111) {
+        return format!("f5({op}, {funct3}, 0b{funct5:05b})");
+    }
+    if let Some(imm12) = row.imm12 {
+        return format!("imm({op}, {funct3}, 0b{:07b}, {})", imm12 >> 5, imm12 & 0x1f);
+    }
+    if let Some(funct7) = row.funct7 {
+        return format!("f7({op}, {funct3}, 0b{funct7:07b})");
+    }
+    // A shift row pins `31..26` because a sixty-four-bit machine shifts by six bits. At thirty-two
+    // bits the amount is five, so bit 25 is part of `funct7`, and the class's width says so.
+    let upper = 0x3f << 26;
+    if group.xlen == 32 && row.mask & upper == upper {
+        let funct7 = (row.bits >> 25) & 0x7f;
+        return format!("f7({op}, {funct3}, 0b{funct7:07b})");
+    }
+    if row.funct3.is_some() {
+        return format!("f3({op}, {funct3})");
+    }
+    format!("plain({op})")
+}
+
+/// Parse one instruction's YAML from the unified database.
+///
+/// The file is regular: keys at column zero, one block scalar (`description: |`) and a few nested
+/// one-of-each (`encoding.match`, `definedBy…extension.name`). That is read with a line scan rather
+/// than a YAML dependency — the shape is fixed by the schema, and a parser that only knows this
+/// shape is a parser that cannot silently accept something else.
+fn parse(text: &str) -> Option<Spec> {
+    let mut name = String::new();
+    let mut long_name = String::new();
+    let mut assembly = String::new();
+    let mut description = String::new();
+    let mut matched = String::new();
+    let mut extension = String::new();
+    let mut in_description = false;
+
+    for line in text.lines() {
+        if in_description {
+            if line.starts_with("  ") {
+                description.push_str(line.trim());
+                description.push(' ');
+                continue;
+            }
+            in_description = false;
+        }
+        if let Some(rest) = line.strip_prefix("name: ") {
+            name = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("long_name: ") {
+            long_name = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("assembly: ") {
+            assembly = rest.trim().to_string();
+        } else if let Some(rest) = line.strip_prefix("description: |") {
+            let _ = rest;
+            in_description = true;
+        } else if let Some(rest) = line.strip_prefix("description: ") {
+            // Some files write the prose inline; most use a block scalar.
+            description.push_str(rest.trim());
+            description.push(' ');
+        } else if let Some(rest) = line.trim_start().strip_prefix("match: ") {
+            // The database indents `match` by two or by four, depending on the file.
+            if matched.is_empty() {
+                matched = rest.trim().trim_matches('"').to_string();
+            }
+        } else if line.trim_start().starts_with("- extension:")
+            || line.trim_start().starts_with("extension:")
+        {
+            // The extension is named on the next line: `name: I`.
+        } else if extension.is_empty() && line.trim_start().starts_with("name: ") {
+            let candidate = line.trim_start().trim_start_matches("name: ").trim();
+            if !candidate.is_empty() && candidate.chars().all(|c| c.is_ascii_alphanumeric()) {
+                extension = candidate.to_string();
+            }
+        }
+    }
+
+    if name.is_empty() || matched.len() != 32 {
+        return None;
+    }
+    let (bits, mask) = pattern(&matched)?;
+    if mask & 0x7f != 0x7f {
+        return None;
+    }
+
+    Some(Spec {
+        name,
+        opcode: bits & 0x7f,
+        funct3: field(bits, mask, 14, 12),
+        funct5: field(bits, mask, 31, 27),
+        funct7: field(bits, mask, 31, 25),
+        imm12: field(bits, mask, 31, 20),
+        bits,
+        mask,
+        operands: operands(&assembly),
+        long_name,
+        summary: first_sentence(&description),
+        wide: text.contains("xlen: 64"),
+    })
+}
+
+/// A `match` string, most significant bit first, to the bits it pins and the mask of those bits.
+fn pattern(matched: &str) -> Option<(u32, u32)> {
+    let (mut bits, mut mask) = (0u32, 0u32);
+    for (index, ch) in matched.chars().enumerate() {
+        let bit = 31 - index as u32;
+        match ch {
+            '1' => {
+                bits |= 1 << bit;
+                mask |= 1 << bit;
+            }
+            '0' => mask |= 1 << bit,
+            '-' => {}
+            _ => return None,
+        }
+    }
+    Some((bits, mask))
+}
+
+/// A field's value, or `None` where the encoding does not pin every bit of it.
+fn field(bits: u32, mask: u32, hi: u32, lo: u32) -> Option<u32> {
+    let width = hi - lo + 1;
+    let field = ((1u64 << width) - 1) as u32;
+    let shifted = field << lo;
+    (mask & shifted == shifted).then(|| (bits >> lo) & field)
+}
+
+/// The database's `assembly`, as the operand tokens this crate uses: `xd` is `rd`, `xs1` is `rs1`,
+/// and the immediate's spelling is the one the encoding has.
+fn operands(assembly: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    // `xd, imm(xs1)` is three operands; `""` (the environment calls) is none.
+    for token in assembly
+        .trim_matches('"')
+        .split(|c: char| c == ',' || c == '(' || c == ')' || c == ' ')
+    {
+        let token = token.trim();
+        let named = match token {
+            "" | "pred" | "succ" => continue,
+            "xd" => "rd",
+            "xs1" => "rs1",
+            "xs2" => "rs2",
+            "csr" => "csr",
+            "shamt" => "shamt",
+            other if other.starts_with("imm") || other == "offset" => "imm",
+            other => panic!("{other}: no operand for this name"),
+        };
+        if !out.iter().any(|o| o == named) {
+            out.push(named.to_string());
+        }
+    }
+    out
+}
+
+/// The first sentence of the prose, which is what a hover has room for.
+fn first_sentence(description: &str) -> String {
+    let clean = description
+        .split("<%") // the database's ERB, which only its own build evaluates
+        .next()
+        .unwrap_or("")
+        .trim();
+    let end = clean.find(". ").map(|i| i + 1).unwrap_or(clean.len());
+    clean[..end].trim().to_string()
+}

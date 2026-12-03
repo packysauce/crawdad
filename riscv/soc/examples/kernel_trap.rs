@@ -63,40 +63,42 @@ impl Machine {
 }
 
 impl Bus for Machine {
-    async fn read8(&mut self, address: Addr) -> u32 {
-        self.memory[address.get() as usize] as u32
+    fn read8(&mut self, address: Addr) -> isa::Reply {
+        isa::Reply::now(self.memory[address.get() as usize] as u32)
     }
 
-    async fn read16(&mut self, address: Addr) -> u32 {
+    fn read16(&mut self, address: Addr) -> isa::Reply {
         let at = address.get() as usize;
-        u16::from_le_bytes(self.memory[at..at + 2].try_into().unwrap()) as u32
+        isa::Reply::now(u16::from_le_bytes(self.memory[at..at + 2].try_into().unwrap()) as u32)
     }
 
-    async fn read32(&mut self, address: Addr) -> u32 {
+    fn read32(&mut self, address: Addr) -> isa::Reply {
         let a = address.word();
-        match a.checked_sub(TIMER0_BASE) {
+        isa::Reply::now(match a.checked_sub(TIMER0_BASE) {
             Some(TIMER0_MTIME) => self.time as u32,
             Some(offset) if offset == TIMER0_MTIME + 4 => (self.time >> 32) as u32,
             Some(TIMER0_MTIMECMP) => self.compare as u32,
             Some(offset) if offset == TIMER0_MTIMECMP + 4 => (self.compare >> 32) as u32,
             _ => self.word(a),
-        }
+        })
     }
 
-    async fn write8(&mut self, address: Addr, value: u32) {
+    fn write8(&mut self, address: Addr, value: u32) -> u64 {
         match address.word() {
             CONSOLE0_BASE => self.output.push(value as u8),
             EXIT0_BASE => self.exit = Some(value as u8),
             a => self.memory[a as usize] = value as u8,
         }
+        1
     }
 
-    async fn write16(&mut self, address: Addr, value: u32) {
+    fn write16(&mut self, address: Addr, value: u32) -> u64 {
         let at = address.get() as usize;
         self.memory[at..at + 2].copy_from_slice(&(value as u16).to_le_bytes());
+        1
     }
 
-    async fn write32(&mut self, address: Addr, value: u32) {
+    fn write32(&mut self, address: Addr, value: u32) -> u64 {
         let a = address.word();
         match a.checked_sub(TIMER0_BASE) {
             Some(TIMER0_MTIMECMP) => {
@@ -112,6 +114,7 @@ impl Bus for Machine {
                 self.memory[at..at + 4].copy_from_slice(&value.to_le_bytes());
             }
         }
+        1
     }
 }
 

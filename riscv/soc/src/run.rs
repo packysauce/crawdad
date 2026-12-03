@@ -4,33 +4,37 @@
 //! random program cannot disagree about what *running* means. The memory comes back too: a
 //! program with stores in it has left the only honest oracle for what landed.
 
-use isa::{Addr, Bus, Cpu, Interrupt};
+use isa::{Addr, Bus, Cpu, Interrupt, Reply};
 
 /// A flat memory: enough for a program, and an oracle for what was written.
 pub struct Ram(pub Vec<u8>);
 
 impl Bus for Ram {
-    async fn read8(&mut self, a: Addr) -> u32 {
-        self.0[a.get() as usize] as u32
+    // One edge a transaction: this is a flat array, and the point of the buffer is the answer.
+    fn read8(&mut self, a: Addr) -> Reply {
+        Reply::now(self.0[a.get() as usize] as u32)
     }
-    async fn read16(&mut self, a: Addr) -> u32 {
+    fn read16(&mut self, a: Addr) -> Reply {
         let a = a.get() as usize;
-        u16::from_le_bytes([self.0[a], self.0[a + 1]]) as u32
+        Reply::now(u16::from_le_bytes([self.0[a], self.0[a + 1]]) as u32)
     }
-    async fn read32(&mut self, a: Addr) -> u32 {
+    fn read32(&mut self, a: Addr) -> Reply {
         let a = a.get() as usize;
-        u32::from_le_bytes(self.0[a..a + 4].try_into().unwrap())
+        Reply::now(u32::from_le_bytes(self.0[a..a + 4].try_into().unwrap()))
     }
-    async fn write8(&mut self, a: Addr, v: u32) {
+    fn write8(&mut self, a: Addr, v: u32) -> u64 {
         self.0[a.get() as usize] = v as u8;
+        1
     }
-    async fn write16(&mut self, a: Addr, v: u32) {
+    fn write16(&mut self, a: Addr, v: u32) -> u64 {
         let a = a.get() as usize;
         self.0[a..a + 2].copy_from_slice(&(v as u16).to_le_bytes());
+        1
     }
-    async fn write32(&mut self, a: Addr, v: u32) {
+    fn write32(&mut self, a: Addr, v: u32) -> u64 {
         let a = a.get() as usize;
         self.0[a..a + 4].copy_from_slice(&v.to_le_bytes());
+        1
     }
 }
 

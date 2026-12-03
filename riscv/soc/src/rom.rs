@@ -21,7 +21,7 @@ pub use program::PROGRAM;
 #[cfg(feature = "std")]
 mod program {
     use isa::asm::Body;
-    use isa::{Instr, Simm, Store, Xreg};
+    use isa::{Instr, Op, Store, Xreg};
 
     /// Console at 0x8000_0000, exit at 0x8000_1000 — the table's addresses, spelled once in code.
     const CONSOLE: u32 = 0x8000_0000;
@@ -33,12 +33,7 @@ mod program {
 
     /// One store of a register's low byte to the device `t0` points at.
     const fn put(src: Xreg) -> Instr {
-        Instr::Store {
-            k: Store::B,
-            base: T0,
-            src,
-            offset: Simm(0),
-        }
+        Instr::of(Op::Store(Store::B), Xreg::ZERO, T0, src, 0)
     }
 
     /// Ten words, and every one of them named: the room is the program.

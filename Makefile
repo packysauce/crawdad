@@ -7,12 +7,18 @@
 # the real list, from the same table the dispatcher matches.
 SHELL := /bin/bash
 
-# Pins the generator's build out of the tree it writes into.
-SOC := cargo run --quiet --manifest-path riscv/soc/Cargo.toml --
+# The instruction database is an input the build downloads, not a vendored file: fetch it first,
+# quietly (the script is idempotent), so every target below works from a fresh clone.
+FETCH := riscv/isa/spec/fetch.sh >/dev/null
 
-.PHONY: help machine report check json board verify bench lint random tools targets spans spans1 kernel isa \
+# Pins the generator's build out of the tree it writes into.
+SOC := $(FETCH) && cargo run --quiet --manifest-path riscv/soc/Cargo.toml --
+
+.PHONY: help spec machine report check json board verify bench lint random tools targets spans spans1 kernel isa \
 	build sim vsim ui vscode bitstream quartus-image pkg clean
 
+# The instruction definitions the ISA is generated from, downloaded once (pinned commit).
+spec:          ; @riscv/isa/spec/fetch.sh
 help:          ; @$(SOC) help
 machine:       ; @$(SOC) machine
 report:        ; @$(SOC) report

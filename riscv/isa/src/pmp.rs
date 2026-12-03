@@ -367,12 +367,13 @@ mod tests {
         {
             let csr = Csr::from_address(address).unwrap();
             assert_eq!(csr.address(), address);
-            let instr = crate::Instr::Csr {
-                k: crate::CsrOp::Rw,
+            // `csrrw x1, <csr>, x2`: the instruction that can reach every register in the file,
+            // and the one whose encoding carries the address this loop is walking.
+            let instr = crate::Instr::Csrrw(crate::Csrrw {
                 rd: crate::Xreg::new(1),
+                rs1: crate::Xreg::new(2),
                 csr,
-                src: crate::Xreg::new(2),
-            };
+            });
             assert_eq!(crate::decode(instr.encode()), Ok(instr));
             assert_eq!(csrs.read(csr), 0);
         }

@@ -10,7 +10,7 @@
 
 use std::fmt::Write as _;
 
-use isa::{Alu, AluImm, Instr, Op, Simm, UImm, Upper, Xreg, RV32IM};
+use isa::{Alu, AluImm, AluOp, Instr, Lui, Op, RV32IM, Simm, UImm, Upper, Xreg};
 use soc::Machine;
 
 use super::isa::variant;
@@ -137,26 +137,14 @@ fn not_this_machine(name: &str) -> Alu {
 /// The program the bench runs. Every one of these is an instruction `exec` implements; the
 /// generator asserts that rather than trusting it.
 pub fn program() -> [Instr; 12] {
-    let addi = |rd, imm| Instr::AluImm {
-        k: AluImm::Add,
-        rd: Xreg::new(rd),
-        rs1: Xreg::ZERO,
-        imm: Simm(imm),
-    };
-    let alu = |k: Alu, rd, rs1, rs2| Instr::Alu {
-        k,
-        rd: Xreg::new(rd),
-        rs1: Xreg::new(rs1),
-        rs2: Xreg::new(rs2),
+    let addi = |rd, imm| Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(rd), a: Xreg::ZERO, b: Simm(imm) });
+    let alu = |k: Alu, rd, rs1, rs2| {
+        Instr::of(Op::Alu(k), Xreg::new(rd), Xreg::new(rs1), Xreg::new(rs2), 0)
     };
     [
         addi(1, 5),
         addi(2, 7),
-        Instr::Upper {
-            k: Upper::Lui,
-            rd: Xreg::new(3),
-            imm: UImm(0x1234_5000),
-        },
+        Instr::Lui(Lui { rd: Xreg::new(3), imm: UImm(0x1234_5000) }),
         alu(Alu::Add, 4, 1, 2),
         alu(Alu::Sub, 5, 4, 1),
         alu(Alu::And, 6, 4, 5),
@@ -164,18 +152,8 @@ pub fn program() -> [Instr; 12] {
         alu(Alu::Xor, 8, 6, 7),
         alu(Alu::Slt, 9, 2, 1),
         alu(Alu::Sltu, 10, 1, 2),
-        Instr::Shift {
-            k: isa::Shift::Sll,
-            rd: Xreg::new(11),
-            rs1: Xreg::new(1),
-            shamt: isa::Shamt(4),
-        },
-        Instr::Shift {
-            k: isa::Shift::Sra,
-            rd: Xreg::new(12),
-            rs1: Xreg::new(11),
-            shamt: isa::Shamt(2),
-        },
+        Instr::Slli(AluOp { k: Alu::Sll, rd: Xreg::new(11), a: Xreg::new(1), b: isa::Shamt(4) }),
+        Instr::Srai(AluOp { k: Alu::Sra, rd: Xreg::new(12), a: Xreg::new(11), b: isa::Shamt(2) }),
     ]
 }
 
@@ -262,8 +240,8 @@ mod tests {
     fn the_program_only_uses_instructions_exec_models() {
         for instr in program() {
             let modelled = matches!(
-                instr,
-                Instr::Upper { .. } | Instr::AluImm { .. } | Instr::Shift { .. } | Instr::Alu { .. }
+                instr.op(),
+                Op::Upper(_) | Op::AluImm(_) | Op::Shift(_) | Op::Alu(_)
             );
             assert!(modelled, "{instr} is not modelled by exec yet");
         }

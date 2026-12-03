@@ -29,6 +29,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
+    ("schematic", "the core as a block schematic, read out of core.spade"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
     ("kernel-check", "link the kernel for a specified Rust target"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
@@ -80,6 +81,7 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         "targets" => crate::targets::run(root, args),
         "spans" => spans(args, root),
         "figures" => figures(args),
+        "schematic" => schematic(args, root),
         "quartus-image" => quartus_image(),
         "build" => script("board/build.sh", root),
         "bitstream" => script("board/quartus.sh", root),
@@ -530,12 +532,99 @@ fn figures(args: &[String]) -> ExitCode {
         println!("{}", json(&figures));
         return ExitCode::SUCCESS;
     }
+    if let Some(code) = standard(&figures, args) {
+        return code;
+    }
     for figure in figures {
         match (mermaid, soc::plot::mermaid(&figure)) {
             (true, Some(text)) => println!("```mermaid\n{text}```"),
             _ => println!("{}", soc::plot::native(&figure)),
         }
     }
+    ExitCode::SUCCESS
+}
+
+/// The interchange formats, printed when a flag names one; `None` when no flag did.
+///
+/// A noun the chosen notation cannot say is skipped rather than drawn badly, and asking for a
+/// notation that no figure in the set has is a failure: `soc figures --vcd` with no wave is a
+/// question with no answer, and silence would look like an empty dump.
+fn standard(figures: &[soc::plot::Figure], args: &[String]) -> Option<ExitCode> {
+    let flag = |name: &str| args.iter().any(|arg| arg == name);
+    let emitters: [(&str, fn(&soc::plot::Figure) -> Option<String>); 4] = [
+        ("--wavedrom", soc::interchange::wavedrom),
+        ("--vcd", soc::interchange::vcd),
+        ("--trace", soc::interchange::trace_events),
+        ("--dot", soc::interchange::dot),
+    ];
+    for (name, emit) in emitters {
+        if !flag(name) {
+            continue;
+        }
+        let mut printed = 0;
+        for figure in figures {
+            if let Some(text) = emit(figure) {
+                println!("{text}");
+                printed += 1;
+            }
+        }
+        if printed == 0 {
+            eprintln!(
+                "{}: no figure here has that notation",
+                name.trim_start_matches("--")
+            );
+            return Some(ExitCode::FAILURE);
+        }
+        return Some(ExitCode::SUCCESS);
+    }
+    if flag("--svg") {
+        for figure in figures {
+            println!("{}", soc::plot::svg(figure));
+        }
+        return Some(ExitCode::SUCCESS);
+    }
+    if flag("--markdown") {
+        for figure in figures {
+            println!("{}", soc::interchange::markdown(figure));
+        }
+        return Some(ExitCode::SUCCESS);
+    }
+    None
+}
+
+/// `soc schematic [--json|--ui|--svg|--dot]` — the core as a block diagram, read from its source.
+///
+/// The boxes are the core's and the counts are parsed out of `core.spade` and `isa`'s `Alu` table,
+/// so a symbol that has gone missing is a failure rather than a smaller picture. It is a picture
+/// first: with no flag it prints SVG.
+fn schematic(args: &[String], root: &Path) -> ExitCode {
+    let core = match std::fs::read_to_string(root.join("riscv/src/core.spade")) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("schematic: riscv/src/core.spade: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let figure = match soc::schematic::core(&soc::schematic::Sources { core: &core }) {
+        Ok(figure) => figure,
+        Err(e) => {
+            eprintln!("schematic: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let figures = [figure];
+    if args.iter().any(|arg| arg == "--json") {
+        println!("{}", json(&figures));
+        return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|arg| arg == "--ui") {
+        println!("{}", soc::plot::native(&figures[0]));
+        return ExitCode::SUCCESS;
+    }
+    if let Some(code) = standard(&figures, args) {
+        return code;
+    }
+    println!("{}", soc::plot::svg(&figures[0]));
     ExitCode::SUCCESS
 }
 

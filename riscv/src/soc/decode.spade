@@ -24,22 +24,20 @@ pub enum Op {
     Sh, // sh
     Sw, // sw
     Addi, // addi
+    Slli, // slli
     Slti, // slti
     Sltiu, // sltiu
     Xori, // xori
+    Srli, // srli
     Ori, // ori
     Andi, // andi
-    Slli, // slli
-    Srli, // srli
     Srai, // srai
     Add, // add
-    Sub, // sub
     Sll, // sll
     Slt, // slt
     Sltu, // sltu
     Xor, // xor
     Srl, // srl
-    Sra, // sra
     Or, // or
     And, // and
     Mul, // mul
@@ -50,13 +48,15 @@ pub enum Op {
     Divu, // divu
     Rem, // rem
     Remu, // remu
+    Sub, // sub
+    Sra, // sra
+    AmoaddW, // amoadd.w
     LrW, // lr.w
     ScW, // sc.w
     AmoswapW, // amoswap.w
-    AmoaddW, // amoadd.w
     AmoxorW, // amoxor.w
-    AmoandW, // amoand.w
     AmoorW, // amoor.w
+    AmoandW, // amoand.w
     AmominW, // amomin.w
     AmomaxW, // amomax.w
     AmominuW, // amominu.w
@@ -64,13 +64,13 @@ pub enum Op {
     Fence, // fence
     Ecall, // ecall
     Ebreak, // ebreak
-    Mret, // mret
     Csrrw, // csrrw
     Csrrs, // csrrs
     Csrrc, // csrrc
     Csrrwi, // csrrwi
     Csrrsi, // csrrsi
     Csrrci, // csrrci
+    Mret, // mret
     Illegal, // an encoding the table does not describe
 }
 
@@ -114,24 +114,22 @@ pub fn decode(word: uint<32>) -> Op {
         else { Op::Illegal }
     } else if opcode == 0b10011 {
         if funct3 == 0 { Op::Addi }
+        else if funct3 == 1 && funct7 == 0b0 { Op::Slli }
         else if funct3 == 2 { Op::Slti }
         else if funct3 == 3 { Op::Sltiu }
         else if funct3 == 4 { Op::Xori }
+        else if funct3 == 5 && funct7 == 0b0 { Op::Srli }
         else if funct3 == 6 { Op::Ori }
         else if funct3 == 7 { Op::Andi }
-        else if funct3 == 1 && funct7 == 0b0 { Op::Slli }
-        else if funct3 == 5 && funct7 == 0b0 { Op::Srli }
         else if funct3 == 5 && funct7 == 0b100000 { Op::Srai }
         else { Op::Illegal }
     } else if opcode == 0b110011 {
         if funct3 == 0 && funct7 == 0b0 { Op::Add }
-        else if funct3 == 0 && funct7 == 0b100000 { Op::Sub }
         else if funct3 == 1 && funct7 == 0b0 { Op::Sll }
         else if funct3 == 2 && funct7 == 0b0 { Op::Slt }
         else if funct3 == 3 && funct7 == 0b0 { Op::Sltu }
         else if funct3 == 4 && funct7 == 0b0 { Op::Xor }
         else if funct3 == 5 && funct7 == 0b0 { Op::Srl }
-        else if funct3 == 5 && funct7 == 0b100000 { Op::Sra }
         else if funct3 == 6 && funct7 == 0b0 { Op::Or }
         else if funct3 == 7 && funct7 == 0b0 { Op::And }
         else if funct3 == 0 && funct7 == 0b1 { Op::Mul }
@@ -142,15 +140,17 @@ pub fn decode(word: uint<32>) -> Op {
         else if funct3 == 5 && funct7 == 0b1 { Op::Divu }
         else if funct3 == 6 && funct7 == 0b1 { Op::Rem }
         else if funct3 == 7 && funct7 == 0b1 { Op::Remu }
+        else if funct3 == 0 && funct7 == 0b100000 { Op::Sub }
+        else if funct3 == 5 && funct7 == 0b100000 { Op::Sra }
         else { Op::Illegal }
     } else if opcode == 0b101111 {
-        if funct3 == 2 && funct5 == 0b10 { Op::LrW }
+        if funct3 == 2 && funct5 == 0b0 { Op::AmoaddW }
+        else if funct3 == 2 && funct5 == 0b10 { Op::LrW }
         else if funct3 == 2 && funct5 == 0b11 { Op::ScW }
         else if funct3 == 2 && funct5 == 0b1 { Op::AmoswapW }
-        else if funct3 == 2 && funct5 == 0b0 { Op::AmoaddW }
         else if funct3 == 2 && funct5 == 0b100 { Op::AmoxorW }
-        else if funct3 == 2 && funct5 == 0b1100 { Op::AmoandW }
         else if funct3 == 2 && funct5 == 0b1000 { Op::AmoorW }
+        else if funct3 == 2 && funct5 == 0b1100 { Op::AmoandW }
         else if funct3 == 2 && funct5 == 0b10000 { Op::AmominW }
         else if funct3 == 2 && funct5 == 0b10100 { Op::AmomaxW }
         else if funct3 == 2 && funct5 == 0b11000 { Op::AmominuW }
@@ -162,13 +162,13 @@ pub fn decode(word: uint<32>) -> Op {
     } else if opcode == 0b1110011 {
         if funct3 == 0 && funct7 == 0b0 && imm5 == 0 { Op::Ecall }
         else if funct3 == 0 && funct7 == 0b0 && imm5 == 1 { Op::Ebreak }
-        else if funct3 == 0 && funct7 == 0b11000 && imm5 == 2 { Op::Mret }
         else if funct3 == 1 { Op::Csrrw }
         else if funct3 == 2 { Op::Csrrs }
         else if funct3 == 3 { Op::Csrrc }
         else if funct3 == 5 { Op::Csrrwi }
         else if funct3 == 6 { Op::Csrrsi }
         else if funct3 == 7 { Op::Csrrci }
+        else if funct3 == 0 && funct7 == 0b11000 && imm5 == 2 { Op::Mret }
         else { Op::Illegal }
     }
     else { Op::Illegal }

@@ -13,26 +13,28 @@
 use std::fmt::Write as _;
 
 use isa::word::{Arena, Sym};
-use isa::{Alu, Op, RV32IM};
+use isa::{Alu, Op, RV32IM, VariantArray as _};
 use soc::Machine;
 
 use crate::emit::Spade;
 use crate::expr as spade_expr;
 
-/// The `Alu` members, in the order the table first mentions them. That order is the wire value
-/// the vectors encode, so it has to come from the table and not from a list kept by hand.
+/// The `Alu` members this width actually uses, in the order `isa::Alu` declares them.
+///
+/// Declaration order is the wire value: `Alu` is generated from the family table, so the order is
+/// written once beside the operators and never moves when the instruction table is re-sorted. The
+/// table says only *which* ones a thirty-two-bit machine needs — the wide variants are for the
+/// sixty-four-bit reading of the same ALU.
 pub fn members() -> Vec<Alu> {
-    let mut out: Vec<Alu> = Vec::new();
-    for class in RV32IM {
-        for row in class.rows {
-            if let Op::Alu(k) = row.op {
-                if !out.contains(&k) {
-                    out.push(k);
-                }
-            }
-        }
-    }
-    out
+    let used: Vec<Alu> = RV32IM
+        .iter()
+        .flat_map(|class| class.rows.iter())
+        .filter_map(|row| match row.op {
+            Op::Alu(k) => Some(k),
+            _ => None,
+        })
+        .collect();
+    Alu::VARIANTS.iter().copied().filter(|k| used.contains(k)).collect()
 }
 
 /// The ALU, as Spade.

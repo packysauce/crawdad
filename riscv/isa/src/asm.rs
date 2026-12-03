@@ -19,7 +19,7 @@
 //! Capacity is named rather than allocated: a kernel has no allocator, and the number a body is
 //! built with is the size of the image it becomes.
 
-use crate::{AluImm, Instr, Offset, Simm, UImm, Upper, Word, Xreg};
+use crate::{Alu, AluOp, Ecall, Instr, Jal, Jalr, Lui, Offset, Simm, UImm, Word, Xreg};
 
 /// A stretch of code, and the address its first word runs at.
 ///
@@ -85,12 +85,7 @@ impl<const N: usize> Body<N> {
 
     /// `addi rd, rs, imm`.
     pub const fn addi(self, rd: Xreg, rs: Xreg, imm: i32) -> Body<N> {
-        self.push(Instr::AluImm {
-            k: AluImm::Add,
-            rd,
-            rs1: rs,
-            imm: Simm(imm),
-        })
+        self.push(Instr::Addi(AluOp { k: Alu::Add, rd, a: rs, b: Simm(imm) }))
     }
 
     /// `mv rd, rs`, which is an `addi` of zero: the canonical spelling of a move.
@@ -107,11 +102,7 @@ impl<const N: usize> Body<N> {
             value & 0xfff == 0,
             "`lui` writes the high twenty bits: use `li` for an address that is not a page"
         );
-        self.push(Instr::Upper {
-            k: Upper::Lui,
-            rd,
-            imm: UImm(value),
-        })
+        self.push(Instr::Lui(Lui { rd, imm: UImm(value) }))
     }
 
     /// `li rd, value` in as few words as fit: one `addi` when twelve bits hold it, else
@@ -134,10 +125,7 @@ impl<const N: usize> Body<N> {
 
     /// `j offset`: a `jal` that keeps no way back.
     pub const fn j(self, offset: i32) -> Body<N> {
-        self.push(Instr::Jump {
-            rd: Xreg::ZERO,
-            target: Offset(offset),
-        })
+        self.push(Instr::Jal(Jal { rd: Xreg::ZERO, target: Offset(offset) }))
     }
 
     /// A jump to itself: where a program waits when there is nothing left to do.
@@ -147,16 +135,16 @@ impl<const N: usize> Body<N> {
 
     /// `ret`: back through `ra`, which is a function's last instruction.
     pub const fn ret(self) -> Body<N> {
-        self.push(Instr::Jalr {
+        self.push(Instr::Jalr(Jalr {
             rd: Xreg::ZERO,
-            base: Xreg::RA,
-            offset: Simm(0),
-        })
+            rs1: Xreg::RA,
+            imm: Simm(0),
+        }))
     }
 
     /// `ecall`: the program asking the kernel for something.
     pub const fn ecall(self) -> Body<N> {
-        self.push(Instr::Ecall)
+        self.push(Instr::Ecall(Ecall))
     }
 
     /// Pad until the next word is `align`-aligned, which is how a table of entries or a vector
@@ -223,20 +211,11 @@ mod tests {
         let body = Body::<2>::at(0).li32(Xreg::SP, 0xffff_f800);
         assert_eq!(
             decode(body.word(0)),
-            Ok(Instr::Upper {
-                k: Upper::Lui,
-                rd: Xreg::SP,
-                imm: UImm(0),
-            })
+            Ok(Instr::Lui(Lui { rd: Xreg::SP, imm: UImm(0) }))
         );
         assert_eq!(
             decode(body.word(1)),
-            Ok(Instr::AluImm {
-                k: AluImm::Add,
-                rd: Xreg::SP,
-                rs1: Xreg::SP,
-                imm: Simm(-2048),
-            })
+            Ok(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::SP, a: Xreg::SP, b: Simm(-2048) }))
         );
     }
 
@@ -269,29 +248,21 @@ mod tests {
     fn the_pseudos_are_the_instructions_they_stand_for() {
         assert_eq!(
             decode(Body::<1>::at(0).spin().word(0)),
-            Ok(Instr::Jump {
-                rd: Xreg::ZERO,
-                target: Offset(0),
-            })
+            Ok(Instr::Jal(Jal { rd: Xreg::ZERO, target: Offset(0) }))
         );
         assert_eq!(
             decode(Body::<1>::at(0).ret().word(0)),
-            Ok(Instr::Jalr {
+            Ok(Instr::Jalr(Jalr {
                 rd: Xreg::ZERO,
-                base: Xreg::RA,
-                offset: Simm(0),
-            })
+                rs1: Xreg::RA,
+                imm: Simm(0),
+            }))
         );
         assert_eq!(
             decode(Body::<1>::at(0).mv(Xreg::RA, Xreg::ZERO).word(0)),
-            Ok(Instr::AluImm {
-                k: AluImm::Add,
-                rd: Xreg::RA,
-                rs1: Xreg::ZERO,
-                imm: Simm(0),
-            })
+            Ok(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::RA, a: Xreg::ZERO, b: Simm(0) }))
         );
-        assert_eq!(decode(Body::<1>::at(0).ecall().word(0)), Ok(Instr::Ecall));
+        assert_eq!(decode(Body::<1>::at(0).ecall().word(0)), Ok(Instr::Ecall(Ecall)));
     }
 
     /// Padding is what puts the next thing at an address the machine looks for.

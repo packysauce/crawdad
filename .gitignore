@@ -45,3 +45,7 @@ board/pocket/input.json
 board/pocket/interact.json
 board/pocket/variants.json
 board/pocket/info.txt
+
+# The RISC-V unified database's instruction definitions, downloaded by `riscv/isa/spec/fetch.sh`
+# (make spec). Generated input, not source: the build reads it, git does not.
+riscv/isa/spec/udb/

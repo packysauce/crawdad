@@ -486,28 +486,32 @@ impl Machine {
 }
 
 impl Bus for Machine {
-    async fn read8(&mut self, addr: isa::Addr) -> u32 {
-        self.read8_at(addr.get() as u32)
+    // Every window is a `Vec` or a counter, so an access lands on the edge it was asked on.
+    fn read8(&mut self, addr: isa::Addr) -> isa::Reply {
+        isa::Reply::now(self.read8_at(addr.get() as u32))
     }
 
-    async fn read16(&mut self, addr: isa::Addr) -> u32 {
-        self.read16_at(addr.get() as u32)
+    fn read16(&mut self, addr: isa::Addr) -> isa::Reply {
+        isa::Reply::now(self.read16_at(addr.get() as u32))
     }
 
-    async fn read32(&mut self, addr: isa::Addr) -> u32 {
-        self.read32_at(addr.get() as u32)
+    fn read32(&mut self, addr: isa::Addr) -> isa::Reply {
+        isa::Reply::now(self.read32_at(addr.get() as u32))
     }
 
-    async fn write8(&mut self, addr: isa::Addr, value: u32) {
-        self.write8_at(addr.get() as u32, value)
+    fn write8(&mut self, addr: isa::Addr, value: u32) -> u64 {
+        self.write8_at(addr.get() as u32, value);
+        1
     }
 
-    async fn write16(&mut self, addr: isa::Addr, value: u32) {
-        self.write16_at(addr.get() as u32, value)
+    fn write16(&mut self, addr: isa::Addr, value: u32) -> u64 {
+        self.write16_at(addr.get() as u32, value);
+        1
     }
 
-    async fn write32(&mut self, addr: isa::Addr, value: u32) {
-        self.write32_at(addr.get() as u32, value)
+    fn write32(&mut self, addr: isa::Addr, value: u32) -> u64 {
+        self.write32_at(addr.get() as u32, value);
+        1
     }
 
     fn fetched(&mut self, word: u32) {
@@ -925,7 +929,10 @@ fn instruction_text(word: Option<u32>) -> String {
 
 fn is_store(word: u32) -> bool {
     if word & 3 != 3 {
-        matches!(isa::expand(word as u16), Some(isa::Instr::Store { .. }))
+        matches!(
+            isa::expand(word as u16).map(|i| i.op()),
+            Some(isa::Op::Store(_))
+        )
     } else {
         word & 0x7f == 0x23
     }
@@ -1262,12 +1269,12 @@ mod tests {
         }).collect();
         let policy = pmp::encode(&regions, isa::pmp::ENTRIES, true).unwrap();
         assert_eq!(policy.len, 2);
-        let store = isa::Instr::Store {
-            k: isa::Store::W,
-            base: isa::Xreg::new(1),
-            src: isa::Xreg::new(2),
-            offset: isa::Simm(0),
-        }.encode();
+        let store = isa::Instr::Sw(isa::Sw {
+            rs1: isa::Xreg::new(1),
+            rs2: isa::Xreg::new(2),
+            imm: isa::Simm(0),
+        })
+        .encode();
         let mut machine = Machine::with_image(&store.to_le_bytes());
         for (i, entry) in policy.entries[..policy.len].iter().enumerate() {
             machine.cpu.csrs.write(isa::Csr::from_address(isa::pmp::ADDRESS_BASE + i as u32).unwrap(), entry.addr as u32);
@@ -1289,12 +1296,11 @@ mod tests {
 
     #[test]
     fn denied_console_store_reports_fault_without_output_or_write_trace() {
-        let store = isa::Instr::Store {
-            k: isa::Store::B,
-            base: isa::Xreg::new(1),
-            src: isa::Xreg::new(2),
-            offset: isa::Simm(0),
-        }
+        let store = isa::Instr::Sb(isa::Sb {
+            rs1: isa::Xreg::new(1),
+            rs2: isa::Xreg::new(2),
+            imm: isa::Simm(0),
+        })
         .encode();
         let mut machine = Machine::with_image(&store.to_le_bytes());
         let addr = machine.windows.console.0;
@@ -1326,12 +1332,11 @@ mod tests {
 
     #[test]
     fn handled_access_fault_remains_observable() {
-        let store = isa::Instr::Store {
-            k: isa::Store::B,
-            base: isa::Xreg::new(1),
-            src: isa::Xreg::new(2),
-            offset: isa::Simm(0),
-        }
+        let store = isa::Instr::Sb(isa::Sb {
+            rs1: isa::Xreg::new(1),
+            rs2: isa::Xreg::new(2),
+            imm: isa::Simm(0),
+        })
         .encode();
         let mut machine = Machine::with_image(&store.to_le_bytes());
         let addr = machine.windows.console.0;

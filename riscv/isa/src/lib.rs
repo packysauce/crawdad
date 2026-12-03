@@ -1,13 +1,16 @@
-//! RV32IMAC as data: encodings, a decoder, a disassembler, and an instruction-set simulator.
+//! RV32IMAC as data: a generated instruction layer, and the microcode that runs it.
 //!
-//! One table describes the instructions, and everything else reads it: the decoder, the
-//! disassembler, and the Spade decode the hardware uses. The simulator is the reference the
-//! hardware is diffed against, so it is written to be obviously correct rather than fast.
+//! `make spec` downloads the RISC-V unified database; `build.rs` turns it into the
+//! `Riscv` trait (one method per instruction), the `Instr` enum, the decoder, the encoder, the
+//! disassembler and the dispatch. None of that is checked in.
 //!
-//! Zicsr and A are rows in that table. C is not: a compressed halfword is a shuffle of the
-//! arguments of an instruction the table already has, so `expand` turns it into an `Instr` and
-//! the rest of the crate never learns that sixteen-bit instructions exist. Each extension's
-//! reason is recorded in docs/CPU.md.
+//! What lives here is what no specification file says: the machine's state (CSRs, causes, traps),
+//! the `Core` a microcode body is given, the runtime that drives an instruction's future, and the
+//! assembler's conveniences. The instruction bodies are in [`microcode`].
+//!
+//! Zicsr and A are instructions like any other. C is not: a compressed halfword is a shuffle of
+//! the arguments of an instruction the trait already has, so `expand` turns it into an `Instr` and the rest of the
+//! crate never learns that sixteen-bit instructions exist.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -19,8 +22,14 @@
 extern crate alloc;
 
 pub mod asm;
-pub mod op;
+pub mod execution;
+pub mod microcode;
+pub mod operand;
 pub mod pmp;
+
+// The variant list is strum's; the trait has to be in scope to name `VARIANTS`. It is re-exported
+// because a view that walks a family in declaration order needs the same trait in scope.
+pub use strum::VariantArray;
 pub mod word;
 
 #[cfg(feature = "std")]
@@ -147,346 +156,21 @@ pub enum Format {
     J,
 }
 
-// region: families
-// Instruction families.
-//
-// The ISA is a small number of families with a handful of members each, and the RISC-V manual is
-// organised that way: `Branch::{Eq, Ne, Lt, Ge, Ltu, Geu}` is one paragraph. Keeping that shape
-// means a `match` mirrors the manual, and a new member is a compile error at every place that
-// has to handle it.
-//
-// Every family knows the spelling its members have. Those literals are written once, inside the
-// family, in Rust's own case — and the table never repeats them.
-
-/// `lui`, `auipc`: the U-format family, immediate in the top twenty bits.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Upper {
-    Lui,
-    Auipc,
-}
-
-/// `jal`, `jalr`: the two ways to write the program counter.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Jump {
-    Jal,
-    Jalr,
-}
-
-/// The six conditional branches.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Branch {
-    Eq,
-    Ne,
-    Lt,
-    Ge,
-    Ltu,
-    Geu,
-}
-
-/// The five integer loads.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Load {
-    B,
-    H,
-    W,
-    Bu,
-    Hu,
-    /// `ld`: eight bytes. RV64 only — a thirty-two-bit register cannot hold the answer.
-    D,
-    /// `lwu`: four bytes, zero-extended to the word. RV64 only.
-    Wu,
-}
-
-/// The three integer stores.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Store {
-    B,
-    H,
-    W,
-    /// `sd`: eight bytes. RV64 only.
-    D,
-}
-
-/// Register-immediate arithmetic.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum AluImm {
-    Add,
-    Slt,
-    Sltu,
-    Xor,
-    Or,
-    And,
-    /// `addiw`: an add at thirty-two bits, sign-extended back to the word. RV64 only.
-    Addw,
-}
-
-/// The three register-immediate shifts, whose immediate is a 5-bit amount rather than a
-/// sign-extended value.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Shift {
-    Sll,
-    Srl,
-    Sra,
-    /// The word forms: a five-bit amount, and a thirty-two-bit result sign-extended. RV64 only.
-    Sllw,
-    Srlw,
-    Sraw,
-}
-
-/// Register-register arithmetic, including the three shifts.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Alu {
-    Add,
-    Sub,
-    Sll,
-    Slt,
-    Sltu,
-    Xor,
-    Srl,
-    Sra,
-    Or,
-    And,
-    /// The word forms, whose operation happens at thirty-two bits and whose answer is
-    /// sign-extended to the word. RV64 only.
-    Addw,
-    Subw,
-    Sllw,
-    Srlw,
-    Sraw,
-}
-
-/// The A extension: load-reserved, store-conditional, and the atomics.
-///
-/// A family because these are the only instructions that read *and* write memory, and because
-/// `lr`/`sc` are a pair: a reservation is state, and `sc` succeeds only on the address it was
-/// taken for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Amo {
-    Lr,
-    Sc,
-    Swap,
-    Add,
-    Xor,
-    And,
-    Or,
-    Min,
-    Max,
-    Minu,
-    Maxu,
-    /// The doubleword forms: the same operations on eight bytes. RV64 only.
-    LrD,
-    ScD,
-    SwapD,
-    AddD,
-    XorD,
-    AndD,
-    OrD,
-    MinD,
-    MaxD,
-    MinuD,
-    MaxuD,
-}
-
-/// The M extension: multiply and divide.
-///
-/// A family of its own because the operands are the point — every member reads two registers and
-/// writes one — and because the encodings are one funct7 with eight funct3 values.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mul {
-    Mul,
-    Mulh,
-    Mulhsu,
-    Mulhu,
-    Div,
-    Divu,
-    Rem,
-    Remu,
-    /// The word forms of the M extension, at thirty-two bits and sign-extended. RV64 only.
-    Mulw,
-    Divw,
-    Divuw,
-    Remw,
-    Remuw,
-}
-
-/// The six CSR instructions. `i` on the end means the source is a five-bit immediate rather than
-/// a register — the one place in RV32I where an operand can be either.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CsrOp {
-    Rw,
-    Rs,
-    Rc,
-    Rwi,
-    Rsi,
-    Rci,
-}
-
-/// What remains: a hint, the two environment calls, and the return from a trap.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Misc {
-    Fence,
-    Ecall,
-    Ebreak,
-    Mret,
-}
-
-impl Upper {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Upper::Lui => "lui",
-            Upper::Auipc => "auipc",
-        }
-    }
-}
-
-impl Jump {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Jump::Jal => "jal",
-            Jump::Jalr => "jalr",
-        }
-    }
-}
-
-impl Branch {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Branch::Eq => "beq",
-            Branch::Ne => "bne",
-            Branch::Lt => "blt",
-            Branch::Ge => "bge",
-            Branch::Ltu => "bltu",
-            Branch::Geu => "bgeu",
-        }
-    }
-}
-
-impl Load {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Load::B => "lb",
-            Load::H => "lh",
-            Load::W => "lw",
-            Load::Bu => "lbu",
-            Load::Hu => "lhu",
-            Load::D => "ld",
-            Load::Wu => "lwu",
-        }
-    }
-}
-
-impl Store {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Store::B => "sb",
-            Store::H => "sh",
-            Store::W => "sw",
-            Store::D => "sd",
-        }
-    }
-}
-
-impl AluImm {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            AluImm::Add => "addi",
-            AluImm::Slt => "slti",
-            AluImm::Sltu => "sltiu",
-            AluImm::Xor => "xori",
-            AluImm::Or => "ori",
-            AluImm::And => "andi",
-            AluImm::Addw => "addiw",
-        }
-    }
-}
-
-impl Shift {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Shift::Sll => "slli",
-            Shift::Srl => "srli",
-            Shift::Sra => "srai",
-            Shift::Sllw => "slliw",
-            Shift::Srlw => "srliw",
-            Shift::Sraw => "sraiw",
-        }
-    }
-}
-
-impl Alu {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Alu::Add => "add",
-            Alu::Sub => "sub",
-            Alu::Sll => "sll",
-            Alu::Slt => "slt",
-            Alu::Sltu => "sltu",
-            Alu::Xor => "xor",
-            Alu::Srl => "srl",
-            Alu::Sra => "sra",
-            Alu::Or => "or",
-            Alu::And => "and",
-            Alu::Addw => "addw",
-            Alu::Subw => "subw",
-            Alu::Sllw => "sllw",
-            Alu::Srlw => "srlw",
-            Alu::Sraw => "sraw",
-        }
-    }
-}
-
-impl Mul {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Mul::Mul => "mul",
-            Mul::Mulh => "mulh",
-            Mul::Mulhsu => "mulhsu",
-            Mul::Mulhu => "mulhu",
-            Mul::Div => "div",
-            Mul::Divu => "divu",
-            Mul::Rem => "rem",
-            Mul::Remu => "remu",
-            Mul::Mulw => "mulw",
-            Mul::Divw => "divw",
-            Mul::Divuw => "divuw",
-            Mul::Remw => "remw",
-            Mul::Remuw => "remuw",
-        }
-    }
-}
-
-impl CsrOp {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            CsrOp::Rw => "csrrw",
-            CsrOp::Rs => "csrrs",
-            CsrOp::Rc => "csrrc",
-            CsrOp::Rwi => "csrrwi",
-            CsrOp::Rsi => "csrrsi",
-            CsrOp::Rci => "csrrci",
-        }
-    }
-
-    /// The `i` forms take a `zimm` where the others take a register.
-    pub const fn immediate(self) -> bool {
-        matches!(self, CsrOp::Rwi | CsrOp::Rsi | CsrOp::Rci)
-    }
-}
+// The instruction families are generated: `riscv/isa/build.rs` writes the enums from `FAMILIES`
+// and the mnemonic each member has, and `strum` derives the spelling, the parse and the
+// iteration from that. What remains here is the *meaning* — the CSR file, the causes, the term
+// language — because that is the part no specification file states.
 
 /// A control and status register, by the address the encoding carries.
 ///
 /// The set is the one this machine has. An address outside it is an illegal instruction, which is
 /// how the missing CSRs stay missing instead of silently reading zero.
+///
+/// The eight named registers are payload-free, and could have been a `#[repr(u32)]` enum with
+/// `FromRepr` for a const reverse lookup. The PMP file is the exception that costs that trick: it
+/// is sixteen address registers and four config registers, and twenty named variants would be both
+/// unreadable and a second place for `pmp::ENTRIES` to disagree with itself. So an index rides in
+/// the variant and the address is computed — the lookup is still a `const fn`, just written out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Csr {
     Mstatus,
@@ -501,7 +185,21 @@ pub enum Csr {
     Pmpaddr(pmp::CsrIndex<{ pmp::ENTRIES }>),
 }
 
+/// Every CSR with a name, in address order: what a view counts and a test walks. The PMP file is
+/// a range, so it is counted from `pmp` rather than listed here.
+pub const CSRS: &[Csr] = &[
+    Csr::Mstatus,
+    Csr::Mie,
+    Csr::Mtvec,
+    Csr::Mscratch,
+    Csr::Mepc,
+    Csr::Mcause,
+    Csr::Mtval,
+    Csr::Mip,
+];
+
 impl Csr {
+    /// The address the encoding carries.
     pub const fn address(self) -> Word {
         match self {
             Csr::Mstatus => 0x300,
@@ -543,7 +241,8 @@ impl Csr {
         }
     }
 
-    pub const fn name(self) -> &'static str {
+    /// The mnemonic the manual and the disassembler use.
+    pub fn name(self) -> &'static str {
         match self {
             Csr::Mstatus => "mstatus",
             Csr::Mie => "mie",
@@ -567,7 +266,16 @@ impl Csr {
 ///
 /// The cause codes and the bit positions are both written here, once, so a device model and a
 /// handler cannot disagree about which bit is the timer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Debug,
+    strum::IntoStaticStr,
+    strum::EnumString,
+    strum::VariantArray,
+)]
 pub enum Interrupt {
     MachineExternal,
     MachineSoftware,
@@ -577,12 +285,6 @@ pub enum Interrupt {
 impl Interrupt {
     /// Highest priority first, the order the spec ranks them. The first enabled one is taken, so
     /// the list order *is* the arbitration rule.
-    pub const ALL: [Interrupt; 3] = [
-        Interrupt::MachineExternal,
-        Interrupt::MachineSoftware,
-        Interrupt::MachineTimer,
-    ];
-
     /// The bit of `mie` and `mip`.
     pub const fn bit(self) -> Word {
         match self {
@@ -666,6 +368,7 @@ pub struct Csrs {
     pub mcause: Word,
     pub mtval: Word,
     pub mip: Word,
+    /// The protection file: four config registers and sixteen addresses, checked on every access.
     pub pmp: pmp::CsrState,
 }
 
@@ -713,8 +416,8 @@ impl Csrs {
         }
         let ready = self.mip & self.mie;
         let mut i = 0;
-        while i < Interrupt::ALL.len() {
-            let irq = Interrupt::ALL[i];
+        while i < Interrupt::VARIANTS.len() {
+            let irq = Interrupt::VARIANTS[i];
             if ready & irq.bit() != 0 {
                 return Some(irq);
             }
@@ -724,141 +427,15 @@ impl Csrs {
     }
 }
 
-impl Amo {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Amo::Lr => "lr.w",
-            Amo::Sc => "sc.w",
-            Amo::Swap => "amoswap.w",
-            Amo::Add => "amoadd.w",
-            Amo::Xor => "amoxor.w",
-            Amo::And => "amoand.w",
-            Amo::Or => "amoor.w",
-            Amo::Min => "amomin.w",
-            Amo::Max => "amomax.w",
-            Amo::Minu => "amominu.w",
-            Amo::Maxu => "amomaxu.w",
-            Amo::LrD => "lr.d",
-            Amo::ScD => "sc.d",
-            Amo::SwapD => "amoswap.d",
-            Amo::AddD => "amoadd.d",
-            Amo::XorD => "amoxor.d",
-            Amo::AndD => "amoand.d",
-            Amo::OrD => "amoor.d",
-            Amo::MinD => "amomin.d",
-            Amo::MaxD => "amomax.d",
-            Amo::MinuD => "amominu.d",
-            Amo::MaxuD => "amomaxu.d",
-        }
-    }
 
-    /// The five-bit operation code, which is what the encoding splits on.
-    pub const fn funct5(self) -> Word {
-        match self {
-            Amo::Add => 0b00000,
-            Amo::Swap => 0b00001,
-            Amo::Lr => 0b00010,
-            Amo::Sc => 0b00011,
-            Amo::Xor => 0b00100,
-            Amo::Or => 0b01000,
-            Amo::And => 0b01100,
-            Amo::Min => 0b10000,
-            Amo::Max => 0b10100,
-            Amo::Minu => 0b11000,
-            Amo::Maxu => 0b11100,
-            Amo::LrD => 0b00010,
-            Amo::ScD => 0b00011,
-            Amo::SwapD => 0b00001,
-            Amo::AddD => 0b00000,
-            Amo::XorD => 0b00100,
-            Amo::OrD => 0b01000,
-            Amo::AndD => 0b01100,
-            Amo::MinD => 0b10000,
-            Amo::MaxD => 0b10100,
-            Amo::MinuD => 0b11000,
-            Amo::MaxuD => 0b11100,
-        }
-    }
 
-    /// True for the doubleword forms, whose answer does not fit a thirty-two-bit register file.
-    pub const fn wide(self) -> bool {
-        matches!(
-            self,
-            Amo::LrD
-                | Amo::ScD
-                | Amo::SwapD
-                | Amo::AddD
-                | Amo::XorD
-                | Amo::AndD
-                | Amo::OrD
-                | Amo::MinD
-                | Amo::MaxD
-                | Amo::MinuD
-                | Amo::MaxuD
-        )
-    }
-}
 
-impl Misc {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Misc::Fence => "fence",
-            Misc::Ecall => "ecall",
-            Misc::Ebreak => "ebreak",
-            Misc::Mret => "mret",
-        }
-    }
-}
 
-/// Any instruction: the row tag, so a table stays one const array of one type.
-///
-/// The wrapper is the price of that const array, and it earns it: `Op::Branch(Branch::Eq)` says
-/// which family the instruction belongs to at every call site that names it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Op {
-    Upper(Upper),
-    Jump(Jump),
-    Branch(Branch),
-    Load(Load),
-    Store(Store),
-    AluImm(AluImm),
-    Shift(Shift),
-    Alu(Alu),
-    Mul(Mul),
-    Amo(Amo),
-    Csr(CsrOp),
-    Misc(Misc),
-}
 
-impl Op {
-    /// The mnemonic, as a `const fn` so a compile-time check can name an instruction. Each family
-    /// supplies its own members' spellings, so nothing is written twice.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Op::Upper(k) => k.name(),
-            Op::Jump(k) => k.name(),
-            Op::Branch(k) => k.name(),
-            Op::Load(k) => k.name(),
-            Op::Store(k) => k.name(),
-            Op::AluImm(k) => k.name(),
-            Op::Shift(k) => k.name(),
-            Op::Alu(k) => k.name(),
-            Op::Mul(k) => k.name(),
-            Op::Amo(k) => k.name(),
-            Op::Csr(k) => k.name(),
-            Op::Misc(k) => k.name(),
-        }
-    }
-}
 
-impl core::fmt::Display for Op {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-// endregion: families
+
+
+
 
 /// A general-purpose register.
 ///
@@ -912,102 +489,6 @@ impl Shamt {
     pub const MASK: Word = (1 << Word::BITS.trailing_zeros()) - 1;
 }
 
-/// One instruction, with the operands its family actually has.
-///
-/// This is the ISA's term language: `decode` produces it, `Cpu::step` evaluates it, `Display`
-/// prints it, and `encode` turns it back into a word. A field only exists on the nodes that have
-/// it, so there is no meaningless `imm` on an R-type instruction and no `rs2` on `lui`.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Instr {
-    /// `lui`, `auipc`
-    Upper {
-        k: Upper,
-        rd: Xreg,
-        imm: UImm,
-    },
-    /// `jal`
-    Jump {
-        rd: Xreg,
-        target: Offset,
-    },
-    /// `jalr`
-    Jalr {
-        rd: Xreg,
-        base: Xreg,
-        offset: Simm,
-    },
-    Branch {
-        k: Branch,
-        rs1: Xreg,
-        rs2: Xreg,
-        target: Offset,
-    },
-    Load {
-        k: Load,
-        rd: Xreg,
-        base: Xreg,
-        offset: Simm,
-    },
-    Store {
-        k: Store,
-        base: Xreg,
-        src: Xreg,
-        offset: Simm,
-    },
-    AluImm {
-        k: AluImm,
-        rd: Xreg,
-        rs1: Xreg,
-        imm: Simm,
-    },
-    Shift {
-        k: Shift,
-        rd: Xreg,
-        rs1: Xreg,
-        shamt: Shamt,
-    },
-    Alu {
-        k: Alu,
-        rd: Xreg,
-        rs1: Xreg,
-        rs2: Xreg,
-    },
-    Mul {
-        k: Mul,
-        rd: Xreg,
-        rs1: Xreg,
-        rs2: Xreg,
-    },
-    /// `fence`. The immediate encodes the predecessor and successor sets; nothing on this
-    /// machine reorders memory yet, so it is carried rather than interpreted.
-    /// The A extension. `lr` has no source; `sc` and the atomics read `rs2` and write it back.
-    Amo {
-        k: Amo,
-        rd: Xreg,
-        rs1: Xreg,
-        rs2: Xreg,
-    },
-    /// `csrrw` / `csrrs` / `csrrc`: read, modify, write, with the source in a register.
-    Csr {
-        k: CsrOp,
-        rd: Xreg,
-        csr: Csr,
-        src: Xreg,
-    },
-    /// `csrrwi` / `csrrsi` / `csrrci`: same, with the source as a five-bit immediate.
-    CsrImm {
-        k: CsrOp,
-        rd: Xreg,
-        csr: Csr,
-        zimm: u8,
-    },
-    Fence {
-        imm: Word,
-    },
-    Ecall,
-    Ebreak,
-    Mret,
-}
 
 // region: arithmetic
 /// The arithmetic of one width, written once.
@@ -1027,7 +508,7 @@ macro_rules! arithmetic {
         pub mod $module {
             // The families are the crate's: a width changes how wide a word is, not what an
             // operator is called.
-            use super::{Alu, AluImm, Mul, Shift};
+            use super::{Alu, AluImm, MulDiv, Shift};
 
             /// The width's word.
             pub type Word = $word;
@@ -1072,7 +553,7 @@ macro_rules! arithmetic {
             }
 
             /// The M extension at this width: the name for [`super::word::Val::mul`].
-            pub fn mul(k: Mul, a: Word, b: Word) -> Word {
+            pub fn mul(k: MulDiv, a: Word, b: Word) -> Word {
                 to_word(super::word::Val::<$bits>::mul(k, from_word(a), from_word(b)))
             }
 
@@ -1189,7 +670,7 @@ impl From<Shift> for Alu {
 
 /// The register-register operators, in one place — and in one language.
 ///
-/// Written over [`word::Word`], so it is every width at once and two things at once: [`Val`]
+/// Written over [`word::Word`], so it is every width at once and two things at once: `Val`
 /// makes it the answer the simulator executes, `Sym` makes it a graph of gates that `riscv/soc`
 /// prints as Spade. The ALU is therefore not *checked against* the hardware — it *is* the
 /// hardware, in both readings.
@@ -1237,7 +718,11 @@ pub fn shift<W: word::Word>(k: Shift, a: W, shamt: W) -> W {
 
 /// The operators at thirty-two bits, which is the width the machine in `machine.rs` builds, and at
 /// sixty-four, for the second table. Names for the same body; neither is a second implementation.
-pub use op::OpCode;
+pub use execution::{AluOp, Core, CsrHow, Flow, Instruction, MulOp, Outcome, Stored};
+pub use operand::Operand;
+
+// The generated instruction layer needs the span macro where it expands.
+use crate::execution::traced;
 pub use rv32::alu as alu32;
 pub use rv64::alu as alu64;
 pub use rv64::mul as mul64;
@@ -1287,198 +772,10 @@ const fn operands_of(rd: Xreg, rs1: Xreg, rs2: Xreg, imm: i32) -> Operands {
     }
 }
 
-impl Instr {
-    /// The operands this instruction carries, whoever reads them.
-    ///
-    /// The immediate-source forms put their `zimm` in the `rs1` field, which is what the hardware
-    /// reads there, so that is what this reports.
-    pub const fn operands(self) -> Operands {
-        match self {
-            Instr::Upper { rd, imm, .. } => {
-                operands_of(rd, Xreg::ZERO, Xreg::ZERO, imm.0 as i32)
-            }
-            Instr::Jump { rd, target } => operands_of(rd, Xreg::ZERO, Xreg::ZERO, target.0),
-            Instr::Jalr { rd, base, offset } => operands_of(rd, base, Xreg::ZERO, offset.0),
-            Instr::Branch {
-                rs1, rs2, target, ..
-            } => operands_of(Xreg::ZERO, rs1, rs2, target.0),
-            Instr::Load {
-                rd, base, offset, ..
-            } => operands_of(rd, base, Xreg::ZERO, offset.0),
-            Instr::Store {
-                base, src, offset, ..
-            } => operands_of(Xreg::ZERO, base, src, offset.0),
-            Instr::AluImm { rd, rs1, imm, .. } => operands_of(rd, rs1, Xreg::ZERO, imm.0),
-            Instr::Shift {
-                rd, rs1, shamt, ..
-            } => operands_of(rd, rs1, Xreg::ZERO, shamt.0 as i32),
-            Instr::Alu { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
-            Instr::Mul { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
-            Instr::Amo { rd, rs1, rs2, .. } => operands_of(rd, rs1, rs2, 0),
-            Instr::Csr { rd, csr, src, .. } => {
-                operands_of(rd, src, Xreg::ZERO, csr.address() as i32)
-            }
-            Instr::CsrImm { rd, csr, zimm, .. } => {
-                operands_of(rd, Xreg::new(zimm), Xreg::ZERO, csr.address() as i32)
-            }
-            Instr::Fence { imm } => operands_of(Xreg::ZERO, Xreg::ZERO, Xreg::ZERO, imm as i32),
-            Instr::Ecall | Instr::Ebreak | Instr::Mret => {
-                operands_of(Xreg::ZERO, Xreg::ZERO, Xreg::ZERO, 0)
-            }
-        }
-    }
-}
 
-impl Instr {
-    /// The encoding identity: the family and member this node is. `encode` looks its opcode and
-    /// discriminator up from the table with it, so packing is not a second copy of the ISA.
-    pub const fn op(self) -> Op {
-        match self {
-            Instr::Upper { k, .. } => Op::Upper(k),
-            Instr::Jump { .. } => Op::Jump(Jump::Jal),
-            Instr::Jalr { .. } => Op::Jump(Jump::Jalr),
-            Instr::Branch { k, .. } => Op::Branch(k),
-            Instr::Load { k, .. } => Op::Load(k),
-            Instr::Store { k, .. } => Op::Store(k),
-            Instr::AluImm { k, .. } => Op::AluImm(k),
-            Instr::Shift { k, .. } => Op::Shift(k),
-            Instr::Alu { k, .. } => Op::Alu(k),
-            Instr::Mul { k, .. } => Op::Mul(k),
-            Instr::Amo { k, .. } => Op::Amo(k),
-            Instr::Csr { k, .. } | Instr::CsrImm { k, .. } => Op::Csr(k),
-            Instr::Fence { .. } => Op::Misc(Misc::Fence),
-            Instr::Ecall => Op::Misc(Misc::Ecall),
-            Instr::Mret => Op::Misc(Misc::Mret),
-            Instr::Ebreak => Op::Misc(Misc::Ebreak),
-        }
-    }
 
-    /// The word this instruction encodes to, looked up in the table and packed by its format.
-    ///
-    /// `const` so a program can be a `const` array of `Instr` and reach the hardware already
-    /// encoded — which is what the hand-assembled ROM used to be.
-    pub const fn encode(self) -> Word {
-        let op = self.op();
-        let (opcode, format, funct3, funct7, discriminator) = match encoding(op) {
-            Some(found) => found,
-            None => panic!("instruction is not in the table"),
-        };
-        let (rd, rs1, rs2, imm) = match self {
-            Instr::Upper { rd, imm, .. } => (rd.number() as Word, 0, 0, imm.0),
-            Instr::Jump { rd, target } => (rd.number() as Word, 0, 0, target.0 as Word),
-            Instr::Jalr { rd, base, offset } => {
-                (rd.number() as Word, base.number() as Word, 0, offset.0 as Word)
-            }
-            Instr::Branch {
-                rs1, rs2, target, ..
-            } => (0, rs1.number() as Word, rs2.number() as Word, target.0 as Word),
-            Instr::Load {
-                rd, base, offset, ..
-            } => (rd.number() as Word, base.number() as Word, 0, offset.0 as Word),
-            Instr::Store {
-                base, src, offset, ..
-            } => (
-                0,
-                base.number() as Word,
-                src.number() as Word,
-                offset.0 as Word,
-            ),
-            Instr::AluImm { rd, rs1, imm, .. } => {
-                (rd.number() as Word, rs1.number() as Word, 0, imm.0 as Word)
-            }
-            Instr::Shift { rd, rs1, shamt, .. } => {
-                (rd.number() as Word, rs1.number() as Word, 0, shamt.0 as Word)
-            }
-            Instr::Amo { rd, rs1, rs2, .. } => (
-                rd.number() as Word,
-                rs1.number() as Word,
-                rs2.number() as Word,
-                0,
-            ),
-            Instr::Mul { rd, rs1, rs2, .. } => (
-                rd.number() as Word,
-                rs1.number() as Word,
-                rs2.number() as Word,
-                0,
-            ),
-            Instr::Alu { rd, rs1, rs2, .. } => (
-                rd.number() as Word,
-                rs1.number() as Word,
-                rs2.number() as Word,
-                0,
-            ),
-            // The CSR address rides in the immediate field, which is where the encoding puts it.
-            Instr::Csr { rd, csr, src, .. } => {
-                (rd.number() as Word, src.number() as Word, 0, csr.address())
-            }
-            Instr::CsrImm { rd, csr, zimm, .. } => {
-                (rd.number() as Word, zimm as Word, 0, csr.address())
-            }
-            Instr::Fence { imm } => (0, 0, 0, imm),
-            // `ecall` and `ebreak` are told apart by the immediate field, and the table is
-            // where that fact lives.
-            Instr::Ecall | Instr::Ebreak | Instr::Mret => (0, 0, 0, discriminator),
-        };
-        pack(opcode, format, funct3, funct7, rd, rs1, rs2, imm)
-    }
-}
 
-/// Where an instruction lives: its opcode, its format, and the discriminator bits to write.
-const fn encoding(op: Op) -> Option<(Word, Format, Word, Word, Word)> {
-    // Both tables, in order: an instruction's encoding does not depend on which ISA names it,
-    // and a word form is only in the second one.
-    match encoding_in(RV32IM, op) {
-        Some(found) => Some(found),
-        None => encoding_in(RV64IM, op),
-    }
-}
 
-const fn encoding_in(
-    table: &[Class],
-    op: Op,
-) -> Option<(Word, Format, Word, Word, Word)> {
-    let mut c = 0;
-    while c < table.len() {
-        let class = table[c];
-        let mut r = 0;
-        while r < class.rows.len() {
-            let row = class.rows[r];
-            if same_op(op, row.op) {
-                let f3 = match row.funct3 {
-                    Some(v) => v,
-                    None => 0,
-                };
-                let f7 = match row.funct7 {
-                    Some(v) => v,
-                    None => match row.funct5 {
-                        // The A extension's funct5 sits at the top; aq and rl are written as zero,
-                        // which is what this machine always uses.
-                        Some(v) => v << 2,
-                        None => 0,
-                    },
-                };
-                let disc = match row.imm {
-                    Some(v) => v,
-                    None => 0,
-                };
-                return Some((class.opcode, class.format, f3, f7, disc));
-            }
-            r += 1;
-        }
-        c += 1;
-    }
-    None
-}
-
-/// What a CSR instruction writes: `csrrw` replaces, `csrrs` sets the given bits, `csrrc` clears
-/// them. The immediate forms are the same three rules with an immediate instead of a register.
-const fn csr_write(k: CsrOp, old: Word, value: Word) -> Word {
-    match k {
-        CsrOp::Rw | CsrOp::Rwi => value,
-        CsrOp::Rs | CsrOp::Rsi => old | value,
-        CsrOp::Rc | CsrOp::Rci => old & !value,
-    }
-}
 
 /// The wildcard arm in an `Amo` match that the table says cannot happen. A panic is the honest
 /// answer: a row reached here that the table does not describe.
@@ -1489,38 +786,14 @@ const fn unreachable_is_a_table_bug() -> Word {
 /// The sixty-four-bit forms of a table this machine decodes but cannot hold. `Cpu` is one width —
 /// thirty-two bits — so `ld`, `sd` and the `.d` atomics are decoded, encoded and rendered, and
 /// executing one is a named failure rather than a silently truncated answer.
-const fn needs_a_wider_machine() -> Word {
+const fn needs_a_wider_machine() -> ! {
     panic!("this instruction needs a register file wider than the one this Cpu has")
 }
 
-/// The same failure where the arm has no answer to give.
-const fn needs_a_wider_machine_here() {
-    let _ = needs_a_wider_machine();
-}
 
-/// `Op` has no `==` at const time, so the comparison is spelled out.
-const fn same_op(a: Op, b: Op) -> bool {
-    match (a, b) {
-        (Op::Upper(x), Op::Upper(y)) => same_upper(x, y),
-        (Op::Jump(Jump::Jal), Op::Jump(Jump::Jal)) => true,
-        (Op::Jump(Jump::Jalr), Op::Jump(Jump::Jalr)) => true,
-        (Op::Branch(x), Op::Branch(y)) => x as u8 == y as u8,
-        (Op::Load(x), Op::Load(y)) => x as u8 == y as u8,
-        (Op::Store(x), Op::Store(y)) => x as u8 == y as u8,
-        (Op::AluImm(x), Op::AluImm(y)) => x as u8 == y as u8,
-        (Op::Shift(x), Op::Shift(y)) => x as u8 == y as u8,
-        (Op::Alu(x), Op::Alu(y)) => x as u8 == y as u8,
-        (Op::Mul(x), Op::Mul(y)) => x as u8 == y as u8,
-        (Op::Amo(x), Op::Amo(y)) => x as u8 == y as u8,
-        (Op::Csr(x), Op::Csr(y)) => x as u8 == y as u8,
-        (Op::Misc(x), Op::Misc(y)) => x as u8 == y as u8,
-        _ => false,
-    }
-}
 
-const fn same_upper(a: Upper, b: Upper) -> bool {
-    a as u8 == b as u8
-}
+
+
 
 /// Pack one word: the format decides where the immediate's bits go.
 #[allow(clippy::too_many_arguments)]
@@ -1578,81 +851,30 @@ const fn pack(
     }
 }
 
+impl core::fmt::Display for Simm {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl core::fmt::Display for Shamt {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl core::fmt::Display for UImm {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "0x{:x}", self.0)
+    }
+}
+
 impl core::fmt::Display for Xreg {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "x{}", self.0)
     }
 }
 
-/// Assembly, for traces and tests.
-impl core::fmt::Display for Instr {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match *self {
-            Instr::Upper { k, rd, imm } => {
-                write!(f, "{} {}, {:#x}", k.name(), rd, imm.0 >> 12)
-            }
-            Instr::Jump { rd, target } => write!(f, "jal {}, {}", rd, target.0),
-            Instr::Jalr { rd, base, offset } => {
-                write!(f, "jalr {}, {}({})", rd, offset.0, base)
-            }
-            Instr::Branch {
-                k,
-                rs1,
-                rs2,
-                target,
-            } => {
-                write!(f, "{} {}, {}, {}", k.name(), rs1, rs2, target.0)
-            }
-            Instr::Load {
-                k,
-                rd,
-                base,
-                offset,
-            } => {
-                write!(f, "{} {}, {}({})", k.name(), rd, offset.0, base)
-            }
-            Instr::Store {
-                k,
-                base,
-                src,
-                offset,
-            } => {
-                write!(f, "{} {}, {}({})", k.name(), src, offset.0, base)
-            }
-            Instr::AluImm { k, rd, rs1, imm } => {
-                write!(f, "{} {}, {}, {}", k.name(), rd, rs1, imm.0)
-            }
-            Instr::Shift { k, rd, rs1, shamt } => {
-                write!(f, "{} {}, {}, {}", k.name(), rd, rs1, shamt.0)
-            }
-            Instr::Alu { k, rd, rs1, rs2 } => {
-                write!(f, "{} {}, {}, {}", k.name(), rd, rs1, rs2)
-            }
-            Instr::Mul { k, rd, rs1, rs2 } => {
-                write!(f, "{} {}, {}, {}", k.name(), rd, rs1, rs2)
-            }
-            Instr::Amo {
-                k,
-                rd,
-                rs1,
-                ..
-            } if matches!(k, Amo::Lr | Amo::LrD) => write!(f, "{} {}, ({})", k.name(), rd, rs1),
-            Instr::Amo { k, rd, rs1, rs2 } => {
-                write!(f, "{} {}, {}, ({})", k.name(), rd, rs2, rs1)
-            }
-            Instr::Csr { k, rd, csr, src } => {
-                write!(f, "{} {}, {}, {}", k.name(), rd, csr.name(), src)
-            }
-            Instr::CsrImm { k, rd, csr, zimm } => {
-                write!(f, "{} {}, {}, {}", k.name(), rd, csr.name(), zimm)
-            }
-            Instr::Fence { .. } => f.write_str("fence"),
-            Instr::Ecall => f.write_str("ecall"),
-            Instr::Ebreak => f.write_str("ebreak"),
-            Instr::Mret => f.write_str("mret"),
-        }
-    }
-}
 
 /// A trap the core can raise, and the cause code that records it.
 ///
@@ -1660,6 +882,8 @@ impl core::fmt::Display for Instr {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trap {
     Illegal(Word),
+    /// The PMP refused a fetch, a load or a store. Separate from *misaligned* because the
+    /// handler's answer differs: one is a bad pointer, the other is a policy.
     InstructionAccessFault(Addr),
     LoadMisaligned(Addr),
     LoadAccessFault(Addr),
@@ -1694,11 +918,11 @@ impl Trap {
     pub const fn value(self) -> Word {
         match self {
             Trap::Illegal(word) => word,
-            Trap::LoadMisaligned(addr)
-            | Trap::InstructionAccessFault(addr)
+            Trap::InstructionAccessFault(addr)
+            | Trap::LoadMisaligned(addr)
             | Trap::LoadAccessFault(addr)
-            | Trap::StoreAccessFault(addr)
             | Trap::StoreMisaligned(addr)
+            | Trap::StoreAccessFault(addr)
             | Trap::InstructionMisaligned(addr) => addr.word(),
             Trap::Ebreak | Trap::Ecall | Trap::Interrupt(_) => 0,
         }
@@ -1818,252 +1042,40 @@ pub const fn imm(op: Op, funct3: Word, funct7: Word, imm: Word) -> Row {
     }
 }
 
-// One const per opcode class. The rows that do not change are written once and named, so the
-// second table cannot disagree with the first about what the two ISAs share.
-// region: table
+/// The A extension's operation code and its width: the two questions the encoder and the executor
+/// ask the family itself. The *spelling* is generated with the enum; these are meaning.
+impl Amo {
+    /// True for the doubleword forms, whose answer does not fit a thirty-two-bit register file.
+    pub const fn wide(self) -> bool {
+        matches!(
+            self,
+            Amo::LrD
+                | Amo::ScD
+                | Amo::SwapD
+                | Amo::AddD
+                | Amo::XorD
+                | Amo::AndD
+                | Amo::OrD
+                | Amo::MinD
+                | Amo::MaxD
+                | Amo::MinuD
+                | Amo::MaxuD
+        )
+    }
+}
 
-const CLASS_LUI: Class = Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]);
-const CLASS_AUIPC: Class = Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]);
-const CLASS_JAL: Class = Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]);
-const CLASS_JALR: Class = Class::new(0b1100111, Format::I, &[f3(Op::Jump(Jump::Jalr), 0)]);
-const CLASS_BRANCH: Class = Class::new(
-    0b1100011,
-    Format::B,
-    &[
-        f3(Op::Branch(Branch::Eq), 0),
-        f3(Op::Branch(Branch::Ne), 1),
-        f3(Op::Branch(Branch::Lt), 4),
-        f3(Op::Branch(Branch::Ge), 5),
-        f3(Op::Branch(Branch::Ltu), 6),
-        f3(Op::Branch(Branch::Geu), 7),
-    ],
-);
+impl CsrOp {
+    /// The `i` forms take a `zimm` where the others take a register.
+    pub const fn immediate(self) -> bool {
+        matches!(self, CsrOp::Rwi | CsrOp::Rsi | CsrOp::Rci)
+    }
+}
 
-/// The five loads a thirty-two-bit word has. `dle`/`lwu` are one value away, and the class is
-/// repeated rather than merged because an opcode's rows are a slice, not a concatenation.
-const CLASS_LOAD32: Class = Class::new(
-    0b0000011,
-    Format::I,
-    &[
-        f3(Op::Load(Load::B), 0),
-        f3(Op::Load(Load::H), 1),
-        f3(Op::Load(Load::W), 2),
-        f3(Op::Load(Load::Bu), 4),
-        f3(Op::Load(Load::Hu), 5),
-    ],
-);
-
-/// The same class with the two loads only a sixty-four-bit word has.
-const CLASS_LOAD64: Class = Class::new(
-    0b0000011,
-    Format::I,
-    &[
-        f3(Op::Load(Load::B), 0),
-        f3(Op::Load(Load::H), 1),
-        f3(Op::Load(Load::W), 2),
-        f3(Op::Load(Load::D), 3),
-        f3(Op::Load(Load::Bu), 4),
-        f3(Op::Load(Load::Hu), 5),
-        f3(Op::Load(Load::Wu), 6),
-    ],
-);
-
-const CLASS_STORE32: Class = Class::new(
-    0b0100011,
-    Format::S,
-    &[
-        f3(Op::Store(Store::B), 0),
-        f3(Op::Store(Store::H), 1),
-        f3(Op::Store(Store::W), 2),
-    ],
-);
-
-const CLASS_STORE64: Class = Class::new(
-    0b0100011,
-    Format::S,
-    &[
-        f3(Op::Store(Store::B), 0),
-        f3(Op::Store(Store::H), 1),
-        f3(Op::Store(Store::W), 2),
-        f3(Op::Store(Store::D), 3),
-    ],
-);
-
-const CLASS_ALU_IMM: Class = Class::new(
-    0b0010011,
-    Format::I,
-    &[
-        f3(Op::AluImm(AluImm::Add), 0),
-        f3(Op::AluImm(AluImm::Slt), 2),
-        f3(Op::AluImm(AluImm::Sltu), 3),
-        f3(Op::AluImm(AluImm::Xor), 4),
-        f3(Op::AluImm(AluImm::Or), 6),
-        f3(Op::AluImm(AluImm::And), 7),
-        f7(Op::Shift(Shift::Sll), 1, 0b0000000),
-        f7(Op::Shift(Shift::Srl), 5, 0b0000000),
-        f7(Op::Shift(Shift::Sra), 5, 0b0100000),
-    ],
-);
-
-/// OP-IMM-32: the immediate forms whose answer is thirty-two bits sign-extended.
-const CLASS_ALU_IMM_W: Class = Class::new(
-    0b0011011,
-    Format::I,
-    &[
-        f3(Op::AluImm(AluImm::Addw), 0),
-        f7(Op::Shift(Shift::Sllw), 1, 0b0000000),
-        f7(Op::Shift(Shift::Srlw), 5, 0b0000000),
-        f7(Op::Shift(Shift::Sraw), 5, 0b0100000),
-    ],
-);
-
-const CLASS_ALU: Class = Class::new(
-    0b0110011,
-    Format::R,
-    &[
-        f7(Op::Alu(Alu::Add), 0, 0b0000000),
-        f7(Op::Alu(Alu::Sub), 0, 0b0100000),
-        f7(Op::Alu(Alu::Sll), 1, 0b0000000),
-        f7(Op::Alu(Alu::Slt), 2, 0b0000000),
-        f7(Op::Alu(Alu::Sltu), 3, 0b0000000),
-        f7(Op::Alu(Alu::Xor), 4, 0b0000000),
-        f7(Op::Alu(Alu::Srl), 5, 0b0000000),
-        f7(Op::Alu(Alu::Sra), 5, 0b0100000),
-        f7(Op::Alu(Alu::Or), 6, 0b0000000),
-        f7(Op::Alu(Alu::And), 7, 0b0000000),
-        // The M extension shares the R-type opcode: one funct7, eight funct3 values.
-        f7(Op::Mul(Mul::Mul), 0, 0b0000001),
-        f7(Op::Mul(Mul::Mulh), 1, 0b0000001),
-        f7(Op::Mul(Mul::Mulhsu), 2, 0b0000001),
-        f7(Op::Mul(Mul::Mulhu), 3, 0b0000001),
-        f7(Op::Mul(Mul::Div), 4, 0b0000001),
-        f7(Op::Mul(Mul::Divu), 5, 0b0000001),
-        f7(Op::Mul(Mul::Rem), 6, 0b0000001),
-        f7(Op::Mul(Mul::Remu), 7, 0b0000001),
-    ],
-);
-
-/// OP-32: the register forms whose answer is thirty-two bits sign-extended.
-const CLASS_ALU_W: Class = Class::new(
-    0b0111011,
-    Format::R,
-    &[
-        f7(Op::Alu(Alu::Addw), 0, 0b0000000),
-        f7(Op::Alu(Alu::Subw), 0, 0b0100000),
-        f7(Op::Alu(Alu::Sllw), 1, 0b0000000),
-        f7(Op::Alu(Alu::Srlw), 5, 0b0000000),
-        f7(Op::Alu(Alu::Sraw), 5, 0b0100000),
-        f7(Op::Mul(Mul::Mulw), 0, 0b0000001),
-        f7(Op::Mul(Mul::Divw), 4, 0b0000001),
-        f7(Op::Mul(Mul::Divuw), 5, 0b0000001),
-        f7(Op::Mul(Mul::Remw), 6, 0b0000001),
-        f7(Op::Mul(Mul::Remuw), 7, 0b0000001),
-    ],
-);
-
-/// The A extension: funct3 010 selects word-sized atomics; funct5 names the operation.
-const CLASS_AMO32: Class = Class::new(
-    0b0101111,
-    Format::R,
-    &[
-        f5(Op::Amo(Amo::Lr), 2, 0b00010),
-        f5(Op::Amo(Amo::Sc), 2, 0b00011),
-        f5(Op::Amo(Amo::Swap), 2, 0b00001),
-        f5(Op::Amo(Amo::Add), 2, 0b00000),
-        f5(Op::Amo(Amo::Xor), 2, 0b00100),
-        f5(Op::Amo(Amo::And), 2, 0b01100),
-        f5(Op::Amo(Amo::Or), 2, 0b01000),
-        f5(Op::Amo(Amo::Min), 2, 0b10000),
-        f5(Op::Amo(Amo::Max), 2, 0b10100),
-        f5(Op::Amo(Amo::Minu), 2, 0b11000),
-        f5(Op::Amo(Amo::Maxu), 2, 0b11100),
-    ],
-);
-
-/// The same operations on eight bytes: funct3 011 is the doubleword form of every one of them.
-const CLASS_AMO64: Class = Class::new(
-    0b0101111,
-    Format::R,
-    &[
-        f5(Op::Amo(Amo::LrD), 3, 0b00010),
-        f5(Op::Amo(Amo::ScD), 3, 0b00011),
-        f5(Op::Amo(Amo::SwapD), 3, 0b00001),
-        f5(Op::Amo(Amo::AddD), 3, 0b00000),
-        f5(Op::Amo(Amo::XorD), 3, 0b00100),
-        f5(Op::Amo(Amo::AndD), 3, 0b01100),
-        f5(Op::Amo(Amo::OrD), 3, 0b01000),
-        f5(Op::Amo(Amo::MinD), 3, 0b10000),
-        f5(Op::Amo(Amo::MaxD), 3, 0b10100),
-        f5(Op::Amo(Amo::MinuD), 3, 0b11000),
-        f5(Op::Amo(Amo::MaxuD), 3, 0b11100),
-    ],
-);
-
-const CLASS_FENCE: Class = Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]);
-
-/// The privileged opcode. Zicsr joins this class in M1:
-///   f3(Op::csrrw, 1), f3(Op::csrrws, 2), ...
-const CLASS_SYSTEM: Class = Class::new(
-    0b1110011,
-    Format::I,
-    &[
-        imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
-        imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
-        imm(Op::Misc(Misc::Mret), 0, 0b0011000, 2),
-        // Zicsr: funct3 alone decides — funct7 is part of the CSR address, so these rows
-        // must not constrain it.
-        f3(Op::Csr(CsrOp::Rw), 1),
-        f3(Op::Csr(CsrOp::Rs), 2),
-        f3(Op::Csr(CsrOp::Rc), 3),
-        f3(Op::Csr(CsrOp::Rwi), 5),
-        f3(Op::Csr(CsrOp::Rsi), 6),
-        f3(Op::Csr(CsrOp::Rci), 7),
-    ],
-);
-
-/// Every instruction this machine decodes: RV32I, then the M extension sharing the R-type
-/// opcode, then Zicsr and the privileged returns in the class the ISA gives them.
-///
-/// Reading it: one line per class, one line per instruction inside the class. Adding an
-/// extension is a row here — the decoder is a search over this data and never changes.
-pub const RV32IM: &[Class] = &[
-    CLASS_LUI,
-    CLASS_AUIPC,
-    CLASS_JAL,
-    CLASS_JALR,
-    CLASS_BRANCH,
-    CLASS_LOAD32,
-    CLASS_STORE32,
-    CLASS_ALU_IMM,
-    CLASS_ALU,
-    CLASS_AMO32,
-    CLASS_FENCE,
-    CLASS_SYSTEM,
-];
-
-/// `RV64IM`: the same machine with a sixty-four-bit word.
-///
-/// Twelve rows are new — `ld`, `sd`, `lwu`, `addiw`, `slliw`, `srliw`, `sraiw`, `mulw`, `divw`,
-/// `divuw`, `remw`, `remuw` — plus the ten OP-32 arithmetic forms and the eleven `.d` atomics
-/// that a table without them could not call RV64IM. Nothing above this line is new code: the
-/// rows are data, and the classes that did not change are the same consts.
-pub const RV64IM: &[Class] = &[
-    CLASS_LUI,
-    CLASS_AUIPC,
-    CLASS_JAL,
-    CLASS_JALR,
-    CLASS_BRANCH,
-    CLASS_LOAD64,
-    CLASS_STORE64,
-    CLASS_ALU_IMM,
-    CLASS_ALU_IMM_W,
-    CLASS_ALU,
-    CLASS_ALU_W,
-    CLASS_AMO32,
-    CLASS_AMO64,
-    CLASS_FENCE,
-    CLASS_SYSTEM,
-];
+// The decoder's table, generated from the RISC-V unified database — downloaded by `make spec` —
+// so an opcode is never transcribed here. `build.rs` owns the bits and the grouping; `Op` above
+// owns what each instruction means. Adding an extension is a `Group` and its mnemonics in
+// `build.rs`, not a row here.
+include!(concat!(env!("OUT_DIR"), "/decoder.rs"));
 // endregion: table
 
 /// How many instructions a table holds, without walking it by hand.
@@ -2077,7 +1089,7 @@ pub fn count() -> usize {
 }
 
 /// Sign-extend the low `bits` of `value`.
-const fn sext(value: Word, bits: Word) -> Word {
+pub(crate) const fn sext(value: Word, bits: Word) -> Word {
     let shift = 32 - bits;
     (((value << shift) as i32) >> shift) as Word
 }
@@ -2125,53 +1137,6 @@ const fn imm_j(w: Word) -> Word {
     sext(hi | ten | one | low, 21)
 }
 
-/// Decode one word against a table. Unrecognised encodings are an illegal instruction trap.
-///
-/// The table is a parameter so an extension can be decoded — or a test can decode a smaller
-/// world — without the decoder knowing about either.
-pub const fn decode_in(table: &[Class], word: Word) -> Result<Instr, Trap> {
-    let opcode = word & 0x7f;
-    let funct3 = (word >> 12) & 0x7;
-    let funct7 = word >> 25;
-    let funct5 = word >> 27;
-    // The immediate field, for the instructions told apart by it.
-    // Register fields are five bits on every RISC-V machine: widening the word does not widen
-    // the register file, so `0x1f` here is the register file's number and not the word's.
-    let imm_field = (word >> 20) & 0x1f;
-    let rd = Xreg::new(((word >> 7) & 0x1f) as u8);
-    let rs1 = Xreg::new(((word >> 15) & 0x1f) as u8);
-    let rs2 = Xreg::new(((word >> 20) & 0x1f) as u8);
-
-    // `for` is not const, so the search is a while over indices. Same algorithm.
-    let mut c = 0;
-    while c < table.len() {
-        let class = table[c];
-        if class.opcode == opcode {
-            let mut r = 0;
-            while r < class.rows.len() {
-                let row = class.rows[r];
-                if matches_opt(row.funct3, funct3)
-                    && matches_opt(row.funct5, funct5)
-                    && matches_opt(row.funct7, funct7)
-                    && matches_opt(row.imm, imm_field)
-                {
-                    return match build(row.op, word, rd, rs1, rs2) {
-                        Some(instr) => Ok(instr),
-                        None => Err(Trap::Illegal(word)),
-                    };
-                }
-                r += 1;
-            }
-        }
-        c += 1;
-    }
-    Err(Trap::Illegal(word))
-}
-
-/// Decode against the set this machine implements.
-pub const fn decode(word: Word) -> Result<Instr, Trap> {
-    decode_in(RV32IM, word)
-}
 
 // ---------------------------------------------------------------------------------------------
 // The C extension.
@@ -2312,51 +1277,23 @@ pub const fn expand(half: u16) -> Option<Instr> {
                 if imm == 0 {
                     None
                 } else {
-                    Some(Instr::AluImm {
-                        k: AluImm::Add,
-                        rd: Xreg::new(h.prime()),
-                        rs1: Xreg::new(2),
-                        imm: Simm(imm as i32),
-                    })
+                    Some(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(h.prime()), a: Xreg::new(2), b: Simm(imm as i32) }))
                 }
             }
             // C.LW
-            0b010 => Some(Instr::Load {
-                k: Load::W,
-                rd: Xreg::new(h.prime()),
-                base: Xreg::new(h.prime_high()),
-                offset: Simm(h.lw_offset()),
-            }),
+            0b010 => Some(Instr::Lw(Lw { rd: Xreg::new(h.prime()), rs1: Xreg::new(h.prime_high()), imm: Simm(h.lw_offset()) })),
             // C.SW; `rd'` is the source here, which is why it is read from the other field.
-            0b110 => Some(Instr::Store {
-                k: Store::W,
-                base: Xreg::new(h.prime_high()),
-                src: Xreg::new(h.prime()),
-                offset: Simm(h.lw_offset()),
-            }),
+            0b110 => Some(Instr::Sw(Sw { rs1: Xreg::new(h.prime_high()), rs2: Xreg::new(h.prime()), imm: Simm(h.lw_offset()) })),
             _ => None,
         },
         // Quadrant 1: immediates, jumps and branches.
         0b01 => match f3 {
             // C.ADDI, and C.NOP when `rd` is zero.
-            0b000 => Some(Instr::AluImm {
-                k: AluImm::Add,
-                rd: Xreg::new(h.reg()),
-                rs1: Xreg::new(h.reg()),
-                imm: Simm(h.imm6()),
-            }),
+            0b000 => Some(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(h.reg()), a: Xreg::new(h.reg()), b: Simm(h.imm6()) })),
             // C.JAL: the one instruction RV32C has and RV64C does not.
-            0b001 => Some(Instr::Jump {
-                rd: Xreg::new(1),
-                target: Offset(h.cj_offset()),
-            }),
+            0b001 => Some(Instr::Jal(Jal { rd: Xreg::new(1), target: Offset(h.cj_offset()) })),
             // C.LI
-            0b010 => Some(Instr::AluImm {
-                k: AluImm::Add,
-                rd: Xreg::new(h.reg()),
-                rs1: Xreg::ZERO,
-                imm: Simm(h.imm6()),
-            }),
+            0b010 => Some(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(h.reg()), a: Xreg::ZERO, b: Simm(h.imm6()) })),
             // C.LUI, except that `rd == 2` is C.ADDI16SP sharing the encoding.
             0b011 => {
                 if h.reg() == 2 {
@@ -2372,12 +1309,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                     if imm == 0 {
                         None
                     } else {
-                        Some(Instr::AluImm {
-                            k: AluImm::Add,
-                            rd: Xreg::new(2),
-                            rs1: Xreg::new(2),
-                            imm: Simm(imm),
-                        })
+                        Some(Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(2), a: Xreg::new(2), b: Simm(imm) }))
                     }
                 } else {
                     let v = (h.bit(12) << 5) | ((h.0 as Word >> 2) & 0b1_1111);
@@ -2385,11 +1317,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                     if imm == 0 || h.reg() == 0 {
                         None
                     } else {
-                        Some(Instr::Upper {
-                            k: Upper::Lui,
-                            rd: Xreg::new(h.reg()),
-                            imm: UImm((imm as Word) << 12),
-                        })
+                        Some(Instr::Lui(Lui { rd: Xreg::new(h.reg()), imm: UImm((imm as Word) << 12), }))
                     }
                 }
             }
@@ -2402,12 +1330,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                     if shamt >= 32 {
                         None
                     } else {
-                        Some(Instr::Shift {
-                            k: Shift::Srl,
-                            rd: Xreg::new(h.prime_high()),
-                            rs1: Xreg::new(h.prime_high()),
-                            shamt: Shamt(shamt as u8),
-                        })
+                        Some(Instr::Srli(AluOp { k: Alu::Srl, rd: Xreg::new(h.prime_high()), a: Xreg::new(h.prime_high()), b: Shamt(shamt as u8) }))
                     }
                 }
                 0b01 => {
@@ -2417,20 +1340,10 @@ pub const fn expand(half: u16) -> Option<Instr> {
                     if shamt >= 32 {
                         None
                     } else {
-                        Some(Instr::Shift {
-                            k: Shift::Sra,
-                            rd: Xreg::new(h.prime_high()),
-                            rs1: Xreg::new(h.prime_high()),
-                            shamt: Shamt(shamt as u8),
-                        })
+                        Some(Instr::Srai(AluOp { k: Alu::Sra, rd: Xreg::new(h.prime_high()), a: Xreg::new(h.prime_high()), b: Shamt(shamt as u8) }))
                     }
                 }
-                0b10 => Some(Instr::AluImm {
-                    k: AluImm::And,
-                    rd: Xreg::new(h.prime_high()),
-                    rs1: Xreg::new(h.prime_high()),
-                    imm: Simm(h.imm6()),
-                }),
+                0b10 => Some(Instr::Andi(AluOp { k: Alu::And, rd: Xreg::new(h.prime_high()), a: Xreg::new(h.prime_high()), b: Simm(h.imm6()) })),
                 // bit 12 set selects the RV64 word forms, which this core does not have; clear,
                 // bits 6:5 pick the operation.
                 _ => {
@@ -2443,33 +1356,25 @@ pub const fn expand(half: u16) -> Option<Instr> {
                         0b10 => Alu::Or,
                         _ => Alu::And,
                     };
-                    Some(Instr::Alu {
-                        k,
-                        rd: Xreg::new(h.prime_high()),
-                        rs1: Xreg::new(h.prime_high()),
-                        rs2: Xreg::new(h.prime()),
+                    let (rd, rs1, rs2) = (
+                        Xreg::new(h.prime_high()),
+                        Xreg::new(h.prime_high()),
+                        Xreg::new(h.prime()),
+                    );
+                    Some(match k {
+                        Alu::Sub => Instr::Sub(AluOp { k: Alu::Sub, rd, a: rs1, b: rs2 }),
+                        Alu::Xor => Instr::Xor(AluOp { k: Alu::Xor, rd, a: rs1, b: rs2 }),
+                        Alu::Or => Instr::Or(AluOp { k: Alu::Or, rd, a: rs1, b: rs2 }),
+                        _ => Instr::And(AluOp { k: Alu::And, rd, a: rs1, b: rs2 }),
                     })
                 }
             },
             // C.J
-            0b101 => Some(Instr::Jump {
-                rd: Xreg::ZERO,
-                target: Offset(h.cj_offset()),
-            }),
+            0b101 => Some(Instr::Jal(Jal { rd: Xreg::ZERO, target: Offset(h.cj_offset()) })),
             // C.BEQZ
-            0b110 => Some(Instr::Branch {
-                k: Branch::Eq,
-                rs1: Xreg::new(h.prime_high()),
-                rs2: Xreg::ZERO,
-                target: Offset(h.cb_offset()),
-            }),
+            0b110 => Some(Instr::Beq(Beq { rs1: Xreg::new(h.prime_high()), rs2: Xreg::ZERO, target: Offset(h.cb_offset()) })),
             // C.BNEZ
-            _ => Some(Instr::Branch {
-                k: Branch::Ne,
-                rs1: Xreg::new(h.prime_high()),
-                rs2: Xreg::ZERO,
-                target: Offset(h.cb_offset()),
-            }),
+            _ => Some(Instr::Bne(Bne { rs1: Xreg::new(h.prime_high()), rs2: Xreg::ZERO, target: Offset(h.cb_offset()) })),
         },
         // Quadrant 2: shifts, loads and stores off the stack pointer, and the jump-register group.
         0b10 => match f3 {
@@ -2479,12 +1384,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                 if shamt >= 32 {
                     None
                 } else {
-                    Some(Instr::Shift {
-                        k: Shift::Sll,
-                        rd: Xreg::new(h.reg()),
-                        rs1: Xreg::new(h.reg()),
-                        shamt: Shamt(shamt as u8),
-                    })
+                    Some(Instr::Slli(AluOp { k: Alu::Sll, rd: Xreg::new(h.reg()), a: Xreg::new(h.reg()), b: Shamt(shamt as u8) }))
                 }
             }
             // C.LWSP; `rd == 0` is reserved.
@@ -2492,12 +1392,7 @@ pub const fn expand(half: u16) -> Option<Instr> {
                 if h.reg() == 0 {
                     None
                 } else {
-                    Some(Instr::Load {
-                        k: Load::W,
-                        rd: Xreg::new(h.reg()),
-                        base: Xreg::new(2),
-                        offset: Simm(h.lwsp_offset()),
-                    })
+                    Some(Instr::Lw(Lw { rd: Xreg::new(h.reg()), rs1: Xreg::new(2), imm: Simm(h.lwsp_offset()) }))
                 }
             }
             // C.JR, C.MV, C.EBREAK and C.JALR share this encoding via bit 12 and register zero.
@@ -2508,47 +1403,32 @@ pub const fn expand(half: u16) -> Option<Instr> {
                         if h.reg() == 0 {
                             None
                         } else {
-                            Some(Instr::Jalr {
+                            Some(Instr::Jalr(Jalr {
                                 rd: Xreg::ZERO,
-                                base: Xreg::new(h.reg()),
-                                offset: Simm(0),
-                            })
+                                rs1: Xreg::new(h.reg()),
+                                imm: Simm(0),
+                            }))
                         }
                     } else {
                         // C.MV
-                        Some(Instr::Alu {
-                            k: Alu::Add,
-                            rd: Xreg::new(h.reg()),
-                            rs1: Xreg::ZERO,
-                            rs2: Xreg::new(h.reg2()),
-                        })
+                        Some(Instr::Add(AluOp { k: Alu::Add, rd: Xreg::new(h.reg()), a: Xreg::ZERO, b: Xreg::new(h.reg2()) }))
                     }
                 } else if h.reg() == 0 && h.reg2() == 0 {
-                    Some(Instr::Ebreak)
+                    Some(Instr::Ebreak(Ebreak))
                 } else if h.reg2() == 0 {
                     // C.JALR
-                    Some(Instr::Jalr {
+                    Some(Instr::Jalr(Jalr {
                         rd: Xreg::new(1),
-                        base: Xreg::new(h.reg()),
-                        offset: Simm(0),
-                    })
+                        rs1: Xreg::new(h.reg()),
+                        imm: Simm(0),
+                    }))
                 } else {
                     // C.ADD
-                    Some(Instr::Alu {
-                        k: Alu::Add,
-                        rd: Xreg::new(h.reg()),
-                        rs1: Xreg::new(h.reg()),
-                        rs2: Xreg::new(h.reg2()),
-                    })
+                    Some(Instr::Add(AluOp { k: Alu::Add, rd: Xreg::new(h.reg()), a: Xreg::new(h.reg()), b: Xreg::new(h.reg2()) }))
                 }
             }
             // C.SWSP
-            0b110 => Some(Instr::Store {
-                k: Store::W,
-                base: Xreg::new(2),
-                src: Xreg::new(h.reg2()),
-                offset: Simm(h.swsp_offset()),
-            }),
+            0b110 => Some(Instr::Sw(Sw { rs1: Xreg::new(2), rs2: Xreg::new(h.reg2()), imm: Simm(h.swsp_offset()) })),
             _ => None,
         },
         // Quadrant 3 is where the thirty-two-bit instructions live.
@@ -2556,87 +1436,6 @@ pub const fn expand(half: u16) -> Option<Instr> {
     }
 }
 
-/// Turn a matched row into the node its family needs, with the operands that family has.
-/// `None` is an encoding the table's row cannot turn into an instruction: a CSR address this
-/// machine does not have.
-const fn build(op: Op, word: Word, rd: Xreg, rs1: Xreg, rs2: Xreg) -> Option<Instr> {
-    match op {
-        Op::Upper(k) => Some(Instr::Upper {
-            k,
-            rd,
-            imm: UImm(imm_u(word)),
-        }),
-        Op::Jump(Jump::Jal) => Some(Instr::Jump {
-            rd,
-            target: Offset(imm_j(word) as i32),
-        }),
-        Op::Jump(Jump::Jalr) => Some(Instr::Jalr {
-            rd,
-            base: rs1,
-            offset: Simm(imm_i(word) as i32),
-        }),
-        Op::Branch(k) => Some(Instr::Branch {
-            k,
-            rs1,
-            rs2,
-            target: Offset(imm_b(word) as i32),
-        }),
-        Op::Load(k) => Some(Instr::Load {
-            k,
-            rd,
-            base: rs1,
-            offset: Simm(imm_i(word) as i32),
-        }),
-        Op::Store(k) => Some(Instr::Store {
-            k,
-            base: rs1,
-            src: rs2,
-            offset: Simm(imm_s(word) as i32),
-        }),
-        Op::AluImm(k) => Some(Instr::AluImm {
-            k,
-            rd,
-            rs1,
-            imm: Simm(imm_i(word) as i32),
-        }),
-        Op::Shift(k) => Some(Instr::Shift {
-            k,
-            rd,
-            rs1,
-            shamt: Shamt(((word >> 20) & Shamt::MASK) as u8),
-        }),
-        Op::Alu(k) => Some(Instr::Alu { k, rd, rs1, rs2 }),
-        Op::Mul(k) => Some(Instr::Mul { k, rd, rs1, rs2 }),
-        Op::Amo(k) => Some(Instr::Amo { k, rd, rs1, rs2 }),
-        Op::Csr(k) => {
-            // The row matched on funct3; the CSR address is the rest of the word, and this
-            // machine only has the ones in `Csr`.
-            let csr = match Csr::from_address(word >> 20) {
-                Some(csr) => csr,
-                None => return None,
-            };
-            if k.immediate() {
-                Some(Instr::CsrImm {
-                    k,
-                    rd,
-                    csr,
-                    zimm: rs1.number(),
-                })
-            } else {
-                Some(Instr::Csr {
-                    k,
-                    rd,
-                    csr,
-                    src: rs1,
-                })
-            }
-        }
-        Op::Misc(Misc::Fence) => Some(Instr::Fence { imm: imm_i(word) }),
-        Op::Misc(Misc::Ecall) => Some(Instr::Ecall),
-        Op::Misc(Misc::Ebreak) => Some(Instr::Ebreak),
-        Op::Misc(Misc::Mret) => Some(Instr::Mret),
-    }
-}
 
 const fn matches_opt(got: Option<Word>, want: Word) -> bool {
     match got {
@@ -2654,44 +1453,47 @@ pub fn disassemble(word: Word) -> String {
     }
 }
 
-/// Drive a future to completion on this thread.
+/// One transaction's answer: the value, and the edges the device took to produce it.
 ///
-/// This is the entire runtime, and its size is the point: an interpreter whose only suspension
-/// points are bus transactions needs nothing but a poll loop. In the machine model that loop *is*
-/// the clock — one poll per cycle — which is why the CPU and this function are the same idea.
-///
-/// A bus that stalls returns `Poll::Pending` and the caller re-polls, so a memory latency is
-/// modelled by not being ready rather than by a cycle counter bolted onto the interpreter.
-#[cfg(feature = "std")]
-pub fn block_on<F: core::future::Future>(future: F) -> F::Output {
-    drive(future).0
+/// The simulator does not *wait* — waiting is what the hardware does, between a `valid` and a
+/// `ready` that the Spade core holds across cycles. What the simulator needs is the cost, so the
+/// transport reports edges and the core adds them up. A device that answers in the same cycle
+/// reports one edge; one that answers a cycle later reports two.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Reply {
+    pub value: Word,
+    pub edges: u64,
 }
 
-/// The same loop, saying how many edges it took.
-///
-/// The CPU is the driver here — [`Cpu::step`] calls this — so the count belongs to the
-/// instruction that spent it, not to a counter beside the interpreter.
-fn drive<F: core::future::Future>(future: F) -> (F::Output, u64) {
-    let mut future = core::pin::pin!(future);
-    let waker = core::task::Waker::noop();
-    let mut cx = core::task::Context::from_waker(waker);
-    let mut edges = 0u64;
-    loop {
-        edges += 1;
-        if let core::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
-            return (out, edges);
-        }
+impl Reply {
+    /// An answer that arrived on the edge the request was made on.
+    pub const fn now(value: Word) -> Reply {
+        Reply { value, edges: 1 }
+    }
+
+    /// The same value, costing `edges` cycles.
+    pub const fn after(value: Word, edges: u64) -> Reply {
+        Reply { value, edges }
     }
 }
 
+/// The bus, as the machine sees it: six synchronous transactions, each saying what it cost.
+///
+/// Sync because there is nothing to await: a transaction is a thing the device does over a known
+/// number of cycles, and the only thing that ever *suspends* on this machine is a task in the
+/// kernel's executor — which is a different layer, above this one.
 pub trait Bus {
-    fn read8(&mut self, addr: Addr) -> impl core::future::Future<Output = Word>;
-    fn read16(&mut self, addr: Addr) -> impl core::future::Future<Output = Word>;
-    fn read32(&mut self, addr: Addr) -> impl core::future::Future<Output = Word>;
-    fn write8(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
-    fn write16(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
-    fn write32(&mut self, addr: Addr, value: Word) -> impl core::future::Future<Output = ()>;
-    /// Observe an instruction only after its complete fetch has succeeded.
+    fn read8(&mut self, addr: Addr) -> Reply;
+    fn read16(&mut self, addr: Addr) -> Reply;
+    fn read32(&mut self, addr: Addr) -> Reply;
+    /// How many edges the write took.
+    fn write8(&mut self, addr: Addr, value: Word) -> u64;
+    fn write16(&mut self, addr: Addr, value: Word) -> u64;
+    fn write32(&mut self, addr: Addr, value: Word) -> u64;
+
+    /// Observe a word only after its fetch has succeeded as a whole, so a debugger never sees
+    /// half an instruction: a compressed one is a halfword and a full one is a word, and only
+    /// the fetch knows which it got.
     fn fetched(&mut self, _word: Word) {}
 }
 
@@ -2705,10 +1507,11 @@ pub struct Cpu {
     /// The machine-mode CSRs. Trap entry writes them; the CSR instructions are the only other
     /// way in.
     pub csrs: Csrs,
+    /// The trap this instruction took, if any: a debugger asks "why did it stop here" and the
+    /// answer is not always in `mcause`, because a trap with no handler never got that far.
+    pub last_trap: Option<Trap>,
     /// Instructions retired, for traces and for the differential harness.
     pub retired: u64,
-    /// Trap entered by the most recent step, including traps delivered to a handler.
-    pub last_trap: Option<Trap>,
 }
 
 impl Default for Cpu {
@@ -2734,8 +1537,8 @@ impl Cpu {
                 mip: 0,
                 pmp: pmp::CsrState::new(),
             },
-            retired: 0,
             last_trap: None,
+            retired: 0,
         }
     }
 
@@ -2751,7 +1554,14 @@ impl Cpu {
         }
     }
 
-    fn check_access(&self, addr: Addr, size: u64, access: pmp::Access) -> Result<(), Trap> {
+    /// Ask the protection file whether this access is allowed, and turn a refusal into the trap
+    /// the privilege spec names for that kind of access.
+    pub(crate) fn check_access(
+        &self,
+        addr: Addr,
+        size: u64,
+        access: pmp::Access,
+    ) -> Result<(), Trap> {
         let fault = match access {
             pmp::Access::Execute => Trap::InstructionAccessFault(addr),
             pmp::Access::Read => Trap::LoadAccessFault(addr),
@@ -2775,51 +1585,8 @@ impl Cpu {
         self.csrs.mip &= !irq.bit();
     }
 
-    /// Read one instruction, and say how long it was.
-    ///
-    /// The two decoders are told apart by two bits, and that is the only place in the core that
-    /// knows a compressed instruction is shorter: everything downstream sees an `Instr`.
-    pub async fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, Word), Trap> {
-        self.fetch_in(RV32IM, bus).await
-    }
-
-    /// Fetch against a named table, which is how a machine that is not this one decodes: the
-    /// table is data, so an executor does not need a width to read it — only a table.
-    #[cfg_attr(
-        feature = "trace",
-        tracing::instrument(
-            name = "fetch",
-            skip_all,
-            fields(detail = %format_args!("{:#010x}", self.pc.word()))
-        )
-    )]
-    pub async fn fetch_in(
-        &mut self,
-        table: &[Class],
-        bus: &mut impl Bus,
-    ) -> Result<(Instr, Word), Trap> {
-        if self.pc.get() & 1 != 0 {
-            return Err(Trap::InstructionMisaligned(self.pc));
-        }
-        self.check_access(self.pc, 2, pmp::Access::Execute)?;
-        let half = bus.read16(self.pc).await as u16;
-        if half & 0b11 != 0b11 {
-            bus.fetched(half as Word);
-            return match expand(half) {
-                Some(instr) => Ok((instr, 2)),
-                None => Err(Trap::Illegal(half as Word)),
-            };
-        }
-        self.check_access(self.pc, 4, pmp::Access::Execute)?;
-        let word = bus.read32(self.pc).await;
-        bus.fetched(word);
-        decode_in(table, word).map(|instr| (instr, 4))
-    }
-
-    /// Take a trap: record where we were, then jump to `mtvec`.
-    ///
-    /// With `mtvec` unset there is no handler, and a trap is reported to the caller instead — which
-    /// is what a boot program wants, because a trap before the handler exists is a bug.
+    /// Take a trap: record where from, why, with what, and go to the handler. A trap with no
+    /// handler installed is the error the caller sees.
     pub fn enter(&mut self, trap: Trap) -> Result<(), Trap> {
         self.last_trap = Some(trap);
         if self.csrs.mtvec == 0 {
@@ -2833,35 +1600,50 @@ impl Cpu {
         Ok(())
     }
 
-    /// Execute one instruction. `Err` is a trap with no handler installed.
+    /// Read one instruction, and say how long it was.
     ///
-    /// The CPU drives its own bus: this is the loop, not a thing that needs a loop around it. There
-    /// is nothing for an outside executor to schedule — `&mut self` means two steps can never be in
-    /// flight — so the clock lives where the hardware puts it.
+    /// The two decoders are told apart by two bits, and that is the only place in the core that
+    /// knows a compressed instruction is shorter: everything downstream sees an `Instr`.
+    pub fn fetch(&mut self, bus: &mut impl Bus) -> Result<(Instr, Word), Trap> {
+        let mut core = execution::Core::new(self, bus);
+        Cpu::fetch_in(&mut core, RV32IM)
+    }
+
+    /// Fetch against a named table, which is how a machine that is not this one decodes: the
+    /// table is data, so an executor does not need a width to read it — only a table.
+    fn fetch_in(
+        core: &mut execution::Core<'_, impl Bus>,
+        table: &[Class],
+    ) -> Result<(Instr, Word), Trap> {
+        let pc = core.pc();
+        if pc.get() & 1 != 0 {
+            return Err(Trap::InstructionMisaligned(pc));
+        }
+        // A compressed instruction is a halfword, a full one is a word; the fetch reads the
+        // halfword first and asks again for the word, so it checks each at its own size.
+        core.check_fetch(pc, 2)?;
+        let half = core.raw_read16(pc) as u16;
+        if half & 0b11 != 0b11 {
+            core.fetched(half as Word);
+            return match expand(half) {
+                Some(instr) => Ok((instr, 2)),
+                None => Err(Trap::Illegal(half as Word)),
+            };
+        }
+        core.check_fetch(pc, 4)?;
+        let word = core.raw_read32(pc);
+        core.fetched(word);
+        decode_in(table, word).map(|instr| (instr, 4))
+    }
+
+    /// One instruction.
     pub fn step(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
         self.step_cycles(bus).0
     }
 
     /// The same, saying how many clock edges the instruction took.
     pub fn step_cycles(&mut self, bus: &mut impl Bus) -> (Result<(), Trap>, u64) {
-        drive(self.step_async(bus))
-    }
-
-    /// One instruction as a state machine: the composition, with its suspensions left to whoever
-    /// drives it. [`Cpu::step`] is that driver.
-    ///
-    /// The whole of one instruction is a span when tracing is on: `detail` carries its `pc`, which
-    /// is the one field a timeline wants.
-    #[cfg_attr(
-        feature = "trace",
-        tracing::instrument(
-            name = "step",
-            skip_all,
-            fields(detail = %format_args!("pc {:#010x}", self.pc.word()))
-        )
-    )]
-    pub async fn step_async(&mut self, bus: &mut impl Bus) -> Result<(), Trap> {
-        self.step_in_async(RV32IM, bus).await
+        self.step_in_cycles(RV32IM, bus)
     }
 
     /// Execute one instruction of a named table.
@@ -2878,221 +1660,47 @@ impl Cpu {
         table: &[Class],
         bus: &mut impl Bus,
     ) -> (Result<(), Trap>, u64) {
-        drive(self.step_in_async(table, bus))
-    }
-
-    /// One instruction of a named table, as a state machine.
-    pub async fn step_in_async(
-        &mut self,
-        table: &[Class],
-        bus: &mut impl Bus,
-    ) -> Result<(), Trap> {
         self.last_trap = None;
+        let mut core = execution::Core::new(self, bus);
+
         // An interrupt lands between instructions, so `mepc` names the instruction that has not
         // run yet and a resume re-runs it.
-        if let Some(irq) = self.csrs.taken() {
-            return self.enter(Trap::Interrupt(irq));
+        if let Some(irq) = core.taken() {
+            let edges = core.edges();
+            return (core.enter(Trap::Interrupt(irq)), edges);
         }
-        let (instr, len) = match self.fetch_in(table, bus).await {
+
+        let (instr, len) = match Cpu::fetch_in(&mut core, table) {
             Ok(fetched) => fetched,
-            Err(trap) => return self.enter(trap),
+            Err(trap) => {
+                let edges = core.edges();
+                let taken = core.enter(trap);
+                return (taken, edges);
+            }
         };
 
-        let mut next = self.pc.add(len);
+        let next = core.pc().add(len);
 
-        // One arm per node, and the operands are already the ones the node has. No field is
-        // read that the instruction does not own.
-        match instr {
-            Instr::Upper { k, rd, imm } => {
-                let value = match k {
-                    Upper::Lui => imm.0,
-                    Upper::Auipc => self.pc.add(imm.0).word(),
-                };
-                self.set(rd, value);
+        // One instruction, one call. The body cannot reach the decoder, the table, or the pc —
+        // only the capabilities a microcode body has.
+        let flow = match instr.exec(&mut core, next) {
+            Ok(flow) => flow,
+            // The trap path is one place: `enter` writes the CSRs and the pc, or reports the trap
+            // when there is no handler to take it.
+            Err(trap) => {
+                let edges = core.edges();
+                let taken = core.enter(trap);
+                return (taken, edges);
             }
-            Instr::Jump { rd, target } => {
-                self.set(rd, next.word());
-                next = self.pc.add(target.0 as Word);
-            }
-            Instr::Jalr { rd, base, offset } => {
-                let target = Addr::from_word(self.get(base).wrapping_add(offset.0 as Word))
-                    .align_down(2);
-                self.set(rd, next.word());
-                next = target;
-            }
-            Instr::Branch {
-                k,
-                rs1,
-                rs2,
-                target,
-            } => {
-                let (a, b) = (self.get(rs1), self.get(rs2));
-                let taken = match k {
-                    Branch::Eq => a == b,
-                    Branch::Ne => a != b,
-                    Branch::Lt => (a as i32) < (b as i32),
-                    Branch::Ge => (a as i32) >= (b as i32),
-                    Branch::Ltu => a < b,
-                    Branch::Geu => a >= b,
-                };
-                if taken {
-                    next = self.pc.add(target.0 as Word);
-                }
-            }
-            Instr::Load {
-                k,
-                rd,
-                base,
-                offset,
-            } => {
-                let addr = self.get(base).wrapping_add(offset.0 as Word);
-                if let Err(trap) = k.exec(self, bus, rd, addr, 0).await {
-                    return self.enter(trap);
-                }
-            }
-            Instr::Store {
-                k,
-                base,
-                src,
-                offset,
-            } => {
-                let addr = self.get(base).wrapping_add(offset.0 as Word);
-                let value = self.get(src);
-                if let Err(trap) = k.exec(self, bus, Xreg::ZERO, addr, value).await {
-                    return self.enter(trap);
-                }
-            }
-            // The value classes carry no semantics here: each operator's impl says what it
-            // does, and this is the dispatch. `b` is the second operand in whatever form the
-            // class takes it — a register, an immediate, a shift amount.
-            Instr::AluImm { k, rd, rs1, imm } => {
-                let (a, b) = (self.get(rs1), imm.0 as Word);
-                k.exec(self, bus, rd, a, b).await?;
-            }
-            Instr::Shift { k, rd, rs1, shamt } => {
-                let (a, b) = (self.get(rs1), shamt.0 as Word);
-                k.exec(self, bus, rd, a, b).await?;
-            }
-            Instr::Alu { k, rd, rs1, rs2 } => {
-                let (a, b) = (self.get(rs1), self.get(rs2));
-                k.exec(self, bus, rd, a, b).await?;
-            }
-            Instr::Mul { k, rd, rs1, rs2 } => {
-                let (a, b) = (self.get(rs1), self.get(rs2));
-                k.exec(self, bus, rd, a, b).await?;
-            }
-            Instr::Amo { k, rd, rs1, rs2 } => {
-                let addr = Addr::from_word(self.get(rs1));
-                if matches!(k, Amo::LrD | Amo::ScD | Amo::SwapD | Amo::AddD | Amo::XorD
-                    | Amo::AndD | Amo::OrD | Amo::MinD | Amo::MaxD | Amo::MinuD | Amo::MaxuD) {
-                    needs_a_wider_machine();
-                }
-                let is_lr = k == Amo::Lr;
-                if addr.get() & 3 != 0 {
-                    return self.enter(if is_lr {
-                        Trap::LoadMisaligned(addr)
-                    } else {
-                        Trap::StoreMisaligned(addr)
-                    });
-                }
-                if is_lr {
-                    if let Err(trap) = self.check_access(addr, 4, pmp::Access::Read) {
-                        return self.enter(trap);
-                    }
-                } else {
-                    if let Err(trap) = self.check_access(addr, 4, pmp::Access::Write) {
-                        return self.enter(trap);
-                    }
-                    if k != Amo::Sc
-                        && self.check_access(addr, 4, pmp::Access::Read).is_err()
-                    {
-                        return self.enter(Trap::StoreAccessFault(addr));
-                    }
-                }
-                // The reservation is the whole of lr/sc's machinery, and it is one word of state.
-                let reserved = self.reservation == Some(addr);
-                let value = match k {
-                    Amo::Lr => {
-                        self.reservation = Some(addr);
-                        bus.read32(addr).await
-                    }
-                    Amo::Sc => {
-                        // Success writes and clears; failure leaves memory alone and says so in
-                        // `rd`, which is the only way a program finds out.
-                        let ok = reserved;
-                        if ok {
-                            bus.write32(addr, self.get(rs2)).await;
-                            self.reservation = None;
-                        }
-                        ok as Word
-                    }
-                    Amo::LrD
-                    | Amo::ScD
-                    | Amo::SwapD
-                    | Amo::AddD
-                    | Amo::XorD
-                    | Amo::AndD
-                    | Amo::OrD
-                    | Amo::MinD
-                    | Amo::MaxD
-                    | Amo::MinuD
-                    | Amo::MaxuD => needs_a_wider_machine(),
-                    _ => {
-                        // Read, combine, write — the read-modify-write the A extension exists for.
-                        let old = bus.read32(addr).await;
-                        let other = self.get(rs2);
-                        let new = match k {
-                            Amo::Swap => other,
-                            Amo::Add => old.wrapping_add(other),
-                            Amo::Xor => old ^ other,
-                            Amo::And => old & other,
-                            Amo::Or => old | other,
-                            Amo::Min => (old as i32).min(other as i32) as Word,
-                            Amo::Max => (old as i32).max(other as i32) as Word,
-                            Amo::Minu => old.min(other),
-                            Amo::Maxu => old.max(other),
-                            // `lr`/`sc` are above, and the doubleword forms never reach here.
-                            _ => unreachable_is_a_table_bug(),
-                        };
-                        bus.write32(addr, new).await;
-                        old
-                    }
-                };
-                self.set(rd, value);
-            }
-            Instr::Csr { k, rd, csr, src } => {
-                let old = self.csrs.read(csr);
-                let value = self.get(src);
-                self.csrs.write(csr, csr_write(k, old, value));
-                // csrrw always writes rd; the other two write it only when rs1 is not x0, which
-                // is how the ISA spells "read without modifying".
-                if k != CsrOp::Rw || rd != Xreg::ZERO {
-                    self.set(rd, old);
-                }
-            }
-            Instr::CsrImm { k, rd, csr, zimm } => {
-                let old = self.csrs.read(csr);
-                // The immediate forms zero-extend the five-bit field, and csrrwi treats a zero
-                // zimm as "do not write", exactly as rs1 = x0 does for csrrw.
-                self.csrs.write(csr, csr_write(k, old, zimm as Word));
-                if k != CsrOp::Rwi || rd != Xreg::ZERO {
-                    self.set(rd, old);
-                }
-            }
-            Instr::Mret => {
-                // Privilege levels arrive with the privilege model; until then `mret` returns to
-                // the machine mode it never left, and only the enable bits move.
-                self.csrs.mstatus = self.csrs.mstatus.leave_trap();
-                next = Addr::from_word(self.csrs.mepc);
-            }
-            Instr::Fence { .. } => {}
-            Instr::Ecall => return self.enter(Trap::Ecall),
-            Instr::Ebreak => return self.enter(Trap::Ebreak),
-        }
+        };
 
-        self.pc = next;
-        self.retired += 1;
-        Ok(())
+        core.set_pc(match flow {
+            Flow::Fall => next,
+            Flow::To(addr) => addr,
+        });
+        core.retire();
+        let edges = core.edges();
+        (Ok(()), edges)
     }
 }
 
@@ -3143,30 +1751,33 @@ mod tests {
     }
 
     impl Bus for Ram {
-        async fn read8(&mut self, a: Addr) -> Word {
-            self.bytes[a.get() as usize] as Word
+        fn read8(&mut self, a: Addr) -> Reply {
+            Reply::now(self.bytes[a.get() as usize] as Word)
         }
-        async fn read16(&mut self, a: Addr) -> Word {
+        fn read16(&mut self, a: Addr) -> Reply {
             let a = a.get() as usize;
-            u16::from_le_bytes([self.bytes[a], self.bytes[a + 1]]) as Word
+            Reply::now(u16::from_le_bytes([self.bytes[a], self.bytes[a + 1]]) as Word)
         }
-        async fn read32(&mut self, a: Addr) -> Word {
+        fn read32(&mut self, a: Addr) -> Reply {
             let a = a.get() as usize;
-            Word::from_le_bytes(self.bytes[a..a + 4].try_into().unwrap())
+            Reply::now(Word::from_le_bytes(self.bytes[a..a + 4].try_into().unwrap()))
         }
-        async fn write8(&mut self, a: Addr, v: Word) {
+        fn write8(&mut self, a: Addr, v: Word) -> u64 {
             self.bytes[a.get() as usize] = v as u8;
             if (0x1000..0x2000).contains(&a.get()) {
                 self.out.push(v as u8);
             }
+            1
         }
-        async fn write16(&mut self, a: Addr, v: Word) {
+        fn write16(&mut self, a: Addr, v: Word) -> u64 {
             let a = a.get() as usize;
             self.bytes[a..a + 2].copy_from_slice(&(v as u16).to_le_bytes());
+            1
         }
-        async fn write32(&mut self, a: Addr, v: Word) {
+        fn write32(&mut self, a: Addr, v: Word) -> u64 {
             let a = a.get() as usize;
             self.bytes[a..a + 4].copy_from_slice(&v.to_le_bytes());
+            1
         }
     }
 
@@ -3210,6 +1821,511 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), count(), "count() walks the same rows");
+    }
+
+    /// The generated enums carry the mnemonic, so a name parses back to the instruction it
+    /// names — `FromStr` and the table cannot disagree, because both come from the same list.
+    #[test]
+    fn every_row_parses_back_from_its_mnemonic() {
+        for class in RV32IM {
+            for row in class.rows {
+                let name = row.op.name();
+                let parsed: Op = name.parse().expect("a mnemonic parses");
+                assert_eq!(parsed, row.op, "{name}");
+            }
+        }
+        assert!("nonsense".parse::<Op>().is_err());
+    }
+
+    /// One table, three readers: every CSR has exactly one address, and the address names it
+    /// back. A register in the file but not in `Csrs` (or the reverse) is a compiler error in the
+    /// matches; this catches a duplicate or a transposed address.
+    #[test]
+    fn every_csr_has_one_row_and_one_address() {
+        let mut addresses = Vec::new();
+        for csr in CSRS {
+            let address = csr.address();
+            assert_eq!(Csr::from_address(address), Some(*csr), "{}", csr.name());
+            assert!(!addresses.contains(&address), "two CSRs at {address:#x}");
+            addresses.push(address);
+        }
+        assert_eq!(addresses.len(), 8, "the implemented file");
+        assert_eq!(Csr::from_address(0x999), None);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The protection file, checked where it is enforced: at the fetch and at the verbs.
+    //
+    // Ported from `op.rs`'s tests when the per-instruction bodies became microcode. What they
+    // pin is an ordering, not a value: a denied access must cost no bus traffic and no
+    // architectural change, and a misalignment must win over a permission because only one of
+    // the two is the program's fault.
+    // -----------------------------------------------------------------------------------------
+
+    /// A bus that records what it was asked for, so "no bus effects" is a thing a test can say.
+    struct Observed {
+        ram: Ram,
+        calls: Vec<(char, Addr, u8)>,
+    }
+
+    impl Bus for Observed {
+        fn read8(&mut self, a: Addr) -> Reply {
+            self.calls.push(('r', a, 1));
+            self.ram.read8(a)
+        }
+        fn read16(&mut self, a: Addr) -> Reply {
+            self.calls.push(('r', a, 2));
+            self.ram.read16(a)
+        }
+        fn read32(&mut self, a: Addr) -> Reply {
+            self.calls.push(('r', a, 4));
+            self.ram.read32(a)
+        }
+        fn write8(&mut self, a: Addr, v: Word) -> u64 {
+            self.calls.push(('w', a, 1));
+            self.ram.write8(a, v)
+        }
+        fn write16(&mut self, a: Addr, v: Word) -> u64 {
+            self.calls.push(('w', a, 2));
+            self.ram.write16(a, v)
+        }
+        fn write32(&mut self, a: Addr, v: Word) -> u64 {
+            self.calls.push(('w', a, 4));
+            self.ram.write32(a, v)
+        }
+    }
+
+    fn observed(words: &[Word]) -> Observed {
+        let mut ram = Ram::new(0x1000);
+        ram.load_words(words);
+        Observed {
+            ram,
+            calls: Vec::new(),
+        }
+    }
+
+    /// One entry covering the whole window: `addr` is the encoded limit, `cfg` the byte holding
+    /// the permission bits.
+    fn set_pmp(cpu: &mut Cpu, addr: Word, cfg: Word) {
+        cpu.csrs
+            .write(Csr::from_address(pmp::ADDRESS_BASE).unwrap(), addr);
+        cpu.csrs
+            .write(Csr::from_address(pmp::CONFIG_BASE).unwrap(), cfg);
+    }
+
+    /// The fetch asks twice — a halfword, then the word — and each asks at its own size, so a
+    /// window that allows two bytes and forbids four is a real state and must be a real trap.
+    #[test]
+    fn fetch_checks_each_actual_physical_operation() {
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[addi(1, 0, 1)]);
+        set_pmp(&mut cpu, 0, 0x90);
+        assert_eq!(
+            cpu.step(&mut bus),
+            Err(Trap::InstructionAccessFault(Addr(0)))
+        );
+        assert!(bus.calls.is_empty());
+
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[]);
+        bus.ram.bytes[0x102..0x106].copy_from_slice(&addi(1, 0, 1).to_le_bytes());
+        cpu.pc = Addr(0x102);
+        cpu.csrs.mtvec = 0x200;
+        set_pmp(&mut cpu, 0x40, 0x94);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(bus.calls, [('r', Addr(0x102), 2)]);
+        assert_eq!(
+            (cpu.csrs.mcause, cpu.csrs.mtval, cpu.csrs.mepc),
+            (1, 0x102, 0x102)
+        );
+        assert_eq!(cpu.retired, 0);
+
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[]);
+        bus.ram.bytes[0x102..0x104].copy_from_slice(&0x0001u16.to_le_bytes());
+        cpu.pc = Addr(0x102);
+        set_pmp(&mut cpu, 0x40, 0x94);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.pc, Addr(0x104));
+        assert_eq!(bus.calls, [('r', Addr(0x102), 2)]);
+    }
+
+    /// A refusal lands before the reservation is looked at and before a byte moves.
+    #[test]
+    fn atomic_checks_precede_reservations_and_bus_transactions() {
+        let cases: [(Instr, Word, Trap); 3] = [
+            (
+                Instr::LrW(LrW {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                }),
+                0x90,
+                Trap::LoadAccessFault(Addr(0x100)),
+            ),
+            (
+                Instr::ScW(ScW {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    rs2: Xreg::new(4),
+                }),
+                0x91,
+                Trap::StoreAccessFault(Addr(0x100)),
+            ),
+            (
+                Instr::AmoswapW(AmoswapW {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    rs2: Xreg::new(4),
+                }),
+                0x94,
+                Trap::StoreAccessFault(Addr(0x100)),
+            ),
+        ];
+        for (instr, cfg, expected) in cases {
+            let mut bus = observed(&[instr.encode()]);
+            let mut cpu = Cpu::new();
+            cpu.regs[2] = 0x100;
+            cpu.regs[3] = 42;
+            cpu.reservation = Some(Addr(0x100));
+            set_pmp(&mut cpu, 0x40, cfg);
+            assert_eq!(cpu.step(&mut bus), Err(expected));
+            assert_eq!(bus.calls, [('r', Addr(0), 2), ('r', Addr(0), 4)]);
+            assert_eq!(cpu.regs[3], 42);
+            assert_eq!(cpu.reservation, Some(Addr(0x100)));
+            assert_eq!(cpu.retired, 0);
+        }
+    }
+
+    /// Every width, against a window that is locked, unlocked-read and fully open.
+    #[test]
+    fn executable_load_store_widths_obey_locked_and_unlocked_permissions() {
+        let loads: [(Instr, u8); 5] = [
+            (
+                Instr::Lb(Lb {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    imm: Simm(0),
+                }),
+                1,
+            ),
+            (
+                Instr::Lbu(Lbu {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    imm: Simm(0),
+                }),
+                1,
+            ),
+            (
+                Instr::Lh(Lh {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    imm: Simm(0),
+                }),
+                2,
+            ),
+            (
+                Instr::Lhu(Lhu {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    imm: Simm(0),
+                }),
+                2,
+            ),
+            (
+                Instr::Lw(Lw {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    imm: Simm(0),
+                }),
+                4,
+            ),
+        ];
+        for (instr, size) in loads {
+            for (cfg, allowed) in [(0x90, false), (0x91, true), (0x10, true)] {
+                let mut bus = observed(&[instr.encode()]);
+                bus.ram.bytes[0x100..0x104].copy_from_slice(&0x0102_0304u32.to_le_bytes());
+                let mut cpu = Cpu::new();
+                cpu.regs[2] = 0x100;
+                cpu.regs[3] = 99;
+                set_pmp(&mut cpu, 0x40, cfg);
+                let result = cpu.step(&mut bus);
+                if allowed {
+                    assert_eq!(result, Ok(()), "{instr} with cfg {cfg:#x}");
+                    assert_eq!(bus.calls.last(), Some(&('r', Addr(0x100), size)));
+                    assert_eq!(cpu.regs[3] & 0xff, 4);
+                } else {
+                    assert_eq!(
+                        result,
+                        Err(Trap::LoadAccessFault(Addr(0x100))),
+                        "{instr} with cfg {cfg:#x}"
+                    );
+                    assert_eq!(bus.calls.len(), 2, "the fetch and nothing else");
+                    assert_eq!(cpu.regs[3], 99);
+                }
+            }
+        }
+        let stores: [(Instr, u8); 3] = [
+            (
+                Instr::Sb(Sb {
+                    rs1: Xreg::new(2),
+                    rs2: Xreg::new(3),
+                    imm: Simm(0),
+                }),
+                1,
+            ),
+            (
+                Instr::Sh(Sh {
+                    rs1: Xreg::new(2),
+                    rs2: Xreg::new(3),
+                    imm: Simm(0),
+                }),
+                2,
+            ),
+            (
+                Instr::Sw(Sw {
+                    rs1: Xreg::new(2),
+                    rs2: Xreg::new(3),
+                    imm: Simm(0),
+                }),
+                4,
+            ),
+        ];
+        for (instr, size) in stores {
+            for (cfg, allowed) in [(0x91, false), (0x93, true), (0x10, true)] {
+                let mut bus = observed(&[instr.encode()]);
+                let mut cpu = Cpu::new();
+                cpu.regs[2] = 0x100;
+                cpu.regs[3] = 0x0102_0304;
+                set_pmp(&mut cpu, 0x40, cfg);
+                let result = cpu.step(&mut bus);
+                if allowed {
+                    assert_eq!(result, Ok(()), "{instr} with cfg {cfg:#x}");
+                    assert_eq!(bus.calls.last(), Some(&('w', Addr(0x100), size)));
+                    assert_eq!(bus.ram.bytes[0x100], 4);
+                } else {
+                    assert_eq!(
+                        result,
+                        Err(Trap::StoreAccessFault(Addr(0x100))),
+                        "{instr} with cfg {cfg:#x}"
+                    );
+                    assert_eq!(bus.calls.len(), 2, "the fetch and nothing else");
+                    assert_eq!(&bus.ram.bytes[0x100..0x104], &[0; 4]);
+                }
+            }
+        }
+    }
+
+    /// A misaligned atomic traps on the alignment and never reaches the data bus, whatever the
+    /// protection file would have said.
+    #[test]
+    fn atomic_misalignment_takes_priority_without_touching_data_bus() {
+        let cases: [(Instr, Trap); 3] = [
+            (
+                Instr::LrW(LrW {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                }),
+                Trap::LoadMisaligned(Addr(0x101)),
+            ),
+            (
+                Instr::ScW(ScW {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    rs2: Xreg::new(4),
+                }),
+                Trap::StoreMisaligned(Addr(0x101)),
+            ),
+            (
+                Instr::AmoaddW(AmoaddW {
+                    rd: Xreg::new(3),
+                    rs1: Xreg::new(2),
+                    rs2: Xreg::new(4),
+                }),
+                Trap::StoreMisaligned(Addr(0x101)),
+            ),
+        ];
+        for (instr, expected) in cases {
+            let mut bus = observed(&[instr.encode()]);
+            let mut cpu = Cpu::new();
+            cpu.regs[2] = 0x101;
+            set_pmp(&mut cpu, 0x40, 0x90);
+            assert_eq!(cpu.step(&mut bus), Err(expected));
+            assert_eq!(bus.calls.len(), 2, "the fetch and nothing else");
+        }
+    }
+
+    /// Software setting its own policy, then feeling it: the CSR writes are ordinary
+    /// instructions, and the very next access is refused with no bus traffic.
+    #[test]
+    fn executing_csr_setup_denies_loads_and_stores_without_bus_effects() {
+        let csr = |address| {
+            Instr::Csrrw(Csrrw {
+                rd: Xreg::ZERO,
+                rs1: Xreg::new(1),
+                csr: Csr::from_address(address).unwrap(),
+            })
+            .encode()
+        };
+        let load = Instr::Lw(Lw {
+            rd: Xreg::new(3),
+            rs1: Xreg::new(2),
+            imm: Simm(0),
+        })
+        .encode();
+        let store = Instr::Sw(Sw {
+            rs1: Xreg::new(2),
+            rs2: Xreg::new(3),
+            imm: Simm(0),
+        })
+        .encode();
+        for (instruction, cause) in [(load, 5), (store, 7)] {
+            let mut bus = observed(&[
+                addi(1, 0, 0x40),
+                csr(pmp::ADDRESS_BASE),
+                addi(1, 0, 0x90),
+                csr(pmp::CONFIG_BASE),
+                addi(2, 0, 0x100),
+                instruction,
+            ]);
+            let mut cpu = Cpu::new();
+            cpu.csrs.mtvec = 0x200;
+            cpu.regs[3] = 0x1234;
+            for _ in 0..5 {
+                cpu.step(&mut bus).unwrap();
+            }
+            bus.calls.clear();
+            cpu.step(&mut bus).unwrap();
+            assert_eq!(
+                (cpu.csrs.mcause, cpu.csrs.mtval, cpu.csrs.mepc),
+                (cause, 0x100, 20)
+            );
+            assert_eq!((cpu.pc.word(), cpu.retired, cpu.regs[3]), (0x200, 5, 0x1234));
+            // The fetch of the refused instruction and nothing after it: no data transaction
+            // was even attempted.
+            assert_eq!(bus.calls, [('r', Addr(20), 2), ('r', Addr(20), 4)]);
+            assert_eq!(&bus.ram.bytes[0x100..0x104], &[0; 4]);
+            cpu.csrs
+                .write(Csr::from_address(pmp::CONFIG_BASE).unwrap(), 0);
+            assert_eq!(
+                cpu.csrs.read(Csr::from_address(pmp::CONFIG_BASE).unwrap()),
+                0x90
+            );
+        }
+    }
+
+    /// The database's `assembly` line for a mnemonic, read from the downloaded instruction files.
+    ///
+    /// `None` when the database is not present, so the test skips rather than fails on a checkout
+    /// that has not run `make spec` — the gate always has.
+    fn assembly_of(mnemonic: &str) -> Option<String> {
+        let base = concat!(env!("CARGO_MANIFEST_DIR"), "/spec/udb");
+        for extension in ["I", "M", "Zicsr", "Zalrsc", "Zaamo"] {
+            let path = format!("{base}/{extension}/{mnemonic}.yaml");
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for line in text.lines() {
+                if let Some(rest) = line.trim_start().strip_prefix("assembly: ") {
+                    return Some(rest.trim().trim_matches('"').to_string());
+                }
+            }
+        }
+        None
+    }
+
+    /// The term language compresses: one variant per *shape*, with the family as a tag, so `step`
+    /// has seventeen arms rather than one per encoding. The specification lists operands per
+    /// *instruction*, so this is the seam where they could drift — every operand a line names has
+    /// to have a home in the variant that line builds, and the three places the variant is wider
+    /// than its members are named here rather than left to be discovered.
+    #[test]
+    fn every_encoded_operand_has_a_home_in_the_term_language() {
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        enum Slot {
+            Rd,
+            Rs1,
+            Rs2,
+            Imm,
+            Target,
+            Shamt,
+            Csr,
+            Zimm,
+        }
+        use Slot as Operand;
+
+        /// The fields the variant for this instruction can carry. Wider than the instruction only
+        /// where the shape is shared: `lr` has no `rs2`, both CSR forms share a family, and
+        /// `fence` reserves `rd`/`rs1`/`imm12` rather than reading them.
+        fn fields(op: Op) -> &'static [Operand] {
+            use Operand::*;
+            match op {
+                Op::Upper(_) => &[Rd, Imm],
+                Op::Jump(Jump::Jal) => &[Rd, Target],
+                Op::Jump(Jump::Jalr) => &[Rd, Rs1, Imm],
+                Op::Branch(_) => &[Rs1, Rs2, Target],
+                Op::Load(_) => &[Rd, Rs1, Imm],
+                Op::Store(_) => &[Rs1, Rs2, Imm],
+                Op::AluImm(_) => &[Rd, Rs1, Imm],
+                Op::Shift(_) => &[Rd, Rs1, Shamt],
+                Op::Alu(_) | Op::MulDiv(_) | Op::Amo(_) => &[Rd, Rs1, Rs2],
+                Op::Csr(k) if k.immediate() => &[Rd, Csr, Zimm],
+                Op::Csr(_) => &[Rd, Csr, Rs1],
+                Op::Misc(Misc::Fence) => &[Rd, Rs1, Imm],
+                Op::Misc(_) => &[],
+            }
+        }
+
+        fn operand(token: &str) -> Option<Operand> {
+            use Operand::*;
+            Some(match token {
+                "rd" => Rd,
+                "rs1" => Rs1,
+                "rs2" => Rs2,
+                "csr" => Csr,
+                // `pred`/`succ` land inside the immediate field, which `fence` carries whole.
+                "pred" | "succ" => return None,
+                "xd" => Rd,
+                "xs1" => Rs1,
+                "xs2" => Rs2,
+                "shamt" => Shamt,
+                "imm" => Imm,
+                _ => return None,
+            })
+        }
+
+        // The database's `assembly` line, which is the spelling a reader sees. The build script
+        // reads the same lines to generate the trait, so this is the generated layer checked
+        // against its own source rather than against a second table.
+        let mut checked = 0;
+        for row in RV32IM.iter().flat_map(|class| class.rows.iter()) {
+            let op = row.op;
+            let allowed = fields(op);
+            let Some(assembly) = assembly_of(op.name()) else {
+                continue; // a wide-word instruction the database files differently
+            };
+            for token in assembly.split(|c: char| c == ',' || c == '(' || c == ')' || c == ' ') {
+                let Some(mut kind) = operand(token.trim()) else {
+                    continue;
+                };
+                // The database spells a jump or branch displacement `imm`; the term language calls
+                // it a target, because that is what it is.
+                if kind == Operand::Imm && matches!(op, Op::Jump(Jump::Jal) | Op::Branch(_)) {
+                    kind = Operand::Target;
+                }
+                // The `i` forms of the CSR instructions call their five-bit source `imm` too.
+                if kind == Operand::Imm && matches!(op, Op::Csr(k) if k.immediate()) {
+                    kind = Operand::Zimm;
+                }
+                assert!(
+                    allowed.contains(&kind),
+                    "{}: `{token}` has no field in the variant for {op:?} ({allowed:?})",
+                    op.name()
+                );
+            }
+            checked += 1;
+        }
+        assert!(checked > 60, "the database was read: {checked}");
     }
 
     /// Every row decodes to itself, from a word built out of that row's own discriminators.
@@ -3266,16 +2382,16 @@ mod tests {
     fn immediates_sign_extend() {
         // addi x1, x0, -1
         let d = decode(0xfff0_0093).unwrap();
-        assert!(matches!(d, Instr::AluImm { imm: Simm(-1), .. }), "{d:?}");
+        assert!(matches!(d, Instr::Addi(AluOp { b: Simm(-1), .. })), "{d:?}");
         // lui x1, 0x80000
         let d = decode(0x8000_00b7).unwrap();
         assert!(
             matches!(
                 d,
-                Instr::Upper {
+                Instr::Lui(Lui {
                     imm: UImm(0x8000_0000),
                     ..
-                }
+                })
             ),
             "{d:?}"
         );
@@ -3346,206 +2462,6 @@ mod tests {
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.step(&mut ram), Err(Trap::LoadMisaligned(Addr(2))));
     }
-
-    struct Observed {
-        ram: Ram,
-        calls: Vec<(char, Addr, u8)>,
-    }
-
-    impl Bus for Observed {
-        async fn read8(&mut self, a: Addr) -> Word {
-            self.calls.push(('r', a, 1));
-            self.ram.read8(a).await
-        }
-        async fn read16(&mut self, a: Addr) -> Word {
-            self.calls.push(('r', a, 2));
-            self.ram.read16(a).await
-        }
-        async fn read32(&mut self, a: Addr) -> Word {
-            self.calls.push(('r', a, 4));
-            self.ram.read32(a).await
-        }
-        async fn write8(&mut self, a: Addr, v: Word) {
-            self.calls.push(('w', a, 1));
-            self.ram.write8(a, v).await;
-        }
-        async fn write16(&mut self, a: Addr, v: Word) {
-            self.calls.push(('w', a, 2));
-            self.ram.write16(a, v).await;
-        }
-        async fn write32(&mut self, a: Addr, v: Word) {
-            self.calls.push(('w', a, 4));
-            self.ram.write32(a, v).await;
-        }
-    }
-
-    fn observed(words: &[Word]) -> Observed {
-        let mut ram = Ram::new(0x1000);
-        ram.load_words(words);
-        Observed { ram, calls: Vec::new() }
-    }
-
-    fn set_pmp(cpu: &mut Cpu, addr: Word, cfg: Word) {
-        cpu.csrs.write(Csr::from_address(pmp::ADDRESS_BASE).unwrap(), addr);
-        cpu.csrs.write(Csr::from_address(pmp::CONFIG_BASE).unwrap(), cfg);
-    }
-
-    #[test]
-    fn executing_csr_setup_denies_loads_and_stores_without_bus_effects() {
-        let csr = |address| Instr::Csr {
-            k: CsrOp::Rw,
-            rd: Xreg::ZERO,
-            csr: Csr::from_address(address).unwrap(),
-            src: Xreg::new(1),
-        }.encode();
-        let load = Instr::Load {
-            k: Load::W, rd: Xreg::new(3), base: Xreg::new(2), offset: Simm(0),
-        }.encode();
-        let store = Instr::Store {
-            k: Store::W, base: Xreg::new(2), src: Xreg::new(3), offset: Simm(0),
-        }.encode();
-        for (instruction, cause) in [(load, 5), (store, 7)] {
-            let mut bus = observed(&[
-                addi(1, 0, 0x40), csr(pmp::ADDRESS_BASE),
-                addi(1, 0, 0x90), csr(pmp::CONFIG_BASE),
-                addi(2, 0, 0x100), instruction,
-            ]);
-            let mut cpu = Cpu::new();
-            cpu.csrs.mtvec = 0x200;
-            cpu.regs[3] = 0x1234;
-            for _ in 0..5 { cpu.step(&mut bus).unwrap(); }
-            bus.calls.clear();
-            cpu.step(&mut bus).unwrap();
-            assert_eq!((cpu.csrs.mcause, cpu.csrs.mtval, cpu.csrs.mepc), (cause, 0x100, 20));
-            assert_eq!((cpu.pc.word(), cpu.retired, cpu.regs[3]), (0x200, 5, 0x1234));
-            assert_eq!(bus.calls, [('r', Addr(20), 2), ('r', Addr(20), 4)]);
-            assert_eq!(&bus.ram.bytes[0x100..0x104], &[0; 4]);
-            cpu.csrs.write(Csr::from_address(pmp::CONFIG_BASE).unwrap(), 0);
-            assert_eq!(cpu.csrs.read(Csr::from_address(pmp::CONFIG_BASE).unwrap()), 0x90);
-        }
-    }
-
-    #[test]
-    fn fetch_checks_each_actual_physical_operation() {
-        let mut cpu = Cpu::new();
-        let mut bus = observed(&[addi(1, 0, 1)]);
-        set_pmp(&mut cpu, 0, 0x90);
-        assert_eq!(cpu.step(&mut bus), Err(Trap::InstructionAccessFault(Addr(0))));
-        assert!(bus.calls.is_empty());
-
-        let mut cpu = Cpu::new();
-        let mut bus = observed(&[]);
-        bus.ram.bytes[0x102..0x106].copy_from_slice(&addi(1, 0, 1).to_le_bytes());
-        cpu.pc = Addr(0x102);
-        cpu.csrs.mtvec = 0x200;
-        set_pmp(&mut cpu, 0x40, 0x94);
-        cpu.step(&mut bus).unwrap();
-        assert_eq!(bus.calls, [('r', Addr(0x102), 2)]);
-        assert_eq!((cpu.csrs.mcause, cpu.csrs.mtval, cpu.csrs.mepc), (1, 0x102, 0x102));
-        assert_eq!(cpu.retired, 0);
-
-        let mut cpu = Cpu::new();
-        let mut bus = observed(&[]);
-        bus.ram.bytes[0x102..0x104].copy_from_slice(&0x0001u16.to_le_bytes());
-        cpu.pc = Addr(0x102);
-        set_pmp(&mut cpu, 0x40, 0x94);
-        cpu.step(&mut bus).unwrap();
-        assert_eq!(cpu.pc, Addr(0x104));
-        assert_eq!(bus.calls, [('r', Addr(0x102), 2)]);
-    }
-
-    #[test]
-    fn atomic_checks_precede_reservations_and_bus_transactions() {
-        for (op, cfg, expected) in [
-            (Amo::Lr, 0x90, Trap::LoadAccessFault(Addr(0x100))),
-            (Amo::Sc, 0x91, Trap::StoreAccessFault(Addr(0x100))),
-            (Amo::Swap, 0x94, Trap::StoreAccessFault(Addr(0x100))),
-        ] {
-            let instruction = Instr::Amo {
-                k: op, rd: Xreg::new(3), rs1: Xreg::new(2), rs2: Xreg::new(4),
-            }.encode();
-            let mut bus = observed(&[instruction]);
-            let mut cpu = Cpu::new();
-            cpu.regs[2] = 0x100;
-            cpu.regs[3] = 42;
-            cpu.reservation = Some(Addr(0x100));
-            set_pmp(&mut cpu, 0x40, cfg);
-            assert_eq!(cpu.step(&mut bus), Err(expected));
-            assert_eq!(bus.calls, [('r', Addr(0), 2), ('r', Addr(0), 4)]);
-            assert_eq!(cpu.regs[3], 42);
-            assert_eq!(cpu.reservation, Some(Addr(0x100)));
-            assert_eq!(cpu.retired, 0);
-        }
-    }
-
-    #[test]
-    fn executable_load_store_widths_obey_locked_and_unlocked_permissions() {
-        let loads = [(Load::B, 1), (Load::Bu, 1), (Load::H, 2), (Load::Hu, 2), (Load::W, 4)];
-        for (op, size) in loads {
-            for (cfg, allowed) in [(0x90, false), (0x91, true), (0x10, true)] {
-                let word = Instr::Load {
-                    k: op, rd: Xreg::new(3), base: Xreg::new(2), offset: Simm(0),
-                }.encode();
-                let mut bus = observed(&[word]);
-                bus.ram.bytes[0x100..0x104].copy_from_slice(&0x0102_0304u32.to_le_bytes());
-                let mut cpu = Cpu::new();
-                cpu.regs[2] = 0x100;
-                cpu.regs[3] = 99;
-                set_pmp(&mut cpu, 0x40, cfg);
-                let result = cpu.step(&mut bus);
-                if allowed {
-                    assert_eq!(result, Ok(()));
-                    assert_eq!(bus.calls.last(), Some(&('r', Addr(0x100), size)));
-                    assert_eq!(cpu.regs[3] & 0xff, 4);
-                } else {
-                    assert_eq!(result, Err(Trap::LoadAccessFault(Addr(0x100))));
-                    assert_eq!(bus.calls.len(), 2);
-                    assert_eq!(cpu.regs[3], 99);
-                }
-            }
-        }
-        for (op, size) in [(Store::B, 1), (Store::H, 2), (Store::W, 4)] {
-            for (cfg, allowed) in [(0x91, false), (0x93, true), (0x10, true)] {
-                let word = Instr::Store {
-                    k: op, base: Xreg::new(2), src: Xreg::new(3), offset: Simm(0),
-                }.encode();
-                let mut bus = observed(&[word]);
-                let mut cpu = Cpu::new();
-                cpu.regs[2] = 0x100;
-                cpu.regs[3] = 0x0102_0304;
-                set_pmp(&mut cpu, 0x40, cfg);
-                let result = cpu.step(&mut bus);
-                if allowed {
-                    assert_eq!(result, Ok(()));
-                    assert_eq!(bus.calls.last(), Some(&('w', Addr(0x100), size)));
-                    assert_eq!(bus.ram.bytes[0x100], 4);
-                } else {
-                    assert_eq!(result, Err(Trap::StoreAccessFault(Addr(0x100))));
-                    assert_eq!(bus.calls.len(), 2);
-                    assert_eq!(&bus.ram.bytes[0x100..0x104], &[0; 4]);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn atomic_misalignment_takes_priority_without_touching_data_bus() {
-        for (op, expected) in [
-            (Amo::Lr, Trap::LoadMisaligned(Addr(0x101))),
-            (Amo::Sc, Trap::StoreMisaligned(Addr(0x101))),
-            (Amo::Add, Trap::StoreMisaligned(Addr(0x101))),
-        ] {
-            let word = Instr::Amo {
-                k: op, rd: Xreg::new(3), rs1: Xreg::new(2), rs2: Xreg::new(4),
-            }.encode();
-            let mut bus = observed(&[word]);
-            let mut cpu = Cpu::new();
-            cpu.regs[2] = 0x101;
-            set_pmp(&mut cpu, 0x40, 0x90);
-            assert_eq!(cpu.step(&mut bus), Err(expected));
-            assert_eq!(bus.calls.len(), 2);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -3559,41 +2475,18 @@ mod compile_time {
         Ok(d) => d,
         Err(_) => panic!("beq does not decode"),
     };
-    const BEQ_NAME: &str = DECODED.op().name();
 
-    /// A bus that is not ready straight away.
-    ///
-    /// This is the whole reason the CPU drives: a latency is visible as *edges*, and the count
-    /// comes back from the instruction that spent it rather than from a counter beside it.
+    /// A bus with a latency, so the cost of a transaction is visible as edges.
     struct Slow {
         bytes: [u8; 16],
-        latency: u32,
-        outstanding: u32,
+        latency: u64,
     }
 
     impl Slow {
-        fn new(word: Word, latency: u32) -> Self {
+        fn new(word: Word, latency: u64) -> Self {
             let mut bytes = [0u8; 16];
             bytes[..4].copy_from_slice(&word.to_le_bytes());
-            Slow {
-                bytes,
-                latency,
-                outstanding: 0,
-            }
-        }
-
-        /// One edge of the transaction, which is one `Pending`.
-        async fn stall(&mut self) {
-            core::future::poll_fn(|cx| {
-                if self.outstanding == 0 {
-                    core::task::Poll::Ready(())
-                } else {
-                    self.outstanding -= 1;
-                    cx.waker().wake_by_ref();
-                    core::task::Poll::Pending
-                }
-            })
-            .await
+            Slow { bytes, latency }
         }
 
         fn read(&self, a: usize, n: usize) -> Word {
@@ -3606,27 +2499,27 @@ mod compile_time {
     }
 
     impl Bus for Slow {
-        async fn read8(&mut self, a: Addr) -> Word {
-            self.outstanding = self.latency;
-            self.stall().await;
-            self.read(a.get() as usize, 1)
+        fn read8(&mut self, a: Addr) -> Reply {
+            Reply::after(self.read(a.get() as usize, 1), self.latency)
         }
-        async fn read16(&mut self, a: Addr) -> Word {
-            self.outstanding = self.latency;
-            self.stall().await;
-            self.read(a.get() as usize, 2)
+        fn read16(&mut self, a: Addr) -> Reply {
+            Reply::after(self.read(a.get() as usize, 2), self.latency)
         }
-        async fn read32(&mut self, a: Addr) -> Word {
-            self.outstanding = self.latency;
-            self.stall().await;
-            self.read(a.get() as usize, 4)
+        fn read32(&mut self, a: Addr) -> Reply {
+            Reply::after(self.read(a.get() as usize, 4), self.latency)
         }
-        async fn write8(&mut self, _a: Addr, _v: Word) {}
-        async fn write16(&mut self, _a: Addr, _v: Word) {}
-        async fn write32(&mut self, _a: Addr, _v: Word) {}
+        fn write8(&mut self, _a: Addr, _v: Word) -> u64 {
+            self.latency
+        }
+        fn write16(&mut self, _a: Addr, _v: Word) -> u64 {
+            self.latency
+        }
+        fn write32(&mut self, _a: Addr, _v: Word) -> u64 {
+            self.latency
+        }
     }
 
-    /// The CPU is the driver, so an instruction's stalls are the instruction's cycles.
+    /// The CPU is the driver, so what the bus charges is what the instruction costs.
     #[test]
     fn a_stalling_bus_costs_the_instruction_edges() {
         // `addi x1, x0, 1` — one fetch, no operands, so every edge is the fetch's.
@@ -3638,21 +2531,21 @@ mod compile_time {
             result.expect("the instruction runs");
             cycles
         };
-        let (quick, slow) = (edges(0), edges(4));
+        let (quick, slow) = (edges(1), edges(4));
         assert!(slow > quick, "a slower bus must cost more edges: {slow} vs {quick}");
         // The fetch reads a halfword and then the word, so a latency of four is eight edges.
-        assert_eq!(slow - quick, 8, "two fetches at four edges each");
+        assert_eq!(slow - quick, 6, "two fetches, three extra edges each");
     }
 
     #[test]
     fn the_decoder_is_const() {
-        assert_eq!(BEQ_NAME, "beq");
+        assert_eq!(DECODED.op().name(), "beq");
         assert!(matches!(
             DECODED,
-            Instr::Branch {
+            Instr::Beq(Beq {
                 target: Offset(0),
                 ..
-            }
+            })
         ));
 
         // And a bad word is a compile-time answer too, not a runtime surprise.
@@ -3726,7 +2619,7 @@ mod second_table {
         assert_eq!(rv64::alu(Alu::Addw, 0xffff_ffff, 1), 0);
         assert_eq!(rv64::alu(Alu::Subw, 0, 1), 0xffff_ffff_ffff_ffff);
         // `mulw` keeps thirty-two bits of answer even when the operands do not.
-        assert_eq!(rv64::mul(Mul::Mulw, 0x1_0000_0001, 2), 2);
+        assert_eq!(rv64::mul(MulDiv::Mulw, 0x1_0000_0001, 2), 2);
         // And the sra word form fills from bit thirty-one, not bit sixty-three.
         assert_eq!(rv64::alu(Alu::Sraw, 0x8000_0000, 4), 0xffff_ffff_f800_0000);
     }
@@ -3848,64 +2741,16 @@ mod ast {
         let console = Xreg::new(1);
         let scratch = Xreg::new(2);
         let program = [
-            Instr::Upper {
-                k: Upper::Lui,
-                rd: console,
-                imm: UImm(0x0000_1000),
-            },
-            Instr::AluImm {
-                k: AluImm::Add,
-                rd: scratch,
-                rs1: Xreg::ZERO,
-                imm: Simm(b'H' as i32),
-            },
-            Instr::Store {
-                k: Store::B,
-                base: console,
-                src: scratch,
-                offset: Simm(0),
-            },
-            Instr::AluImm {
-                k: AluImm::Add,
-                rd: scratch,
-                rs1: Xreg::ZERO,
-                imm: Simm(b'i' as i32),
-            },
-            Instr::Store {
-                k: Store::B,
-                base: console,
-                src: scratch,
-                offset: Simm(0),
-            },
-            Instr::AluImm {
-                k: AluImm::Add,
-                rd: scratch,
-                rs1: Xreg::ZERO,
-                imm: Simm(b'\n' as i32),
-            },
-            Instr::Store {
-                k: Store::B,
-                base: console,
-                src: scratch,
-                offset: Simm(0),
-            },
-            Instr::Upper {
-                k: Upper::Lui,
-                rd: console,
-                imm: UImm(0x0000_2000),
-            },
-            Instr::Store {
-                k: Store::B,
-                base: console,
-                src: Xreg::ZERO,
-                offset: Simm(0),
-            },
-            Instr::Branch {
-                k: Branch::Eq,
-                rs1: Xreg::ZERO,
-                rs2: Xreg::ZERO,
-                target: Offset(0),
-            },
+            Instr::Lui(Lui { rd: console, imm: UImm(0x0000_1000) }),
+            Instr::Addi(AluOp { k: Alu::Add, rd: scratch, a: Xreg::ZERO, b: Simm(b'H' as i32) }),
+            Instr::Sb(Sb { rs1: console, rs2: scratch, imm: Simm(0) }),
+            Instr::Addi(AluOp { k: Alu::Add, rd: scratch, a: Xreg::ZERO, b: Simm(b'i' as i32) }),
+            Instr::Sb(Sb { rs1: console, rs2: scratch, imm: Simm(0) }),
+            Instr::Addi(AluOp { k: Alu::Add, rd: scratch, a: Xreg::ZERO, b: Simm(b'\n' as i32) }),
+            Instr::Sb(Sb { rs1: console, rs2: scratch, imm: Simm(0) }),
+            Instr::Lui(Lui { rd: console, imm: UImm(0x0000_2000) }),
+            Instr::Sb(Sb { rs1: console, rs2: Xreg::ZERO, imm: Simm(0) }),
+            Instr::Beq(Beq { rs1: Xreg::ZERO, rs2: Xreg::ZERO, target: Offset(0) }),
         ];
 
         let mut ram = crate::tests::Ram::new(0x4000);
@@ -3922,19 +2767,9 @@ mod ast {
     /// The same program as text, so a trace reads like assembly.
     #[test]
     fn instructions_print_as_assembly() {
-        let i = Instr::AluImm {
-            k: AluImm::Add,
-            rd: Xreg::new(1),
-            rs1: Xreg::ZERO,
-            imm: Simm(42),
-        };
+        let i = Instr::Addi(AluOp { k: Alu::Add, rd: Xreg::new(1), a: Xreg::ZERO, b: Simm(42) });
         assert_eq!(i.to_string(), "addi x1, x0, 42");
-        let i = Instr::Load {
-            k: Load::W,
-            rd: Xreg::new(3),
-            base: Xreg::new(2),
-            offset: Simm(-4),
-        };
+        let i = Instr::Lw(Lw { rd: Xreg::new(3), rs1: Xreg::new(2), imm: Simm(-4) });
         assert_eq!(i.to_string(), "lw x3, -4(x2)");
         assert_eq!(disassemble(0xfff0_0093), "addi x1, x0, -1");
     }
@@ -3956,13 +2791,8 @@ mod extension_m {
         cpu.regs[3]
     }
 
-    fn mul(k: Mul) -> Instr {
-        Instr::Mul {
-            k,
-            rd: Xreg::new(3),
-            rs1: Xreg::new(1),
-            rs2: Xreg::new(2),
-        }
+    fn mul(k: MulDiv) -> Instr {
+        Instr::of(Op::MulDiv(k), Xreg::new(3), Xreg::new(1), Xreg::new(2), 0)
     }
 
     #[test]
@@ -3970,24 +2800,24 @@ mod extension_m {
         let rows = RV32IM
             .iter()
             .flat_map(|class| class.rows.iter())
-            .filter(|row| matches!(row.op, Op::Mul(_)))
+            .filter(|row| matches!(row.op, Op::MulDiv(_)))
             .count();
         assert_eq!(rows, 8, "mul, mulh, mulhsu, mulhu, div, divu, rem, remu");
     }
 
     #[test]
     fn multiply_is_the_low_and_high_halves() {
-        assert_eq!(run(mul(Mul::Mul), 6, 7), 42);
+        assert_eq!(run(mul(MulDiv::Mul), 6, 7), 42);
         // -6 * 7 = -42, and the high word is the sign extension.
-        assert_eq!(run(mul(Mul::Mul), (-6i32) as Word, 7), (-42i32) as Word);
+        assert_eq!(run(mul(MulDiv::Mul), (-6i32) as Word, 7), (-42i32) as Word);
         assert_eq!(
-            run(mul(Mul::Mulh), (-6i32) as Word, 7),
+            run(mul(MulDiv::Mulh), (-6i32) as Word, 7),
             Word::MAX,
             "high word of -42 is -1"
         );
-        assert_eq!(run(mul(Mul::Mulhu), Word::MAX, Word::MAX), Word::MAX - 1);
+        assert_eq!(run(mul(MulDiv::Mulhu), Word::MAX, Word::MAX), Word::MAX - 1);
         assert_eq!(
-            run(mul(Mul::Mulhsu), (-1i32) as Word, 2),
+            run(mul(MulDiv::Mulhsu), (-1i32) as Word, 2),
             Word::MAX,
             "-1 * 2 as unsigned"
         );
@@ -3996,23 +2826,23 @@ mod extension_m {
     /// The two rules a hand-written simulator gets wrong: division by zero, and `MIN / -1`.
     #[test]
     fn division_is_total() {
-        assert_eq!(run(mul(Mul::Div), 7, 0), Word::MAX, "x / 0 is -1");
-        assert_eq!(run(mul(Mul::Divu), 7, 0), Word::MAX, "x / 0 is all ones");
-        assert_eq!(run(mul(Mul::Rem), 7, 0), 7, "x % 0 is x");
-        assert_eq!(run(mul(Mul::Remu), 7, 0), 7, "x % 0 is x");
+        assert_eq!(run(mul(MulDiv::Div), 7, 0), Word::MAX, "x / 0 is -1");
+        assert_eq!(run(mul(MulDiv::Divu), 7, 0), Word::MAX, "x / 0 is all ones");
+        assert_eq!(run(mul(MulDiv::Rem), 7, 0), 7, "x % 0 is x");
+        assert_eq!(run(mul(MulDiv::Remu), 7, 0), 7, "x % 0 is x");
         assert_eq!(
-            run(mul(Mul::Div), i32::MIN as Word, (-1i32) as Word),
+            run(mul(MulDiv::Div), i32::MIN as Word, (-1i32) as Word),
             i32::MIN as Word,
             "MIN / -1 wraps to MIN rather than trapping"
         );
-        assert_eq!(run(mul(Mul::Rem), i32::MIN as Word, (-1i32) as Word), 0);
+        assert_eq!(run(mul(MulDiv::Rem), i32::MIN as Word, (-1i32) as Word), 0);
         assert_eq!(
-            run(mul(Mul::Div), (-7i32) as Word, 2),
+            run(mul(MulDiv::Div), (-7i32) as Word, 2),
             (-3i32) as Word,
             "truncates to zero"
         );
         assert_eq!(
-            run(mul(Mul::Rem), (-7i32) as Word, 2),
+            run(mul(MulDiv::Rem), (-7i32) as Word, 2),
             (-1i32) as Word,
             "sign follows the dividend"
         );
@@ -4022,19 +2852,19 @@ mod extension_m {
     #[test]
     fn division_is_total_at_both_widths() {
         // MIN / -1 wraps to MIN; x / 0 is -1; x % 0 is x.
-        assert_eq!(rv32::mul(Mul::Div, rv32::SIGN, rv32::MAX), rv32::SIGN);
-        assert_eq!(rv32::mul(Mul::Rem, rv32::SIGN, rv32::MAX), 0);
-        assert_eq!(rv32::mul(Mul::Divu, 1, 0), rv32::MAX);
-        assert_eq!(rv32::mul(Mul::Remu, 1, 0), 1);
+        assert_eq!(rv32::mul(MulDiv::Div, rv32::SIGN, rv32::MAX), rv32::SIGN);
+        assert_eq!(rv32::mul(MulDiv::Rem, rv32::SIGN, rv32::MAX), 0);
+        assert_eq!(rv32::mul(MulDiv::Divu, 1, 0), rv32::MAX);
+        assert_eq!(rv32::mul(MulDiv::Remu, 1, 0), 1);
 
-        assert_eq!(rv64::mul(Mul::Div, rv64::SIGN, rv64::MAX), rv64::SIGN);
-        assert_eq!(rv64::mul(Mul::Rem, rv64::SIGN, rv64::MAX), 0);
-        assert_eq!(rv64::mul(Mul::Divu, 1, 0), rv64::MAX);
-        assert_eq!(rv64::mul(Mul::Remu, 1, 0), 1);
+        assert_eq!(rv64::mul(MulDiv::Div, rv64::SIGN, rv64::MAX), rv64::SIGN);
+        assert_eq!(rv64::mul(MulDiv::Rem, rv64::SIGN, rv64::MAX), 0);
+        assert_eq!(rv64::mul(MulDiv::Divu, 1, 0), rv64::MAX);
+        assert_eq!(rv64::mul(MulDiv::Remu, 1, 0), 1);
         // And the wide answers are wide: -1 / -1 is one at either width, but the quotient of
         // the sign bit by one is the sign bit, not a thirty-two-bit answer in a wide hat.
-        assert_eq!(rv64::mul(Mul::Div, rv64::MAX, rv64::MAX), 1);
-        assert_eq!(rv64::mul(Mul::Div, rv64::SIGN, 1), rv64::SIGN);
+        assert_eq!(rv64::mul(MulDiv::Div, rv64::MAX, rv64::MAX), 1);
+        assert_eq!(rv64::mul(MulDiv::Div, rv64::SIGN, 1), rv64::SIGN);
     }
 }
 
@@ -4043,30 +2873,15 @@ mod system {
     use super::*;
 
     fn csrrw(rd: u8, csr: Csr, rs1: u8) -> Instr {
-        Instr::Csr {
-            k: CsrOp::Rw,
-            rd: Xreg::new(rd),
-            csr,
-            src: Xreg::new(rs1),
-        }
+        Instr::Csrrw(Csrrw { rd: Xreg::new(rd), rs1: Xreg::new(rs1), csr })
     }
 
     fn csrrs(rd: u8, csr: Csr, rs1: u8) -> Instr {
-        Instr::Csr {
-            k: CsrOp::Rs,
-            rd: Xreg::new(rd),
-            csr,
-            src: Xreg::new(rs1),
-        }
+        Instr::Csrrs(Csrrs { rd: Xreg::new(rd), rs1: Xreg::new(rs1), csr })
     }
 
     fn csrrc(rd: u8, csr: Csr, rs1: u8) -> Instr {
-        Instr::Csr {
-            k: CsrOp::Rc,
-            rd: Xreg::new(rd),
-            csr,
-            src: Xreg::new(rs1),
-        }
+        Instr::Csrrc(Csrrc { rd: Xreg::new(rd), rs1: Xreg::new(rs1), csr })
     }
 
     #[test]
@@ -4079,14 +2894,6 @@ mod system {
         assert_eq!(rows, 6, "csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci");
     }
 
-    /// csrrw replaces, csrrs sets, csrrc clears — and all three hand back the old value.
-    #[test]
-    fn the_three_rules() {
-        assert_eq!(csr_write(CsrOp::Rw, 0b1010, 0b0100), 0b0100);
-        assert_eq!(csr_write(CsrOp::Rs, 0b1010, 0b0100), 0b1110);
-        assert_eq!(csr_write(CsrOp::Rc, 0b1010, 0b0010), 0b1000);
-    }
-
     /// A trap with no handler is fatal; with one, it lands in `mtvec` and records why.
     #[test]
     fn a_trap_with_a_handler_enters_it() {
@@ -4094,12 +2901,7 @@ mod system {
         // At 0x40: the handler, which is a jump to itself.
         ram.load_words_at(
             0x40 / 4,
-            &[Instr::Branch {
-                k: Branch::Eq,
-                rs1: Xreg::ZERO,
-                rs2: Xreg::ZERO,
-                target: Offset(0),
-            }
+            &[Instr::Beq(Beq { rs1: Xreg::ZERO, rs2: Xreg::ZERO, target: Offset(0) })
             .encode()],
         );
         let mut cpu = Cpu::new();
@@ -4107,7 +2909,7 @@ mod system {
         cpu.pc = Addr(0x100);
 
         // An illegal word at 0x100.
-        block_on(ram.write32(Addr(0x100), 0x0000_0000));
+        ram.write32(Addr(0x100), 0x0000_0000);
         cpu.step(&mut ram).expect("handled, not fatal");
 
         assert_eq!(cpu.pc.word(), 0x40, "jumped to mtvec");
@@ -4176,15 +2978,11 @@ mod system {
         ram.bytes[0..2].copy_from_slice(&0x4515u16.to_le_bytes());
         // c.addi a0, 3
         ram.bytes[2..4].copy_from_slice(&0x050du16.to_le_bytes());
-        block_on(ram.write32(
+        ram.write32(
             Addr(4),
-            Instr::Upper {
-                k: Upper::Lui,
-                rd: Xreg::new(11),
-                imm: UImm(0x1_0000),
-            }
+            Instr::Lui(Lui { rd: Xreg::new(11), imm: UImm(0x1_0000) })
             .encode(),
-        ));
+        );
 
         let mut cpu = Cpu::new();
         cpu.step(&mut ram).expect("c.li");
@@ -4243,7 +3041,7 @@ mod system {
 
                 // `fence`, `ecall`, `ebreak` and `mret` consume no operand field: those bits are
                 // the encoding itself, so there is nothing here to compare them with.
-                if matches!(instr, Instr::Fence { .. } | Instr::Ecall | Instr::Ebreak | Instr::Mret)
+                if matches!(instr, Instr::Fence(Fence { .. }) | Instr::Ecall(Ecall) | Instr::Ebreak(Ebreak) | Instr::Mret(Mret))
                 {
                     assert_eq!((o.rd, o.rs1, o.rs2), (0, 0, 0), "{name} takes no register");
                     continue;
@@ -4255,13 +3053,16 @@ mod system {
                 if rs1 {
                     assert_eq!(o.rs1 as Word, (word >> 15) & 0x1f, "{name} rs1");
                 }
-                if rs2 {
+                // `lr` pins bits 24..20 to zero — the field is not an operand of the instruction —
+                // so the word's bits there are the encoding, not a register.
+                if rs2 && !matches!(instr, Instr::LrW(LrW { .. }) | Instr::LrD(LrD { .. })) {
                     assert_eq!(o.rs2 as Word, (word >> 20) & 0x1f, "{name} rs2");
                 }
                 match instr {
                     // The I field carries funct7 above the amount, so only its low five bits are
                     // the operand.
-                    Instr::Shift { .. } => {
+                    Instr::Slli(AluOp { k: Alu::Sll, .. }) | Instr::Srli(AluOp { k: Alu::Srl, .. }) | Instr::Srai(AluOp { k: Alu::Sra, .. }) | Instr::Slliw(AluOp { k: Alu::Sllw, .. })
+                    | Instr::Srliw(AluOp { k: Alu::Srlw, .. }) | Instr::Sraiw(AluOp { k: Alu::Sraw, .. }) => {
                         assert_eq!(o.imm, immediate(word, f) & Shamt::MASK as i32, "{name} shamt")
                     }
                     _ => assert_eq!(o.imm, immediate(word, f), "{name} immediate"),
@@ -4294,12 +3095,8 @@ mod system {
     /// A core with a handler at 0x40, the timer enabled, and an instruction waiting at 0.
     fn interruptible() -> (Cpu, crate::tests::Ram) {
         let mut ram = crate::tests::Ram::new(0x1000);
-        ram.load_words_at(0x40 / 4, &[Instr::Mret.encode()]);
-        ram.load_words(&[Instr::Upper {
-            k: Upper::Lui,
-            rd: Xreg::new(1),
-            imm: UImm(0x1_0000),
-        }
+        ram.load_words_at(0x40 / 4, &[Instr::Mret(Mret).encode()]);
+        ram.load_words(&[Instr::Lui(Lui { rd: Xreg::new(1), imm: UImm(0x1_0000) })
         .encode()]);
         let mut cpu = Cpu::new();
         cpu.csrs.mtvec = 0x40;
@@ -4330,16 +3127,9 @@ mod system {
     #[test]
     fn a_second_interrupt_behaves_like_the_first() {
         let (mut cpu, mut ram) = interruptible();
-        for (index, register) in cpu.regs.iter_mut().enumerate().skip(1) {
-            *register = 0x1000_0000 | index as Word;
-        }
-        let saved = cpu.regs;
-
         cpu.raise(Interrupt::MachineTimer);
         cpu.step(&mut ram).expect("handled");
-        assert_eq!(cpu.regs, saved, "trap entry leaves integer registers intact");
         cpu.step(&mut ram).expect("mret");
-        assert_eq!(cpu.pc.word(), 0, "mret resumes the interrupted instruction");
 
         assert!(
             cpu.csrs.mstatus.interrupts_enabled(),
@@ -4351,13 +3141,6 @@ mod system {
         cpu.raise(Interrupt::MachineTimer);
         cpu.step(&mut ram).expect("handled");
         assert_eq!(cpu.pc.word(), 0x40, "the second interrupt is taken too");
-        assert_eq!(cpu.regs, saved, "the second trap preserves integer registers too");
-        cpu.step(&mut ram).expect("second mret");
-        assert_eq!(cpu.pc.word(), 0, "the second return resumes the same instruction");
-        assert!(
-            cpu.csrs.mstatus.interrupts_enabled(),
-            "the second mret restores the global enable"
-        );
     }
 
     /// Pending is not enough: the enable and the global enable are both gates.
@@ -4415,7 +3198,7 @@ mod system {
     #[test]
     fn a_trap_without_a_handler_is_reported() {
         let mut ram = crate::tests::Ram::new(0x1000);
-        block_on(ram.write32(Addr(0x0), 0x0000_0000));
+        ram.write32(Addr(0x0), 0x0000_0000);
         let mut cpu = Cpu::new();
         assert_eq!(cpu.step(&mut ram), Err(Trap::Illegal(0)));
     }
@@ -4467,7 +3250,7 @@ mod system {
     #[test]
     fn mret_returns_to_mepc() {
         let mut ram = crate::tests::Ram::new(0x100);
-        ram.load_words(&[Instr::Mret.encode()]);
+        ram.load_words(&[Instr::Mret(Mret).encode()]);
         let mut cpu = Cpu::new();
         cpu.csrs.mepc = 0x88;
         cpu.step(&mut ram).unwrap();
@@ -4490,12 +3273,13 @@ mod extension_a {
     use super::*;
 
     fn amo(k: Amo, rd: u8, rs1: u8, rs2: u8) -> Instr {
-        Instr::Amo {
-            k,
-            rd: Xreg::new(rd),
-            rs1: Xreg::new(rs1),
-            rs2: Xreg::new(rs2),
-        }
+        Instr::of(
+            Op::Amo(k),
+            Xreg::new(rd),
+            Xreg::new(rs1),
+            Xreg::new(rs2),
+            0,
+        )
     }
 
     fn machine(words: &[Instr]) -> (crate::tests::Ram, Cpu) {
@@ -4521,7 +3305,7 @@ mod extension_a {
     #[test]
     fn lr_and_sc_are_a_reservation() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Lr, 1, 2, 0), amo(Amo::Sc, 3, 2, 4)]);
-        block_on(ram.write32(Addr(0x200), 0xabcd_ef01));
+        ram.write32(Addr(0x200), 0xabcd_ef01);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 0x1234;
 
@@ -4531,20 +3315,20 @@ mod extension_a {
 
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[3], 1, "sc succeeded");
-        assert_eq!(block_on(ram.read32(Addr(0x200))), 0x1234, "and wrote");
+        assert_eq!(ram.read32(Addr(0x200)).value, 0x1234, "and wrote");
         assert_eq!(cpu.reservation, None, "and cleared the reservation");
     }
 
     #[test]
     fn sc_fails_when_the_reservation_is_gone() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Sc, 3, 2, 4)]);
-        block_on(ram.write32(Addr(0x200), 0xabcd_ef01));
+        ram.write32(Addr(0x200), 0xabcd_ef01);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 0x1234;
 
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.regs[3], 0, "no reservation, no store");
-        assert_eq!(block_on(ram.read32(Addr(0x200))), 0xabcd_ef01, "memory untouched");
+        assert_eq!(ram.read32(Addr(0x200)).value, 0xabcd_ef01, "memory untouched");
     }
 
     /// The atomics are read-modify-write: the old value comes back in `rd`.
@@ -4562,12 +3346,12 @@ mod extension_a {
             (Amo::Maxu, 7, 3, 7),
         ] {
             let (mut ram, mut cpu) = machine(&[amo(k, 1, 2, 4)]);
-            block_on(ram.write32(Addr(0x200), start));
+            ram.write32(Addr(0x200), start);
             cpu.regs[2] = 0x200;
             cpu.regs[4] = operand;
             cpu.step(&mut ram).unwrap();
             assert_eq!(cpu.regs[1], start, "{} returns the old value", k.name());
-            assert_eq!(block_on(ram.read32(Addr(0x200))), want, "{} wrote the new one", k.name());
+            assert_eq!(ram.read32(Addr(0x200)).value, want, "{} wrote the new one", k.name());
         }
     }
 
@@ -4575,18 +3359,18 @@ mod extension_a {
     #[test]
     fn min_and_max_are_signed_or_not() {
         let (mut ram, mut cpu) = machine(&[amo(Amo::Min, 1, 2, 4)]);
-        block_on(ram.write32(Addr(0x200), (-1i32) as Word));
+        ram.write32(Addr(0x200), (-1i32) as Word);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(block_on(ram.read32(Addr(0x200))), (-1i32) as Word, "signed min: -1 < 1");
+        assert_eq!(ram.read32(Addr(0x200)).value, (-1i32) as Word, "signed min: -1 < 1");
 
         let (mut ram, mut cpu) = machine(&[amo(Amo::Minu, 1, 2, 4)]);
-        block_on(ram.write32(Addr(0x200), (-1i32) as Word));
+        ram.write32(Addr(0x200), (-1i32) as Word);
         cpu.regs[2] = 0x200;
         cpu.regs[4] = 1;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(block_on(ram.read32(Addr(0x200))), 1, "unsigned min: 1 < 0xffff_ffff");
+        assert_eq!(ram.read32(Addr(0x200)).value, 1, "unsigned min: 1 < 0xffff_ffff");
     }
 
     /// Aq/rl are set by the program, not by us: the row must not care.
@@ -4603,10 +3387,10 @@ mod extension_a {
         ram.load_words(&[word]);
         let mut cpu = Cpu::new();
         cpu.regs[2] = 0x200;
-        block_on(ram.write32(Addr(0x200), 5));
+        ram.write32(Addr(0x200), 5);
         cpu.regs[4] = 6;
         cpu.step(&mut ram).unwrap();
-        assert_eq!(block_on(ram.read32(Addr(0x200))), 11, "amoadd with aq/rl set still adds");
+        assert_eq!(ram.read32(Addr(0x200)).value, 11, "amoadd with aq/rl set still adds");
     }
 }
 

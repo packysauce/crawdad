@@ -208,56 +208,72 @@ S-mode, MMU, caches, a floating-point unit.
 The milestone worth naming: **the kernel running on the ISS on a laptop**, unbounded by simulation
 speed. That is when kernel work stops being slow.
 
-## The instruction table
+## The instruction layer
 
-`riscv/isa/src/lib.rs` is the whole ISA: families of enums, one mnemonic per member, written once.
+None of it is written by hand. `riscv/isa/build.rs` reads the [RISC-V unified
+database](https://github.com/riscv/riscv-unified-db)'s instruction definitions — the same source the
+toolchains and the formal models read, and the one place an instruction's prose lives — and emits:
 
-Both of the things below are spliced in from `riscv/isa/src/lib.rs` at build time, so this
-chapter cannot describe an older version of the code than the one that exists.
+- a **struct per instruction**, carrying the operands the encoding has, and one `Instruction`
+  trait with an `exec` each of them implements;
+- an **`Instr`** enum, one variant per instruction, with those same operands;
+- the decode, the encode, the disassembly, the mnemonic table, and the one dispatcher.
 
 ```rust
-{{include riscv/isa/src/lib.rs#families}}
+{{include riscv/isa/build.rs#families}}
 ```
+
+What is left in `riscv/isa/src` is the part no specification file states: the microcode, one
+`impl Instruction` per instruction in `microcode/{i,a,zicsr,system,value}.rs`, written against a
+`Core` that grants registers, CSRs and the bus and nothing else.
+
+A body is a sentence about the machine, and the verbs are `Core`'s — `effective`, `word`, `half`,
+`byte`, `store`, `put`, `jump`, `link`, `csr_update`, `recycle`. Each carries a rule that would
+otherwise be repeated at every call site, so the rule is written once:
 
 ```rust
-{{include riscv/isa/src/lib.rs#table}}
+impl Instruction for Lw {
+    fn exec<B: Bus>(self, core: &mut Core<'_, B>, _: Addr) -> Outcome {
+        let at = core.effective(self.rs1, self.imm);
+        let word = core.word(at)?;   // misaligned is the trap this machine raises
+        core.put(self.rd, word)
+    }
+}
+
+impl Instruction for Beq {
+    fn exec<B: Bus>(self, core: &mut Core<'_, B>, _: Addr) -> Outcome {
+        core.jump(core.reg(self.rs1) == core.reg(self.rs2), self.target)
+    }
+}
 ```
 
-- One line per opcode class (opcode, format), one line per instruction.
-- Instruction families are enums in Rust's own case — `Branch::{Eq, Ne, Lt, Ge, Ltu, Geu}` — and each
-  family's `const fn name` is the only place its members' mnemonics are spelled. `Op` wraps the
-  families so the table stays one const array of one type, and `Op::name` delegates: `Op::Branch(Branch::Eq)`
-  is `beq`, and nobody writes `"beq"` a second time.
-- Four row shapes, one per discriminator: `plain` (opcode alone), `f3`, `f7`, `imm`. The "no such
-  field here" case is `None`, not a sentinel, so the data never lies about which bits exist.
-- The decoder is `decode_in(table, word)` — a search over whatever table it is given — and
-  `decode(word)` is that call against `RV32I`. Adding an extension never touches the decoder.
-- Both are `const fn`, so a table can be decoded where it is written and a generated file can name
-  an instruction at build time.
-- `Decoded` carries `op`, and `disassemble` renders it through `Op::name()`; the mnemonic has no
-  second home to drift to.
+- **Nothing here awaits.** A bus transaction is a thing a device does over a number of cycles, so
+  it answers with a value and the edges it cost: `Reply::after(word, 3)`. What a timeline wants
+  from a wait state is its length, not a suspension, and the only layer that genuinely suspends is
+  the kernel's executor — above this one. The FPGA and the instruction itself do the waiting.
 
-Extending it, concretely:
+The value operations are one body for twenty-seven instructions, because the operands are type
+parameters: `AluOp<Xreg, Xreg>` is `add`, `AluOp<Xreg, Simm>` is `addi`, `AluOp<Xreg, Shamt>` is
+`slli`.
 
-| extension | what it costs |
-|---|---|
-| **Zicsr** | six `f3` rows in the `0b1110011` class — the same opcode as `ecall` |
-| **privileged** (`mret`, `wfi`, `sret`) | one `imm` row each; they differ by funct7 **and** the immediate field |
-| **M** | ten `f7` rows in the existing `0b0110011` class |
-| **A** | a new class: its own opcode, its `funct5` discriminator |
-| **C** | a second decoder over 16-bit words; the 32-bit table is unaffected |
-| **S-mode CSRs** | not instructions at all — a separate CSR table |
+- **The compiler is the checklist.** Adding an instruction to the spec regenerates the trait, and
+  the impl stops compiling until the body exists.
+- **The dispatch is generated too**, so `Cpu::step` fetches, calls one method, and applies the
+  answer — `Flow::Fall`, `Flow::To`, or a trap.
+- **A traced run is the documentation**: each dispatch arm is a span named by the mnemonic, with
+  the disassembly as its detail, and the bus transactions nested underneath.
 
-The last row is the point: S mode adds *one* instruction class and *one* data table, not a new
-decoder.
+Instruction families are enums in Rust's own case — `Branch::{Eq, Ne, Lt, Ge, Ltu, Geu}` — and
+each family's `const fn name` is the only place its members' mnemonics are spelled.
 
 ## How to add an instruction
 
 The chapter, in the order that makes the compiler your to-do list.
 
-1. **The row.** One line in the class that already has the opcode: `f7(Op::mul, 0, 0b0000001)`.
-   If the family has no such member, add the variant — the exhaustive matches then name every place
-   that has to learn about it.
+1. **The database and the family.** `make spec` downloads the instruction definitions (pinned to a
+   commit, ignored by git); a `Group` names the opcode class and its format, and `FAMILIES` gains
+   the member. The trait, the `Instr` variant, the decode, the encode, the disassembly and the
+   documentation all follow from the database's own `long_name`, `description` and `assembly`.
 2. **The arm.** `Cpu::step`'s `match` is exhaustive, so the compiler names the semantics you owe:
    `error[E0004]: non-exhaustive patterns: Op::mul not covered`. One arm, and the manual decides
    the corner cases (`wrapping_mul`, not `*`).
