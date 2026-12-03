@@ -69,3 +69,7 @@ riscv/src/soc/*.spade
 # The rendered pages. `docs/` beside them is the prose a person writes — explainers, the manual's
 # template, the project notes — and nothing in it is produced by a build.
 docs/generated/
+# The scheduler timeline is a recording of one run, so it is not a fact about the repository: the
+# pages workflow writes it with `make spans` and publishes it. Default output of that job, and a
+# build product like any other.
+docs/15-timeline.html
