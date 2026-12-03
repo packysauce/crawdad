@@ -207,6 +207,14 @@ impl Hal {
             "the screen's requested policy does not allow writes"
         );
         assert!(
+            timer.requested.read,
+            "the timer's requested policy does not allow reads"
+        );
+        assert!(
+            timer.requested.write,
+            "the timer's requested policy does not allow writes"
+        );
+        assert!(
             exit.requested.write,
             "the exit device's requested policy does not allow writes"
         );
@@ -442,6 +450,30 @@ mod tests {
     fn refuses_an_unaligned_timer_window() {
         let mut hal = COMPLETE;
         hal.region::<Timer>(0x8004_0001, 16, Rights::new(true, true, false));
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "timer's requested policy does not allow reads")]
+    fn refuses_a_timer_without_requested_read_access() {
+        let mut hal = COMPLETE;
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(false, true, false));
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "timer's requested policy does not allow writes")]
+    fn refuses_a_timer_without_requested_write_access() {
+        let mut hal = COMPLETE;
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(true, false, false));
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "timer's requested policy does not allow reads")]
+    fn refuses_an_inaccessible_timer() {
+        let mut hal = COMPLETE;
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(false, false, false));
         hal.seal();
     }
 

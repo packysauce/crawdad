@@ -31,6 +31,7 @@ module tb_soc;
 
     always @(posedge clk) begin
         if (tx_tag) begin
+            if (trace_verbose) $write("%c", tx);
             if (seen_n < 16) begin
                 seen[seen_n] = tx;
                 seen_n = seen_n + 1;
@@ -39,9 +40,7 @@ module tb_soc;
             if (recent_bytes == {8'h74, 8'h69, 8'h63, 8'h6b, 8'h0a})
                 heartbeats = heartbeats + 1;
             if (tx == 8'h0a) begin
-                if (line == "tick") begin
-                    if (foreground_lines != 7) bad_lines = bad_lines + 1;
-                end else begin
+                if (line != "tick") begin
                     case (foreground_lines)
                         0, 2, 3: if (line != "Hi") bad_lines = bad_lines + 1;
                         1, 4, 5: if (line != "beat") bad_lines = bad_lines + 1;

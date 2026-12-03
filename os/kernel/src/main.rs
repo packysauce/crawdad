@@ -6,8 +6,8 @@
 //!
 //! It installs a machine-mode timer trap, then runs two tasks on the core domain with `hal`'s
 //! scheduler. Both print three times a millisecond apart, one after its print and the other
-//! before, so the two take turns on one clock. A hardware timer heartbeat interrupts the kernel
-//! while it waits to exit; the scheduler's reported edges remain logical ticks, not hardware cycles.
+//! before, so the two take turns on one clock. Timer interrupts queue heartbeats for foreground
+//! scheduler safe points; the scheduler's reported edges remain logical ticks, not hardware cycles.
 
 #![no_std]
 #![no_main]
@@ -315,7 +315,8 @@ fn main() -> ! {
     })
     .expect("one future per slot");
 
-    let run = scheduler.run(&[&GREET, &BEAT]);
+    // Both tasks finish a console line before yielding to this callback.
+    let run = scheduler.run_with(&[&GREET, &BEAT], flush_heartbeats);
     // Saturated rather than truncated: a run this machine cannot reach still prints a number that
     // is not quietly wrong.
     let edges = run.edges.min(u32::MAX as u64) as u32;
@@ -328,6 +329,8 @@ fn main() -> ! {
     while read_mtime().wrapping_sub(timer_started) < HEARTBEAT_WAIT_CYCLES {
         flush_heartbeats();
     }
+    // Close the interrupt gate before taking the final count, and leave it closed through exit.
+    unsafe { asm!("csrci mstatus, 8", options(nostack)) };
     flush_heartbeats();
     exit(0)
 }

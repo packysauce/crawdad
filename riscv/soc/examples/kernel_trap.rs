@@ -171,24 +171,92 @@ fn main() {
     assert!(cpu.csrs.mstatus.interrupts_enabled(), "mret restores MIE");
     cpu.regs = foreground;
 
+    // Interrupt again while the first queued heartbeat is being written. The first interrupt
+    // landed between foreground bytes; its heartbeat must be delivered while tasks still run.
+    while !machine.output.ends_with(b"\nt") && machine.exit.is_none() && budget > 0 {
+        machine.step(&mut cpu);
+        budget -= 1;
+    }
+    assert_eq!(
+        machine.output, b"Hi\nt",
+        "heartbeat must run before the next task line"
+    );
+    machine.compare = machine.time;
+    machine.step(&mut cpu);
+    assert_eq!(
+        machine.interrupts_taken, 2,
+        "interrupt during heartbeat output"
+    );
+
+    // Inject an interrupt immediately before shutdown masks MIE, then assert the timer line
+    // again after the mask. The queued handler must be drained and no new handler may race exit.
+    const DISABLE_MIE: u32 = 0x3004_7073;
+    while !(machine.word(cpu.pc.word()) == DISABLE_MIE && cpu.csrs.mstatus.interrupts_enabled())
+        && machine.exit.is_none()
+        && budget > 0
+    {
+        machine.step(&mut cpu);
+        budget -= 1;
+    }
+    assert!(
+        budget > 0 && machine.exit.is_none(),
+        "shutdown must mask interrupts"
+    );
+    let shutdown_pc = cpu.pc.word();
+    machine.compare = machine.time;
+    let taken_before_shutdown = machine.interrupts_taken;
+    machine.step(&mut cpu);
+    assert_eq!(machine.interrupts_taken, taken_before_shutdown + 1);
+    while cpu.pc.word() != shutdown_pc && budget > 0 {
+        machine.step(&mut cpu);
+        budget -= 1;
+    }
+    assert!(budget > 0, "shutdown interrupt must return");
+    machine.step(&mut cpu);
+    assert!(
+        !cpu.csrs.mstatus.interrupts_enabled(),
+        "shutdown must keep MIE closed"
+    );
+    let taken_at_shutdown = machine.interrupts_taken;
+    machine.compare = machine.time;
     while machine.exit.is_none() && budget > 0 {
         machine.step(&mut cpu);
         budget -= 1;
     }
     assert_eq!(machine.exit, Some(0), "kernel must exit normally");
+    assert_eq!(
+        machine.interrupts_taken, taken_at_shutdown,
+        "no interrupt may race final drain"
+    );
     let output = std::str::from_utf8(&machine.output).expect("console UTF-8");
     assert!(
         output.starts_with("Hi\n"),
         "first line was split: {output:?}"
     );
     let lines: Vec<_> = output.lines().collect();
-    assert!(lines.len() >= 9, "missing heartbeat lines: {output:?}");
-    assert_eq!(&lines[..6], ["Hi", "beat", "Hi", "Hi", "beat", "beat"]);
+    let foreground: Vec<_> = lines
+        .iter()
+        .copied()
+        .filter(|line| *line != "tick")
+        .collect();
+    assert_eq!(foreground.len(), 7, "unexpected console lines: {output:?}");
+    assert_eq!(&foreground[..6], ["Hi", "beat", "Hi", "Hi", "beat", "beat"]);
     assert!(
-        lines[6].starts_with("ran ") && lines[6].ends_with(" polls"),
+        foreground[6].starts_with("ran ") && foreground[6].ends_with(" polls"),
         "{output:?}"
     );
-    assert!(lines[7..].iter().all(|line| *line == "tick"), "{output:?}");
+    let report = lines
+        .iter()
+        .position(|line| line.starts_with("ran "))
+        .unwrap();
+    assert!(
+        lines[..report]
+            .iter()
+            .filter(|line| **line == "tick")
+            .count()
+            >= 2,
+        "both interrupts must be delivered during the workload: {output:?}"
+    );
     assert!(output.ends_with('\n'), "partial console line: {output:?}");
     assert_eq!(
         lines.len() - 7,
