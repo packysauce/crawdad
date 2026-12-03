@@ -16,8 +16,8 @@ use std::process::{Command, ExitCode};
 /// Every job `soc` knows, in the order help prints them: the generator first, then the gate, then
 /// the things that build or run what was generated.
 pub const TASKS: &[(&str, &str)] = &[
-    ("machine", "write the views, the kernel constants and the docs"),
-    ("check", "fail if a stable view is stale"),
+    ("machine", "write the views, the kernel constants and the docs (the Spade and bench inputs too)"),
+    ("check", "fail if a checked-in view has drifted"),
     ("report", "write only the progress page (it counts files on disk)"),
     ("json", "print the report as JSON"),
     ("board", "the carrier's APF files, rendered from the machine (--check)"),
@@ -28,7 +28,8 @@ pub const TASKS: &[(&str, &str)] = &[
     ("tools", "what this box can build, and with which tool"),
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
-    ("figures", "the machine page's pictures, for a surface that draws them"),
+    ("figures", "the machine page's pictures: --json, --ui, --svg, --markdown, --dot"),
+    ("schematic", "the core as a block schematic, read out of core.spade"),
     ("floor", "where the fitter put the logic: the device grid, site by site"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
@@ -73,6 +74,7 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         "targets" => crate::targets::run(root, args),
         "spans" => spans(args, root),
         "figures" => figures(args),
+        "schematic" => schematic(args, root),
         "floor" => floor(args, root),
         "quartus-image" => quartus_image(),
         "build" => script("board/build.sh", root),
@@ -320,6 +322,19 @@ fn clean(root: &Path) -> ExitCode {
         "pkg",
         "board/pocket/src/fpga/output_files",
         "board/pocket/src/fpga/db",
+        // Generated sources: git ignores them, so `clean` is how a tree gets truly small again.
+        "riscv/src/soc/main.spade",
+        "riscv/src/soc/bram.spade",
+        "riscv/src/soc/framebuffer.spade",
+        "riscv/src/soc/decode.spade",
+        "riscv/src/soc/alu.spade",
+        "riscv/src/soc/exec.spade",
+        "riscv/bench/core_io.vh",
+        "riscv/bench/core_vectors.vh",
+        "riscv/bench/device_io.vh",
+        "riscv/bench/isa_vectors.vh",
+        "riscv/bench/alu_vectors.vh",
+        "riscv/bench/exec_vectors.vh",
     ] {
         let path = root.join(path);
         let removed = if path.is_dir() {
@@ -351,7 +366,10 @@ fn report(outcome: Result<String>) -> ExitCode {
     }
 }
 
-/// `soc spans [trace.json] [out.html] [--ui]` — run the host harness, then read what it recorded.
+/// `soc spans [trace.json] [out.html]` — run the host harness, then read what it recorded.
+///
+/// `--ui` draws it in chat; `--json` and `--figures` hand the model to a painter; `--svg`,
+/// `--markdown`, `--trace`, `--wavedrom` and `--vcd` hand it to a tool that already speaks it.
 ///
 /// With no arguments this is the whole loop: build and run the scheduler on the host with the
 /// `trace` feature on, read the Chrome trace it wrote, and draw the page. The file is the same one
@@ -387,11 +405,18 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
                 "--",
                 &trace_path,
             ])
-            .status();
+            .output();
         match recorded {
-            Ok(status) if status.success() => {}
-            Ok(status) => {
-                eprintln!("spans: the host harness exited with {status}");
+            // The harness narrates on stdout; this job's stdout is the trace, so the narration
+            // goes to stderr where `soc spans --json | jq` cannot choke on it.
+            Ok(output) if output.status.success() => {
+                if !output.stdout.is_empty() {
+                    eprint!("{}", String::from_utf8_lossy(&output.stdout));
+                }
+            }
+            Ok(output) => {
+                eprint!("{}", String::from_utf8_lossy(&output.stdout));
+                eprintln!("spans: the host harness exited with {}", output.status);
                 return ExitCode::FAILURE;
             }
             Err(e) => {
@@ -411,6 +436,15 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
     };
     let trace = crate::spans::parse(&text);
 
+    // The standard notations, over both pictures a trace yields: the schedule answers `--trace`,
+    // the bus lines answer `--wavedrom` and `--vcd`.
+    if let Some(code) = standard(
+        &[crate::spans::figure(&trace), crate::spans::bus_wave(&trace)],
+        args,
+    ) {
+        return code;
+    }
+
     // `--ui` is the chat surface: the same census as a block the Agents window renders in place.
     // A flag rather than a different job, because it reads the same file and answers the same
     // question — "what ran?" — in a place that is not a page.
@@ -421,6 +455,15 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
     // The model, for a renderer that is not this one.
     if args.iter().any(|arg| arg == "--json") {
         println!("{}", json(&[crate::spans::figure(&trace)]));
+        return ExitCode::SUCCESS;
+    }
+    // Both pictures a trace yields — the schedule and the bus lines — for a surface that draws
+    // every noun. `--json` stays the schedule alone, because that is what the editor reads.
+    if args.iter().any(|arg| arg == "--figures") {
+        println!(
+            "{}",
+            json(&[crate::spans::figure(&trace), crate::spans::bus_wave(&trace)])
+        );
         return ExitCode::SUCCESS;
     }
     // The bus lines, for a surface that wants an analyser rather than a schedule.
@@ -472,10 +515,14 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `soc figures [--mermaid|--ui]` — the machine page's pictures, for a surface that draws them.
+/// `soc figures [--json|--ui|--svg|--markdown|--dot]` — the machine page's pictures, for a
+/// surface that draws them.
 ///
 /// The page draws them as SVG, chat as components, and Mermaid as a flowchart where the noun has
 /// one. Same models in every case: a picture shown in a conversation is the picture on the page.
+///
+/// `--svg`, `--markdown`, `--wavedrom`, `--vcd`, `--trace` and `--dot` are the notations other
+/// tools already read: a picture that leaves this repository is the same model, not a screenshot.
 fn figures(args: &[String]) -> ExitCode {
     let mermaid = args.iter().any(|arg| arg == "--mermaid");
     let figures = crate::views::docs::figures::<soc::Built>();
@@ -483,12 +530,109 @@ fn figures(args: &[String]) -> ExitCode {
         println!("{}", json(&figures));
         return ExitCode::SUCCESS;
     }
+    if let Some(code) = standard(&figures, args) {
+        return code;
+    }
     for figure in figures {
         match (mermaid, soc::plot::mermaid(&figure)) {
             (true, Some(text)) => println!("```mermaid\n{text}```"),
             _ => println!("{}", soc::plot::native(&figure)),
         }
     }
+    ExitCode::SUCCESS
+}
+
+/// The interchange formats, printed when a flag names one; `None` when no flag did.
+///
+/// A noun the chosen notation cannot say is skipped rather than drawn badly, and asking for a
+/// notation that no figure in the set has is a failure: `soc figures --vcd` with no wave is a
+/// question with no answer, and silence would look like an empty dump.
+fn standard(figures: &[soc::plot::Figure], args: &[String]) -> Option<ExitCode> {
+    let flag = |name: &str| args.iter().any(|arg| arg == name);
+    let emitters: [(&str, fn(&soc::plot::Figure) -> Option<String>); 4] = [
+        ("--wavedrom", soc::interchange::wavedrom),
+        ("--vcd", soc::interchange::vcd),
+        ("--trace", soc::interchange::trace_events),
+        ("--dot", soc::interchange::dot),
+    ];
+    for (name, emit) in emitters {
+        if !flag(name) {
+            continue;
+        }
+        let mut printed = 0;
+        for figure in figures {
+            if let Some(text) = emit(figure) {
+                println!("{text}");
+                printed += 1;
+            }
+        }
+        if printed == 0 {
+            eprintln!(
+                "{}: no figure here has that notation",
+                name.trim_start_matches("--")
+            );
+            return Some(ExitCode::FAILURE);
+        }
+        return Some(ExitCode::SUCCESS);
+    }
+    if flag("--svg") {
+        for figure in figures {
+            println!("{}", soc::plot::svg(figure));
+        }
+        return Some(ExitCode::SUCCESS);
+    }
+    if flag("--markdown") {
+        for figure in figures {
+            println!("{}", soc::interchange::markdown(figure));
+        }
+        return Some(ExitCode::SUCCESS);
+    }
+    None
+}
+
+/// `soc schematic [--json|--ui|--svg|--dot]` — the core as a block diagram, read from its source.
+///
+/// The boxes are the core's, the counts are parsed out of `core.spade` and `isa`'s `Alu` table, and
+/// a symbol that has gone missing is a failure rather than a smaller picture. It is a picture
+/// first: with no flag it prints SVG.
+fn schematic(args: &[String], root: &Path) -> ExitCode {
+    let read = |path: &str| std::fs::read_to_string(root.join(path));
+    let core = match read("riscv/src/core.spade") {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("schematic: riscv/src/core.spade: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let figure = match soc::schematic::core(&soc::schematic::Sources { core: &core }) {
+        Ok(mut figure) => {
+            // One level in: the device's own placement, when the fitter's report is here. That is
+            // the bottom of the zoom chain — block diagram, then where the logic actually landed.
+            if let Ok(text) = read("docs/placement.csv") {
+                if let soc::plot::Plot::Schematic(schematic) = &mut figure.plot {
+                    schematic.zoom.push(crate::floor::figure(&crate::floor::parse(&text)));
+                }
+            }
+            figure
+        }
+        Err(e) => {
+            eprintln!("schematic: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let figures = [figure];
+    if args.iter().any(|arg| arg == "--json") {
+        println!("{}", json(&figures));
+        return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|arg| arg == "--ui") {
+        println!("{}", soc::plot::native(&figures[0]));
+        return ExitCode::SUCCESS;
+    }
+    if let Some(code) = standard(&figures, args) {
+        return code;
+    }
+    println!("{}", soc::plot::svg(&figures[0]));
     ExitCode::SUCCESS
 }
 
@@ -571,6 +715,9 @@ fn floor(args: &[String], root: &Path) -> ExitCode {
     if args.iter().any(|arg| arg == "--ui") {
         println!("{}", soc::plot::native(&figure));
         return ExitCode::SUCCESS;
+    }
+    if let Some(code) = standard(std::slice::from_ref(&figure), args) {
+        return code;
     }
     match positional.get(1) {
         None => {

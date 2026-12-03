@@ -102,7 +102,7 @@ mod tests {
     struct Tiny;
 
     impl Machine for Tiny {
-        type Shape = crate::Riscv<32>;
+        type Shape = crate::Widths<32>;
 
         // A wiring fixture: the table is the point, and it has no ISA of its own.
         const ISA: Option<crate::Isa> = None;
@@ -143,7 +143,7 @@ mod tests {
     struct Undriven;
 
     impl Machine for Undriven {
-        type Shape = crate::Riscv<32>;
+        type Shape = crate::Widths<32>;
 
         // A wiring fixture: the table is the point, and it has no ISA of its own.
         const ISA: Option<crate::Isa> = None;

@@ -261,8 +261,8 @@ mod tests {
         let cases = [(0u32, 0u32), (7, 33), (0x8000_0000, 1), (0xffff_ffff, 0xffff_ffff)];
         for (x, y) in cases {
             let arena = Arena::default();
-            let a = Sym::<crate::Riscv<32>>::new(&arena, arena.var("a"));
-            let b = Sym::<crate::Riscv<32>>::new(&arena, arena.var("b"));
+            let a = Sym::<crate::Widths<32>>::new(&arena, arena.var("a"));
+            let b = Sym::<crate::Widths<32>>::new(&arena, arena.var("b"));
             let tree = (a ^ b) + (a.ltu(b)) + (a.slt(b)) + a.top_bit().mux(a, b);
             let got = eval(&arena, tree.id(), 32, &|name| if name == "a" { x as u64 } else { y as u64 });
 

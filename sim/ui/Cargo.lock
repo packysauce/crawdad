@@ -6163,11 +6163,11 @@ version = "0.1.0"
 dependencies = [
  "hal",
  "isa",
- "soc-macros",
+ "riscv-macros",
 ]
 
 [[package]]
-name = "soc-macros"
+name = "riscv-macros"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",

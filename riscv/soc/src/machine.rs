@@ -27,13 +27,13 @@ pub const MiB: u32 = 1024 * 1024;
 pub const GiB: u32 = 1024 * MiB;
 
 // region: scale
-/// The address itself, from the ISA crate: an address is a value, and [`Riscv`] is how wide a
+/// The address itself, from the ISA crate: an address is a value, and [`Widths`] is how wide a
 /// machine numbers them.
 pub use isa::Addr;
 
 /// The shape is an ISA fact, so it lives beside the arithmetic that reads it; this module
 /// re-exports it so a board's table names one vocabulary.
-pub use isa::{Riscv, Shape};
+pub use isa::{Shape, Widths};
 // endregion: scale
 
 /// The address space a machine with `bits` address bits numbers.
@@ -93,7 +93,7 @@ pub const fn space<M: Machine>() -> u64 {
 ///
 /// Each machine's table is built from these, so a name cannot drift from the type that carries it
 /// — and two domains are two types even if their rates ever coincide. The same move as
-/// `Riscv<WORD, ADDR>`: identity is the type, and the numbers are what you print.
+/// `Widths<WORD, ADDR>`: identity is the type, and the numbers are what you print.
 pub mod domains {
     use super::{clock, pin, Clock};
 
@@ -291,7 +291,7 @@ impl Isa {
 pub trait Machine: Sized {
     /// Declared: the word, as a type. `Word<32>` is this machine's.
     ///
-    /// The address is the second parameter of the shape (`Riscv<64, 56>`), so a machine whose
+    /// The address is the second parameter of the shape (`Widths<64, 56>`), so a machine whose
     /// pointer is wider or narrower than its word says so in one place.
     type Shape: Shape;
 
@@ -716,7 +716,7 @@ impl Pocket {
 }
 
 impl Machine for Pocket {
-    type Shape = Riscv<32>;
+    type Shape = Widths<32>;
 
     /// RV32I + Zicsr, which is what the Spade core retires. `core.spade` traps `Op::Mul`..`Remu`
     /// and every atomic until the multiplier, the divider and a read-modify-write bus land, so
@@ -905,7 +905,7 @@ impl Hifive {
 }
 
 impl Machine for Hifive {
-    type Shape = Riscv<64, 56>;
+    type Shape = Widths<64, 56>;
 
     /// RV64GC, which is what the four cores are: IMAFD, C, and the two extensions the G shorthand
     /// folded in and later split back out. A sketch, but its manual says exactly this.
@@ -959,10 +959,10 @@ mod tests {
     /// A width is a parameter, not a literal: the same code answers for any width.
     #[test]
     fn a_width_carries_its_bits() {
-        assert_eq!(<Riscv<32> as Shape>::WORD, 32);
-        assert_eq!(<Riscv<32> as Shape>::ADDR, 32, "the address defaults to the word");
-        assert_eq!(<Riscv<64, 56> as Shape>::WORD, 64);
-        assert_eq!(<Riscv<64, 56> as Shape>::ADDR, 56, "a narrower pointer");
+        assert_eq!(<Widths<32> as Shape>::WORD, 32);
+        assert_eq!(<Widths<32> as Shape>::ADDR, 32, "the address defaults to the word");
+        assert_eq!(<Widths<64, 56> as Shape>::WORD, 64);
+        assert_eq!(<Widths<64, 56> as Shape>::ADDR, 56, "a narrower pointer");
     }
 
     /// A word and an address are the same width here, and are still different things.
@@ -973,7 +973,7 @@ mod tests {
     /// compiling.
     #[test]
     fn a_word_is_not_an_address() {
-        assert_eq!(<Riscv<32> as Shape>::WORD, <Riscv<32> as Shape>::ADDR);
+        assert_eq!(<Widths<32> as Shape>::WORD, <Widths<32> as Shape>::ADDR);
         fn takes_word(_: isa::Word) {}
         takes_word(0);
         fn takes_addr(_: Addr) {}
@@ -985,7 +985,7 @@ mod tests {
     struct Wide;
 
     impl Machine for Wide {
-        type Shape = Riscv<64, 56>;
+        type Shape = Widths<64, 56>;
 
         // A fixture, not a board: it has a shape and nothing to say about an ISA.
         const ISA: Option<Isa> = None;
@@ -1149,7 +1149,7 @@ impl Mos {
 }
 
 impl Machine for Mos {
-    type Shape = Riscv<8, 16>;
+    type Shape = Widths<8, 16>;
 
     /// Not a RISC-V core: there is no ISA to declare, and no rustc target that could build for it.
     /// `None` is the honest answer, and `soc targets` says so rather than inventing one.

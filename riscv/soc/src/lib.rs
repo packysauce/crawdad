@@ -7,7 +7,9 @@
 //! time, so a machine that cannot fill the kernel's needs does not build.
 //!
 //! Text cannot be produced in a const context, so the views are a runtime step in the `machine`
-//! binary: `make machine` writes them, `make verify` fails if they are stale.
+//! binary: `make machine` writes them. The hardware sources and bench vectors are build inputs and
+//! are ignored by git; the generated documentation is checked in, and `make check` fails if it has
+//! drifted.
 
 extern crate self as soc;
 
@@ -31,6 +33,10 @@ pub mod figures;
 #[cfg(feature = "std")]
 pub mod plot;
 #[cfg(feature = "std")]
+pub mod interchange;
+#[cfg(feature = "std")]
+pub mod schematic;
+#[cfg(feature = "std")]
 pub mod report;
 #[cfg(feature = "std")]
 pub mod silicon;
@@ -45,7 +51,7 @@ pub mod validate;
 
 mod wire;
 
-pub use soc_macros::device;
+pub use riscv_macros::device;
 
 pub use consts::*;
 #[cfg(feature = "std")]
@@ -58,7 +64,7 @@ pub use rom::WORDS;
 pub use machine::{
     addr_space, bus_bits, data_align, fetch, fetch_align, irq, lanes, region, register, shamt_bits,
     clock, pin, shamt_mask, space, xlen, Access, Addr, Board, Clock, Ext, Field, Hifive, Irq, Isa,
-    KiB, Kind, Machine, MiB, Mos, Pocket, Region, Register, Repr, Riscv, Shape, Source, DEVICE_OUT,
+    KiB, Kind, Machine, MiB, Mos, Pocket, Region, Register, Repr, Shape, Widths, Source, DEVICE_OUT,
 };
 pub use validate::{check, check_parts, Align, Invalid, Space};
 

@@ -1,5 +1,5 @@
 [package]
-name = "soc-macros"
+name = "riscv-macros"
 version = "0.1.0"
 edition = "2021"
 description = "The #[device] attribute: a register struct that emits its own capability and const init."

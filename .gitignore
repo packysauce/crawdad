@@ -38,3 +38,23 @@ board/pocket/input.json
 board/pocket/interact.json
 board/pocket/variants.json
 board/pocket/info.txt
+
+# `soc machine` writes these for Spade and iverilog from the machine table and the ISA. They are
+# build inputs, not sources, so they are ignored: a regeneration cannot conflict with a commit.
+# The generated *documentation* stays — a reader should not have to build to read it.
+riscv/src/soc/main.spade
+riscv/src/soc/bram.spade
+riscv/src/soc/framebuffer.spade
+riscv/src/soc/decode.spade
+riscv/src/soc/alu.spade
+riscv/src/soc/exec.spade
+riscv/bench/core_io.vh
+riscv/bench/core_vectors.vh
+riscv/bench/device_io.vh
+riscv/bench/isa_vectors.vh
+riscv/bench/alu_vectors.vh
+riscv/bench/exec_vectors.vh
+
+# The RISC-V unified database's instruction definitions, downloaded by `riscv/isa/spec/fetch.sh`
+# (make spec). Generated input, not source: the build reads it, git does not.
+riscv/isa/spec/udb/

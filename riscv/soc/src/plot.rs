@@ -47,6 +47,7 @@ pub enum Plot {
     Timeline(Timeline),
     Wave(Wave),
     Floor(Floor),
+    Schematic(Schematic),
 }
 
 /// One field of a word, at the bits it occupies.
@@ -201,6 +202,79 @@ pub struct Card {
     pub driver: Option<String>,
 }
 
+/// The block schematic of a machine: units in columns, wires between them.
+///
+/// This is the picture an engineer draws on a whiteboard and a datasheet prints next to the pin
+/// list — boxes for what computes, wires for what flows, and the clock and the bus as the things
+/// that make it a machine rather than a dataflow. The columns are the *order of work*, so a reader
+/// goes left to right the way an instruction does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Schematic {
+    /// What each column is, left to right.
+    pub columns: Vec<String>,
+    pub units: Vec<Unit>,
+    pub wires: Vec<Wire>,
+    /// The same machine, one level in: the pictures a viewer shows when it zooms.
+    ///
+    /// This is what makes a figure a *tree* rather than a leaf. A block diagram zooms to the ALU,
+    /// the ALU to its operators, the operators to the cells the fitter placed — each is a Figure,
+    /// and each renderer draws one level, so a viewer with no idea what a core is can still walk
+    /// the hierarchy.
+    pub zoom: Vec<Figure>,
+}
+
+/// One box on the schematic.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Unit {
+    /// Stable, for a wire to name. Never shown.
+    pub id: String,
+    /// The box's title: `regfile`, `exec`, `phase FSM`.
+    pub name: String,
+    /// The line under it: a size, a source file, a count.
+    pub detail: String,
+    pub column: u16,
+    /// Which row inside the column it sits on.
+    pub row: u16,
+    pub kind: UnitKind,
+    pub category: Category,
+}
+
+/// What sort of box a unit is drawn as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnitKind {
+    /// A pin, or a value that enters or leaves the core. A pill.
+    Port,
+    /// Combinational logic: the decoder, the ALU.
+    Unit,
+    /// Something the edge writes: the register file, the CSR file, the instruction register.
+    Memory,
+    /// The control state machine. Drawn with a doubled edge, because it is not data.
+    State,
+}
+
+impl UnitKind {
+    pub const fn name(self) -> &'static str {
+        match self {
+            UnitKind::Port => "port",
+            UnitKind::Unit => "unit",
+            UnitKind::Memory => "memory",
+            UnitKind::State => "state",
+        }
+    }
+}
+
+/// One wire, from a unit's output to another's input.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wire {
+    /// The unit ids at each end; a wire whose end does not exist is refused by the tests.
+    pub from: String,
+    pub to: String,
+    pub label: String,
+    pub category: Category,
+    /// Drawn dashed when the wire is a control path or a feedback, not a value.
+    pub dashed: bool,
+}
+
 /// The picture as a document fragment: a figure, one SVG, and its caption.
 ///
 /// Geometry is decided here and nowhere else: a bit is [`BIT`] wide, the strip is [`HEIGHT`] tall,
@@ -236,6 +310,7 @@ pub fn svg(figure: &Figure) -> String {
             let (body, height) = floor_svg(floor);
             (body, SPAN, height)
         }
+        Plot::Schematic(schematic) => crate::schematic::svg(schematic),
     };
     // Labels at the first and last bit are centred on the edge, so the frame is padded rather than
     // clipped: a picture that cuts its own tick is a picture that cannot be trusted.
@@ -803,6 +878,39 @@ pub fn mermaid(figure: &Figure) -> Option<String> {
                 let _ = index;
             }
         }
+        // A schematic is already a graph, so Mermaid draws it as one: a subgraph per column, a
+        // node per box, an arrow per wire. The one thing it cannot say is a wire that crosses a
+        // column, which is why the model keeps the columns in signal order.
+        Plot::Schematic(schematic) => {
+            let _ = writeln!(out, "flowchart LR");
+            for (index, column) in schematic.columns.iter().enumerate() {
+                let _ = writeln!(out, "  subgraph c{index}[\"{}\"]", clean(column));
+                for unit in schematic.units.iter().filter(|u| usize::from(u.column) == index) {
+                    let _ = writeln!(
+                        out,
+                        "    {}[\"{}\n{}\"]",
+                        id(&unit.id),
+                        clean(&unit.name),
+                        clean(&unit.detail)
+                    );
+                }
+                let _ = writeln!(out, "  end");
+            }
+            for wire in &schematic.wires {
+                let arrow = if wire.dashed { "-.->" } else { "-->" };
+                if wire.label.is_empty() {
+                    let _ = writeln!(out, "  {} {arrow} {}", id(&wire.from), id(&wire.to));
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "  {} {arrow}|\"{}\"| {}",
+                        id(&wire.from),
+                        clean(&wire.label),
+                        id(&wire.to)
+                    );
+                }
+            }
+        }
         // A floorplan is a grid, and Mermaid has no grid worth 494 cells. What it has is a bar
         // chart, so the plan becomes the question a floorplan is asked first: which columns are
         // full. The grid itself stays in `svg` and `native`.
@@ -955,6 +1063,38 @@ pub fn native(figure: &Figure) -> String {
                 out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&span.name)));
                 out.push_str(&format!("    <Cell>{:#x}</Cell>\n", span.at));
                 out.push_str(&format!("    <Cell>{}</Cell>\n", span.size));
+                out.push_str("  </Row>\n");
+            }
+            out.push_str("</Table>\n");
+        }
+        Plot::Schematic(schematic) => {
+            out.push_str("<Columns>\n");
+            out.push_str(&format!(
+                "  <Metric label=\"units\" value=\"{}\" />\n",
+                schematic.units.len()
+            ));
+            out.push_str(&format!(
+                "  <Metric label=\"wires\" value=\"{}\" />\n",
+                schematic.wires.len()
+            ));
+            out.push_str(&format!(
+                "  <Metric label=\"stages\" value=\"{}\" />\n",
+                schematic.columns.len()
+            ));
+            out.push_str("</Columns>\n");
+            out.push_str("<Table caption=\"what is on the schematic\">\n");
+            out.push_str("  <Column>unit</Column>\n");
+            out.push_str("  <Column>stage</Column>\n");
+            out.push_str("  <Column>what it is</Column>\n");
+            for unit in &schematic.units {
+                let stage = schematic
+                    .columns
+                    .get(usize::from(unit.column))
+                    .map_or("", String::as_str);
+                out.push_str("  <Row>\n");
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&unit.name)));
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(stage)));
+                out.push_str(&format!("    <Cell>{}</Cell>\n", escape(&unit.detail)));
                 out.push_str("  </Row>\n");
             }
             out.push_str("</Table>\n");
@@ -1249,6 +1389,55 @@ pub fn to_json(figure: &Figure) -> crate::html::Json {
                                             .collect(),
                                     ),
                                 ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ]),
+        Plot::Schematic(schematic) => Json::Object(vec![
+            ("kind", Json::text("schematic")),
+            (
+                "zoom",
+                Json::Array(schematic.zoom.iter().map(to_json).collect()),
+            ),
+            (
+                "columns",
+                Json::Array(schematic.columns.iter().map(|c| Json::text(c.clone())).collect()),
+            ),
+            (
+                "units",
+                Json::Array(
+                    schematic
+                        .units
+                        .iter()
+                        .map(|unit| {
+                            Json::Object(vec![
+                                ("id", Json::text(unit.id.clone())),
+                                ("name", Json::text(unit.name.clone())),
+                                ("detail", Json::text(unit.detail.clone())),
+                                ("column", Json::Number(u64::from(unit.column))),
+                                ("row", Json::Number(u64::from(unit.row))),
+                                ("kind", Json::text(unit.kind.name())),
+                                ("category", Json::text(unit.category.name())),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            (
+                "wires",
+                Json::Array(
+                    schematic
+                        .wires
+                        .iter()
+                        .map(|wire| {
+                            Json::Object(vec![
+                                ("from", Json::text(wire.from.clone())),
+                                ("to", Json::text(wire.to.clone())),
+                                ("label", Json::text(wire.label.clone())),
+                                ("category", Json::text(wire.category.name())),
+                                ("dashed", Json::Bool(wire.dashed)),
                             ])
                         })
                         .collect(),

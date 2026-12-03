@@ -204,28 +204,32 @@ impl Machine {
 }
 
 impl Bus for Machine {
-    async fn read8(&mut self, addr: isa::Addr) -> u32 {
-        self.read8_at(addr.get() as u32)
+    // Every window is a `Vec` or a counter, so an access lands on the edge it was asked on.
+    fn read8(&mut self, addr: isa::Addr) -> isa::Reply {
+        isa::Reply::now(self.read8_at(addr.get() as u32))
     }
 
-    async fn read16(&mut self, addr: isa::Addr) -> u32 {
-        self.read16_at(addr.get() as u32)
+    fn read16(&mut self, addr: isa::Addr) -> isa::Reply {
+        isa::Reply::now(self.read16_at(addr.get() as u32))
     }
 
-    async fn read32(&mut self, addr: isa::Addr) -> u32 {
-        self.read32_at(addr.get() as u32)
+    fn read32(&mut self, addr: isa::Addr) -> isa::Reply {
+        isa::Reply::now(self.read32_at(addr.get() as u32))
     }
 
-    async fn write8(&mut self, addr: isa::Addr, value: u32) {
-        self.write8_at(addr.get() as u32, value)
+    fn write8(&mut self, addr: isa::Addr, value: u32) -> u64 {
+        self.write8_at(addr.get() as u32, value);
+        1
     }
 
-    async fn write16(&mut self, addr: isa::Addr, value: u32) {
-        self.write16_at(addr.get() as u32, value)
+    fn write16(&mut self, addr: isa::Addr, value: u32) -> u64 {
+        self.write16_at(addr.get() as u32, value);
+        1
     }
 
-    async fn write32(&mut self, addr: isa::Addr, value: u32) {
-        self.write32_at(addr.get() as u32, value)
+    fn write32(&mut self, addr: isa::Addr, value: u32) -> u64 {
+        self.write32_at(addr.get() as u32, value);
+        1
     }
 }
 

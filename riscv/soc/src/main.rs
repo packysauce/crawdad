@@ -338,8 +338,8 @@ fn run_machine<M: Board>(
         root.join("riscv/build/machines").join(M::NAME)
     };
 
-    // The progress page counts files on disk, so it is regenerated but never compared.
-    let facts = if check && views.iter().all(|view| view.stable) {
+    // A check has to be reproducible from the table alone; a write may count files on disk.
+    let facts = if check {
         Facts::empty()
     } else {
         Facts::collect(root)
@@ -348,14 +348,22 @@ fn run_machine<M: Board>(
     let mut stale = Vec::new();
 
     for view in &views {
-        if report_only && view.stable {
+        // `machine` writes what the build needs; `report` writes the page that counts files.
+        let write = match (report_only, view.kind) {
+            (true, views::Kind::Report) => true,
+            (false, views::Kind::Report) => false,
+            (true, _) => false,
+            (false, _) => true,
+        };
+        if !write && !check {
             continue;
         }
         let rendered = (view.render)(&facts);
         let path = out.join(view.path);
 
         if check {
-            if view.stable
+            // Only a checked-in view can be stale: the rest are build output git never sees.
+            if view.kind == views::Kind::Checked
                 && std::fs::read_to_string(&path).ok().as_deref() != Some(rendered.as_str())
             {
                 stale.push(view.path);
@@ -381,8 +389,11 @@ fn run_machine<M: Board>(
     }
 
     if stale.is_empty() {
-        let stable = views.iter().filter(|view| view.stable).count();
-        println!("machine: {stable} stable views up to date for {}", M::NAME);
+        let checked = views
+            .iter()
+            .filter(|view| view.kind == views::Kind::Checked)
+            .count();
+        println!("machine: {checked} checked views up to date for {}", M::NAME);
         return ExitCode::SUCCESS;
     }
     for path in &stale {
@@ -430,8 +441,8 @@ fn alu_report(args: &[String]) -> Result<String, String> {
     let (a, b) = (hex(a)?, hex(b)?);
 
     let arena = Arena::default();
-    let x = Sym::<isa::Riscv<32>>::new(&arena, arena.var("a"));
-    let y = Sym::<isa::Riscv<32>>::new(&arena, arena.var("b"));
+    let x = Sym::<isa::Widths<32>>::new(&arena, arena.var("a"));
+    let y = Sym::<isa::Widths<32>>::new(&arena, arena.var("b"));
     let body = crate::expr::body(&arena, isa::alu(k, x, y).id(), "uint<32>");
 
     let mut out = String::new();

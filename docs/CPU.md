@@ -306,982 +306,146 @@ S-mode, MMU, caches, a floating-point unit.
 The milestone worth naming: **the kernel running on the ISS on a laptop**, unbounded by simulation
 speed. That is when kernel work stops being slow.
 
-## The instruction table
+## The instruction layer
 
-`riscv/isa/src/lib.rs` is the whole ISA: families of enums, one mnemonic per member, written once.
+None of it is written by hand. `riscv/isa/build.rs` reads the [RISC-V unified
+database](https://github.com/riscv/riscv-unified-db)'s instruction definitions — the same source the
+toolchains and the formal models read, and the one place an instruction's prose lives — and emits:
 
-Both of the things below are spliced in from `riscv/isa/src/lib.rs` at build time, so this
-chapter cannot describe an older version of the code than the one that exists.
-
-```rust
-// Instruction families.
-//
-// The ISA is a small number of families with a handful of members each, and the RISC-V manual is
-// organised that way: `Branch::{Eq, Ne, Lt, Ge, Ltu, Geu}` is one paragraph. Keeping that shape
-// means a `match` mirrors the manual, and a new member is a compile error at every place that
-// has to handle it.
-//
-// Every family knows the spelling its members have. Those literals are written once, inside the
-// family, in Rust's own case — and the table never repeats them.
-
-/// `lui`, `auipc`: the U-format family, immediate in the top twenty bits.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Upper {
-    Lui,
-    Auipc,
-}
-
-/// `jal`, `jalr`: the two ways to write the program counter.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Jump {
-    Jal,
-    Jalr,
-}
-
-/// The six conditional branches.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Branch {
-    Eq,
-    Ne,
-    Lt,
-    Ge,
-    Ltu,
-    Geu,
-}
-
-/// The five integer loads.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Load {
-    B,
-    H,
-    W,
-    Bu,
-    Hu,
-    /// `ld`: eight bytes. RV64 only — a thirty-two-bit register cannot hold the answer.
-    D,
-    /// `lwu`: four bytes, zero-extended to the word. RV64 only.
-    Wu,
-}
-
-/// The three integer stores.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Store {
-    B,
-    H,
-    W,
-    /// `sd`: eight bytes. RV64 only.
-    D,
-}
-
-/// Register-immediate arithmetic.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum AluImm {
-    Add,
-    Slt,
-    Sltu,
-    Xor,
-    Or,
-    And,
-    /// `addiw`: an add at thirty-two bits, sign-extended back to the word. RV64 only.
-    Addw,
-}
-
-/// The three register-immediate shifts, whose immediate is a 5-bit amount rather than a
-/// sign-extended value.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Shift {
-    Sll,
-    Srl,
-    Sra,
-    /// The word forms: a five-bit amount, and a thirty-two-bit result sign-extended. RV64 only.
-    Sllw,
-    Srlw,
-    Sraw,
-}
-
-/// Register-register arithmetic, including the three shifts.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Alu {
-    Add,
-    Sub,
-    Sll,
-    Slt,
-    Sltu,
-    Xor,
-    Srl,
-    Sra,
-    Or,
-    And,
-    /// The word forms, whose operation happens at thirty-two bits and whose answer is
-    /// sign-extended to the word. RV64 only.
-    Addw,
-    Subw,
-    Sllw,
-    Srlw,
-    Sraw,
-}
-
-/// The A extension: load-reserved, store-conditional, and the atomics.
-///
-/// A family because these are the only instructions that read *and* write memory, and because
-/// `lr`/`sc` are a pair: a reservation is state, and `sc` succeeds only on the address it was
-/// taken for.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Amo {
-    Lr,
-    Sc,
-    Swap,
-    Add,
-    Xor,
-    And,
-    Or,
-    Min,
-    Max,
-    Minu,
-    Maxu,
-    /// The doubleword forms: the same operations on eight bytes. RV64 only.
-    LrD,
-    ScD,
-    SwapD,
-    AddD,
-    XorD,
-    AndD,
-    OrD,
-    MinD,
-    MaxD,
-    MinuD,
-    MaxuD,
-}
-
-/// The M extension: multiply and divide.
-///
-/// A family of its own because the operands are the point — every member reads two registers and
-/// writes one — and because the encodings are one funct7 with eight funct3 values.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Mul {
-    Mul,
-    Mulh,
-    Mulhsu,
-    Mulhu,
-    Div,
-    Divu,
-    Rem,
-    Remu,
-    /// The word forms of the M extension, at thirty-two bits and sign-extended. RV64 only.
-    Mulw,
-    Divw,
-    Divuw,
-    Remw,
-    Remuw,
-}
-
-/// The six CSR instructions. `i` on the end means the source is a five-bit immediate rather than
-/// a register — the one place in RV32I where an operand can be either.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CsrOp {
-    Rw,
-    Rs,
-    Rc,
-    Rwi,
-    Rsi,
-    Rci,
-}
-
-/// What remains: a hint, the two environment calls, and the return from a trap.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Misc {
-    Fence,
-    Ecall,
-    Ebreak,
-    Mret,
-}
-
-impl Upper {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Upper::Lui => "lui",
-            Upper::Auipc => "auipc",
-        }
-    }
-}
-
-impl Jump {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Jump::Jal => "jal",
-            Jump::Jalr => "jalr",
-        }
-    }
-}
-
-impl Branch {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Branch::Eq => "beq",
-            Branch::Ne => "bne",
-            Branch::Lt => "blt",
-            Branch::Ge => "bge",
-            Branch::Ltu => "bltu",
-            Branch::Geu => "bgeu",
-        }
-    }
-}
-
-impl Load {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Load::B => "lb",
-            Load::H => "lh",
-            Load::W => "lw",
-            Load::Bu => "lbu",
-            Load::Hu => "lhu",
-            Load::D => "ld",
-            Load::Wu => "lwu",
-        }
-    }
-}
-
-impl Store {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Store::B => "sb",
-            Store::H => "sh",
-            Store::W => "sw",
-            Store::D => "sd",
-        }
-    }
-}
-
-impl AluImm {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            AluImm::Add => "addi",
-            AluImm::Slt => "slti",
-            AluImm::Sltu => "sltiu",
-            AluImm::Xor => "xori",
-            AluImm::Or => "ori",
-            AluImm::And => "andi",
-            AluImm::Addw => "addiw",
-        }
-    }
-}
-
-impl Shift {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Shift::Sll => "slli",
-            Shift::Srl => "srli",
-            Shift::Sra => "srai",
-            Shift::Sllw => "slliw",
-            Shift::Srlw => "srliw",
-            Shift::Sraw => "sraiw",
-        }
-    }
-}
-
-impl Alu {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Alu::Add => "add",
-            Alu::Sub => "sub",
-            Alu::Sll => "sll",
-            Alu::Slt => "slt",
-            Alu::Sltu => "sltu",
-            Alu::Xor => "xor",
-            Alu::Srl => "srl",
-            Alu::Sra => "sra",
-            Alu::Or => "or",
-            Alu::And => "and",
-            Alu::Addw => "addw",
-            Alu::Subw => "subw",
-            Alu::Sllw => "sllw",
-            Alu::Srlw => "srlw",
-            Alu::Sraw => "sraw",
-        }
-    }
-}
-
-impl Mul {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Mul::Mul => "mul",
-            Mul::Mulh => "mulh",
-            Mul::Mulhsu => "mulhsu",
-            Mul::Mulhu => "mulhu",
-            Mul::Div => "div",
-            Mul::Divu => "divu",
-            Mul::Rem => "rem",
-            Mul::Remu => "remu",
-            Mul::Mulw => "mulw",
-            Mul::Divw => "divw",
-            Mul::Divuw => "divuw",
-            Mul::Remw => "remw",
-            Mul::Remuw => "remuw",
-        }
-    }
-}
-
-impl CsrOp {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            CsrOp::Rw => "csrrw",
-            CsrOp::Rs => "csrrs",
-            CsrOp::Rc => "csrrc",
-            CsrOp::Rwi => "csrrwi",
-            CsrOp::Rsi => "csrrsi",
-            CsrOp::Rci => "csrrci",
-        }
-    }
-
-    /// The `i` forms take a `zimm` where the others take a register.
-    pub const fn immediate(self) -> bool {
-        matches!(self, CsrOp::Rwi | CsrOp::Rsi | CsrOp::Rci)
-    }
-}
-
-/// A control and status register, by the address the encoding carries.
-///
-/// The set is the one this machine has. An address outside it is an illegal instruction, which is
-/// how the missing CSRs stay missing instead of silently reading zero.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Csr {
-    Mstatus,
-    Mie,
-    Mtvec,
-    Mscratch,
-    Mepc,
-    Mcause,
-    Mtval,
-    Mip,
-}
-
-impl Csr {
-    pub const fn address(self) -> Word {
-        match self {
-            Csr::Mstatus => 0x300,
-            Csr::Mie => 0x304,
-            Csr::Mtvec => 0x305,
-            Csr::Mscratch => 0x340,
-            Csr::Mepc => 0x341,
-            Csr::Mcause => 0x342,
-            Csr::Mtval => 0x343,
-            Csr::Mip => 0x344,
-        }
-    }
-
-    pub const fn from_address(address: Word) -> Option<Csr> {
-        match address {
-            0x300 => Some(Csr::Mstatus),
-            0x304 => Some(Csr::Mie),
-            0x305 => Some(Csr::Mtvec),
-            0x340 => Some(Csr::Mscratch),
-            0x341 => Some(Csr::Mepc),
-            0x342 => Some(Csr::Mcause),
-            0x343 => Some(Csr::Mtval),
-            0x344 => Some(Csr::Mip),
-            _ => None,
-        }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Csr::Mstatus => "mstatus",
-            Csr::Mie => "mie",
-            Csr::Mtvec => "mtvec",
-            Csr::Mscratch => "mscratch",
-            Csr::Mepc => "mepc",
-            Csr::Mcause => "mcause",
-            Csr::Mtval => "mtval",
-            Csr::Mip => "mip",
-        }
-    }
-}
-
-/// An interrupt cause, and the bit of `mie`/`mip` a device drives to ask for it.
-///
-/// The cause codes and the bit positions are both written here, once, so a device model and a
-/// handler cannot disagree about which bit is the timer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Interrupt {
-    MachineExternal,
-    MachineSoftware,
-    MachineTimer,
-}
-
-impl Interrupt {
-    /// Highest priority first, the order the spec ranks them. The first enabled one is taken, so
-    /// the list order *is* the arbitration rule.
-    pub const ALL: [Interrupt; 3] = [
-        Interrupt::MachineExternal,
-        Interrupt::MachineSoftware,
-        Interrupt::MachineTimer,
-    ];
-
-    /// The bit of `mie` and `mip`.
-    pub const fn bit(self) -> Word {
-        match self {
-            Interrupt::MachineSoftware => 1 << 3,
-            Interrupt::MachineTimer => 1 << 7,
-            Interrupt::MachineExternal => 1 << 11,
-        }
-    }
-
-    /// `mcause` with the interrupt bit set — the only place bit 31 is written.
-    pub const fn cause(self) -> Word {
-        1 << 31
-            | match self {
-                Interrupt::MachineSoftware => 3,
-                Interrupt::MachineTimer => 7,
-                Interrupt::MachineExternal => 11,
-            }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Interrupt::MachineSoftware => "machine software",
-            Interrupt::MachineTimer => "machine timer",
-            Interrupt::MachineExternal => "machine external",
-        }
-    }
-}
-
-/// The bits of `mstatus` this core implements.
-///
-/// A raw `Word` with `1 << 3` spelled at each call site is how a core ends up handling one
-/// interrupt and then ignoring every later one: `mret` has to put back exactly what trap entry
-/// took away, and the two transitions are the only code that touches these bits.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Mstatus(pub Word);
-
-impl Mstatus {
-    /// Global interrupt enable.
-    const MIE: Word = 1 << 3;
-    /// The enable `mret` restores.
-    const MPIE: Word = 1 << 7;
-    /// The mode `mret` returns to. Machine, because there is no other mode yet.
-    const MPP: Word = 0b11 << 11;
-
-    /// Every bit software may write. The rest read as zero rather than as a claim this core
-    /// cannot honour.
-    pub const IMPLEMENTED: Word = Self::MIE | Self::MPIE | Self::MPP;
-
-    /// The state a boot program reaches just before it takes its first interrupt: everything
-    /// implemented turned off except the global enable.
-    pub const fn enabled() -> Self {
-        Mstatus(Self::MIE)
-    }
-
-    pub const fn interrupts_enabled(self) -> bool {
-        self.0 & Self::MIE != 0
-    }
-
-    /// Trap entry: remember the enable, close the door, and leave a mode for `mret` to read.
-    pub const fn enter_trap(self) -> Self {
-        let saved = if self.0 & Self::MIE != 0 { Self::MPIE } else { 0 };
-        Mstatus((self.0 & !Self::IMPLEMENTED) | saved | Self::MPP)
-    }
-
-    /// `mret`: the exact inverse of `enter_trap`, except that the saved enable is left set, which
-    /// is what makes the second interrupt behave like the first.
-    pub const fn leave_trap(self) -> Self {
-        let restored = if self.0 & Self::MPIE != 0 { Self::MIE } else { 0 };
-        Mstatus((self.0 & !Self::IMPLEMENTED) | restored | Self::MPIE | Self::MPP)
-    }
-}
-
-/// The M-mode CSRs, as one value.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct Csrs {
-    pub mstatus: Mstatus,
-    pub mie: Word,
-    pub mtvec: Word,
-    pub mscratch: Word,
-    pub mepc: Word,
-    pub mcause: Word,
-    pub mtval: Word,
-    pub mip: Word,
-}
-
-impl Csrs {
-    pub const fn read(&self, csr: Csr) -> Word {
-        match csr {
-            Csr::Mstatus => self.mstatus.0,
-            Csr::Mie => self.mie,
-            Csr::Mtvec => self.mtvec,
-            Csr::Mscratch => self.mscratch,
-            Csr::Mepc => self.mepc,
-            Csr::Mcause => self.mcause,
-            Csr::Mtval => self.mtval,
-            Csr::Mip => self.mip,
-        }
-    }
-
-    pub const fn write(&mut self, csr: Csr, value: Word) {
-        match csr {
-            Csr::Mstatus => self.mstatus = Mstatus(value & Mstatus::IMPLEMENTED),
-            Csr::Mie => self.mie = value,
-            Csr::Mtvec => self.mtvec = value,
-            Csr::Mscratch => self.mscratch = value,
-            // With four-byte instructions, `mepc[1:0]` read as zero: a program that writes an
-            // unaligned address there gets an aligned one back, and a return cannot land
-            // mid-instruction by accident.
-            Csr::Mepc => self.mepc = value & !3,
-            Csr::Mcause => self.mcause = value,
-            Csr::Mtval => self.mtval = value,
-            Csr::Mip => self.mip = value,
-        }
-    }
-
-    /// The highest-priority interrupt that is both pending and enabled, if any.
-    ///
-    /// `mip` is what a device asserts and `mie` is what software allows; the global enable in
-    /// `mstatus` gates the pair. Three conditions, three sources, no bit maths outside this fn.
-    pub const fn taken(&self) -> Option<Interrupt> {
-        if !self.mstatus.interrupts_enabled() {
-            return None;
-        }
-        let ready = self.mip & self.mie;
-        let mut i = 0;
-        while i < Interrupt::ALL.len() {
-            let irq = Interrupt::ALL[i];
-            if ready & irq.bit() != 0 {
-                return Some(irq);
-            }
-            i += 1;
-        }
-        None
-    }
-}
-
-impl Amo {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Amo::Lr => "lr.w",
-            Amo::Sc => "sc.w",
-            Amo::Swap => "amoswap.w",
-            Amo::Add => "amoadd.w",
-            Amo::Xor => "amoxor.w",
-            Amo::And => "amoand.w",
-            Amo::Or => "amoor.w",
-            Amo::Min => "amomin.w",
-            Amo::Max => "amomax.w",
-            Amo::Minu => "amominu.w",
-            Amo::Maxu => "amomaxu.w",
-            Amo::LrD => "lr.d",
-            Amo::ScD => "sc.d",
-            Amo::SwapD => "amoswap.d",
-            Amo::AddD => "amoadd.d",
-            Amo::XorD => "amoxor.d",
-            Amo::AndD => "amoand.d",
-            Amo::OrD => "amoor.d",
-            Amo::MinD => "amomin.d",
-            Amo::MaxD => "amomax.d",
-            Amo::MinuD => "amominu.d",
-            Amo::MaxuD => "amomaxu.d",
-        }
-    }
-
-    /// The five-bit operation code, which is what the encoding splits on.
-    pub const fn funct5(self) -> Word {
-        match self {
-            Amo::Add => 0b00000,
-            Amo::Swap => 0b00001,
-            Amo::Lr => 0b00010,
-            Amo::Sc => 0b00011,
-            Amo::Xor => 0b00100,
-            Amo::Or => 0b01000,
-            Amo::And => 0b01100,
-            Amo::Min => 0b10000,
-            Amo::Max => 0b10100,
-            Amo::Minu => 0b11000,
-            Amo::Maxu => 0b11100,
-            Amo::LrD => 0b00010,
-            Amo::ScD => 0b00011,
-            Amo::SwapD => 0b00001,
-            Amo::AddD => 0b00000,
-            Amo::XorD => 0b00100,
-            Amo::OrD => 0b01000,
-            Amo::AndD => 0b01100,
-            Amo::MinD => 0b10000,
-            Amo::MaxD => 0b10100,
-            Amo::MinuD => 0b11000,
-            Amo::MaxuD => 0b11100,
-        }
-    }
-
-    /// True for the doubleword forms, whose answer does not fit a thirty-two-bit register file.
-    pub const fn wide(self) -> bool {
-        matches!(
-            self,
-            Amo::LrD
-                | Amo::ScD
-                | Amo::SwapD
-                | Amo::AddD
-                | Amo::XorD
-                | Amo::AndD
-                | Amo::OrD
-                | Amo::MinD
-                | Amo::MaxD
-                | Amo::MinuD
-                | Amo::MaxuD
-        )
-    }
-}
-
-impl Misc {
-    /// The mnemonic the ISA gives this member.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Misc::Fence => "fence",
-            Misc::Ecall => "ecall",
-            Misc::Ebreak => "ebreak",
-            Misc::Mret => "mret",
-        }
-    }
-}
-
-/// Any instruction: the row tag, so a table stays one const array of one type.
-///
-/// The wrapper is the price of that const array, and it earns it: `Op::Branch(Branch::Eq)` says
-/// which family the instruction belongs to at every call site that names it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Op {
-    Upper(Upper),
-    Jump(Jump),
-    Branch(Branch),
-    Load(Load),
-    Store(Store),
-    AluImm(AluImm),
-    Shift(Shift),
-    Alu(Alu),
-    Mul(Mul),
-    Amo(Amo),
-    Csr(CsrOp),
-    Misc(Misc),
-}
-
-impl Op {
-    /// The mnemonic, as a `const fn` so a compile-time check can name an instruction. Each family
-    /// supplies its own members' spellings, so nothing is written twice.
-    pub const fn name(self) -> &'static str {
-        match self {
-            Op::Upper(k) => k.name(),
-            Op::Jump(k) => k.name(),
-            Op::Branch(k) => k.name(),
-            Op::Load(k) => k.name(),
-            Op::Store(k) => k.name(),
-            Op::AluImm(k) => k.name(),
-            Op::Shift(k) => k.name(),
-            Op::Alu(k) => k.name(),
-            Op::Mul(k) => k.name(),
-            Op::Amo(k) => k.name(),
-            Op::Csr(k) => k.name(),
-            Op::Misc(k) => k.name(),
-        }
-    }
-}
-
-impl core::fmt::Display for Op {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-```
+- a **struct per instruction**, carrying the operands the encoding has, and one `Instruction`
+  trait with an `exec` each of them implements;
+- an **`Instr`** enum, one variant per instruction, with those same operands;
+- the decode, the encode, the disassembly, the mnemonic table, and the one dispatcher.
 
 ```rust
-
-const CLASS_LUI: Class = Class::new(0b0110111, Format::U, &[plain(Op::Upper(Upper::Lui))]);
-const CLASS_AUIPC: Class = Class::new(0b0010111, Format::U, &[plain(Op::Upper(Upper::Auipc))]);
-const CLASS_JAL: Class = Class::new(0b1101111, Format::J, &[plain(Op::Jump(Jump::Jal))]);
-const CLASS_JALR: Class = Class::new(0b1100111, Format::I, &[f3(Op::Jump(Jump::Jalr), 0)]);
-const CLASS_BRANCH: Class = Class::new(
-    0b1100011,
-    Format::B,
-    &[
-        f3(Op::Branch(Branch::Eq), 0),
-        f3(Op::Branch(Branch::Ne), 1),
-        f3(Op::Branch(Branch::Lt), 4),
-        f3(Op::Branch(Branch::Ge), 5),
-        f3(Op::Branch(Branch::Ltu), 6),
-        f3(Op::Branch(Branch::Geu), 7),
-    ],
-);
-
-/// The five loads a thirty-two-bit word has. `dle`/`lwu` are one value away, and the class is
-/// repeated rather than merged because an opcode's rows are a slice, not a concatenation.
-const CLASS_LOAD32: Class = Class::new(
-    0b0000011,
-    Format::I,
-    &[
-        f3(Op::Load(Load::B), 0),
-        f3(Op::Load(Load::H), 1),
-        f3(Op::Load(Load::W), 2),
-        f3(Op::Load(Load::Bu), 4),
-        f3(Op::Load(Load::Hu), 5),
-    ],
-);
-
-/// The same class with the two loads only a sixty-four-bit word has.
-const CLASS_LOAD64: Class = Class::new(
-    0b0000011,
-    Format::I,
-    &[
-        f3(Op::Load(Load::B), 0),
-        f3(Op::Load(Load::H), 1),
-        f3(Op::Load(Load::W), 2),
-        f3(Op::Load(Load::D), 3),
-        f3(Op::Load(Load::Bu), 4),
-        f3(Op::Load(Load::Hu), 5),
-        f3(Op::Load(Load::Wu), 6),
-    ],
-);
-
-const CLASS_STORE32: Class = Class::new(
-    0b0100011,
-    Format::S,
-    &[
-        f3(Op::Store(Store::B), 0),
-        f3(Op::Store(Store::H), 1),
-        f3(Op::Store(Store::W), 2),
-    ],
-);
-
-const CLASS_STORE64: Class = Class::new(
-    0b0100011,
-    Format::S,
-    &[
-        f3(Op::Store(Store::B), 0),
-        f3(Op::Store(Store::H), 1),
-        f3(Op::Store(Store::W), 2),
-        f3(Op::Store(Store::D), 3),
-    ],
-);
-
-const CLASS_ALU_IMM: Class = Class::new(
-    0b0010011,
-    Format::I,
-    &[
-        f3(Op::AluImm(AluImm::Add), 0),
-        f3(Op::AluImm(AluImm::Slt), 2),
-        f3(Op::AluImm(AluImm::Sltu), 3),
-        f3(Op::AluImm(AluImm::Xor), 4),
-        f3(Op::AluImm(AluImm::Or), 6),
-        f3(Op::AluImm(AluImm::And), 7),
-        f7(Op::Shift(Shift::Sll), 1, 0b0000000),
-        f7(Op::Shift(Shift::Srl), 5, 0b0000000),
-        f7(Op::Shift(Shift::Sra), 5, 0b0100000),
-    ],
-);
-
-/// OP-IMM-32: the immediate forms whose answer is thirty-two bits sign-extended.
-const CLASS_ALU_IMM_W: Class = Class::new(
-    0b0011011,
-    Format::I,
-    &[
-        f3(Op::AluImm(AluImm::Addw), 0),
-        f7(Op::Shift(Shift::Sllw), 1, 0b0000000),
-        f7(Op::Shift(Shift::Srlw), 5, 0b0000000),
-        f7(Op::Shift(Shift::Sraw), 5, 0b0100000),
-    ],
-);
-
-const CLASS_ALU: Class = Class::new(
-    0b0110011,
-    Format::R,
-    &[
-        f7(Op::Alu(Alu::Add), 0, 0b0000000),
-        f7(Op::Alu(Alu::Sub), 0, 0b0100000),
-        f7(Op::Alu(Alu::Sll), 1, 0b0000000),
-        f7(Op::Alu(Alu::Slt), 2, 0b0000000),
-        f7(Op::Alu(Alu::Sltu), 3, 0b0000000),
-        f7(Op::Alu(Alu::Xor), 4, 0b0000000),
-        f7(Op::Alu(Alu::Srl), 5, 0b0000000),
-        f7(Op::Alu(Alu::Sra), 5, 0b0100000),
-        f7(Op::Alu(Alu::Or), 6, 0b0000000),
-        f7(Op::Alu(Alu::And), 7, 0b0000000),
-        // The M extension shares the R-type opcode: one funct7, eight funct3 values.
-        f7(Op::Mul(Mul::Mul), 0, 0b0000001),
-        f7(Op::Mul(Mul::Mulh), 1, 0b0000001),
-        f7(Op::Mul(Mul::Mulhsu), 2, 0b0000001),
-        f7(Op::Mul(Mul::Mulhu), 3, 0b0000001),
-        f7(Op::Mul(Mul::Div), 4, 0b0000001),
-        f7(Op::Mul(Mul::Divu), 5, 0b0000001),
-        f7(Op::Mul(Mul::Rem), 6, 0b0000001),
-        f7(Op::Mul(Mul::Remu), 7, 0b0000001),
-    ],
-);
-
-/// OP-32: the register forms whose answer is thirty-two bits sign-extended.
-const CLASS_ALU_W: Class = Class::new(
-    0b0111011,
-    Format::R,
-    &[
-        f7(Op::Alu(Alu::Addw), 0, 0b0000000),
-        f7(Op::Alu(Alu::Subw), 0, 0b0100000),
-        f7(Op::Alu(Alu::Sllw), 1, 0b0000000),
-        f7(Op::Alu(Alu::Srlw), 5, 0b0000000),
-        f7(Op::Alu(Alu::Sraw), 5, 0b0100000),
-        f7(Op::Mul(Mul::Mulw), 0, 0b0000001),
-        f7(Op::Mul(Mul::Divw), 4, 0b0000001),
-        f7(Op::Mul(Mul::Divuw), 5, 0b0000001),
-        f7(Op::Mul(Mul::Remw), 6, 0b0000001),
-        f7(Op::Mul(Mul::Remuw), 7, 0b0000001),
-    ],
-);
-
-/// The A extension: funct3 010 selects word-sized atomics; funct5 names the operation.
-const CLASS_AMO32: Class = Class::new(
-    0b0101111,
-    Format::R,
-    &[
-        f5(Op::Amo(Amo::Lr), 2, 0b00010),
-        f5(Op::Amo(Amo::Sc), 2, 0b00011),
-        f5(Op::Amo(Amo::Swap), 2, 0b00001),
-        f5(Op::Amo(Amo::Add), 2, 0b00000),
-        f5(Op::Amo(Amo::Xor), 2, 0b00100),
-        f5(Op::Amo(Amo::And), 2, 0b01100),
-        f5(Op::Amo(Amo::Or), 2, 0b01000),
-        f5(Op::Amo(Amo::Min), 2, 0b10000),
-        f5(Op::Amo(Amo::Max), 2, 0b10100),
-        f5(Op::Amo(Amo::Minu), 2, 0b11000),
-        f5(Op::Amo(Amo::Maxu), 2, 0b11100),
-    ],
-);
-
-/// The same operations on eight bytes: funct3 011 is the doubleword form of every one of them.
-const CLASS_AMO64: Class = Class::new(
-    0b0101111,
-    Format::R,
-    &[
-        f5(Op::Amo(Amo::LrD), 3, 0b00010),
-        f5(Op::Amo(Amo::ScD), 3, 0b00011),
-        f5(Op::Amo(Amo::SwapD), 3, 0b00001),
-        f5(Op::Amo(Amo::AddD), 3, 0b00000),
-        f5(Op::Amo(Amo::XorD), 3, 0b00100),
-        f5(Op::Amo(Amo::AndD), 3, 0b01100),
-        f5(Op::Amo(Amo::OrD), 3, 0b01000),
-        f5(Op::Amo(Amo::MinD), 3, 0b10000),
-        f5(Op::Amo(Amo::MaxD), 3, 0b10100),
-        f5(Op::Amo(Amo::MinuD), 3, 0b11000),
-        f5(Op::Amo(Amo::MaxuD), 3, 0b11100),
-    ],
-);
-
-const CLASS_FENCE: Class = Class::new(0b0001111, Format::I, &[f3(Op::Misc(Misc::Fence), 0)]);
-
-/// The privileged opcode. Zicsr joins this class in M1:
-///   f3(Op::csrrw, 1), f3(Op::csrrws, 2), ...
-const CLASS_SYSTEM: Class = Class::new(
-    0b1110011,
-    Format::I,
-    &[
-        imm(Op::Misc(Misc::Ecall), 0, 0b0000000, 0),
-        imm(Op::Misc(Misc::Ebreak), 0, 0b0000000, 1),
-        imm(Op::Misc(Misc::Mret), 0, 0b0011000, 2),
-        // Zicsr: funct3 alone decides — funct7 is part of the CSR address, so these rows
-        // must not constrain it.
-        f3(Op::Csr(CsrOp::Rw), 1),
-        f3(Op::Csr(CsrOp::Rs), 2),
-        f3(Op::Csr(CsrOp::Rc), 3),
-        f3(Op::Csr(CsrOp::Rwi), 5),
-        f3(Op::Csr(CsrOp::Rsi), 6),
-        f3(Op::Csr(CsrOp::Rci), 7),
-    ],
-);
-
-/// Every instruction this machine decodes: RV32I, then the M extension sharing the R-type
-/// opcode, then Zicsr and the privileged returns in the class the ISA gives them.
+/// One instruction family: the members, and the mnemonic the specification gives each.
 ///
-/// Reading it: one line per class, one line per instruction inside the class. Adding an
-/// extension is a row here — the decoder is a search over this data and never changes.
-pub const RV32IM: &[Class] = &[
-    CLASS_LUI,
-    CLASS_AUIPC,
-    CLASS_JAL,
-    CLASS_JALR,
-    CLASS_BRANCH,
-    CLASS_LOAD32,
-    CLASS_STORE32,
-    CLASS_ALU_IMM,
-    CLASS_ALU,
-    CLASS_AMO32,
-    CLASS_FENCE,
-    CLASS_SYSTEM,
-];
+/// This is the one list that is ours rather than the spec's. What an instruction *means* is a
+/// Rust variant; which bits encode it is `riscv-opcodes`. Everything else here is derived from
+/// this list: the enums in the generated file, the decoder rows, and the `FromStr` that reads a
+/// mnemonic back.
+struct Family {
+    name: &'static str,
+    doc: &'static str,
+    members: &'static [(&'static str, &'static str)],
+}
 
-/// `RV64IM`: the same machine with a sixty-four-bit word.
-///
-/// Twelve rows are new — `ld`, `sd`, `lwu`, `addiw`, `slliw`, `srliw`, `sraiw`, `mulw`, `divw`,
-/// `divuw`, `remw`, `remuw` — plus the ten OP-32 arithmetic forms and the eleven `.d` atomics
-/// that a table without them could not call RV64IM. Nothing above this line is new code: the
-/// rows are data, and the classes that did not change are the same consts.
-pub const RV64IM: &[Class] = &[
-    CLASS_LUI,
-    CLASS_AUIPC,
-    CLASS_JAL,
-    CLASS_JALR,
-    CLASS_BRANCH,
-    CLASS_LOAD64,
-    CLASS_STORE64,
-    CLASS_ALU_IMM,
-    CLASS_ALU_IMM_W,
-    CLASS_ALU,
-    CLASS_ALU_W,
-    CLASS_AMO32,
-    CLASS_AMO64,
-    CLASS_FENCE,
-    CLASS_SYSTEM,
+const FAMILIES: &[Family] = &[
+    Family {
+        name: "Upper",
+        doc: "`lui`, `auipc`: the U format, the immediate in the top twenty bits.",
+        members: &[("Lui", "lui"), ("Auipc", "auipc")],
+    },
+    Family {
+        name: "Jump",
+        doc: "`jal`, `jalr`: the two ways to write the program counter.",
+        members: &[("Jal", "jal"), ("Jalr", "jalr")],
+    },
+    Family {
+        name: "Branch",
+        doc: "The six conditional branches.",
+        members: &[("Eq", "beq"), ("Ne", "bne"), ("Lt", "blt"), ("Ge", "bge"), ("Ltu", "bltu"), ("Geu", "bgeu")],
+    },
+    Family {
+        name: "Load",
+        doc: "The integer loads.",
+        members: &[("B", "lb"), ("H", "lh"), ("W", "lw"), ("Bu", "lbu"), ("Hu", "lhu"), ("D", "ld"), ("Wu", "lwu")],
+    },
+    Family {
+        name: "Store",
+        doc: "The integer stores.",
+        members: &[("B", "sb"), ("H", "sh"), ("W", "sw"), ("D", "sd")],
+    },
+    Family {
+        name: "AluImm",
+        doc: "Register-immediate arithmetic.",
+        members: &[("Add", "addi"), ("Slt", "slti"), ("Sltu", "sltiu"), ("Xor", "xori"), ("Or", "ori"), ("And", "andi"), ("Addw", "addiw")],
+    },
+    Family {
+        name: "Shift",
+        doc: "The register-immediate shifts, whose immediate is an amount rather than a value.",
+        members: &[("Sll", "slli"), ("Srl", "srli"), ("Sra", "srai"), ("Sllw", "slliw"), ("Srlw", "srliw"), ("Sraw", "sraiw")],
+    },
+    Family {
+        name: "Alu",
+        doc: "Register-register arithmetic, including the shifts.",
+        members: &[("Add", "add"), ("Sub", "sub"), ("Sll", "sll"), ("Slt", "slt"), ("Sltu", "sltu"), ("Xor", "xor"), ("Srl", "srl"), ("Sra", "sra"), ("Or", "or"), ("And", "and"), ("Addw", "addw"), ("Subw", "subw"), ("Sllw", "sllw"), ("Srlw", "srlw"), ("Sraw", "sraw")],
+    },
+    Family {
+        name: "MulDiv",
+        doc: "The M extension: multiply and divide.",
+        members: &[("Mul", "mul"), ("Mulh", "mulh"), ("Mulhsu", "mulhsu"), ("Mulhu", "mulhu"), ("Div", "div"), ("Divu", "divu"), ("Rem", "rem"), ("Remu", "remu"), ("Mulw", "mulw"), ("Divw", "divw"), ("Divuw", "divuw"), ("Remw", "remw"), ("Remuw", "remuw")],
+    },
+    Family {
+        name: "Amo",
+        doc: "The A extension: load-reserved, store-conditional, and the atomics.",
+        members: &[("Lr", "lr.w"), ("Sc", "sc.w"), ("Swap", "amoswap.w"), ("Add", "amoadd.w"), ("Xor", "amoxor.w"), ("And", "amoand.w"), ("Or", "amoor.w"), ("Min", "amomin.w"), ("Max", "amomax.w"), ("Minu", "amominu.w"), ("Maxu", "amomaxu.w"), ("LrD", "lr.d"), ("ScD", "sc.d"), ("SwapD", "amoswap.d"), ("AddD", "amoadd.d"), ("XorD", "amoxor.d"), ("AndD", "amoand.d"), ("OrD", "amoor.d"), ("MinD", "amomin.d"), ("MaxD", "amomax.d"), ("MinuD", "amominu.d"), ("MaxuD", "amomaxu.d")],
+    },
+    Family {
+        name: "CsrOp",
+        doc: "The six CSR instructions.",
+        members: &[("Rw", "csrrw"), ("Rs", "csrrs"), ("Rc", "csrrc"), ("Rwi", "csrrwi"), ("Rsi", "csrrsi"), ("Rci", "csrrci")],
+    },
+    Family {
+        name: "Misc",
+        doc: "A hint, the two environment calls, and the return from a trap.",
+        members: &[("Fence", "fence"), ("Ecall", "ecall"), ("Ebreak", "ebreak"), ("Mret", "mret")],
+    },
 ];
 
 ```
 
-- One line per opcode class (opcode, format), one line per instruction.
-- Instruction families are enums in Rust's own case — `Branch::{Eq, Ne, Lt, Ge, Ltu, Geu}` — and each
-  family's `const fn name` is the only place its members' mnemonics are spelled. `Op` wraps the
-  families so the table stays one const array of one type, and `Op::name` delegates: `Op::Branch(Branch::Eq)`
-  is `beq`, and nobody writes `"beq"` a second time.
-- Four row shapes, one per discriminator: `plain` (opcode alone), `f3`, `f7`, `imm`. The "no such
-  field here" case is `None`, not a sentinel, so the data never lies about which bits exist.
-- The decoder is `decode_in(table, word)` — a search over whatever table it is given — and
-  `decode(word)` is that call against `RV32I`. Adding an extension never touches the decoder.
-- Both are `const fn`, so a table can be decoded where it is written and a generated file can name
-  an instruction at build time.
-- `Decoded` carries `op`, and `disassemble` renders it through `Op::name()`; the mnemonic has no
-  second home to drift to.
+What is left in `riscv/isa/src` is the part no specification file states: the microcode, one
+`impl Instruction` per instruction in `microcode/{i,a,zicsr,system,value}.rs`, written against a
+`Core` that grants registers, CSRs and the bus and nothing else.
 
-Extending it, concretely:
+A body is a sentence about the machine, and the verbs are `Core`'s — `effective`, `word`, `half`,
+`byte`, `store`, `put`, `jump`, `link`, `csr_update`, `recycle`. Each carries a rule that would
+otherwise be repeated at every call site, so the rule is written once:
 
-| extension | what it costs |
-|---|---|
-| **Zicsr** | six `f3` rows in the `0b1110011` class — the same opcode as `ecall` |
-| **privileged** (`mret`, `wfi`, `sret`) | one `imm` row each; they differ by funct7 **and** the immediate field |
-| **M** | ten `f7` rows in the existing `0b0110011` class |
-| **A** | a new class: its own opcode, its `funct5` discriminator |
-| **C** | a second decoder over 16-bit words; the 32-bit table is unaffected |
-| **S-mode CSRs** | not instructions at all — a separate CSR table |
+```rust
+impl Instruction for Lw {
+    fn exec<B: Bus>(self, core: &mut Core<'_, B>, _: Addr) -> Outcome {
+        let at = core.effective(self.rs1, self.imm);
+        let word = core.word(at)?;   // misaligned is the trap this machine raises
+        core.put(self.rd, word)
+    }
+}
 
-The last row is the point: S mode adds *one* instruction class and *one* data table, not a new
-decoder.
+impl Instruction for Beq {
+    fn exec<B: Bus>(self, core: &mut Core<'_, B>, _: Addr) -> Outcome {
+        core.jump(core.reg(self.rs1) == core.reg(self.rs2), self.target)
+    }
+}
+```
+
+- **Nothing here awaits.** A bus transaction is a thing a device does over a number of cycles, so
+  it answers with a value and the edges it cost: `Reply::after(word, 3)`. What a timeline wants
+  from a wait state is its length, not a suspension, and the only layer that genuinely suspends is
+  the kernel's executor — above this one. The FPGA and the instruction itself do the waiting.
+
+The value operations are one body for twenty-seven instructions, because the operands are type
+parameters: `AluOp<Xreg, Xreg>` is `add`, `AluOp<Xreg, Simm>` is `addi`, `AluOp<Xreg, Shamt>` is
+`slli`.
+
+- **The compiler is the checklist.** Adding an instruction to the spec regenerates the trait, and
+  the impl stops compiling until the body exists.
+- **The dispatch is generated too**, so `Cpu::step` fetches, calls one method, and applies the
+  answer — `Flow::Fall`, `Flow::To`, or a trap.
+- **A traced run is the documentation**: each dispatch arm is a span named by the mnemonic, with
+  the disassembly as its detail, and the bus transactions nested underneath.
+
+Instruction families are enums in Rust's own case — `Branch::{Eq, Ne, Lt, Ge, Ltu, Geu}` — and
+each family's `const fn name` is the only place its members' mnemonics are spelled.
 
 ## How to add an instruction
 
 The chapter, in the order that makes the compiler your to-do list.
 
-1. **The row.** One line in the class that already has the opcode: `f7(Op::mul, 0, 0b0000001)`.
-   If the family has no such member, add the variant — the exhaustive matches then name every place
-   that has to learn about it.
+1. **The database and the family.** `make spec` downloads the instruction definitions (pinned to a
+   commit, ignored by git); a `Group` names the opcode class and its format, and `FAMILIES` gains
+   the member. The trait, the `Instr` variant, the decode, the encode, the disassembly and the
+   documentation all follow from the database's own `long_name`, `description` and `assembly`.
 2. **The arm.** `Cpu::step`'s `match` is exhaustive, so the compiler names the semantics you owe:
    `error[E0004]: non-exhaustive patterns: Op::mul not covered`. One arm, and the manual decides
    the corner cases (`wrapping_mul`, not `*`).

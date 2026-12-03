@@ -18,7 +18,7 @@
 //! inventing a loop oracle. Data addresses are relative to one base register the program sets up
 //! first, so every access lands inside the memory the bench models.
 
-use isa::{Alu, AluImm, Branch, Csr, CsrOp, Instr, Load, Offset, Shamt, Shift, Simm, Store, UImm, Upper, Xreg};
+use isa::{Alu, AluImm, AluOp, Branch, Csr, CsrOp, Instr, Jump, Load, Lui, Op, Shift, Simm, Store, UImm, Upper, Xreg};
 
 use crate::run;
 
@@ -114,53 +114,50 @@ pub fn case(seed: u64, ops: usize) -> Case {
 fn build(rng: &mut Rng, ops: usize) -> Vec<Instr> {
     let mut out = Vec::with_capacity(ops + 1);
     let x31 = Xreg::new(31);
-    out.push(Instr::AluImm {
-        k: AluImm::Add,
-        rd: x31,
-        rs1: Xreg::ZERO,
-        imm: Simm(DATA as i32),
-    });
+    out.push(Instr::Addi(AluOp { k: Alu::Add, rd: x31, a: Xreg::ZERO, b: Simm(DATA as i32) }));
     // Three registers with arbitrary content, so a store has something to store: a register file
     // of zeros makes every memory check pass for the wrong reason.
     for r in 28..31u8 {
-        out.push(Instr::Upper {
-            k: Upper::Lui,
-            rd: Xreg::new(r),
-            imm: UImm(rng.next() as u32 & 0xFFFF_F000),
-        });
+        out.push(Instr::Lui(Lui { rd: Xreg::new(r), imm: UImm(rng.next() as u32 & 0xFFFF_F000) }));
     }
 
     for _ in 0..ops {
         let rd = reg(rng);
         let rs1 = reg(rng);
         let rs2 = reg(rng);
+        // `Instr::of` takes the family tag and the operands, so a generator that picks a member
+        // at random is still building a word the table accepts.
         let instr = match rng.below(13) {
-            0 => Instr::Upper {
-                k: rng.pick(&[Upper::Lui, Upper::Auipc]),
+            0 => Instr::of(
+                Op::Upper(rng.pick(&[Upper::Lui, Upper::Auipc])),
                 rd,
-                imm: UImm(rng.next() as u32 & 0xFFFF_F000),
-            },
-            1 => Instr::AluImm {
-                k: rng.pick(&[
+                Xreg::ZERO,
+                Xreg::ZERO,
+                (rng.next() & 0xFFFF_F000) as i32,
+            ),
+            1 => Instr::of(
+                Op::AluImm(rng.pick(&[
                     AluImm::Add,
                     AluImm::Slt,
                     AluImm::Sltu,
                     AluImm::Xor,
                     AluImm::Or,
                     AluImm::And,
-                ]),
+                ])),
                 rd,
                 rs1,
-                imm: Simm(rng.below(4096) as i32 - 2048),
-            },
-            2 => Instr::Shift {
-                k: rng.pick(&[Shift::Sll, Shift::Srl, Shift::Sra]),
+                Xreg::ZERO,
+                rng.below(4096) as i32 - 2048,
+            ),
+            2 => Instr::of(
+                Op::Shift(rng.pick(&[Shift::Sll, Shift::Srl, Shift::Sra])),
                 rd,
                 rs1,
-                shamt: Shamt(rng.below(32) as u8),
-            },
-            3 => Instr::Alu {
-                k: rng.pick(&[
+                Xreg::ZERO,
+                rng.below(32) as i32,
+            ),
+            3 => Instr::of(
+                Op::Alu(rng.pick(&[
                     Alu::Add,
                     Alu::Sub,
                     Alu::Sll,
@@ -171,11 +168,12 @@ fn build(rng: &mut Rng, ops: usize) -> Vec<Instr> {
                     Alu::Sra,
                     Alu::Or,
                     Alu::And,
-                ]),
+                ])),
                 rd,
                 rs1,
                 rs2,
-            },
+                0,
+            ),
             4 | 5 => {
                 // A load, at an offset that is aligned for its own width.
                 let (k, step) = rng.pick(&[
@@ -185,77 +183,85 @@ fn build(rng: &mut Rng, ops: usize) -> Vec<Instr> {
                     (Load::B, 1),
                     (Load::Bu, 1),
                 ]);
-                Instr::Load {
-                    k,
+                Instr::of(
+                    Op::Load(k),
                     rd,
-                    base: x31,
-                    offset: Simm((rng.below(64 / step) * step) as i32),
-                }
+                    x31,
+                    Xreg::ZERO,
+                    (rng.below(64 / step) * step) as i32,
+                )
             }
             6 | 7 => {
                 let (k, step) = rng.pick(&[(Store::W, 4), (Store::H, 2), (Store::B, 1)]);
-                Instr::Store {
-                    k,
-                    base: x31,
-                    // Half the stores write one of the seeded registers, or every store would be
-                    // writing a zero and the memory check would agree for the wrong reason.
-                    src: if rng.below(2) == 0 {
-                        Xreg::new(28 + rng.below(3) as u8)
-                    } else {
-                        rs2
-                    },
-                    offset: Simm((rng.below(64 / step) * step) as i32),
-                }
+                let src = if rng.below(2) == 0 {
+                    Xreg::new(28 + rng.below(3) as u8)
+                } else {
+                    rs2
+                };
+                Instr::of(
+                    Op::Store(k),
+                    Xreg::ZERO,
+                    x31,
+                    src,
+                    (rng.below(64 / step) * step) as i32,
+                )
             }
             8 => {
                 // The three forms that always read, plus the two that only do when the source is
                 // not zero — which is the rule that is easy to get wrong.
                 let csr = rng.pick(&[Csr::Mscratch, Csr::Mtvec, Csr::Mepc]);
                 if rng.below(2) == 0 {
-                    Instr::Csr {
-                        k: rng.pick(&[CsrOp::Rw, CsrOp::Rs, CsrOp::Rc]),
+                    Instr::of(
+                        Op::Csr(rng.pick(&[CsrOp::Rw, CsrOp::Rs, CsrOp::Rc])),
                         rd,
-                        csr,
-                        src: rs1,
-                    }
+                        rs1,
+                        Xreg::ZERO,
+                        csr.address() as i32,
+                    )
                 } else {
-                    Instr::CsrImm {
-                        k: rng.pick(&[CsrOp::Rwi, CsrOp::Rsi, CsrOp::Rci]),
+                    Instr::of(
+                        Op::Csr(rng.pick(&[CsrOp::Rwi, CsrOp::Rsi, CsrOp::Rci])),
                         rd,
-                        csr,
-                        zimm: rng.below(32) as u8,
-                    }
+                        Xreg::new(rng.below(32) as u8),
+                        Xreg::ZERO,
+                        csr.address() as i32,
+                    )
                 }
             }
             9 | 10 => {
                 // A branch that skips exactly one instruction: always a legal target, never a
                 // loop. Half of them compare a register with itself, so both outcomes happen.
                 let (a, b) = if rng.below(2) == 0 { (rs1, rs1) } else { (rs1, rs2) };
-                Instr::Branch {
-                    k: rng.pick(&[
+                Instr::of(
+                    Op::Branch(rng.pick(&[
                         Branch::Eq,
                         Branch::Ne,
                         Branch::Lt,
                         Branch::Ge,
                         Branch::Ltu,
                         Branch::Geu,
-                    ]),
-                    rs1: a,
-                    rs2: b,
-                    target: Offset(8),
-                }
+                    ])),
+                    Xreg::ZERO,
+                    a,
+                    b,
+                    8,
+                )
             }
-            11 => Instr::Jump {
-                rd: if rng.below(2) == 0 { Xreg::ZERO } else { rd },
-                target: Offset(8),
-            },
-            _ => Instr::AluImm {
+            11 => Instr::of(
+                Op::Jump(Jump::Jal),
+                if rng.below(2) == 0 { Xreg::ZERO } else { rd },
+                Xreg::ZERO,
+                Xreg::ZERO,
+                8,
+            ),
+            _ => Instr::of(
                 // A write to `x0`, which must be dropped and must not disturb the zero it reads.
-                k: AluImm::Add,
-                rd: Xreg::ZERO,
+                Op::AluImm(AluImm::Add),
+                Xreg::ZERO,
                 rs1,
-                imm: Simm(rng.below(4096) as i32 - 2048),
-            },
+                Xreg::ZERO,
+                rng.below(4096) as i32 - 2048,
+            ),
         };
         out.push(instr);
     }
@@ -348,11 +354,11 @@ mod tests {
     fn every_program_moves_data_and_moves_the_pc() {
         for seed in 0..32 {
             let program = build(&mut Rng::new(seed), 64);
-            let loads = program.iter().filter(|i| matches!(i, Instr::Load { .. })).count();
-            let stores = program.iter().filter(|i| matches!(i, Instr::Store { .. })).count();
+            let loads = program.iter().filter(|i| matches!(i.op(), Op::Load(_))).count();
+            let stores = program.iter().filter(|i| matches!(i.op(), Op::Store(_))).count();
             let branches = program
                 .iter()
-                .filter(|i| matches!(i, Instr::Branch { .. } | Instr::Jump { .. }))
+                .filter(|i| matches!(i.op(), Op::Branch(_) | Op::Jump(_)))
                 .count();
             assert!(loads > 0, "seed {seed} loads nothing");
             assert!(stores > 0, "seed {seed} stores nothing");
@@ -360,8 +366,8 @@ mod tests {
             // Every branch target is forward and inside the program: that is what keeps a
             // program terminating, and the harness's stop condition honest.
             for i in &program {
-                if let Instr::Branch { target, .. } | Instr::Jump { target, .. } = i {
-                    assert_eq!(target.0, 8, "a branch must skip exactly one instruction");
+                if matches!(i.op(), Op::Branch(_) | Op::Jump(_)) {
+                    assert_eq!(i.operands().imm, 8, "a branch must skip exactly one instruction");
                 }
             }
         }

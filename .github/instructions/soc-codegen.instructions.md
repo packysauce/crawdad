@@ -10,7 +10,11 @@ device answers for each. It is two traits: `Machine` is the design (word, addres
 bus, page, counter, and the numbers derived from them) and `Board` is the placement (name, table,
 regions, interrupts, clocks). A bound names the one it reads. Views in `riscv/soc/src/views/` turn it into
 `riscv/src/soc/main.spade`, `riscv/soc/src/consts.rs` and `docs/09-machine.html`.
-`soc machine` regenerates; `soc check` fails if a view is stale.
+`soc machine` regenerates; `soc check` fails if a *checked-in* view has drifted. Generated
+*hardware inputs* (`riscv/src/soc/*.spade` written by the generator, `riscv/bench/*.vh`) and the
+progress page are gitignored build outputs, so they can never conflict with a commit; the generated
+*documentation* (`docs/*.html`, `docs/CPU.md`) and `riscv/soc/src/consts.rs` stay in git —
+`consts.rs` because the crate cannot compile without it.
 
 `Machine::ISA` is what the core *implements* — width and extensions — and `Machine::TARGET` is the
 rustc triple for it; both are declared once per machine, and `soc targets` is the check. It is a
@@ -69,6 +73,16 @@ Because the rendering is mechanical, a *rewrite* of one is provable rather than 
 `riscv/verify/run_equiv.sh` miters the built ALU against a frozen reference netlist and proves the
 difference unsatisfiable. When you print a piece that was hand-written before, keep a reference
 and do the same — vectors cannot rule out the case nobody thought of.
+
+## Adding an instruction
+
+1. `make spec` downloads the RISC-V unified database (pinned commit, gitignored), and a `Group` in
+   `riscv/isa/build.rs` names the opcode class, its format and its width.
+2. Its mnemonics go into `FAMILIES`. The build then emits the instruction struct, the `Instr`
+   variant, the decode, the encode, the disassembly, the mnemonic and the dispatch arm.
+3. The body goes in `riscv/isa/src/microcode/`, in the `impl` of that extension's generated trait
+   (`RvI`, `RvM`, `RvA`, `RvZicsr`, `RvPrivileged`). The compiler names the ones still missing.
+4. An instruction the machine cannot execute is declared `ABSENT` in `build.rs` with a reason.
 
 ## Adding a device — the checklist
 

@@ -1,5 +1,11 @@
 //! `#[device]`: a register struct that emits its own capability and `const fn init`.
 //!
+//! A proc macro emits raw tokens, and the paths in them resolve at the *use* site — so this crate
+//! needs to know nothing about its caller. The emitted code names `::soc::…`, which resolves inside
+//! `soc` because its `lib.rs` has `extern crate self as soc` (the proc-macro substitute for
+//! `$crate`). A register file that is *addressed* rather than laid out in a window does not need a
+//! macro at all: `strum`'s `VariantArray` and a cast do it, and `isa`'s CSR enum is written that way.
+//!
 //! The fields are the register map. Packed by width in declaration order; `#[at(0x5)]` places a
 //! sparse register; `#[ro]`/`#[wo]` set access; the struct's doc line is the capability's name
 //! and each field's doc is its register's. The attribute emits `Capability`, the register consts,

@@ -3,6 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# The Spade sources are generated from the machine table; they are not in git, so write them.
+cargo run --quiet --manifest-path riscv/soc/Cargo.toml -- machine
+
 (cd riscv && swim build)
 # Quartus truncates Spade's escaped identifiers at the '#', so flatten them
 cargo run --quiet --manifest-path riscv/soc/Cargo.toml -- sanitize riscv/build/spade.sv riscv/build/spade.clean.sv

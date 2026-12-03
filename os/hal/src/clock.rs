@@ -103,7 +103,7 @@ impl<'a> Domain<'a> {
 
 /// A clock domain, as a **type**.
 ///
-/// This is the memory story again: a width became `Riscv<64, 56>` so that two boards differing
+/// This is the memory story again: a width became `Widths<64, 56>` so that two boards differing
 /// only in width are two types, and a domain becomes a marker so that two domains differing only
 /// in rate — or not even in rate — are two types. The rate is still a number and the name is
 /// still a string, because those are things to print and to compare; the *identity* is the type,

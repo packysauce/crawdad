@@ -112,8 +112,16 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         tag: "check",
-        name: "soc — no generated view has drifted",
+        name: "soc — no generated documentation has drifted",
         cmd: Cmd::Reentry(&["--check"]),
+    },
+    // The build inputs — the Spade sources and the bench vectors — are not in git, so the rest of
+    // the gate writes them. The check above runs first, because `machine` would overwrite the
+    // documentation it compares.
+    Step {
+        tag: "machine",
+        name: "soc — the Spade sources and bench vectors",
+        cmd: Cmd::Reentry(&["machine"]),
     },
     // The kernel links `soc` without std, so this is what catches anything reachable from the
     // kernel that pulled in an allocator or a `String`.

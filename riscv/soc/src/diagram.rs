@@ -63,7 +63,10 @@ fn labelled(from: &'static str, to: &'static str, label: impl Into<String>) -> E
 
 /// The picture, for one machine, from the tables.
 pub fn model<M: Board>(views: &[View]) -> Diagram {
-    let stable = views.iter().filter(|v| v.stable).count();
+    let checked = views
+        .iter()
+        .filter(|view| view.kind == crate::views::Kind::Checked)
+        .count();
     Diagram {
         title: format!("{} — the ISA is Rust; the hardware is that Rust rendered", M::NAME),
         bands: vec![
@@ -97,9 +100,9 @@ pub fn model<M: Board>(views: &[View]) -> Diagram {
                 "spade",
                 "written",
                 format!(
-                    "{} generated files ({} stable)",
+                    "{} generated files ({} checked in)",
                     views.len(),
-                    stable
+                    checked
                 ),
             ),
             node("vectors", "proof", "iverilog vectors — the manual's answers"),
@@ -115,7 +118,7 @@ pub fn model<M: Board>(views: &[View]) -> Diagram {
                 "board",
                 "silicon",
                 format!(
-                    "{} — Riscv&lt;{}&gt;, {} regions, {} clocks",
+                    "{} — Widths&lt;{}&gt;, {} regions, {} clocks",
                     M::NAME,
                     <M::Shape as Shape>::WORD,
                     M::REGIONS.len(),
@@ -268,7 +271,7 @@ mod tests {
     );
 
     impl Machine for Chain {
-        type Shape = soc::Riscv<32>;
+        type Shape = soc::Widths<32>;
 
         // A fixture for the clock tree: a shape, and nothing to say about an ISA.
         const ISA: Option<soc::Isa> = None;
