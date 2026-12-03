@@ -123,8 +123,7 @@ impl<'a, B: Bus> Core<'a, B> {
     }
 
     pub(crate) fn enter(&mut self, trap: Trap) -> Result<(), Trap> {
-        let entered = self.cpu.enter(trap);
-        entered
+        self.cpu.enter(trap)
     }
 
     pub(crate) fn set_pc(&mut self, at: Addr) {
@@ -233,27 +232,30 @@ impl<B: Bus> Core<'_, B> {
     }
 
     /// Read a word.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "read", skip_all, fields(
+        detail = %format_args!("{:#010x} 32", at.get())
+    )))]
     pub fn word(&mut self, at: Addr) -> Result<Word, Trap> {
-        verb!("read", format_args!("{:#010x} 32", at.get()), {
-            self.allowed_to_load(at, 4)?;
-            Ok(self.read32(at))
-        })
+        self.allowed_to_load(at, 4)?;
+        Ok(self.read32(at))
     }
 
     /// Read a halfword, zero-extended.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "read", skip_all, fields(
+        detail = %format_args!("{:#010x} 16", at.get())
+    )))]
     pub fn half(&mut self, at: Addr) -> Result<Word, Trap> {
-        verb!("read", format_args!("{:#010x} 16", at.get()), {
-            self.allowed_to_load(at, 2)?;
-            Ok(self.read16(at))
-        })
+        self.allowed_to_load(at, 2)?;
+        Ok(self.read16(at))
     }
 
     /// Read a byte, zero-extended.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "read", skip_all, fields(
+        detail = %format_args!("{:#010x} 8", at.get())
+    )))]
     pub fn byte(&mut self, at: Addr) -> Result<Word, Trap> {
-        verb!("read", format_args!("{:#010x} 8", at.get()), {
-            self.allowed_to_load(at, 1)?;
-            Ok(self.read8(at))
-        })
+        self.allowed_to_load(at, 1)?;
+        Ok(self.read8(at))
     }
 
     /// Write a word.
@@ -302,24 +304,26 @@ impl<B: Bus> Core<'_, B> {
 
     /// Write a register's low bytes to memory: the width is part of the instruction, so it is part
     /// of the verb rather than a choice the body makes at the call site.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "write", skip_all, fields(
+        detail = %format_args!("{:#010x} {}", at.get(), what.width())
+    )))]
     pub fn store(&mut self, at: Addr, what: Stored) -> Outcome {
-        verb!("write", format_args!("{:#010x} {}", at.get(), what.width()), {
-            let value = self.reg(what.source());
-            match what {
-                Stored::Byte(_) => self.put_byte(at, value)?,
-                Stored::Half(_) => self.put_half(at, value)?,
-                Stored::Word(_) => self.put_word(at, value)?,
-            }
-            Ok(Flow::Fall)
-        })
+        let value = self.reg(what.source());
+        match what {
+            Stored::Byte(_) => self.put_byte(at, value)?,
+            Stored::Half(_) => self.put_half(at, value)?,
+            Stored::Word(_) => self.put_word(at, value)?,
+        }
+        Ok(Flow::Fall)
     }
 
     /// Put a value in a register and fall through — what every value instruction does.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "write_rd", skip_all, fields(
+        detail = %format_args!("{rd}")
+    )))]
     pub fn put(&mut self, rd: Xreg, value: Word) -> Outcome {
-        verb!("write_rd", format_args!("{rd}"), {
-            self.set_reg(rd, value);
-            Ok(Flow::Fall)
-        })
+        self.set_reg(rd, value);
+        Ok(Flow::Fall)
     }
 
     /// Link and go: the fall-through address into `rd`, then to `target`. `jal` and `jalr` differ
@@ -331,12 +335,13 @@ impl<B: Bus> Core<'_, B> {
 
     /// Read, combine, write. `rd` receives the old value; the CSR receives what `how` makes of it.
     /// The three register forms and the three immediate forms are one operation over two sources.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "csr", skip_all, fields(
+        detail = %format_args!("{csr:?} {how:?}")
+    )))]
     pub fn csr_update(&mut self, rd: Xreg, csr: Csr, source: Word, how: CsrHow) -> Outcome {
-        verb!("csr", format_args!("{csr:?} {how:?}"), {
-            let old = self.csr(csr);
-            self.set_csr(csr, how.apply(old, source));
-            self.put(rd, old)
-        })
+        let old = self.csr(csr);
+        self.set_csr(csr, how.apply(old, source));
+        self.put(rd, old)
     }
 
     /// Read, combine, write: the read-modify-write the A extension exists for. `rd` receives the
@@ -415,27 +420,4 @@ macro_rules! traced {
     }};
 }
 
-/// One verb, as a span when tracing is on and as the body alone when it is not.
-///
-/// The microcode reaches the machine only through these, so the spans are the *whole* of what an
-/// instruction does — and each verb lands in a known phase, which is what lets a trace answer
-/// "which stage does this cost" instead of a table claiming it.
-#[cfg(feature = "trace")]
-macro_rules! verb {
-    ($name:literal, $detail:expr, $body:block) => {{
-        let span = tracing::info_span!($name, detail = %$detail);
-        let _entered = span.enter();
-        $body
-    }};
-}
-
-#[cfg(not(feature = "trace"))]
-macro_rules! verb {
-    ($name:literal, $detail:expr, $body:block) => {{
-        let _ = &$detail;
-        $body
-    }};
-}
-
 pub(crate) use traced;
-pub(crate) use verb;
