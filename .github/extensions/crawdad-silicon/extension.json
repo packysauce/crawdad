@@ -5,7 +5,7 @@
 		{
 			"id": "crawdad-silicon",
 			"displayName": "Crawdad Silicon",
-			"description": "Draws the crawdad figure IR: floorplan, timeline, wave, bus, bitfield, strip.",
+			"description": "Draws the crawdad figure IR — floorplan, timeline, wave, bus, bitfield, strip — and reads the repository when opened.",
 			"actions": [
 				{
 					"name": "load",
@@ -24,6 +24,10 @@
 							"figures"
 						]
 					}
+				},
+				{
+					"name": "refresh",
+					"description": "Re-read the figures from the crawdad checkout the canvas is open in."
 				}
 			],
 			"inputSchema": {
