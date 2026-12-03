@@ -45,7 +45,16 @@ else
     if found "$rt" && "$rt" info >/dev/null 2>&1; then
       img="${QUARTUS_IMAGE:-didiermalenfant/quartus:22.1-apple-silicon}"
       if "$rt" image inspect "$img" >/dev/null 2>&1; then
-        say quartus "$rt, $img (local)"
+        # Intel ships Quartus for x86-64 Linux only, so an arm64 host emulates whatever image it
+        # has. Whether that emulation is Rosetta or QEMU is worth two lines: the difference is
+        # about twenty times, and the setting is one Docker Desktop checkbox nobody remembers.
+        arch="$("$rt" image inspect "$img" --format '{{.Architecture}}' 2>/dev/null)"
+        case "$(uname -m):$arch" in
+          arm64:amd64|aarch64:amd64)
+            say quartus "$rt, $img (local) — amd64 emulated; enable Rosetta in Docker Desktop"
+            ;;
+          *) say quartus "$rt, $img (local)" ;;
+        esac
       else
         say quartus "$rt, $img (not pulled: make quartus-image)"
       fi
