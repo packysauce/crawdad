@@ -611,6 +611,37 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
         println!("{}", json(&[crate::spans::figure(&trace)]));
         return ExitCode::SUCCESS;
     }
+    // The flamegraph: the same trace, aggregated by call path — "where did the time go" rather
+    // than "what happened next". Written as an SVG when a path is given, printed otherwise.
+    #[cfg(feature = "std")]
+    if args.iter().any(|arg| arg == "--flame") {
+        let title = format!(
+            "{} — {}",
+            trace.lanes.values().next().cloned().unwrap_or_default(),
+            "folded by path"
+        );
+        match crate::spans::flame(&trace, &title) {
+            Ok(svg) => match positional.get(1) {
+                None => print!("{svg}"),
+                Some(out) => {
+                    let out = root.join(out);
+                    if let Some(dir) = out.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    if let Err(e) = std::fs::write(&out, svg) {
+                        eprintln!("spans: {}: {e}", out.display());
+                        return ExitCode::FAILURE;
+                    }
+                    eprintln!("wrote {}", out.display());
+                }
+            },
+            Err(e) => {
+                eprintln!("spans: {e}");
+                return ExitCode::FAILURE;
+            }
+        }
+        return ExitCode::SUCCESS;
+    }
     // The bus lines, for a surface that wants an analyser rather than a schedule.
     if args.iter().any(|arg| arg == "--wave") {
         // With an output path, the picture; without one, the card.

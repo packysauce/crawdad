@@ -183,6 +183,71 @@ pub fn figure(trace: &Trace) -> Figure {
 }
 
 /// The one-line summary a terminal wants, so the picture is not the only way to read a trace.
+/// The trace as folded stacks: `instr;verb;bus.read32 27`.
+///
+/// A Chrome trace says when each span ran, not what contained what — nesting is a fact about the
+/// timestamps, so it is recovered here: a span is inside the innermost one that started before it
+/// and ends after it. A flamegraph is then the aggregate of those paths, which is the question a
+/// timeline cannot answer: not "what happened next" but "where did the time go".
+pub fn fold(trace: &Trace, weigh_by_time: bool) -> Vec<String> {
+    let mut events: Vec<&Event> = trace.events.iter().filter(|e| e.duration > 0.0).collect();
+    events.sort_by(|a, b| {
+        a.start
+            .total_cmp(&b.start)
+            .then(b.duration.total_cmp(&a.duration))
+    });
+
+    let mut totals: BTreeMap<String, u64> = BTreeMap::new();
+    let mut stack: Vec<&Event> = Vec::new();
+    for event in events {
+        while let Some(top) = stack.last() {
+            let inside = top.start <= event.start
+                && event.start + event.duration <= top.start + top.duration;
+            if inside {
+                break;
+            }
+            stack.pop();
+        }
+        stack.push(event);
+        let path: Vec<&str> = stack.iter().map(|e| e.name.as_str()).collect();
+        let weight = if weigh_by_time {
+            event.duration.round().max(1.0) as u64
+        } else {
+            1
+        };
+        *totals.entry(path.join(";")).or_insert(0) += weight;
+    }
+    totals
+        .into_iter()
+        .map(|(path, weight)| format!("{path} {weight}"))
+        .collect()
+}
+
+/// The flamegraph, as an SVG document.
+///
+/// A self-contained picture of the same trace: every frame is a call path, its width the share of
+/// the weight that path holds. Counted rather than timed by default — a span's duration in a host
+/// run is wall clock, which for a simulator is mostly noise — so the picture answers "how often"
+/// until the bus records its cycle cost and there is something better to weigh by.
+#[cfg(feature = "std")]
+pub fn flame(trace: &Trace, title: &str) -> Result<String, String> {
+    let folded = fold(trace, false);
+    if folded.is_empty() {
+        return Err("no spans to draw".to_string());
+    }
+    let mut options = inferno::flamegraph::Options::default();
+    options.title = title.to_string();
+    options.count_name = "spans".to_string();
+    let mut svg: Vec<u8> = Vec::new();
+    inferno::flamegraph::from_lines(
+        &mut options,
+        folded.iter().map(String::as_str),
+        &mut svg,
+    )
+    .map_err(|e| format!("inferno: {e}"))?;
+    String::from_utf8(svg).map_err(|e| format!("inferno wrote non-utf8: {e}"))
+}
+
 pub fn summary(trace: &Trace) -> String {
     let census: Vec<String> = trace
         .census()
@@ -408,6 +473,57 @@ fn number(object: &[(String, String)], key: &str) -> f64 {
 fn arg(args: &str, key: &str) -> Option<String> {
     let body = args.trim().trim_start_matches('{').trim_end_matches('}');
     field(&pairs(body), key)
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::*;
+
+    fn span(name: &str, start: f64, duration: f64) -> Event {
+        Event {
+            name: name.to_string(),
+            detail: String::new(),
+            start,
+            duration,
+            lane: 0,
+        }
+    }
+
+    /// Nesting is not in the trace: it is implied by the timestamps, and getting it wrong draws a
+    /// frame under the wrong parent, which is a picture that lies.
+    #[test]
+    fn a_span_is_inside_the_innermost_one_that_contains_it() {
+        let trace = Trace {
+            events: vec![
+                span("lw", 0.0, 10.0),
+                span("read", 1.0, 5.0),
+                span("bus.read32", 2.0, 1.0),
+                span("addi", 20.0, 2.0),
+            ],
+            lanes: BTreeMap::new(),
+        };
+        let folded = fold(&trace, false);
+        assert!(folded.contains(&"lw;read;bus.read32 1".to_string()), "{folded:?}");
+        assert!(folded.contains(&"addi 1".to_string()), "{folded:?}");
+        // The sibling after the load is not under it.
+        assert!(!folded.iter().any(|line| line.starts_with("lw;addi")), "{folded:?}");
+    }
+
+    #[test]
+    fn the_same_path_adds_up() {
+        let trace = Trace {
+            events: vec![
+                span("lw", 0.0, 10.0),
+                span("lw", 20.0, 10.0),
+                span("read", 1.0, 5.0),
+                span("read", 21.0, 5.0),
+            ],
+            lanes: BTreeMap::new(),
+        };
+        let folded = fold(&trace, false);
+        assert!(folded.contains(&"lw;read 2".to_string()), "{folded:?}");
+        assert!(folded.contains(&"lw 2".to_string()), "{folded:?}");
+    }
 }
 
 #[cfg(test)]

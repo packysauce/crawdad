@@ -17,10 +17,15 @@ path = "src/main.rs"
 
 [features]
 # Host-side: the report's data and the facts it is read from. The kernel needs neither.
-std = ["isa/std"]
+std = ["isa/std", "dep:inferno"]
 default = ["std"]
 
 [dependencies]
+# A flamegraph, from folded stacks. `default-features = false` because the CLI feature brings
+# `clap`, and this job already has a command line: seventeen crates instead of sixty-six.
+# Optional, and behind `std`, because a renderer has no business in the kernel's build graph —
+# the machine links this crate and must not learn about `once_cell` and `getrandom`.
+inferno = { version = "0.12", default-features = false, optional = true }
 hal = { path = "../../os/hal" }
 isa = { path = "../isa", default-features = false }
 soc-macros = { path = "../soc-macros" }
