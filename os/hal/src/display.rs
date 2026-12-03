@@ -322,7 +322,7 @@ mod tests {
 
     /// A display drawing into this host's stack. The pointers are to locals the test keeps alive,
     /// which is why the arrays are made before the display and never moved afterwards.
-    fn on<'a>(pixels: &mut Pixels, log: &mut [u8; 4]) -> Display<'a> {
+    fn on<'a>(pixels: &'a mut Pixels, log: Option<&'a mut [u8; 4]>) -> Display<'a> {
         let screen = unsafe {
             MmioWindow::<WriteOnly>::from_raw_parts(
                 core::ptr::NonNull::new(pixels.0.as_mut_ptr()).unwrap(),
@@ -330,14 +330,15 @@ mod tests {
             )
         }
         .unwrap();
-        let console = unsafe {
+        let console = log.map(|log| unsafe {
             MmioWindow::<WriteOnly>::from_raw_parts(
                 core::ptr::NonNull::new(log.as_mut_ptr()).unwrap(),
                 log.len(),
             )
-        }
+        })
+        .transpose()
         .unwrap();
-        unsafe { Display::from_mmio(screen, Some(console)) }
+        unsafe { Display::from_mmio(screen, console) }
     }
 
     /// The number the docs and the region's description quote, kept honest by the thing that
@@ -364,7 +365,7 @@ mod tests {
     fn clear_blanks_the_layer() {
         let mut pixels = Pixels([0xffu8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut pixels, &mut log).clear();
+        on(&mut pixels, Some(&mut log)).clear();
         assert!(pixels.iter().all(|&byte| byte == 0));
     }
 
@@ -372,13 +373,15 @@ mod tests {
     fn clear_homes_the_cursor() {
         let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        let display = on(&mut pixels, &mut log);
-        display.print("T
+        {
+            let display = on(&mut pixels, Some(&mut log));
+            display.print("T
 
 
 ");
-        display.clear();
-        display.print("T");
+            display.clear();
+            display.print("T");
+        }
         assert_eq!(pixels[0], FONT[(b'T' - 0x20) as usize * 8]);
     }
 
@@ -386,7 +389,7 @@ mod tests {
     fn print_draws_the_glyph_at_the_cursor() {
         let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut pixels, &mut log).print("H");
+        on(&mut pixels, Some(&mut log)).print("H");
         for line in 0..Display::GLYPH as usize {
             let row = line * Display::STRIDE as usize;
             let bits = FONT[(b'H' - 0x20) as usize * 8 + line];
@@ -399,7 +402,7 @@ mod tests {
     fn a_newline_starts_the_row_below() {
         let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut pixels, &mut log).print("\nT");
+        on(&mut pixels, Some(&mut log)).print("\nT");
         let second_row = Display::GLYPH * Display::STRIDE;
         assert_eq!(pixels[second_row as usize], FONT[(b'T' - 0x20) as usize * 8]);
     }
@@ -408,19 +411,24 @@ mod tests {
     fn the_cursor_wraps_back_to_the_top_and_beside_it() {
         let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        let display = on(&mut pixels, &mut log);
-        // Past the last row: back to the top left.
-        for _ in 0..Display::ROWS {
-            display.print("\n");
+        {
+            let display = on(&mut pixels, Some(&mut log));
+            // Past the last row: back to the top left.
+            for _ in 0..Display::ROWS {
+                display.print("\n");
+            }
+            display.print("T");
         }
-        display.print("T");
         assert_eq!(pixels[0], FONT[(b'T' - 0x20) as usize * 8]);
         // Past the last column: the next row.
-        display.clear();
-        for _ in 0..Display::COLUMNS {
-            display.print(".");
+        {
+            let display = on(&mut pixels, Some(&mut log));
+            display.clear();
+            for _ in 0..Display::COLUMNS {
+                display.print(".");
+            }
+            display.print("T");
         }
-        display.print("T");
         assert_eq!(
             pixels[(Display::GLYPH * Display::STRIDE) as usize],
             FONT[(b'T' - 0x20) as usize * 8]
@@ -432,8 +440,8 @@ mod tests {
         let mut counted = Pixels([0u8; Display::BYTES as usize]);
         let mut spelled = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut counted, &mut log).number(1_208);
-        on(&mut spelled, &mut log).print("1208");
+        on(&mut counted, Some(&mut log)).number(1_208);
+        on(&mut spelled, Some(&mut log)).print("1208");
         assert_eq!(counted, spelled);
     }
 
@@ -441,9 +449,11 @@ mod tests {
     fn an_unprintable_byte_draws_nothing() {
         let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        let display = on(&mut pixels, &mut log);
-        display.print("	");
-        display.print("T");
+        {
+            let display = on(&mut pixels, Some(&mut log));
+            display.print("	");
+            display.print("T");
+        }
         assert_eq!(pixels[0], FONT[(b'T' - 0x20) as usize * 8]);
     }
 
@@ -454,7 +464,7 @@ mod tests {
     fn print_mirrors_its_last_byte_to_the_log() {
         let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut pixels, &mut log).print("Hi\n");
+        on(&mut pixels, Some(&mut log)).print("Hi\n");
         assert_eq!(log[0], b'\n');
     }
 
@@ -462,15 +472,10 @@ mod tests {
     #[test]
     fn a_display_without_a_log_still_draws() {
         let mut pixels = Pixels([0u8; Display::BYTES as usize]);
-        let screen = unsafe {
-            MmioWindow::<WriteOnly>::from_raw_parts(
-                core::ptr::NonNull::new(pixels.0.as_mut_ptr()).unwrap(),
-                pixels.0.len(),
-            )
+        {
+            let display = on(&mut pixels, None);
+            display.print("T");
         }
-        .unwrap();
-        let display = unsafe { Display::from_mmio(screen, None) };
-        display.print("T");
         assert_eq!(pixels[0], FONT[(b'T' - 0x20) as usize * 8]);
     }
 }
