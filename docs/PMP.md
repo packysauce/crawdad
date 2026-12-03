@@ -61,17 +61,44 @@ anchors.
 
 - [`pmp.rs`](../riscv/isa/src/pmp.rs) declares the entry count, bus-width physical addresses,
   grain, CSR bases and address mask. The count is the smallest nonzero architectural bank; the
-  selected grain makes OFF, TOR, NA4 and NAPOT writable. No matching is performed by the core.
+  selected grain makes OFF, TOR, NA4 and NAPOT writable. The Spade core checks each complete
+  four-byte fetch and naturally aligned 1/2/4-byte load or store against all 16 entries.
 - Reset clears all configuration and address registers. Reserved config bits read zero; the
   reserved write-without-read encoding is coerced by clearing W. Address bits outside the
   declared physical width read zero. Other config and address bits retain their written values.
 - A locked config byte and its address ignore writes until reset. A locked TOR byte also blocks
   writes to its predecessor's address, including across config CSR boundaries. Other bytes in
   the same config CSR remain independently writable.
-- PMP CSRs are observable state only: there is **no memory access enforcement**, boot locking,
-  U/S mode, paging, or Smepmp. Do not rely on these CSRs for protection.
-- [`tb_pmp.v`](../riscv/verify/tb_pmp.v) runs CSR instructions through the core; the Rust tests
-  independently exercise the state and the original matching reference.
+- The core runs only in M-mode. Unlocked matching entries bypass permission checks but still require
+  a full-span match; locked entries enforce permissions. No match allows M-mode. Reset leaves every
+  entry OFF, so enforcement starts with
+  unrestricted M-mode accesses; software must configure and lock policy explicitly before relying
+  on PMP. The core does not install a boot policy or assume entries are locked.
+- Denied fetch, load and store operations raise access-fault causes 1, 5 and 7 respectively.
+  `mepc` names the denied fetch address or faulting instruction, and `mtval` names the denied
+  address.
+- The core does not implement S/U mode, MPRV, paging, Smepmp, misaligned access decomposition, or
+  PMAs. Misaligned loads and stores retain the core's existing misalignment-fault behavior.
+- [`tb_pmp.v`](../riscv/verify/tb_pmp.v) runs CSR instructions through the core; the shared fixture
+  bench checks the same supported matcher cases as Rust, and core tests verify access-fault state
+  and that denied requests never reach the bus.
+
+## Simulator enforcement
+
+- The ISA simulator checks M-mode accesses against the Pocket CSR state using the reference
+  matcher. Locked permissions apply; unlocked matches still require a full-span match. Fetch,
+  loads, stores, LR/SC, and atomic read-modify-write operations are checked before their bus
+  transactions. Atomic read-modify-write requires both read and write permissions.
+- Misaligned data and atomic operations trap before PMP checks. Fetch first checks its two-byte
+  read; a 32-bit instruction then checks the complete four-byte read before issuing it. A denied
+  operation does not reach the bus. The first fetch read can already have occurred when the
+  four-byte read is denied.
+- Faults report instruction/load/store access-fault causes 1/5/7 and the denied physical operation's
+  starting address. With a handler, `mepc` is the faulting instruction's PC; without one, the
+  simulator returns the trap without writing the trap CSRs, as for its other traps.
+- The simulator is not cycle-accurate PMP hardware. Unlike the core's four-byte fetch, it supports
+  compressed instructions and performs a preliminary halfword fetch; it also implements atomics
+  that the core traps. Its bus interface cannot report device or PMA faults.
 
 ## Shared fixtures
 
@@ -89,6 +116,31 @@ Access expectations are `allow`, `deny_no_match`, `deny_partial`, `deny_rights`,
 entries are OFF/zero. Entry counts are the spec's 0/16/64 choices. Each entry row belongs to the
 most recent case and names its index, so a bench can stream records, initialize its 64-entry
 array to OFF, and run a case when the next `case` record arrives. The Rust fixture runner in
-`pmp.rs` reports the case ID on failure.
+`pmp.rs` reports the case ID on failure. Cases with Pocket's 32-bit width, grain zero, 16 entries,
+and M privilege also run against the simulator's effective CSR state. Other cases do not exercise
+unsupported simulator privilege modes.
 
-The matcher fixtures remain semantic input only; the core does not yet consume them.
+The RTL fixture bench uses cases reducible to the core's 32-bit addresses, G=0, and at most 16
+entries; the standalone matcher also checks U/S fixture permissions. Rust continues to run the full
+parameterized reference fixture set, including 64 entries, wider address spans and nonzero grain.
+
+## HAL policy boundary
+
+[`hal::protection`](../os/hal/src/protection.rs) defines an allocator-free, target-neutral
+installation seam. Backends advertise representable rights per execution context, address width
+and byte granularity; callers receive requested and effective policy separately. Unsupported
+contexts, unrepresentable ranges or rights, no-ops, scope changes and widened rights are explicit
+errors.
+
+This contract does not install PMP. In M-mode, an unlocked PMP entry does not constrain the
+machine; a locked entry does enforce its R/W/X permissions there, but cannot be changed until
+reset. A future PMP backend must advertise M-mode only when it can meet that context's policy
+requirements. The test recorder is not a hardware backend, and host tests do not imply hosted OS
+support.
+
+Every backend `Err` and `Unsupported` or `Unrepresentable` rejection carries an
+`InstallEffect`. `NotApplied` is valid only when the backend can guarantee protection state was
+unchanged; uncertain or incomplete side effects must be reported as `PossiblyPartial`, optionally
+with an observed policy snapshot. If a backend reports an installed policy with a different
+region or context, or with widened rights, the error preserves that observed policy as
+`Applied(effective)`.

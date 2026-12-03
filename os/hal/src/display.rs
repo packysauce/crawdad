@@ -21,7 +21,21 @@
 
 use core::cell::Cell;
 
-use crate::Soc;
+use crate::mmio::{MmioWindow, Register, WriteOnly};
+
+/// A byte stream sent to the machine's console port.
+pub struct ConsolePort<'a> {
+    window: MmioWindow<'a, WriteOnly>,
+}
+
+impl ConsolePort<'_> {
+    /// Write one byte to the console's single-byte port.
+    pub fn write(&self, byte: u8) {
+        let mut register = unsafe { self.window.register::<u8, WriteOnly>(0) }
+            .expect("the bound console port was validated");
+        register.write(byte);
+    }
+}
 
 /// A text screen the kernel writes on, in the machine's smallest picture.
 ///
@@ -32,11 +46,11 @@ use crate::Soc;
 ///
 /// The bottom half of the picture is left alone, so the video's gradient and the kernel's text are
 /// visible at once: the one thing this display cannot do is hide a broken scanout.
-pub struct Display {
-    /// The text layer's window, from the machine's table.
-    screen: usize,
+pub struct Display<'a> {
+    /// The text layer's bounded, write-only window.
+    screen: MmioWindow<'a, WriteOnly>,
     /// The console device: the same bytes, for a harness or a host with a terminal.
-    log: Option<usize>,
+    console: Option<ConsolePort<'a>>,
     /// The next cell, row-major. Interior mutability for the reason the scheduler has it: one
     /// hart, and two tasks may draw between polls.
     at: Cell<u32>,
@@ -44,9 +58,9 @@ pub struct Display {
 
 // SAFETY: one hart, exactly as for `Task` and `Ticker` in `schedule`. Only code running on this
 // core touches the cursor, and no poll can run while another does.
-unsafe impl Sync for Display {}
+unsafe impl Sync for Display<'_> {}
 
-impl Display {
+impl<'a> Display<'a> {
     /// Pixels across one cell, and therefore the font's box.
     pub const GLYPH: u32 = 8;
     /// Cells across the layer: the picture's 320 pixels, eight to a cell.
@@ -64,18 +78,24 @@ impl Display {
     /// Cells on the layer.
     const CELLS: u32 = Self::COLUMNS * Self::ROWS;
 
-    /// The display a machine offers: the screen it declares, and the console beside it.
-    pub const fn new(platform: Soc) -> Display {
-        Display::with(platform.display as usize, Some(platform.console as usize))
-    }
-
-    /// The same screen address as the running host spells it, and a log or `None`. This is how a
-    /// test draws into a buffer: the layer does not care whether the address is a bus window or a
-    /// slice of the harness's stack.
-    pub const fn with(screen: usize, log: Option<usize>) -> Display {
+    /// Bind the framebuffer and optional byte console to the text layer.
+    ///
+    /// # Safety
+    ///
+    /// The caller must guarantee that `screen` is the framebuffer device and supports byte writes
+    /// throughout the first `BYTES` bytes and aligned word writes throughout the same range.
+    /// `console`, when present, must be the one-byte write port at offset zero. The windows must
+    /// remain mapped and exclusive for `'a`.
+    pub(crate) const unsafe fn from_mmio(
+        screen: MmioWindow<'a, WriteOnly>,
+        console: Option<MmioWindow<'a, WriteOnly>>,
+    ) -> Display<'a> {
         Display {
             screen,
-            log,
+            console: match console {
+                Some(window) => Some(ConsolePort { window }),
+                None => None,
+            },
             at: Cell::new(0),
         }
     }
@@ -85,10 +105,9 @@ impl Display {
     /// Word stores, because the bus is 32 bits wide and a byte at a time would be four times the
     /// transactions for the same zeroes.
     pub fn clear(&self) {
-        let screen = self.screen as *mut u32;
         for word in 0..(Self::BYTES / 4) {
-            // SAFETY: the window is `BYTES` long by the table's construction, and it is MMIO.
-            unsafe { core::ptr::write_volatile(screen.add(word as usize), 0) }
+            let mut register = self.word_register((word * 4) as usize);
+            register.write(0);
         }
         self.at.set(0);
     }
@@ -123,11 +142,15 @@ impl Display {
         }
     }
 
+    /// The machine's console port, when one was bound alongside the display.
+    pub fn console(&self) -> Option<&ConsolePort<'a>> {
+        self.console.as_ref()
+    }
+
     /// One byte: log it, then place it.
     fn emit(&self, byte: u8) {
-        if let Some(log) = self.log {
-            // SAFETY: the console is a MMIO byte port; the table says where.
-            unsafe { core::ptr::write_volatile(log as *mut u8, byte) }
+        if let Some(console) = &self.console {
+            console.write(byte);
         }
         match byte {
             b'\n' => {
@@ -152,13 +175,22 @@ impl Display {
         let column = at % Self::COLUMNS;
         let row = at / Self::COLUMNS;
         let glyph = (byte - 0x20) as u32 * Self::GLYPH;
-        let screen = self.screen as *mut u8;
         for line in 0..Self::GLYPH {
             let bits = FONT[(glyph + line) as usize];
             let offset = (row * Self::GLYPH + line) * Self::STRIDE + column;
-            // SAFETY: `at` is a cell on the layer, so this offset is inside the window.
-            unsafe { core::ptr::write_volatile(screen.add(offset as usize), bits) }
+            let mut register = self.byte_register(offset as usize);
+            register.write(bits);
         }
+    }
+
+    fn word_register(&self, offset: usize) -> Register<'_, u32, WriteOnly> {
+        unsafe { self.screen.register::<u32, WriteOnly>(offset) }
+            .expect("the validated framebuffer contains every clear word")
+    }
+
+    fn byte_register(&self, offset: usize) -> Register<'_, u8, WriteOnly> {
+        unsafe { self.screen.register::<u8, WriteOnly>(offset) }
+            .expect("the display cursor stays inside the validated framebuffer")
     }
 }
 /// Every printable ASCII glyph (0x20 through 0x7e), eight rows each.
@@ -270,13 +302,43 @@ const FONT: [u8; 95 * 8] = [
 mod tests {
     use super::*;
 
+    #[repr(align(4))]
+    #[derive(Debug, PartialEq, Eq)]
+    struct Pixels([u8; Display::BYTES as usize]);
+
+    impl core::ops::Deref for Pixels {
+        type Target = [u8; Display::BYTES as usize];
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl core::ops::DerefMut for Pixels {
+        fn deref_mut(&mut self) -> &mut Self::Target {
+            &mut self.0
+        }
+    }
+
     /// A display drawing into this host's stack. The pointers are to locals the test keeps alive,
     /// which is why the arrays are made before the display and never moved afterwards.
-    fn on(pixels: &mut [u8; Display::BYTES as usize], log: &mut [u8; 4]) -> Display {
-        Display::with(
-            pixels.as_mut_ptr() as usize,
-            Some(log.as_mut_ptr() as usize),
-        )
+    fn on<'a>(pixels: &'a mut Pixels, log: Option<&'a mut [u8; 4]>) -> Display<'a> {
+        let screen = unsafe {
+            MmioWindow::<WriteOnly>::from_raw_parts(
+                core::ptr::NonNull::new(pixels.0.as_mut_ptr()).unwrap(),
+                pixels.0.len(),
+            )
+        }
+        .unwrap();
+        let console = log.map(|log| unsafe {
+            MmioWindow::<WriteOnly>::from_raw_parts(
+                core::ptr::NonNull::new(log.as_mut_ptr()).unwrap(),
+                log.len(),
+            )
+        })
+        .transpose()
+        .unwrap();
+        unsafe { Display::from_mmio(screen, console) }
     }
 
     /// The number the docs and the region's description quote, kept honest by the thing that
@@ -301,31 +363,33 @@ mod tests {
 
     #[test]
     fn clear_blanks_the_layer() {
-        let mut pixels = [0xffu8; Display::BYTES as usize];
+        let mut pixels = Pixels([0xffu8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut pixels, &mut log).clear();
+        on(&mut pixels, Some(&mut log)).clear();
         assert!(pixels.iter().all(|&byte| byte == 0));
     }
 
     #[test]
     fn clear_homes_the_cursor() {
-        let mut pixels = [0u8; Display::BYTES as usize];
+        let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        let display = on(&mut pixels, &mut log);
-        display.print("T
+        {
+            let display = on(&mut pixels, Some(&mut log));
+            display.print("T
 
 
 ");
-        display.clear();
-        display.print("T");
+            display.clear();
+            display.print("T");
+        }
         assert_eq!(pixels[0], FONT[(b'T' - 0x20) as usize * 8]);
     }
 
     #[test]
     fn print_draws_the_glyph_at_the_cursor() {
-        let mut pixels = [0u8; Display::BYTES as usize];
+        let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut pixels, &mut log).print("H");
+        on(&mut pixels, Some(&mut log)).print("H");
         for line in 0..Display::GLYPH as usize {
             let row = line * Display::STRIDE as usize;
             let bits = FONT[(b'H' - 0x20) as usize * 8 + line];
@@ -336,30 +400,35 @@ mod tests {
 
     #[test]
     fn a_newline_starts_the_row_below() {
-        let mut pixels = [0u8; Display::BYTES as usize];
+        let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut pixels, &mut log).print("\nT");
+        on(&mut pixels, Some(&mut log)).print("\nT");
         let second_row = Display::GLYPH * Display::STRIDE;
         assert_eq!(pixels[second_row as usize], FONT[(b'T' - 0x20) as usize * 8]);
     }
 
     #[test]
     fn the_cursor_wraps_back_to_the_top_and_beside_it() {
-        let mut pixels = [0u8; Display::BYTES as usize];
+        let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        let display = on(&mut pixels, &mut log);
-        // Past the last row: back to the top left.
-        for _ in 0..Display::ROWS {
-            display.print("\n");
+        {
+            let display = on(&mut pixels, Some(&mut log));
+            // Past the last row: back to the top left.
+            for _ in 0..Display::ROWS {
+                display.print("\n");
+            }
+            display.print("T");
         }
-        display.print("T");
         assert_eq!(pixels[0], FONT[(b'T' - 0x20) as usize * 8]);
         // Past the last column: the next row.
-        display.clear();
-        for _ in 0..Display::COLUMNS {
-            display.print(".");
+        {
+            let display = on(&mut pixels, Some(&mut log));
+            display.clear();
+            for _ in 0..Display::COLUMNS {
+                display.print(".");
+            }
+            display.print("T");
         }
-        display.print("T");
         assert_eq!(
             pixels[(Display::GLYPH * Display::STRIDE) as usize],
             FONT[(b'T' - 0x20) as usize * 8]
@@ -368,21 +437,23 @@ mod tests {
 
     #[test]
     fn number_draws_what_its_digits_would() {
-        let mut counted = [0u8; Display::BYTES as usize];
-        let mut spelled = [0u8; Display::BYTES as usize];
+        let mut counted = Pixels([0u8; Display::BYTES as usize]);
+        let mut spelled = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut counted, &mut log).number(1_208);
-        on(&mut spelled, &mut log).print("1208");
+        on(&mut counted, Some(&mut log)).number(1_208);
+        on(&mut spelled, Some(&mut log)).print("1208");
         assert_eq!(counted, spelled);
     }
 
     #[test]
     fn an_unprintable_byte_draws_nothing() {
-        let mut pixels = [0u8; Display::BYTES as usize];
+        let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        let display = on(&mut pixels, &mut log);
-        display.print("	");
-        display.print("T");
+        {
+            let display = on(&mut pixels, Some(&mut log));
+            display.print("	");
+            display.print("T");
+        }
         assert_eq!(pixels[0], FONT[(b'T' - 0x20) as usize * 8]);
     }
 
@@ -391,18 +462,20 @@ mod tests {
     /// bench reads off the bus.
     #[test]
     fn print_mirrors_its_last_byte_to_the_log() {
-        let mut pixels = [0u8; Display::BYTES as usize];
+        let mut pixels = Pixels([0u8; Display::BYTES as usize]);
         let mut log = [0u8; 4];
-        on(&mut pixels, &mut log).print("Hi\n");
+        on(&mut pixels, Some(&mut log)).print("Hi\n");
         assert_eq!(log[0], b'\n');
     }
 
     /// A machine may have a screen and no console reader, and drawing must not need one.
     #[test]
     fn a_display_without_a_log_still_draws() {
-        let mut pixels = [0u8; Display::BYTES as usize];
-        let display = Display::with(pixels.as_mut_ptr() as usize, None);
-        display.print("T");
+        let mut pixels = Pixels([0u8; Display::BYTES as usize]);
+        {
+            let display = on(&mut pixels, None);
+            display.print("T");
+        }
         assert_eq!(pixels[0], FONT[(b'T' - 0x20) as usize * 8]);
     }
 }

@@ -21,6 +21,7 @@ use super::soc::decode::immediate;
 use super::soc::decode::Op;
 use super::soc::exec::exec;
 use super::pmp_bank::bank;
+use super::pmp_match::matcher;
 
 /// Sign-extend the low bits of a value from the bit named by `sign`.
 ///
@@ -143,10 +144,13 @@ pub entity core(
 
     // `mcause` values; the interrupt bit is the top one, as the ISA says.
     let CAUSE_MISALIGNED_FETCH: uint<32> = 0;
+    let CAUSE_FETCH_ACCESS: uint<32> = 1;
     let CAUSE_ILLEGAL: uint<32> = 2;
     let CAUSE_BREAKPOINT: uint<32> = 3;
     let CAUSE_LOAD_MISALIGNED: uint<32> = 4;
+    let CAUSE_LOAD_ACCESS: uint<32> = 5;
     let CAUSE_STORE_MISALIGNED: uint<32> = 6;
+    let CAUSE_STORE_ACCESS: uint<32> = 7;
     let CAUSE_ECALL: uint<32> = 11;
     let CAUSE_TIMER: uint<32> = 0x8000_0007;
 
@@ -330,6 +334,20 @@ pub entity core(
     } else {
         false
     };
+    let access_size: uint<3> = if width == 1 { 1 } else if width == 3 { 2 } else { 4 };
+    let access_kind: uint<2> = if is_load { 0 } else { 1 };
+    let checking_fetch: bool = state.0 == fetch;
+    let pmp_address: uint<32> = if checking_fetch { pc.0 } else { target };
+    let pmp_size: uint<3> = if checking_fetch { 4 } else { access_size };
+    let pmp_access: uint<2> = if checking_fetch { 2 } else { access_kind };
+    let pmp_decision = inst matcher(
+        pmp.configs, pmp.addresses, 16, true, pmp_access, pmp_address, pmp_size,
+    );
+    let pmp_allowed: bool = pmp_decision == 0;
+    let load_denied: bool = is_load && !straddles && !pmp_allowed;
+    let store_denied: bool = is_store && !straddles && !pmp_allowed;
+    let fetch_denied: bool = state.0 == fetch && !pmp_allowed;
+    let fetch_fault: bool = state.0 == fetch && fetch_denied;
 
     // --- control flow --------------------------------------------------------------------
     let jump: bool = match op {
@@ -364,7 +382,7 @@ pub entity core(
     };
     let linking: bool = jump && (rd != 0);
     let returning: bool = match op {
-        Op::Mret => true,
+        Op::Mret => state.0 == act,
         _ => false,
     };
 
@@ -411,10 +429,17 @@ pub entity core(
     let bad_csr: bool = is_csr && !known_csr;
     let bad_access: bool = (is_load || is_store) && straddles;
     let bad_fetch: bool = ((next & 3) != 0) && !returning && !pending;
-    let exception: bool = illegal || ecall || ebreak || bad_csr || bad_access || bad_fetch;
+    let exception: bool = illegal || ecall || ebreak || bad_csr || bad_access || bad_fetch
+        || load_denied || store_denied;
     let faulting: bool = exception || pending;
     let cause: uint<32> = if pending {
         CAUSE_TIMER
+    } else if fetch_fault {
+        CAUSE_FETCH_ACCESS
+    } else if load_denied {
+        CAUSE_LOAD_ACCESS
+    } else if store_denied {
+        CAUSE_STORE_ACCESS
     } else if bad_fetch {
         CAUSE_MISALIGNED_FETCH
     } else if bad_access && is_load {
@@ -430,6 +455,10 @@ pub entity core(
     };
     let tval: uint<32> = if pending {
         0
+    } else if fetch_fault {
+        pc.0
+    } else if load_denied || store_denied {
+        target
     } else if bad_fetch {
         next
     } else if bad_access {
@@ -437,16 +466,18 @@ pub entity core(
     } else {
         instr
     };
-    // Only the `act` phase decides: that is the phase with the instruction and no side effects
-    // yet. A trap there means the memory request was never made.
-    let trapping: bool = state.0 == act && faulting;
+    // Instruction faults are decided in `act`; fetch faults are decided before the request.
+    // Either path traps before its instruction or memory side effects.
+    let trapping: bool = (state.0 == act && faulting) || fetch_fault;
     let interrupted: bool = trapping && pending;
 
     let reading: bool = state.0 == waited && is_load && ready;
     let writing: bool = state.0 == act && is_store && !faulting;
     let answering: bool = (state.0 == act && memory && !faulting) || state.0 == waited;
 
-    let next_state: uint<3> = if asking {
+    let next_state: uint<3> = if state.0 == fetch && fetch_fault {
+        fetch
+    } else if asking {
         if ready { act } else { fetched }
     } else if state.0 == act {
         if faulting { fetch } else if memory { waited } else { fetch }
@@ -474,8 +505,10 @@ pub entity core(
     let csr_writing: bool = state.0 == act && is_csr && !faulting;
     set pmp_write.1 = csr_writing;
     let set_csr: bool = csr_writing;
-    let mstatus_next: uint<32> = if trapping || returning {
-        mstatus_across_trap(mstatus, !returning)
+    let mstatus_next: uint<32> = if trapping {
+        mstatus_across_trap(mstatus, true)
+    } else if returning {
+        mstatus_across_trap(mstatus, false)
     } else if set_csr && csr_addr == CSR_MSTATUS {
         csr_new & IMPLEMENTED
     } else {
@@ -495,7 +528,11 @@ pub entity core(
     } else {
         mscratch
     };
-    let mepc_next: uint<32> = if trapping { instr_pc } else if set_csr && csr_addr == CSR_MEPC {
+    let mepc_next: uint<32> = if fetch_fault {
+        pc.0
+    } else if trapping {
+        instr_pc
+    } else if set_csr && csr_addr == CSR_MEPC {
         csr_new & 0xFFFF_FFFC
     } else {
         mepc
@@ -593,14 +630,15 @@ pub entity core(
         mem_wdata: if is_store { store_data } else { 0 },
     };
 
-    reg(clk) pc_q: uint<32> reset(rst: 0) = if state.0 == act { target_pc } else { pc_q };
+    reg(clk) pc_q: uint<32> reset(rst: 0) =
+        if state.0 == act || fetch_fault { target_pc } else { pc_q };
     set pc.1 = pc_q;
 
     reg(clk) state_q: uint<3> reset(rst: fetch) = next_state;
     set state.1 = state_q;
 
     CoreOut {
-        valid: asking || answering,
+        valid: (asking && !fetch_fault) || answering,
         write: writing,
         addr: if asking { pc.0 } else { target },
         wdata: if writing { store_data } else { 0 },

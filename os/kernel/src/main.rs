@@ -16,16 +16,20 @@ use core::arch::{asm, naked_asm};
 use core::panic::PanicInfo;
 
 use hal::schedule::{Scheduler, Task, Ticker};
-use hal::Display;
 use isa::asm::Body;
 use isa::Xreg;
 use soc::machine::domains::crawdad::Core;
 
-/// The exit device, from the machine table — the same one the RTL is generated from, so the kernel
-/// cannot disagree with the bus about where it lives.
-const EXIT: *mut u8 = soc::READY.exit as *mut u8;
-const TIMER: *mut u32 = soc::READY.timer as *mut u32;
-const CONSOLE: *mut u8 = soc::READY.console as *mut u8;
+/// The typed device consumers bound from the machine table. This is the kernel's one unsafe
+/// platform boundary; policy metadata does not grant these MMIO handles.
+static mut PLATFORM: hal::MappedPlatform<'static> = unsafe { soc::READY.map() };
+
+fn platform() -> &'static hal::MappedPlatform<'static> {
+    // SAFETY: one hart; only the foreground writes the console, and compare writes occur before
+    // interrupts are enabled or in the handler. Counter reads may be interrupted by other reads.
+    unsafe { &*core::ptr::addr_of!(PLATFORM) }
+}
+
 const TIMER_IRQ_MASK: u32 = 1 << soc::READY.irq_timer;
 const TIMER_IRQ_CAUSE: u32 = 0x8000_0000 | soc::READY.irq_timer;
 const HEARTBEAT_HZ: u32 = 1_000;
@@ -47,17 +51,11 @@ static TICKER: Ticker<Core> = Ticker::new();
 static GREET: Task = Task::new();
 static BEAT: Task = Task::new();
 
-/// The screen both tasks write on. A `static` rather than a value in `main` because a task's
-/// future is `'static`: the screen has to outlive the scheduler that runs it, and two tasks that
-/// shared a `&mut` would not compile — which is the borrow checker saying the interesting thing
-/// about this kernel, that the cursor is contended.
-static SCREEN: Display = Display::new(soc::READY);
-
 // Written by the timer handler and taken by the foreground with interrupts disabled.
 static mut PENDING_HEARTBEATS: u32 = 0;
 
 fn exit(code: u8) -> ! {
-    unsafe { core::ptr::write_volatile(EXIT, code) };
+    platform().exit.write(code);
     loop {
         core::hint::spin_loop();
     }
@@ -73,30 +71,12 @@ struct TrapFrame {
 const TRAP_STACK_SIZE: usize = (core::mem::size_of::<TrapFrame>() + 15) & !15;
 
 fn read_mtime() -> u64 {
-    loop {
-        // SAFETY: TIMER is the machine-table address of the timer's volatile MMIO registers.
-        let (high_before, low, high_after) = unsafe {
-            (
-                core::ptr::read_volatile(TIMER.add(1)),
-                core::ptr::read_volatile(TIMER),
-                core::ptr::read_volatile(TIMER.add(1)),
-            )
-        };
-        if high_before == high_after {
-            return (u64::from(high_after) << 32) | u64::from(low);
-        }
-    }
+    platform().timer.now()
 }
 
 fn arm_timer() {
     let compare = read_mtime().wrapping_add(u64::from(HEARTBEAT_CYCLES));
-    // SAFETY: mtimecmp is a 64-bit MMIO register on a 32-bit bus. Moving its high half out of
-    // range before updating the low half avoids a transient compare against a partial deadline.
-    unsafe {
-        core::ptr::write_volatile(TIMER.add(3), u32::MAX);
-        core::ptr::write_volatile(TIMER.add(2), compare as u32);
-        core::ptr::write_volatile(TIMER.add(3), (compare >> 32) as u32);
-    }
+    platform().timer.set_compare(compare);
 }
 
 fn start_timer() -> u64 {
@@ -119,9 +99,12 @@ fn start_timer() -> u64 {
 }
 
 fn console_write(bytes: &[u8]) {
+    let console = platform()
+        .display
+        .console()
+        .expect("the machine has a console");
     for &byte in bytes {
-        // SAFETY: the machine table binds CONSOLE to the byte-wide console port.
-        unsafe { core::ptr::write_volatile(CONSOLE, byte) }
+        console.write(byte);
     }
 }
 
@@ -153,7 +136,6 @@ extern "C" fn timer_interrupt(_frame: &mut TrapFrame) {
         );
     }
     if cause != TIMER_IRQ_CAUSE {
-        console_write(b"unexpected trap\n");
         exit(1);
     }
 
@@ -311,7 +293,7 @@ pub extern "C" fn _start() -> ! {
 
 fn main() -> ! {
     zero_bss();
-    SCREEN.clear();
+    platform().display.clear();
     let timer_started = start_timer();
 
     let domain = CLOCK.branch();
@@ -320,7 +302,7 @@ fn main() -> ! {
     GREET
         .spawn(async {
             for _ in 0..3 {
-                SCREEN.print("Hi\n");
+                platform().display.print("Hi\n");
                 TICKER.wait(1).await;
             }
         })
@@ -328,7 +310,7 @@ fn main() -> ! {
     BEAT.spawn(async {
         for _ in 0..3 {
             TICKER.wait(1).await;
-            SCREEN.print("beat\n");
+            platform().display.print("beat\n");
         }
     })
     .expect("one future per slot");
@@ -338,11 +320,11 @@ fn main() -> ! {
     // is not quietly wrong.
     let edges = run.edges.min(u32::MAX as u64) as u32;
     let polls = run.polls.min(u32::MAX as u64) as u32;
-    SCREEN.print("ran ");
-    SCREEN.number(edges);
-    SCREEN.print(" edges, ");
-    SCREEN.number(polls);
-    SCREEN.print(" polls\n");
+    platform().display.print("ran ");
+    platform().display.number(edges);
+    platform().display.print(" edges, ");
+    platform().display.number(polls);
+    platform().display.print(" polls\n");
     while read_mtime().wrapping_sub(timer_started) < HEARTBEAT_WAIT_CYCLES {
         flush_heartbeats();
     }
@@ -352,6 +334,6 @@ fn main() -> ! {
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    SCREEN.print("panic\n");
+    platform().display.print("panic\n");
     exit(1)
 }

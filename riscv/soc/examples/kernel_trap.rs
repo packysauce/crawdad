@@ -12,6 +12,7 @@ struct Machine {
     compare: u64,
     deliver_irq: bool,
     interrupts_taken: usize,
+    compare_writes: Vec<(u32, u32)>,
     output: Vec<u8>,
     exit: Option<u8>,
 }
@@ -27,6 +28,7 @@ impl Machine {
             compare: u64::MAX,
             deliver_irq: false,
             interrupts_taken: 0,
+            compare_writes: Vec::new(),
             output: Vec::new(),
             exit: None,
         }
@@ -89,9 +91,11 @@ impl Bus for Machine {
         let a = address.word();
         match a.checked_sub(TIMER0_BASE) {
             Some(TIMER0_MTIMECMP) => {
+                self.compare_writes.push((TIMER0_MTIMECMP, value));
                 self.compare = (self.compare & !(u32::MAX as u64)) | value as u64
             }
             Some(offset) if offset == TIMER0_MTIMECMP + 4 => {
+                self.compare_writes.push((offset, value));
                 self.compare = (self.compare & u32::MAX as u64) | ((value as u64) << 32)
             }
             _ => {
@@ -191,6 +195,15 @@ fn main() {
         machine.interrupts_taken,
         "lost a heartbeat"
     );
+    assert_eq!(
+        machine.compare_writes.len(),
+        3 * (machine.interrupts_taken + 1)
+    );
+    for writes in machine.compare_writes.chunks_exact(3) {
+        assert_eq!(writes[0], (TIMER0_MTIMECMP + 4, u32::MAX));
+        assert_eq!(writes[1].0, TIMER0_MTIMECMP);
+        assert_eq!(writes[2].0, TIMER0_MTIMECMP + 4);
+    }
     println!("--- console: {output:?}");
     println!("RESULT: PASS - kernel trap frame, mret and serialized heartbeat");
 }
