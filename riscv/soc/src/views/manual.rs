@@ -1,6 +1,6 @@
 //! Hand-written prose with generated code.
 //!
-//! A manual that quotes code goes stale: `docs/CPU.md` described `f3(Op::Beq, "beq", 0)` two
+//! A manual that quotes code goes stale: `docs/generated/CPU.md` described `f3(Op::Beq, "beq", 0)` two
 //! commits after that form was deleted. The fix is the one this project keeps reaching for —
 //! the excerpt is not a copy, it is a view.
 //!

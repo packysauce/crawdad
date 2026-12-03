@@ -55,7 +55,7 @@ An address, an encoding, a device is written **once**. Everything else is a rend
 
 ## 4. Documentation is a view, not a copy
 
-- `docs/CPU.md` described `f3(Op::Beq, "beq", 0)` two commits after that form was deleted. Prose
+- `docs/generated/CPU.md` described `f3(Op::Beq, "beq", 0)` two commits after that form was deleted. Prose
   quoting code is a copy, and a copy drifts.
 - Now the prose lives in `docs/CPU.tmpl.md` and every code block is an include:
   `{{include riscv/isa/src/lib.rs#table}}`. A renamed region is a build failure.

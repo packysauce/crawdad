@@ -9,11 +9,11 @@ applyTo: 'riscv/soc/**'
 device answers for each. It is two traits: `Machine` is the design (word, address, instruction,
 bus, page, counter, and the numbers derived from them) and `Board` is the placement (name, table,
 regions, interrupts, clocks). A bound names the one it reads. Views in `riscv/soc/src/views/` turn it into
-`riscv/src/soc/main.spade`, `riscv/soc/src/consts.rs` and `docs/09-machine.html`.
+`riscv/src/soc/main.spade`, `riscv/soc/src/consts.rs` and `docs/generated/09-machine.html`.
 `soc machine` regenerates; `soc check` fails if a *checked-in* view has drifted. Generated
 *hardware inputs* (`riscv/src/soc/*.spade` written by the generator, `riscv/bench/*.vh`) and the
 progress page are gitignored build outputs, so they can never conflict with a commit; the generated
-*documentation* (`docs/*.html`, `docs/CPU.md`) and `riscv/soc/src/consts.rs` stay in git —
+*documentation* (`docs/generated/*.html`, `docs/generated/CPU.md`) and `riscv/soc/src/consts.rs` stay in git —
 `consts.rs` because the crate cannot compile without it.
 
 `Machine::ISA` is what the core *implements* — width and extensions — and `Machine::TARGET` is the
@@ -21,7 +21,7 @@ rustc triple for it; both are declared once per machine, and `soc targets` is th
 different fact from the ISA table in `riscv/isa`, which says what an instruction *means*: the
 table has an `M` row so the decoder and the simulator can handle `mul`, and the Pocket traps it.
 The target must claim no more than `ISA` does (`rustc --print cfg` is the compiler's opinion), and
-the kernel builds for `TARGET`. `docs/CPU.md`'s `{{isa}}` is rendered from `ISA`, so the prose
+the kernel builds for `TARGET`. `docs/generated/CPU.md`'s `{{isa}}` is rendered from `ISA`, so the prose
 cannot claim an extension the core does not retire.
 
 ## One entry point

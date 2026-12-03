@@ -169,7 +169,7 @@ typed_domain!(
 /// This is a different fact from the ISA table in `riscv/isa`, and the difference is the point. The
 /// table says what an instruction *means*: `mul` is a row because the decoder must decode it and
 /// the simulator must run it. This says which of those rows a *core* retires. Without the split,
-/// "the compiler may emit `mul`" is a claim nobody makes and nothing checks — `docs/CPU.md`
+/// "the compiler may emit `mul`" is a claim nobody makes and nothing checks — `docs/generated/CPU.md`
 /// promised M for a core that traps it, and the kernel was one line from being moved to
 /// `riscv32im` on the strength of the promise, which would emit `mul` writing a destination
 /// register the silicon never fills.
@@ -1273,7 +1273,7 @@ mod tests {
         }
     }
 
-    /// The prose is a view of the declaration: `docs/CPU.md` said M for a core that traps it, and
+    /// The prose is a view of the declaration: `docs/generated/CPU.md` said M for a core that traps it, and
     /// the manual now renders this instead of retyping it.
     #[test]
     fn the_claim_is_spelled_the_way_a_manual_spells_it() {

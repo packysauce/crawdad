@@ -253,7 +253,7 @@ The same table is also a program, twice over. In Rust, `Pocket::init` binds each
 the device that needs it and `soc::READY` is that wiring sealed at compile time by
 `os/hal`; a machine that forgets the console does not build. In Spade, the table generates
 the bus itself — decode, one instance per device, and the mux — and requires a device file
-for every region, so a region can be neither unwired nor unanswered. `docs/09-machine.html`
+for every region, so a region can be neither unwired nor unanswered. `docs/generated/09-machine.html`
 is the same table drawn as a block diagram.
 
 Four more pages are generated rather than written beside it:

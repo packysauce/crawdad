@@ -16,13 +16,6 @@ board/sim/frame.png
 os/target/
 os/tracing-host/target/
 board/pocket/src/fpga/spade/
-docs/09-machine.html
-docs/11-progress.html
-docs/12-gates.html
-docs/13-traps.html
-docs/14-zoom.html
-docs/15-timeline.html
-docs/CPU.md
 riscv/build/vsim/
 sim/ui/target/
 sim/ui/shots/*.png
@@ -72,3 +65,7 @@ riscv/src/soc/*.spade
 !riscv/src/soc/mailbox.spade
 !riscv/src/soc/sdram.spade
 !riscv/src/soc/timer.spade
+
+# The rendered pages. `docs/` beside them is the prose a person writes — explainers, the manual's
+# template, the project notes — and nothing in it is produced by a build.
+docs/generated/

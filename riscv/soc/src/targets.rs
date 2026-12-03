@@ -2,7 +2,7 @@
 //!
 //! The compiler has its own opinion about a target: `rustc --print cfg --target T` names the
 //! extensions T assumes and the atomics it promises. Nothing was comparing that opinion with the
-//! machine's, and the gap cost a near-miss — `docs/CPU.md` said M, `riscv/src/core.spade` traps M,
+//! machine's, and the gap cost a near-miss — `docs/generated/CPU.md` said M, `riscv/src/core.spade` traps M,
 //! and the kernel was one line from being moved to `riscv32im`, which emits `mul` writing a
 //! destination register the silicon never fills.
 //!

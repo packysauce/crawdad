@@ -31,7 +31,7 @@
 //! # One hart, and no atomics
 //!
 //! The wake flag is a [`Cell`], not an [`AtomicBool`](core::sync::atomic::AtomicBool), because
-//! the core has no A extension yet: `docs/CPU.md` keeps "A when async needs it" on the milestone
+//! the core has no A extension yet: `docs/generated/CPU.md` keeps "A when async needs it" on the milestone
 //! list, and this is the first thing that would use it. So a waker may be called by anything
 //! running on the one hart — another task, a driver, a `main` — and *only* by that. A wake from an
 //! interrupt would race the poll it interrupted. When the timer starts taking traps the flag

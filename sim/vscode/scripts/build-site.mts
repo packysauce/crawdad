@@ -1,6 +1,7 @@
 // Assemble Pages from the generated docs and the same IR app used by the editor.
 import { execFileSync } from "node:child_process";
 import { cp, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { marked } from "marked";
@@ -202,18 +203,28 @@ function guideDocument(name: string, content: string, markdown: boolean): string
   );
 }
 
-const files = (await readdir(docs))
-  .filter((name) => name.endsWith(".html") || (name.endsWith(".md") && !name.endsWith(".tmpl.md")))
-  .sort();
+// `docs/` is the prose a person writes; `docs/generated/` is what `make machine` renders. The site
+// flattens them, so a page's URL does not depend on which half it came from.
+const pages: Array<[string, string]> = [];
+for (const dir of [docs, join(docs, "generated")]) {
+  if (!existsSync(dir)) continue;
+  for (const name of await readdir(dir)) {
+    if (name.endsWith(".html") || (name.endsWith(".md") && !name.endsWith(".tmpl.md"))) {
+      pages.push([name, dir]);
+    }
+  }
+}
+const files = pages.map(([name]) => name).sort();
+const dir_of = (name: string) => pages.find(([page]) => page === name)?.[1] ?? docs;
 const links = [];
 for (const name of files) {
   if (name.endsWith(".html")) {
-    const body = await readFile(join(docs, name), "utf8");
+    const body = await readFile(join(dir_of(name), name), "utf8");
     await writeFile(join(site, name), guideDocument(name, body, false));
     links.push(name);
   } else {
     const target = name.replace(/\.md$/, ".html");
-    const source = await readFile(join(docs, name), "utf8");
+    const source = await readFile(join(dir_of(name), name), "utf8");
     const body = (await marked.parse(source)).replace(
       /href="([^"?#/]+)\.md((?:#[^"]*)?)"/g,
       (original, stem: string, anchor: string) =>

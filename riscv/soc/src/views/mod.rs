@@ -52,7 +52,7 @@ pub struct View {
 }
 
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
-pub const PROGRESS: &str = "docs/11-progress.html";
+pub const PROGRESS: &str = "docs/generated/11-progress.html";
 
 pub fn all<M: Board>() -> [View; 25] {
     [
@@ -95,7 +95,7 @@ pub fn all<M: Board>() -> [View; 25] {
             stable: true,
         },
         View {
-            path: "docs/09-machine.html",
+            path: "docs/generated/09-machine.html",
             committed: false,
             render: |_| docs::render::<M>(),
             stable: true,
@@ -131,19 +131,19 @@ pub fn all<M: Board>() -> [View; 25] {
             stable: true,
         },
         View {
-            path: "docs/12-gates.html",
+            path: "docs/generated/12-gates.html",
             committed: false,
             render: |_| gates::render::<M>(),
             stable: true,
         },
         View {
-            path: "docs/13-traps.html",
+            path: "docs/generated/13-traps.html",
             committed: false,
             render: |_| traps::render(),
             stable: true,
         },
         View {
-            path: "docs/14-zoom.html",
+            path: "docs/generated/14-zoom.html",
             committed: false,
             render: |_| zoom::render::<M>(),
             stable: true,
@@ -197,13 +197,13 @@ pub fn all<M: Board>() -> [View; 25] {
             stable: true,
         },
         View {
-            path: "docs/CPU.md",
+            path: "docs/generated/CPU.md",
             committed: false,
             render: |_| manual::render::<M>(),
             stable: true,
         },
         View {
-            path: "docs/11-progress.html",
+            path: "docs/generated/11-progress.html",
             committed: false,
             render: page::render::<M>,
             stable: false,
