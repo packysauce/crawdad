@@ -225,6 +225,78 @@ pub const fn check_parts(
             j += 1;
         }
 
+        // A port is an accessor's claim: how wide, how finely writable, and whether the primitive
+        // can serve it. The generated RAM is one write port and a combinational read, so a table
+        // that asks for more is asking for a memory this view cannot emit.
+        let mut writers = 0;
+        let mut p = 0;
+        while p < r.ports.len() {
+            let port = r.ports[p];
+            if !is_ident(port.name) {
+                return Err(Invalid::at_region(
+                    "port name is not a lowercase identifier",
+                    i,
+                ));
+            }
+            if port.width == 0
+                || port.width > space.xlen
+                || port.granularity == 0
+                || !port.width.is_multiple_of(port.granularity)
+            {
+                return Err(Invalid::at_region(
+                    "a port's width or granularity is not something the machine can move",
+                    i,
+                ));
+            }
+            if matches!(r.kind, Kind::Ram) {
+                if port.latency != 0 {
+                    return Err(Invalid::at_region(
+                        "a RAM is read combinationally; a port asks for a registered read",
+                        i,
+                    ));
+                }
+                if port.access.writes() && port.width / port.granularity != space.lanes {
+                    return Err(Invalid::at_region(
+                        "a RAM write port's granularity does not match the bus",
+                        i,
+                    ));
+                }
+            }
+            if port.access.writes() {
+                writers += 1;
+                if writers > 1 {
+                    return Err(Invalid::at_region(
+                        "two ports write one region; the generated memory has one write port",
+                        i,
+                    ));
+                }
+            }
+            if let Some(clock) = port.clock {
+                let mut c = 0;
+                let mut found = false;
+                while c < clocks.len() {
+                    if str_eq(clocks[c].name, clock) {
+                        found = true;
+                    }
+                    c += 1;
+                }
+                if !found {
+                    return Err(Invalid::at_region(
+                        "a port names a clock the machine does not have",
+                        i,
+                    ));
+                }
+            }
+            let mut q = 0;
+            while q < p {
+                if str_eq(r.ports[q].name, port.name) {
+                    return Err(Invalid::at_region("two ports share a name", i));
+                }
+                q += 1;
+            }
+            p += 1;
+        }
+
         let mut k = 0;
         while k < i {
             let other = regions[k];
@@ -291,6 +363,16 @@ pub const fn check_parts(
                     }
                 }
                 k += 1;
+            }
+        }
+        if let Source::PllOutput {
+            instance,
+            output,
+            hz,
+        } = c.source
+        {
+            if hz == 0 || !is_ident(instance) || !is_ident(output) {
+                return Err(Invalid::whole("a clock's PLL has a bad name or no rate"));
             }
         }
         if c.hz() == 0 {
@@ -409,7 +491,9 @@ const fn is_width(width: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::machine::{clock, irq, pin, register, Clock, KiB, Pocket, Register, Rights, Source};
+    use crate::machine::{
+        clock, irq, pin, port, register, Clock, KiB, Pocket, Port, Register, Rights, Source,
+    };
 
     fn region(name: &'static str) -> Region {
         crate::machine::region(name).rights(Rights::new(true, true, true))
@@ -438,6 +522,24 @@ mod tests {
     fn why(regions: &[Region], irqs: &[Irq]) -> String {
         let bad = check_parts(regions, irqs, CLOCKS, Space::of::<Pocket>(), false).unwrap_err();
         describe(bad, regions, irqs)
+    }
+
+    /// A memory's accessors are a fact the generator reads. Two writers is not a rule the view can
+    /// serve, so the table refuses it before the RTL is written.
+    #[test]
+    fn a_region_with_two_writers_is_refused() {
+        const ONE: &[Port] = &[port("cpu").write()];
+        const TWO: &[Port] = &[port("cpu").write(), port("dma").write()];
+
+        let one = [region("mem").at(0).size(0x1000).ports(ONE)];
+        check_parts(&one, &[], CLOCKS, Space::of::<Pocket>(), false).expect("one writer is a memory");
+
+        let two = [region("mem").at(0).size(0x1000).ports(TWO)];
+        let bad = check_parts(&two, &[], CLOCKS, Space::of::<Pocket>(), false).unwrap_err();
+        assert_eq!(
+            bad.what,
+            "two ports write one region; the generated memory has one write port"
+        );
     }
 
     #[test]
@@ -508,16 +610,19 @@ mod tests {
     }
 
     #[test]
-    fn region_policy_does_not_override_register_access() {
+    fn region_policy_does_not_override_register_or_port_access() {
         const REGS: &[Register] = &[register("status").access(crate::Access::Ro)];
+        const PORTS: &[Port] = &[port("cpu")];
         let regions = [region("device")
             .at(0)
             .size(0x1000)
             .kind(Kind::Mmio)
             .rights(Rights::new(false, true, false))
-            .registers(REGS)];
+            .registers(REGS)
+            .ports(PORTS)];
         assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
         assert_eq!(regions[0].registers[0].access, crate::Access::Ro);
+        assert_eq!(regions[0].ports[0].access, crate::Access::Rw);
     }
 
     #[test]
@@ -527,6 +632,9 @@ mod tests {
             .map(|r| r.rights.unwrap().as_str())
             .collect();
         assert_eq!(rights, ["rwx", "rw-", "-w-", "rw-", "-w-", "rw-", "rwx"]);
+        for region in &Pocket::REGIONS[..2] {
+            assert_eq!(region.ports, &[crate::machine::port("cpu")]);
+        }
         check::<crate::Hifive>().unwrap();
         check::<crate::Mos>().unwrap();
     }

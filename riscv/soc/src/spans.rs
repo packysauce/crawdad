@@ -279,7 +279,7 @@ pub fn mermaid(trace: &Trace) -> String {
 /// A standalone fragment for the bus lines: the wave drawn, the numbers under it.
 pub fn wave_page(trace: &Trace) -> String {
     format!(
-        "<style>\n{}{}{DOC_CSS}</style>\n<div class=\"frag\">\n{}</div>\n<p class=\"note\">{}</p>\n",
+        "<style>\n{}{}{DOC_CSS}</style>\n<div class=\"frag\">\n<div class=\"hd\">Follow the bus</div><p class=\"note\">Compare reads, writes and wait states across the recorded trace.</p>{}<p class=\"note\">{}</p></div>\n",
         soc::roles::variables(":root"),
         soc::plot::STYLE,
         soc::plot::svg(&bus_wave(trace)),
@@ -290,7 +290,7 @@ pub fn wave_page(trace: &Trace) -> String {
 /// A standalone fragment: the picture, then the summary under it.
 pub fn page(trace: &Trace) -> String {
     format!(
-        "<style>\n{}{}{DOC_CSS}</style>\n<div class=\"frag\">\n{}</div>\n<p class=\"note\">{}</p>\n",
+        "<style>\n{}{}{DOC_CSS}</style>\n<div class=\"frag\">\n<div class=\"hd\">What ran, and when?</div><p class=\"note\">Follow each lane from left to right. Compare the work with the time spent waiting.</p>{}<p class=\"note\">{}</p></div>\n",
         soc::roles::variables(":root"),
         soc::plot::STYLE,
         soc::plot::svg(&figure(trace)),

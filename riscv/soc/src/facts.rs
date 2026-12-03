@@ -71,68 +71,7 @@ impl Facts {
     }
 }
 
-/// One placement site on the FPGA and what landed there, by family.
-pub struct Site {
-    pub x: u32,
-    pub y: u32,
-    pub cells: u32,
-    /// Cells out of the Spade source (Quartus names them `sp_*`).
-    pub spade: u32,
-    pub audio: u32,
-    /// The PLL and RAM blocks.
-    pub pll: u32,
-    pub ram: u32,
-}
-
-impl Site {
-    fn empty(x: u32, y: u32) -> Site {
-        Site {
-            x,
-            y,
-            cells: 0,
-            spade: 0,
-            audio: 0,
-            pll: 0,
-            ram: 0,
-        }
-    }
-}
-
 impl Facts {
-    /// Placement sites from a Quartus export (`type,name,loc`). Pins are skipped: only
-    /// logic, PLLs and RAM blocks have a site on the fabric.
-    pub fn sites(&self, rel: &str) -> Vec<Site> {
-        let Some(text) = self.text(rel) else {
-            return Vec::new();
-        };
-        let mut sites: std::collections::BTreeMap<(u32, u32), Site> = Default::default();
-        for line in text.lines().skip(1) {
-            let mut parts = line.splitn(3, ',');
-            let (Some(kind), Some(name), Some(loc)) = (parts.next(), parts.next(), parts.next())
-            else {
-                continue;
-            };
-            if kind == "io" {
-                continue;
-            }
-            let Some((x, y)) = site_xy(loc) else {
-                continue;
-            };
-            let site = sites.entry((x, y)).or_insert_with(|| Site::empty(x, y));
-            site.cells += 1;
-            if name.starts_with("sp_") {
-                site.spade += 1;
-            } else if name.starts_with("aud") {
-                site.audio += 1;
-            } else if name.starts_with("general[") {
-                site.pll += 1;
-            } else if name.starts_with("ram_block") {
-                site.ram += 1;
-            }
-        }
-        sites.into_values().collect()
-    }
-
     /// The PLL's reference clock and the clocks it drives: frequencies and phases come from
     /// the wizard parameters (`pll`), the net names from the instance in `top`.
     pub fn clocks(&self, pll: &str, top: &str) -> Option<Clocks> {
@@ -177,16 +116,6 @@ pub struct ClockOut {
 }
 
 /// `FF_X37_Y5_N59` and friends -> (37, 5).
-fn site_xy(loc: &str) -> Option<(u32, u32)> {
-    let x_at = loc.find("_X")? + 2;
-    let x = &loc[x_at..];
-    let x_end = x.find(|c: char| !c.is_ascii_digit()).unwrap_or(x.len());
-    let y_at = loc.find("_Y")? + 2;
-    let y = &loc[y_at..];
-    let y_end = y.find(|c: char| !c.is_ascii_digit()).unwrap_or(y.len());
-    Some((x[..x_end].parse().ok()?, y[..y_end].parse().ok()?))
-}
-
 /// The `value` of `<generic name="key" value="...">` in a wizard-generated file.
 fn xml_value(text: &str, key: &str) -> Option<String> {
     let at = text.find(&format!("name=\"{key}\""))?;

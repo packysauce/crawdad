@@ -143,6 +143,9 @@ fn clock_row(c: &Clock) -> ClockRow {
     let source = match c.source {
         Source::Pin { pin, .. } => pin.to_string(),
         Source::Pll { from, mult, div } => format!("{} ×{mult} ÷{div}", from.name),
+        Source::PllOutput {
+            instance, output, ..
+        } => format!("{instance}::{output}"),
     };
     ClockRow {
         name: c.name,

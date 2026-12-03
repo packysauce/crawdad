@@ -122,6 +122,7 @@ pub fn render<M: Board>() -> String {
     out.push('\n');
     let _ = writeln!(out, "<div id=\"gt\" class=\"frag\">");
     let _ = writeln!(out, "  <div class=\"hd\">what each gate proves, and what it cannot</div>");
+    let _ = writeln!(out, "  <p class=\"note\">Choose a claim, then read across to what the test checks and what it cannot see. No single gate proves the whole machine.</p>");
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:10px\">");
     let _ = writeln!(
         out,
@@ -186,8 +187,9 @@ pub fn render<M: Board>() -> String {
         ),
         (
             "area and timing",
-            "507 ALMs and 5.85 ns were measured by Quartus on one machine, on one day. CI cannot \
-             run Quartus, so those numbers are always a measurement rather than a promise.",
+            "Quartus measures area and timing on one machine, on one day, and CI cannot run it. \
+             The numbers are a report, not a promise — and this tree has not measured the machine \
+             yet.",
         ),
     ] {
         let _ = writeln!(

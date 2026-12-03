@@ -3,9 +3,9 @@
 // 8 KiB of block RAM as the bus sees it: 2048 words with byte enables,
 // preloaded with the program: riscv/build/kernel.bin, built from os/kernel by rustc.
 //
-// Four byte-wide memories rather than one word-wide one, because a byte store must not
-// read-modify-write: each lane has its own write enable straight from the strobe. The read
-// is registered, so the device answers one cycle after it is asked.
+// 4 byte-wide memories, not one word-wide one, because a byte store
+// must not read-modify-write: each byte lane has its own write enable straight from the
+// strobe. The read is combinational, so the answer lands in the same cycle as the request.
 
 use std::mem::clocked_memory_init;
 use std::mem::read_memory;

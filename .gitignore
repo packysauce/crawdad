@@ -14,9 +14,15 @@ board/sim/build/
 board/sim/pocketsim
 board/sim/frame.png
 os/target/
+os/tracing-host/target/
 board/pocket/src/fpga/spade/
+docs/09-machine.html
 docs/11-progress.html
+docs/12-gates.html
+docs/13-traps.html
+docs/14-zoom.html
 docs/15-timeline.html
+docs/CPU.md
 riscv/build/vsim/
 sim/ui/target/
 sim/ui/shots/*.png
@@ -26,6 +32,7 @@ sim/vscode/out/
 sim/vscode/preview*.html
 riscv/isa/target/
 sim/dap/target/
+sim/web/target/
 sim/napi/target/
 
 # The carrier's files are generated from the machine by `soc board`, like the bitstream they

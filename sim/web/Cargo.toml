@@ -1,0 +1,12 @@
+[package]
+name = "crawdad-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license-file = "../../LICENSE"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+crawdad-dap = { path = "../dap" }

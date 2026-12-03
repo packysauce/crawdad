@@ -95,7 +95,7 @@ pub const fn space<M: Machine>() -> u64 {
 /// — and two domains are two types even if their rates ever coincide. The same move as
 /// `Riscv<WORD, ADDR>`: identity is the type, and the numbers are what you print.
 pub mod domains {
-    use super::{clock, pin, Clock};
+    use super::{clock, pin, pll_output, Clock};
 
     pub mod crawdad {
         use super::*;
@@ -109,11 +109,10 @@ pub mod domains {
                 .doc("The CPU, the bus and every device on it run here.");
         }
         impl Pixel {
-            pub const CLOCK: Clock<'static> = // Its own pin, not a division of `clk_74a`: the video entity is clocked by the carrier's
-            // video bus, and 74.25/12.288 is 6.04 — no integer ratio could produce it. Declaring
-            // it as a second `Pin` used to be indistinguishable from a mistake; now the checker
-            // reads the rates.
-            clock("pixel", pin("clk_video", 12_288_000)).doc(
+            pub const CLOCK: Clock<'static> = // The carrier's PLL, not a pin: `mf_pllbase` takes `clk_74a` and generates
+            // `clk_core_12288`. 74.25/12.288 is 6.04, so no integer ratio could say it, and a
+            // pin that is not a port is a fact Quartus can never constrain.
+            clock("pixel", pll_output("mf_pllbase", "clk_core_12288", 12_288_000)).doc(
                 "The video generator only. It talks to the CPU through the framebuffer.",
             );
         }
@@ -412,6 +411,13 @@ pub enum Source<'a> {
         mult: u32,
         div: u32,
     },
+    /// A clock a PLL in the carrier's top generates. The rate is declared, because the ratio is
+    /// the wizard's and may be fractional; the honest thing the table can name is the output.
+    PllOutput {
+        instance: &'static str,
+        output: &'static str,
+        hz: u32,
+    },
 }
 
 pub const fn clock<'a>(name: &'static str, source: Source<'a>) -> Clock<'a> {
@@ -427,12 +433,26 @@ pub const fn pin(pin: &'static str, hz: u32) -> Source<'static> {
     Source::Pin { pin, hz }
 }
 
+/// A PLL in the carrier's top, and the output that becomes a clock.
+pub const fn pll_output(
+    instance: &'static str,
+    output: &'static str,
+    hz: u32,
+) -> Source<'static> {
+    Source::PllOutput {
+        instance,
+        output,
+        hz,
+    }
+}
+
 impl Clock<'_> {
     /// The rate, derived all the way back to a pin.
     pub const fn hz(&self) -> u32 {
         match self.source {
             Source::Pin { hz, .. } => hz,
             Source::Pll { from, mult, div } => from.hz() * mult / div,
+            Source::PllOutput { hz, .. } => hz,
         }
     }
 
@@ -459,6 +479,8 @@ pub struct Region {
     pub rights: Option<Rights>,
     pub doc: &'static str,
     pub registers: &'static [Register],
+    /// The accessors of this region: who touches it, how wide, and what the memory has to be.
+    pub ports: &'static [Port],
     /// The Spade entity that serves this region on the bus, as a module path
     /// (`console::console`). `None` means the table declares the region but nothing
     /// answers for it yet.
@@ -477,6 +499,7 @@ impl Region {
         rights: None,
         doc: "",
         registers: &[],
+        ports: &[],
         device: None,
         clock: None,
     };
@@ -516,6 +539,12 @@ impl Region {
     /// Name the Spade entity that answers for this region.
     pub const fn device(mut self, device: &'static str) -> Self {
         self.device = Some(device);
+        self
+    }
+
+    /// Declare who touches this region, and how.
+    pub const fn ports(mut self, ports: &'static [Port]) -> Self {
+        self.ports = ports;
         self
     }
 
@@ -677,11 +706,9 @@ impl Kind {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Access {
     Rw,
-    // Every register in the table is `rw` today; these exist so the next device can say
-    // what it is instead of leaving a comment.
-    #[allow(dead_code)]
+    /// Read-only. Every register in the table is `rw` today, so the variants earn their keep on
+    /// the ports, where a one-way accessor is the common case.
     Ro,
-    #[allow(dead_code)]
     Wo,
 }
 
@@ -692,6 +719,75 @@ impl Access {
             Access::Ro => "ro",
             Access::Wo => "wo",
         }
+    }
+
+    /// Whether this accessor changes the memory. A write port is what the generated RAM must have
+    /// exactly one of; a read port is a second consumer the primitive may not be able to serve.
+    pub const fn writes(self) -> bool {
+        matches!(self, Access::Rw | Access::Wo)
+    }
+}
+
+/// One accessor of a region: who touches it, how wide, and what the memory has to be.
+///
+/// The width and granularity are why the program memory is four byte-lane memories: a 32-bit port
+/// with byte granularity cannot be a single word-wide RAM, because a byte store would become a
+/// read-modify-write. The latency says whether the view may read combinationally.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Port {
+    pub name: &'static str,
+    /// The clock it is synchronous to. `None` is the machine's first clock.
+    pub clock: Option<&'static str>,
+    pub access: Access,
+    /// Bits per transfer.
+    pub width: u32,
+    /// Bits writable at once: 8 of a 32-bit word is why the RAM has four lanes.
+    pub granularity: u32,
+    /// Cycles from request to data. 0 is a combinational read.
+    pub latency: u32,
+}
+
+/// A read-write, word-wide, byte-granular, combinational port, which is the bus.
+pub const fn port(name: &'static str) -> Port {
+    Port {
+        name,
+        clock: None,
+        access: Access::Rw,
+        width: 32,
+        granularity: 8,
+        latency: 0,
+    }
+}
+
+impl Port {
+    pub const fn read(mut self) -> Self {
+        self.access = Access::Ro;
+        self
+    }
+
+    pub const fn write(mut self) -> Self {
+        self.access = Access::Wo;
+        self
+    }
+
+    pub const fn clock(mut self, clock: &'static str) -> Self {
+        self.clock = Some(clock);
+        self
+    }
+
+    pub const fn width(mut self, width: u32) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub const fn granularity(mut self, granularity: u32) -> Self {
+        self.granularity = granularity;
+        self
+    }
+
+    pub const fn latency(mut self, latency: u32) -> Self {
+        self.latency = latency;
+        self
     }
 }
 
@@ -725,6 +821,11 @@ pub struct Mailbox;
 #[device(kind = Ram)]
 pub struct Memory;
 
+/// The bus is the only accessor of the program and text windows today: word-wide, byte-granular,
+/// combinational. The lanes the RAM generator emits are read from this, not from a comment.
+const BUS_PORT: Port = port("cpu").width(32).granularity(8).latency(0);
+const BUS_PORTS: &[Port] = &[BUS_PORT];
+
 /// The text layer: the top 320x120 of the 320x240 picture, one bit per pixel, 40 bytes a row.
 ///
 /// Text, not a picture: 40 columns of 15 8x8 cells is 4,800 bytes, which fits the block RAM this
@@ -747,11 +848,12 @@ impl Pocket {
             t,
             Rights::new(true, true, true),
             Some("bram::bram"),
-        );
+        ).ports = BUS_PORTS;
         // TODO(#38): the video entity reads this window instead of drawing its gradient. It scans
         // in the pixel clock domain while the CPU writes in the core domain, and
         // `riscv/verify/run.sh` asserts the pattern cycle for cycle, so it is its own slice.
-        Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t, Rights::new(true, true, false));
+        Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t, Rights::new(true, true, false))
+            .ports = BUS_PORTS;
         Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t, Rights::new(false, true, false));
         Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
         Exit::init::<cap::At<0x8000_1000, { 4 * KiB }>>(t, Rights::new(false, true, false));
@@ -1171,6 +1273,69 @@ mod tests {
             Hifive::ISA.expect("RV64GC").claim(),
             "rv64imafdc + zicsr + zifencei"
         );
+    }
+
+    /// A port is a token on an `input` line: `input wire clk_74a,`, however the columns are padded.
+    fn declares_port(top: &str, pin: &str) -> bool {
+        top.lines().any(|line| {
+            let decl = line.trim_start();
+            decl.starts_with("input")
+                && decl
+                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .any(|token| token == pin)
+        })
+    }
+
+    /// A clock has to name something the carrier has. A pin that is not a port is a fact nothing
+    /// can constrain, and a PLL output that is not in the top is a promise the fitter cannot keep.
+    /// The period the vendor SDC states is then checked against the rate the table declares, so a
+    /// toolchain file is a second copy only until the build disagrees with it.
+    #[test]
+    fn every_clock_names_a_net_the_carrier_has() {
+        use std::path::Path;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let top = std::fs::read_to_string(root.join("board/pocket/src/fpga/core/core_top.v"))
+            .expect("the carrier's top");
+        let sdc = std::fs::read_to_string(
+            root.join("board/pocket/src/fpga/apf/apf_constraints.sdc"),
+        )
+        .expect("the carrier's constraints");
+        for clock in Pocket::CLOCKS {
+            match clock.source {
+                Source::Pin { pin, hz } => {
+                    assert!(
+                        declares_port(&top, pin),
+                        "{} names `{pin}`, which is not a port of core_top",
+                        clock.name
+                    );
+                    let line = sdc
+                        .lines()
+                        .find(|line| line.contains(&format!("[get_ports {pin}]")))
+                        .unwrap_or_else(|| {
+                            panic!("{}: the SDC has no create_clock for {pin}", clock.name)
+                        });
+                    let period: f64 = line
+                        .split("-period ")
+                        .nth(1)
+                        .and_then(|rest| rest.split_whitespace().next())
+                        .and_then(|period| period.parse().ok())
+                        .unwrap_or_else(|| panic!("{}: no period for {pin}", clock.name));
+                    let table = 1e9 / hz as f64;
+                    assert!(
+                        (period - table).abs() < 0.001,
+                        "{}: the SDC says {period} ns, the table says {table:.6}",
+                        clock.name
+                    );
+                }
+                Source::Pll { .. } => {}
+                Source::PllOutput {
+                    instance, output, ..
+                } => {
+                    assert!(top.contains(instance), "{} names `{instance}`", clock.name);
+                    assert!(top.contains(output), "{} names `{output}`", clock.name);
+                }
+            }
+        }
     }
 }
 

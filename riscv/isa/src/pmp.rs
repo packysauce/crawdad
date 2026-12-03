@@ -1,0 +1,534 @@
+//! Reference for the base RISC-V PMP address matcher.
+//!
+//! The entries passed here are effective CSR values after implementation-specific WARL
+//! behavior. This module models matching and lock write protection; it does not model CSR
+//! discovery, WARL coercion, reset values, paging, PMAs, or Smepmp.
+
+/// The supported privilege mode of one physical memory operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Privilege {
+    User,
+    Supervisor,
+    Machine,
+}
+
+/// The access type checked against PMP R/W/X permissions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Read,
+    Write,
+    Execute,
+}
+
+/// One effective PMP configuration/address pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Effective `pmpcfg` byte.
+    pub cfg: u8,
+    /// Effective `pmpaddr` value, in four-byte units.
+    pub addr: u64,
+}
+
+impl Entry {
+    /// An OFF entry with a zero address.
+    pub const OFF: Entry = Entry { cfg: 0, addr: 0 };
+}
+
+/// Implementation-dependent PMP parameters relevant to address matching.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parameters {
+    /// Number of implemented physical address bits.
+    pub physical_address_bits: u8,
+    /// PMP grain exponent `G`; the minimum granularity is `2^(G+2)` bytes.
+    pub grain: u8,
+}
+
+/// Whether one memory operation passes the PMP check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    Deny(Denial),
+    /// The input contains reserved R/W rights, whose behavior is not specified here.
+    Unspecified(Unspecified),
+}
+
+/// Why an access fails.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Denial {
+    NoMatch,
+    PartialMatch,
+    Permission,
+}
+
+/// Behavior intentionally left implementation-dependent or reserved by the specification.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unspecified {
+    ReservedReadWrite,
+}
+
+/// A malformed request or an impossible effective CSR snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Invalid {
+    PhysicalAddressWidth,
+    Grain,
+    EntryCount(usize),
+    AddressOutOfRange(usize),
+    AddressMask(usize),
+    Na4Unavailable(usize),
+    AccessRange,
+    EntryIndex(usize),
+}
+
+/// Check one complete physical memory operation.
+///
+/// `entries` is ordered by PMP index and must contain exactly 0, 16, or 64 entries.
+/// `address` and `size` describe a nonempty half-open byte range.
+pub fn check(
+    parameters: Parameters,
+    entries: &[Entry],
+    privilege: Privilege,
+    access: Access,
+    address: u64,
+    size: u64,
+) -> Result<Decision, Invalid> {
+    validate(parameters, entries)?;
+
+    let limit = 1u128 << parameters.physical_address_bits;
+    let start = u128::from(address);
+    let end = start + u128::from(size);
+    if size == 0 || end > limit {
+        return Err(Invalid::AccessRange);
+    }
+
+    for (index, entry) in entries.iter().enumerate() {
+        let Some((region_start, region_end)) = region(parameters, entries, index, *entry) else {
+            continue;
+        };
+        if start >= region_end || region_start >= end {
+            continue;
+        }
+
+        if start < region_start || end > region_end {
+            return Ok(Decision::Deny(Denial::PartialMatch));
+        }
+
+        let locked = entry.cfg & 0x80 != 0;
+        if privilege == Privilege::Machine && !locked {
+            return Ok(Decision::Allow);
+        }
+
+        let read = entry.cfg & 0x01 != 0;
+        let write = entry.cfg & 0x02 != 0;
+        if !read && write {
+            return Ok(Decision::Unspecified(Unspecified::ReservedReadWrite));
+        }
+
+        let permitted = match access {
+            Access::Read => read,
+            Access::Write => write,
+            Access::Execute => entry.cfg & 0x04 != 0,
+        };
+        return Ok(if permitted {
+            Decision::Allow
+        } else {
+            Decision::Deny(Denial::Permission)
+        });
+    }
+
+    if entries.is_empty() || privilege == Privilege::Machine {
+        Ok(Decision::Allow)
+    } else {
+        Ok(Decision::Deny(Denial::NoMatch))
+    }
+}
+
+/// Apply only the base PMP lock rule to a `pmpcfg` write.
+///
+/// WARL conversion is intentionally not modeled; callers provide the value they want to write.
+pub fn write_config(entries: &mut [Entry], index: usize, value: u8) -> Result<(), Invalid> {
+    validate_count(entries.len())?;
+    let entry = entries.get_mut(index).ok_or(Invalid::EntryIndex(index))?;
+    if entry.cfg & 0x80 == 0 {
+        entry.cfg = value;
+    }
+    Ok(())
+}
+
+/// Apply only the base PMP lock rule to a `pmpaddr` write.
+///
+/// A locked entry protects its own address. A locked TOR entry also protects the preceding
+/// address register. WARL conversion is intentionally not modeled.
+pub fn write_address(entries: &mut [Entry], index: usize, value: u64) -> Result<(), Invalid> {
+    validate_count(entries.len())?;
+    let entry = entries.get(index).ok_or(Invalid::EntryIndex(index))?;
+    let locked_by_self = entry.cfg & 0x80 != 0;
+    let locked_by_next_tor = entries
+        .get(index + 1)
+        .is_some_and(|next| next.cfg & 0x80 != 0 && (next.cfg >> 3) & 0x03 == 1);
+    if !locked_by_self && !locked_by_next_tor {
+        entries[index].addr = value;
+    }
+    Ok(())
+}
+
+fn validate(parameters: Parameters, entries: &[Entry]) -> Result<(), Invalid> {
+    validate_count(entries.len())?;
+    if !(2..=56).contains(&parameters.physical_address_bits) {
+        return Err(Invalid::PhysicalAddressWidth);
+    }
+    if parameters.grain > parameters.physical_address_bits - 2 {
+        return Err(Invalid::Grain);
+    }
+
+    let address_register_bits = parameters.physical_address_bits - 2;
+    let address_mask = (1u128 << address_register_bits) - 1;
+    for (index, entry) in entries.iter().enumerate() {
+        if u128::from(entry.addr) > address_mask {
+            return Err(Invalid::AddressOutOfRange(index));
+        }
+
+        let mode = (entry.cfg >> 3) & 0x03;
+        if mode == 2 && parameters.grain != 0 {
+            return Err(Invalid::Na4Unavailable(index));
+        }
+        let low_mask = match mode {
+            0 | 1 if parameters.grain > 0 => (1u128 << parameters.grain) - 1,
+            3 if parameters.grain >= 2 => (1u128 << (parameters.grain - 1)) - 1,
+            _ => 0,
+        };
+        let expected_low = if mode == 3 { low_mask } else { 0 };
+        if u128::from(entry.addr) & low_mask != expected_low {
+            return Err(Invalid::AddressMask(index));
+        }
+    }
+    Ok(())
+}
+
+fn validate_count(count: usize) -> Result<(), Invalid> {
+    if matches!(count, 0 | 16 | 64) {
+        Ok(())
+    } else {
+        Err(Invalid::EntryCount(count))
+    }
+}
+
+fn region(
+    parameters: Parameters,
+    entries: &[Entry],
+    index: usize,
+    entry: Entry,
+) -> Option<(u128, u128)> {
+    let limit = 1u128 << parameters.physical_address_bits;
+    match (entry.cfg >> 3) & 0x03 {
+        0 => None,
+        1 => {
+            let bottom = if index == 0 {
+                0
+            } else {
+                tor_boundary(entries[index - 1].addr, parameters.grain)
+            };
+            let top = tor_boundary(entry.addr, parameters.grain);
+            (bottom < top).then_some((bottom, top.min(limit)))
+        }
+        2 => {
+            let bottom = u128::from(entry.addr) << 2;
+            Some((bottom, (bottom + 4).min(limit)))
+        }
+        3 => {
+            let ones = entry.addr.trailing_ones();
+            let size = 1u128 << (ones + 3);
+            let base_mask = !((1u128 << ones) - 1);
+            let bottom = (u128::from(entry.addr) & base_mask) << 2;
+            (bottom < limit).then_some((bottom, (bottom + size).min(limit)))
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn tor_boundary(address: u64, grain: u8) -> u128 {
+    let mask = if grain == 0 { 0 } else { (1u128 << grain) - 1 };
+    (u128::from(address) & !mask) << 2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIXTURES: &str = include_str!("../../verify/pmp_cases.txt");
+
+    #[derive(Debug)]
+    struct Case<'a> {
+        id: &'a str,
+        operation: &'a str,
+        parameters: Parameters,
+        privilege: Privilege,
+        access: Access,
+        address: u64,
+        size: u64,
+        count: usize,
+        index: usize,
+        value: u64,
+        expected: &'a str,
+        entries: [Entry; 64],
+        set: [bool; 64],
+    }
+
+    #[test]
+    fn shared_fixtures_match_reference() {
+        let mut current: Option<Case<'_>> = None;
+        let mut cases = 0;
+
+        for (line_number, line) in FIXTURES.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let fields: Vec<&str> = line.split_whitespace().collect();
+            match fields.first().copied() {
+                Some("case") => {
+                    if let Some(case) = current.take() {
+                        run_case(case);
+                        cases += 1;
+                    }
+                    assert_eq!(fields.len(), 13, "fixture line {}", line_number + 1);
+                    let count: usize = parse_dec(fields[9], line_number);
+                    assert!(
+                        matches!(count, 0 | 16 | 64),
+                        "{}: invalid entry count {count}",
+                        fields[1]
+                    );
+                    current = Some(Case {
+                        id: fields[1],
+                        operation: fields[2],
+                        parameters: Parameters {
+                            physical_address_bits: parse_dec(fields[3], line_number),
+                            grain: parse_dec(fields[4], line_number),
+                        },
+                        privilege: parse_privilege(fields[5], line_number),
+                        access: parse_access(fields[6], line_number),
+                        address: parse_hex(fields[7], line_number),
+                        size: parse_dec(fields[8], line_number),
+                        count,
+                        index: parse_dec(fields[10], line_number),
+                        value: parse_hex(fields[11], line_number),
+                        expected: fields[12],
+                        entries: [Entry::OFF; 64],
+                        set: [false; 64],
+                    });
+                }
+                Some("entry") => {
+                    assert_eq!(fields.len(), 5, "fixture line {}", line_number + 1);
+                    let case = current
+                        .as_mut()
+                        .unwrap_or_else(|| panic!("entry before case at line {}", line_number + 1));
+                    assert_eq!(fields[1], case.id, "fixture line {}", line_number + 1);
+                    let index: usize = parse_dec(fields[2], line_number);
+                    assert!(
+                        index < case.count,
+                        "{}: entry index {index} out of range",
+                        case.id
+                    );
+                    assert!(!case.set[index], "{}: duplicate entry {index}", case.id);
+                    case.set[index] = true;
+                    case.entries[index] = Entry {
+                        cfg: parse_byte(fields[3], line_number),
+                        addr: parse_hex(fields[4], line_number),
+                    };
+                }
+                _ => panic!("unknown fixture record at line {}", line_number + 1),
+            }
+        }
+        if let Some(case) = current {
+            run_case(case);
+            cases += 1;
+        }
+        assert!(cases > 0, "PMP fixture file contains no cases");
+    }
+
+    fn run_case(mut case: Case<'_>) {
+        let entries = &mut case.entries[..case.count];
+        match case.operation {
+            "access" => {
+                let got = check(
+                    case.parameters,
+                    entries,
+                    case.privilege,
+                    case.access,
+                    case.address,
+                    case.size,
+                )
+                .unwrap_or_else(|error| panic!("{}: invalid fixture: {error:?}", case.id));
+                let matches = match (got, case.expected) {
+                    (Decision::Allow, "allow")
+                    | (Decision::Deny(Denial::NoMatch), "deny_no_match")
+                    | (Decision::Deny(Denial::PartialMatch), "deny_partial")
+                    | (Decision::Deny(Denial::Permission), "deny_rights")
+                    | (Decision::Unspecified(Unspecified::ReservedReadWrite), "unknown_reserved") => {
+                        true
+                    }
+                    _ => false,
+                };
+                assert!(
+                    matches,
+                    "{}: got {got:?}, expected {}",
+                    case.id, case.expected
+                );
+            }
+            "cfg" => {
+                let value = u8::try_from(case.value)
+                    .unwrap_or_else(|_| panic!("{}: config value does not fit in a byte", case.id));
+                write_config(entries, case.index, value)
+                    .unwrap_or_else(|error| panic!("{}: invalid fixture: {error:?}", case.id));
+                let expected = parse_expected_hex(case.expected, case.id);
+                let expected = u8::try_from(expected).unwrap_or_else(|_| {
+                    panic!("{}: expected config does not fit in a byte", case.id)
+                });
+                assert_eq!(
+                    entries[case.index].cfg, expected,
+                    "{}: configuration write",
+                    case.id
+                );
+            }
+            "addr" => {
+                write_address(entries, case.index, case.value)
+                    .unwrap_or_else(|error| panic!("{}: invalid fixture: {error:?}", case.id));
+                let expected = parse_expected_hex(case.expected, case.id);
+                assert_eq!(
+                    entries[case.index].addr, expected,
+                    "{}: address write",
+                    case.id
+                );
+            }
+            other => panic!("{}: unknown operation {other:?}", case.id),
+        }
+    }
+
+    fn parse_dec<T: core::str::FromStr>(field: &str, line: usize) -> T {
+        field
+            .parse()
+            .unwrap_or_else(|_| panic!("invalid decimal {field:?} at line {}", line + 1))
+    }
+
+    fn parse_hex(field: &str, line: usize) -> u64 {
+        u64::from_str_radix(field.trim_start_matches("0x"), 16)
+            .unwrap_or_else(|_| panic!("invalid hex {field:?} at line {}", line + 1))
+    }
+
+    fn parse_byte(field: &str, line: usize) -> u8 {
+        u8::try_from(parse_hex(field, line))
+            .unwrap_or_else(|_| panic!("byte value out of range {field:?} at line {}", line + 1))
+    }
+
+    fn parse_expected_hex(field: &str, id: &str) -> u64 {
+        u64::from_str_radix(field.trim_start_matches("0x"), 16)
+            .unwrap_or_else(|_| panic!("{id}: invalid expected hex {field:?}"))
+    }
+
+    fn parse_privilege(field: &str, line: usize) -> Privilege {
+        match field {
+            "U" => Privilege::User,
+            "S" => Privilege::Supervisor,
+            "M" => Privilege::Machine,
+            _ => panic!("invalid privilege {field:?} at line {}", line + 1),
+        }
+    }
+
+    fn parse_access(field: &str, line: usize) -> Access {
+        match field {
+            "R" => Access::Read,
+            "W" => Access::Write,
+            "X" => Access::Execute,
+            _ => panic!("invalid access {field:?} at line {}", line + 1),
+        }
+    }
+
+    #[test]
+    fn rejects_nonselectable_na4_and_malformed_spans() {
+        let parameters = Parameters {
+            physical_address_bits: 34,
+            grain: 1,
+        };
+        let mut entries = [Entry::OFF; 16];
+        entries[0] = Entry {
+            cfg: 0x10,
+            addr: 0x40,
+        };
+        assert_eq!(
+            check(
+                parameters,
+                &entries,
+                Privilege::User,
+                Access::Read,
+                0x100,
+                1
+            ),
+            Err(Invalid::Na4Unavailable(0))
+        );
+
+        entries[0] = Entry {
+            cfg: 0x19,
+            addr: 0x40,
+        };
+        assert_eq!(
+            check(
+                Parameters {
+                    grain: 2,
+                    ..parameters
+                },
+                &entries,
+                Privilege::User,
+                Access::Read,
+                0x100,
+                1
+            ),
+            Err(Invalid::AddressMask(0))
+        );
+        assert_eq!(
+            check(
+                Parameters {
+                    grain: 0,
+                    ..parameters
+                },
+                &entries,
+                Privilege::User,
+                Access::Read,
+                0x3_ffff_ffff,
+                2
+            ),
+            Err(Invalid::AccessRange)
+        );
+    }
+
+    #[test]
+    fn rejects_entry_counts_outside_the_architectural_choices() {
+        let entries = [Entry::OFF; 1];
+        assert_eq!(
+            check(
+                Parameters {
+                    physical_address_bits: 34,
+                    grain: 0,
+                },
+                &entries,
+                Privilege::Machine,
+                Access::Read,
+                0,
+                1
+            ),
+            Err(Invalid::EntryCount(1))
+        );
+        assert_eq!(
+            check(
+                Parameters {
+                    physical_address_bits: 57,
+                    grain: 0,
+                },
+                &[],
+                Privilege::Machine,
+                Access::Read,
+                0,
+                1
+            ),
+            Err(Invalid::PhysicalAddressWidth)
+        );
+    }
+}

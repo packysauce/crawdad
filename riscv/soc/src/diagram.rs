@@ -221,6 +221,9 @@ pub fn clocks<M: Board>() -> String {
                 format!("clk_{}", slug(from.name)),
                 format!("×{mult} ÷{div}"),
             ),
+            soc::Source::PllOutput {
+                instance, output, ..
+            } => (format!("pll_{}", slug(instance)), output.to_string()),
         };
         let _ = writeln!(out, "  {parent} -->|\"{how}\"| clk_{}", slug(clock.name));
     }

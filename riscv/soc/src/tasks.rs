@@ -17,7 +17,7 @@ use std::process::{Command, ExitCode};
 /// the things that build or run what was generated.
 pub const TASKS: &[(&str, &str)] = &[
     ("machine", "write the views, the kernel constants and the docs"),
-    ("check", "fail if a stable view is stale"),
+    ("check", "fail if a committed view is stale"),
     ("report", "write only the progress page (it counts files on disk)"),
     ("json", "print the report as JSON"),
     ("board", "the carrier's APF files, rendered from the machine (--check)"),
@@ -29,7 +29,6 @@ pub const TASKS: &[(&str, &str)] = &[
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
-    ("floor", "where the fitter put the logic: the device grid, site by site"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
     ("bitstream", "Quartus in a container -> .sof -> .rbf"),
@@ -73,7 +72,6 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         "targets" => crate::targets::run(root, args),
         "spans" => spans(args, root),
         "figures" => figures(args),
-        "floor" => floor(args, root),
         "quartus-image" => quartus_image(),
         "build" => script("board/build.sh", root),
         "bitstream" => script("board/quartus.sh", root),
@@ -548,49 +546,3 @@ fn one_instruction(root: &Path) -> ExitCode {
     }
 }
 
-/// `soc floor [placement.csv] [out.html] [--ui]` — the device, as the fitter filled it.
-fn floor(args: &[String], root: &Path) -> ExitCode {
-    let positional: Vec<&String> = args.iter().filter(|arg| !arg.starts_with("--")).collect();
-    let path = positional
-        .first()
-        .map(|path| (*path).clone())
-        .unwrap_or_else(|| "docs/placement.csv".to_string());
-    let text = match std::fs::read_to_string(root.join(&path)) {
-        Ok(text) => text,
-        Err(e) => {
-            eprintln!("floor: {path}: {e}");
-            return ExitCode::FAILURE;
-        }
-    };
-    let placement = crate::floor::parse(&text);
-    let figure = crate::floor::figure(&placement);
-    if args.iter().any(|arg| arg == "--json") {
-        println!("{}", json(&[figure]));
-        return ExitCode::SUCCESS;
-    }
-    if args.iter().any(|arg| arg == "--ui") {
-        println!("{}", soc::plot::native(&figure));
-        return ExitCode::SUCCESS;
-    }
-    match positional.get(1) {
-        None => {
-            match soc::plot::mermaid(&figure) {
-                Some(text) => println!("```mermaid\n{text}```"),
-                None => println!("{}", soc::plot::native(&figure)),
-            }
-            ExitCode::SUCCESS
-        }
-        Some(out) => {
-            let out = root.join(out);
-            if let Some(dir) = out.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            if let Err(e) = std::fs::write(&out, crate::floor::page(&placement)) {
-                eprintln!("floor: {}: {e}", out.display());
-                return ExitCode::FAILURE;
-            }
-            eprintln!("wrote {}", out.display());
-            ExitCode::SUCCESS
-        }
-    }
-}

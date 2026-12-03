@@ -85,6 +85,7 @@ pub struct Machine {
     pub windows: Windows,
     /// The block RAM, as bytes so a `sb` and a `sw` land in the same memory.
     ram: [u8; WORDS * 4],
+    image: Option<Vec<u8>>,
     pub cycles: u64,
     /// Console output, in order. The window shows the tail.
     pub out: Vec<u8>,
@@ -108,14 +109,23 @@ impl Machine {
     /// `os/kernel` — so the debugger debugs what the hardware runs. Before this, the engine ran the
     /// built-in `PROGRAM` and the two could differ without anything saying so.
     pub fn new() -> Machine {
+        let mut machine = Machine::with_image(&image::bytes(4));
+        machine.image = None;
+        machine
+    }
+
+    /// Start with an explicit ROM image, padded to the machine's RAM size.
+    pub fn with_image(image: &[u8]) -> Machine {
         let windows = Windows::of::<Built>()
             .unwrap_or_else(|missing| panic!("the machine table declares no {missing}"));
         let mut ram = [0u8; WORDS * 4];
-        ram.copy_from_slice(&image::bytes(4));
+        let len = image.len().min(ram.len());
+        ram[..len].copy_from_slice(&image[..len]);
         Machine {
             cpu: Cpu::new(),
             windows,
             ram,
+            image: Some(image.to_vec()),
             cycles: 0,
             out: Vec::new(),
             halted: None,
@@ -128,7 +138,10 @@ impl Machine {
 
     /// Back to reset, keeping nothing but the ROM.
     pub fn reset(&mut self) {
-        *self = Machine::new();
+        *self = match &self.image {
+            Some(image) => Machine::with_image(image),
+            None => Machine::new(),
+        };
     }
 
     pub fn done(&self) -> bool {
@@ -535,6 +548,17 @@ mod tests {
         assert_eq!(machine.cpu.regs, [0; 32]);
         assert_eq!(machine.console(), "");
         assert_eq!(machine.halted, None);
+    }
+
+    #[test]
+    fn explicit_image_is_loaded_and_padded() {
+        let mut machine = Machine::with_image(&[0x13, 0, 0, 0]);
+        assert_eq!(machine.peek(0), 0x13);
+        assert_eq!(machine.peek(4), 0);
+        machine.step().unwrap();
+        machine.reset();
+        assert_eq!(machine.cpu.pc.get(), 0);
+        assert_eq!(machine.peek(0), 0x13);
     }
 
     #[test]

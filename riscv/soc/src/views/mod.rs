@@ -2,8 +2,8 @@
 //!
 //! A view is generic over the machine type, so adding a machine does not touch them. Adding a
 //! view is one entry in [`all`]. Views marked `stable` are byte-for-byte reproducible from the
-//! table alone, which is what `machine --check` compares; the progress page counts files and
-//! the file tree, so it is regenerated rather than verified.
+//! table alone; `committed` says whether a copy lives in git, and that is what `machine --check`
+//! compares. The docs are a published site now: they are stable, not committed.
 
 use soc::{Board, Machine, Shape};
 
@@ -44,102 +44,127 @@ pub struct View {
     pub render: fn(&Facts) -> String,
     /// Reproducible from the table alone, so drift is a bug.
     pub stable: bool,
+    /// Checked into git, so `check` has something to compare. A published page is regenerated
+    /// by the site build and never verified against a copy that is not there.
+    pub committed: bool,
 }
+
+/// The one page that counts files on disk, so `report` can write it without touching the rest.
+pub const PROGRESS: &str = "docs/11-progress.html";
 
 pub fn all<M: Board>() -> [View; 19] {
     [
         View {
             path: "riscv/src/soc/main.spade",
+            committed: true,
             render: |_| spade::render::<M>(),
             stable: true,
         },
         View {
             path: "riscv/src/soc/bram.spade",
+            committed: true,
             render: |_| ram::bram::<M>(),
             stable: true,
         },
         View {
             path: "riscv/src/soc/framebuffer.spade",
+            committed: true,
             render: |_| ram::framebuffer::<M>(),
             stable: true,
         },
         View {
             path: "riscv/soc/src/consts.rs",
+            committed: true,
             render: |_| kernel::render::<M>(),
             stable: true,
         },
         View {
             path: "docs/09-machine.html",
+            committed: false,
             render: |_| docs::render::<M>(),
             stable: true,
         },
         View {
             path: "riscv/bench/core_io.vh",
+            committed: true,
             render: |_| bench::core_io(),
             stable: true,
         },
         View {
             path: "riscv/bench/core_vectors.vh",
+            committed: true,
             render: |_| core::vectors(),
             stable: true,
         },
         View {
             path: "docs/12-gates.html",
+            committed: false,
             render: |_| gates::render::<M>(),
             stable: true,
         },
         View {
             path: "docs/13-traps.html",
+            committed: false,
             render: |_| traps::render(),
             stable: true,
         },
         View {
             path: "docs/14-zoom.html",
+            committed: false,
             render: |_| zoom::render::<M>(),
             stable: true,
         },
         View {
             path: "riscv/bench/device_io.vh",
+            committed: true,
             render: |_| bench::render::<M>(),
             stable: true,
         },
         View {
             path: "riscv/src/soc/decode.spade",
+            committed: true,
             render: |_| isa::spade(),
             stable: true,
         },
         View {
             path: "riscv/bench/isa_vectors.vh",
+            committed: true,
             render: |_| isa::vectors(),
             stable: true,
         },
         View {
             path: "riscv/src/soc/alu.spade",
+            committed: true,
             render: |_| alu::spade::<M>(),
             stable: true,
         },
         View {
             path: "riscv/bench/alu_vectors.vh",
+            committed: true,
             render: |_| alu::vectors(),
             stable: true,
         },
         View {
             path: "riscv/src/soc/exec.spade",
+            committed: true,
             render: |_| exec::spade::<M>(),
             stable: true,
         },
         View {
             path: "riscv/bench/exec_vectors.vh",
+            committed: true,
             render: |_| exec::vectors(),
             stable: true,
         },
         View {
             path: "docs/CPU.md",
+            committed: false,
             render: |_| manual::render::<M>(),
             stable: true,
         },
         View {
             path: "docs/11-progress.html",
+            committed: false,
             render: page::render::<M>,
             stable: false,
         },

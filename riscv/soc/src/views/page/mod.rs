@@ -142,18 +142,24 @@ fn bar(report: &Report) -> Node {
 }
 
 fn layout(report: &Report) -> Element {
-    Element::new(Tag::Section).child(
-        Element::new(Tag::Section)
-            .class(Class::Split)
-            .child(map(report))
-            .child(rows(report))
-            .child(
-                Element::new(Tag::Aside)
-                    .class(Class::Side)
-                    .child(clocks(report))
-                    .child(interrupts(report)),
-            ),
-    )
+    Element::new(Tag::Section)
+        .child(
+            Element::new(Tag::Paragraph)
+                .class(Class::Note)
+                .child("Follow an address from the map to the device that answers it. Select a region to inspect its registers; the live marker follows the debugger's PC."),
+        )
+        .child(
+            Element::new(Tag::Section)
+                .class(Class::Split)
+                .child(map(report))
+                .child(rows(report))
+                .child(
+                    Element::new(Tag::Aside)
+                        .class(Class::Side)
+                        .child(clocks(report))
+                        .child(interrupts(report)),
+                ),
+        )
 }
 
 /// The `kind-ram`/`kind-mmio` family, from the table's own `Kind`.

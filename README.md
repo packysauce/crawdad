@@ -23,16 +23,17 @@ riscv/src/main.spade
 ## The map
 
 One machine, four zooms, every pane generated from the same table —
-[docs/14-zoom.html](docs/14-zoom.html) draws them all: the address space, a region's registers, one
-register's words, and the packed reply every device sends back. The point is that the address in
-the first is the same value as the offset in the second and the bit range in the fourth.
+[docs/14-zoom.html](https://packysauce.github.io/crawdad/14-zoom.html) draws them all: the address
+space, a region's registers, one register's words, and the packed reply every device sends back.
+The point is that the address in the first is the same value as the offset in the second and the
+bit range in the fourth.
 
 Different renderers, one value:
 
 | renderer | what it shows | where |
 |---|---|---|
-| HTML/SVG, generated | all four zooms | [docs/14-zoom.html](docs/14-zoom.html) |
-| markdown, generated | the manual, from the source it quotes | [docs/CPU.md](docs/CPU.md) |
+| HTML/SVG, generated | all four zooms | [docs/14-zoom.html](https://packysauce.github.io/crawdad/14-zoom.html) |
+| markdown, generated | the manual, from the source it quotes | [the CPU manual](https://packysauce.github.io/crawdad/CPU.html) |
 | JSON, generated | the same rows for a webview | `soc --json` |
 | gpui, live | zoom 1, with the plan and the console | [`make ui`](#run-it) |
 | PNG, headless | zoom 1 as pixels, asserted to have drawn | [docs/images/machine-view.png](docs/images/machine-view.png) |
@@ -78,6 +79,37 @@ Inside them:
 
 ## Run it
 
+### 🌐 GitHub Pages
+
+The Pages workflow publishes a learning guide, a reference library, and an instruction lab.
+Start in the lab to step through the kernel and see the PC, registers, trace and console change;
+its expanded controls also offer address breakpoints, register edits, memory reads and the live
+SoC report. The library collects the generated views alongside diagrams and project notes.
+The workflow regenerates the docs and scheduler timeline on every push to `main`.
+The kernel is built during publication and runs locally in WebAssembly on the ISA simulator;
+this is not the cycle-accurate RTL simulation.
+
+In repository settings, set **Pages → Build and deployment → Source** to **GitHub Actions**.
+To build the same site locally:
+
+```sh
+rustup target add wasm32-unknown-unknown
+npm ci --prefix sim/vscode
+make kernel machine report spans
+cargo build --locked --release --target wasm32-unknown-unknown --manifest-path sim/web/Cargo.toml
+node sim/vscode/scripts/build-site.mts
+node sim/vscode/scripts/site-check.mts
+```
+
+Serve `riscv/build/site/` over HTTP. The existing VS Code extension uses native Node bindings
+and subprocesses, so the static site does not embed VS Code or build edited kernels. A browser
+version of the editor would need a web extension and browser-compatible replacements for those
+host APIs.
+
+Pull requests also capture desktop and narrow-screen previews in the `field-guide-preview`
+Actions artifact. To capture them locally after building the site, run
+`CHROME=/path/to/chrome node sim/vscode/scripts/site-preview.mjs`.
+
 ```sh
 make            # every job, one line each — the list lives in `soc`, not in the Makefile
 make verify     # the whole gate: kernel, unit tests, every bench, the core, random programs, lint
@@ -100,9 +132,10 @@ Makefile is a shim: every target is one line onto `soc`. The scripts a task shel
 `cargo soc verify` keeps going after a failure and writes one log per step to
 `riscv/build/verify/`, so one run says everything that is broken rather than the first thing.
 
-`make verify` is the one that matters, and [docs/12-gates.html](docs/12-gates.html) says what each
-gate proves *and what it cannot see*. A bench that only printed `FAIL` was a bench the build could
-not see; they abort now, so a red bench is a red build.
+`make verify` is the one that matters, and
+[docs/12-gates.html](https://packysauce.github.io/crawdad/12-gates.html) says what each gate proves
+*and what it cannot see*. A bench that only printed `FAIL` was a bench the build could not see;
+they abort now, so a red bench is a red build.
 
 On a machine with nothing installed:
 
@@ -117,9 +150,11 @@ The SoC is a type in `riscv/soc/src/machine.rs` — `struct Pocket`, implementin
 trait of associated consts (what is cast) and a `Board` one (where it landed), each entry built by
 a `const fn`. It is all checked at
 compile time: a region that overlaps, a size that is not a power of two, or a base that is
-not aligned does not build. `make machine` regenerates its seventeen stable views — the Spade bus and
-devices, the ISA decoder and its vectors, the kernel's constants, the manual, and the pages — and
-`make verify` fails if any stable one is stale, so an address is written once.
+not aligned does not build. `make machine` writes the generated views — the Spade bus and devices,
+the ISA decoder and its vectors, the kernel's constants, the manual, and the pages — and
+`make check` fails if a view that lives in git is stale, so an address is written once. The pages
+are a build output: the [published site](https://packysauce.github.io/crawdad/) regenerates them on
+every push.
 
 The same table is also a program, twice over. In Rust, `Pocket::init` binds each region to
 the device that needs it and `soc::READY` is that wiring sealed at compile time by
@@ -129,11 +164,13 @@ for every region, so a region can be neither unwired nor unanswered. `docs/09-ma
 is the same table drawn as a block diagram.
 
 Four more pages are generated rather than written beside it:
-[docs/12-gates.html](docs/12-gates.html) is every gate with what it proves and what it cannot see,
-[docs/13-traps.html](docs/13-traps.html) is the trap path — seven causes, one frame, the cause
-numbers checked against `isa::Trap` by a test —
-[docs/14-zoom.html](docs/14-zoom.html) is the same machine at four zooms, and
-[docs/11-progress.html](docs/11-progress.html) reads the plan out of the repository itself.
+[docs/12-gates.html](https://packysauce.github.io/crawdad/12-gates.html) is every gate with what it
+proves and what it cannot see,
+[docs/13-traps.html](https://packysauce.github.io/crawdad/13-traps.html) is the trap path — seven
+causes, one frame, the cause numbers checked against `isa::Trap` by a test —
+[docs/14-zoom.html](https://packysauce.github.io/crawdad/14-zoom.html) is the same machine at four
+zooms, and [docs/11-progress.html](https://packysauce.github.io/crawdad/11-progress.html) reads the
+plan out of the repository itself.
 
 If you would rather not install anything: the container has all of it (below). On a host:
 `cargo install --git https://gitlab.com/spade-lang/swim`, then `swim install-tools` (iverilog,
@@ -182,8 +219,8 @@ test never looked at the whole picture.
 
 ## Verification
 
-[docs/12-gates.html](docs/12-gates.html) is the matrix: thirteen gates, what each proves, and what
-each is blind to. The shape of it:
+[docs/12-gates.html](https://packysauce.github.io/crawdad/12-gates.html) is the matrix: thirteen
+gates, what each proves, and what each is blind to. The shape of it:
 
 - **Static** — verilator's full warning set and yosys's synthesis view on the generated Verilog. No
   width mismatch, no inferred latch, no multiple driver, no combinational loop.
@@ -222,9 +259,8 @@ real synthesizable RTL, not just simulatable.
   `didiermalenfant/quartus:22.1-apple-silicon` under `--platform linux/amd64`.
   In Docker Desktop enable *Virtualization framework* and *Rosetta for x86/amd64 emulation*.
 - Device is `5CEBA4F23C8` (Cyclone V), taken from the template's `ap_core.qsf`.
-- Full compile is ~80 s under Rosetta: **507/18,480 ALMs (3%), 799 registers, 1 PLL,
-  0 errors**, and the 74 MHz clock closes with **5.85 ns** of slack — measured on our own core,
-  where the vendor one took 483 ALMs and closed at 5.9 ns.
+- Full compile is ~80 s under Rosetta, 0 errors. The fit and timing numbers live in the report
+  the build writes, not in this file: the carrier's top does not instantiate the machine yet.
 - **Spade's escaped identifiers break Quartus**: it emits modules named
   `\core::ops::impl#76::wrapping_add[1539]`, and Quartus truncates the name at the `#`,
   producing "instantiates undefined entity core" errors. `soc sanitize` rewrites every escaped
@@ -233,57 +269,6 @@ real synthesizable RTL, not just simulatable.
 - Spade emits `(* src = ... *)` attributes Quartus ignores (warning 10335, harmless).
 - The Pocket needs the bitstream bit-reversed — that's the `pf reverse` step producing
   `bitstream.rbf_r`.
-
-## What the fit and the bitstream showed
-
-Two experiments, run once with throwaway scripts that have since been deleted; the findings are
-what survived, because they are the part worth keeping.
-
-**The placed design.** `docs/04-floorplan.html` and `docs/05-wires.html` draw the real fit as a
-3D skyline — one column per placement site, height = how many cells landed there, orange = cells
-generated from Spade. The data came straight from Quartus' chip database (`quartus_cdb -t
-<export.tcl>` for `name -> chip coordinates`, `quartus_cdb ap_core --vqm=ap_core.vqm` for the
-post-fit netlist), joined on cell name. VQM names cells with Quartus' suffixes (`~I`,
-`~feeder_I`, `~DUPLICATE_I`) and a hierarchy prefix while Chip Planner reports bare short names;
-peeling both until the name resolves took the join from 55% to 100% of logic cells.
-
-The arcs there are **logical nets** (cell to cell), drawn as idealized curves. Physical routing —
-which wire segments and muxes actually carry them — is not in the netlist, and there is no public
-routing model for this chip.
-
-## Decoding the bitstream (Mistral)
-
-The `.rbf` is not opaque after all. [Mistral](https://github.com/Ravenslofty/mistral) documents the
-Cyclone V bitstream, and `5CEBA4F23C8` (the Pocket's part, `e50f` die / `e50b` variant) is in its
-model table.
-
-```sh
-git clone https://github.com/Ravenslofty/mistral
-# build in Linux: libmistral embeds generated blobs with `ld -r -b binary`, which macOS ld rejects
-docker run --rm -v "$PWD:/src" -w /src debian:bookworm-slim bash -lc \
-  "apt-get update -qq && apt-get install -y -qq build-essential cmake liblzma-dev && \
-   cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j8"
-
-./build/mistral-cv/mistral-cv models                      # find your part
-./build/mistral-cv/mistral-cv decomp 5CEBA4F23C8 ap_core.rbf ap_core.bt
-```
-
-The `r` chains in that `.bt` are the routing resources; walking them gives complete block-to-block
-paths at real tile coordinates.
-
-What comes back from this design (788,224 byte bitstream):
-
-| kind | count | meaning |
-|---|---|---|
-| `r` | 5,760 | configured routing resources |
-| `s` | 7,088 | block mux / clock-select settings |
-| `i` | 484 | programmable inverters |
-
-Chained, the `r` lines become **2,608 complete block-to-block paths totalling 6,381 hops**.
-`docs/06-routing.html` draws them.
-
-Mistral is honest about its gaps: LAB clock/enable/clear routing, MLAB ram/rom modes, and the DSP
-and M10K port mapping are still unknown, so this is a good map, not a complete one.
 
 ## Licence
 
