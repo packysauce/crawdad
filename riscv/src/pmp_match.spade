@@ -1,0 +1,168 @@
+struct Region {
+    active: bool,
+    start: uint<33>,
+    end: uint<33>,
+}
+
+fn region(cfg: uint<8>, address: uint<32>, previous: uint<32>, first: bool) -> Region {
+    let mode: uint<2> = trunc(cfg >> 3) & 3;
+    let previous_ext: uint<33> = zext(previous);
+    let address_ext: uint<33> = zext(address);
+    let tor_start: uint<33> = if first { 0u33 } else { trunc(previous_ext << 2u33) };
+    let tor_end: uint<33> = trunc(address_ext << 2u33);
+    let na4_start: uint<33> = tor_end;
+    let na4_end: uint<33> = na4_start +. 4u33;
+    // The XOR isolates the contiguous trailing-one run used by NAPOT.
+    let napot_ones: uint<32> = (address ^ (address +. 1)) >> 1;
+    let napot_base: uint<32> = address & (0xFFFF_FFFF -. napot_ones);
+    let napot_base_ext: uint<33> = zext(napot_base);
+    let napot_ones_ext: uint<33> = zext(napot_ones);
+    let napot_start: uint<33> = trunc(napot_base_ext << 2u33);
+    let napot_size: uint<33> = trunc((napot_ones_ext +. 1u33) << 3u33);
+    let address_limit: uint<33> = 0x1_0000_0000u33;
+    // Encodings with at least 29 trailing ones reach the top of the 32-bit address space.
+    let napot_end: uint<33> = if napot_ones >= 0x1FFF_FFFF {
+        address_limit
+    } else {
+        napot_start +. napot_size
+    };
+    let start: uint<33> = if mode == 1 { tor_start } else if mode == 2 { na4_start } else { napot_start };
+    let end: uint<33> = if mode == 1 { tor_end } else if mode == 2 { na4_end } else { napot_end };
+    let active: bool = if mode == 0 {
+        false
+    } else if mode == 1 {
+        tor_start < tor_end
+    } else if mode == 2 {
+        true
+    } else {
+        napot_start < address_limit
+    };
+    Region { active: active, start: start, end: end }
+}
+
+fn overlaps(region: Region, start: uint<33>, end: uint<33>) -> bool {
+    region.active && start < region.end && region.start < end
+}
+
+fn decision(cfg: uint<8>, whole: bool, machine: bool, access: uint<2>) -> uint<3> {
+    let permission: bool = if access == 0 {
+        (cfg & 1) != 0
+    } else if access == 1 {
+        (cfg & 2) != 0
+    } else {
+        (cfg & 4) != 0
+    };
+    // Codes: allow, no-match, partial, permission, and reserved R/W respectively.
+    if !whole {
+        2
+    } else if machine && (cfg & 0x80) == 0 {
+        0
+    } else if (cfg & 3) == 2 {
+        4
+    } else if permission {
+        0
+    } else {
+        3
+    }
+}
+
+pub fn check(
+    configs: [uint<8>; 16],
+    addresses: [uint<32>; 16],
+    count: uint<5>,
+    machine: bool,
+    access: uint<2>,
+    address: uint<32>,
+    size: uint<3>,
+) -> uint<3> {
+    let start: uint<33> = zext(address);
+    let size_ext: uint<33> = zext(size);
+    let end: uint<33> = start +. size_ext;
+    let limit: uint<33> = 0x1_0000_0000u33;
+
+    let r0 = region(configs[0], addresses[0], 0, true);
+    let r1 = region(configs[1], addresses[1], addresses[0], false);
+    let r2 = region(configs[2], addresses[2], addresses[1], false);
+    let r3 = region(configs[3], addresses[3], addresses[2], false);
+    let r4 = region(configs[4], addresses[4], addresses[3], false);
+    let r5 = region(configs[5], addresses[5], addresses[4], false);
+    let r6 = region(configs[6], addresses[6], addresses[5], false);
+    let r7 = region(configs[7], addresses[7], addresses[6], false);
+    let r8 = region(configs[8], addresses[8], addresses[7], false);
+    let r9 = region(configs[9], addresses[9], addresses[8], false);
+    let r10 = region(configs[10], addresses[10], addresses[9], false);
+    let r11 = region(configs[11], addresses[11], addresses[10], false);
+    let r12 = region(configs[12], addresses[12], addresses[11], false);
+    let r13 = region(configs[13], addresses[13], addresses[12], false);
+    let r14 = region(configs[14], addresses[14], addresses[13], false);
+    let r15 = region(configs[15], addresses[15], addresses[14], false);
+
+    let hit0 = count > 0 && overlaps(r0, start, end);
+    let hit1 = count > 1 && overlaps(r1, start, end);
+    let hit2 = count > 2 && overlaps(r2, start, end);
+    let hit3 = count > 3 && overlaps(r3, start, end);
+    let hit4 = count > 4 && overlaps(r4, start, end);
+    let hit5 = count > 5 && overlaps(r5, start, end);
+    let hit6 = count > 6 && overlaps(r6, start, end);
+    let hit7 = count > 7 && overlaps(r7, start, end);
+    let hit8 = count > 8 && overlaps(r8, start, end);
+    let hit9 = count > 9 && overlaps(r9, start, end);
+    let hit10 = count > 10 && overlaps(r10, start, end);
+    let hit11 = count > 11 && overlaps(r11, start, end);
+    let hit12 = count > 12 && overlaps(r12, start, end);
+    let hit13 = count > 13 && overlaps(r13, start, end);
+    let hit14 = count > 14 && overlaps(r14, start, end);
+    let hit15 = count > 15 && overlaps(r15, start, end);
+
+    let valid_range = size != 0 && end <= limit;
+    if !valid_range {
+        2
+    } else if hit0 {
+        decision(configs[0], start >= r0.start && end <= r0.end, machine, access)
+    } else if hit1 {
+        decision(configs[1], start >= r1.start && end <= r1.end, machine, access)
+    } else if hit2 {
+        decision(configs[2], start >= r2.start && end <= r2.end, machine, access)
+    } else if hit3 {
+        decision(configs[3], start >= r3.start && end <= r3.end, machine, access)
+    } else if hit4 {
+        decision(configs[4], start >= r4.start && end <= r4.end, machine, access)
+    } else if hit5 {
+        decision(configs[5], start >= r5.start && end <= r5.end, machine, access)
+    } else if hit6 {
+        decision(configs[6], start >= r6.start && end <= r6.end, machine, access)
+    } else if hit7 {
+        decision(configs[7], start >= r7.start && end <= r7.end, machine, access)
+    } else if hit8 {
+        decision(configs[8], start >= r8.start && end <= r8.end, machine, access)
+    } else if hit9 {
+        decision(configs[9], start >= r9.start && end <= r9.end, machine, access)
+    } else if hit10 {
+        decision(configs[10], start >= r10.start && end <= r10.end, machine, access)
+    } else if hit11 {
+        decision(configs[11], start >= r11.start && end <= r11.end, machine, access)
+    } else if hit12 {
+        decision(configs[12], start >= r12.start && end <= r12.end, machine, access)
+    } else if hit13 {
+        decision(configs[13], start >= r13.start && end <= r13.end, machine, access)
+    } else if hit14 {
+        decision(configs[14], start >= r14.start && end <= r14.end, machine, access)
+    } else if hit15 {
+        decision(configs[15], start >= r15.start && end <= r15.end, machine, access)
+    } else {
+        if count == 0 || machine { 0 } else { 1 }
+    }
+}
+
+#[no_mangle]
+pub entity matcher(
+    configs: [uint<8>; 16],
+    addresses: [uint<32>; 16],
+    count: uint<5>,
+    machine: bool,
+    access: uint<2>,
+    address: uint<32>,
+    size: uint<3>,
+) -> uint<3> {
+    check(configs, addresses, count, machine, access, address, size)
+}

@@ -61,17 +61,26 @@ anchors.
 
 - [`pmp.rs`](../riscv/isa/src/pmp.rs) declares the entry count, bus-width physical addresses,
   grain, CSR bases and address mask. The count is the smallest nonzero architectural bank; the
-  selected grain makes OFF, TOR, NA4 and NAPOT writable. No matching is performed by the core.
+  selected grain makes OFF, TOR, NA4 and NAPOT writable. The Spade core checks each complete
+  four-byte fetch and naturally aligned 1/2/4-byte load or store against all 16 entries.
 - Reset clears all configuration and address registers. Reserved config bits read zero; the
   reserved write-without-read encoding is coerced by clearing W. Address bits outside the
   declared physical width read zero. Other config and address bits retain their written values.
 - A locked config byte and its address ignore writes until reset. A locked TOR byte also blocks
   writes to its predecessor's address, including across config CSR boundaries. Other bytes in
   the same config CSR remain independently writable.
-- PMP CSRs are observable state only: there is **no memory access enforcement**, boot locking,
-  U/S mode, paging, or Smepmp. Do not rely on these CSRs for protection.
-- [`tb_pmp.v`](../riscv/verify/tb_pmp.v) runs CSR instructions through the core; the Rust tests
-  independently exercise the state and the original matching reference.
+- The core runs only in M-mode. Unlocked matching entries are ignored; locked entries enforce
+  permissions. No match allows M-mode. Reset leaves every entry OFF, so enforcement starts with
+  unrestricted M-mode accesses; software must configure and lock policy explicitly before relying
+  on PMP. The core does not install a boot policy or assume entries are locked.
+- Denied fetch, load and store operations raise access-fault causes 1, 5 and 7 respectively.
+  `mepc` names the denied fetch address or faulting instruction, and `mtval` names the denied
+  address.
+- The core does not implement S/U mode, MPRV, paging, Smepmp, misaligned access decomposition, or
+  PMAs. Misaligned loads and stores retain the core's existing misalignment-fault behavior.
+- [`tb_pmp.v`](../riscv/verify/tb_pmp.v) runs CSR instructions through the core; the shared fixture
+  bench checks the same supported matcher cases as Rust, and core tests verify access-fault state
+  and that denied requests never reach the bus.
 
 ## Shared fixtures
 
@@ -91,4 +100,6 @@ most recent case and names its index, so a bench can stream records, initialize 
 array to OFF, and run a case when the next `case` record arrives. The Rust fixture runner in
 `pmp.rs` reports the case ID on failure.
 
-The matcher fixtures remain semantic input only; the core does not yet consume them.
+The RTL fixture bench uses cases reducible to the core's 32-bit addresses, G=0, and at most 16
+entries; the standalone matcher also checks U/S fixture permissions. Rust continues to run the full
+parameterized reference fixture set, including 64 entries, wider address spans and nonzero grain.
