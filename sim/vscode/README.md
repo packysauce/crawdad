@@ -109,6 +109,9 @@ by capability, so a device that moves or is renamed needs no edit here; the line
 `step 3`, `run 1000 0x10`, `set 5 0x2a`, `trace`. [src/debug.ts](src/debug.ts) translates DAP to
 that.
 
+Trace entries use completed CPU fetches; a failed fetch is `<unknown>`. The automatic next-instruction
+preview only reads in-bounds RAM when PMP permits the full fetch; it never probes devices.
+
 The point of writing an adapter rather than a panel is that the editor's debug UI is the
 inspection UI: the toolbar, the variables pane, the watch pane, the disassembly view, the hex
 viewer and the Debug Console all work because the adapter answers for them, not because we drew

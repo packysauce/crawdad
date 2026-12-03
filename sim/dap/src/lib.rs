@@ -71,7 +71,8 @@ pub const TRACE: usize = 256;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Step {
     pub pc: u32,
-    pub word: u32,
+    /// The fetched instruction, or `None` when no complete fetch occurred.
+    pub word: Option<u32>,
     pub cycle: u64,
     /// The instruction was a store: the bus changed under the program.
     pub wrote: bool,
@@ -91,6 +92,7 @@ pub struct Machine {
     pub out: Vec<u8>,
     pub halted: Option<u8>,
     pub trap: Option<Trap>,
+    fetched: Option<u32>,
     mtimecmp: u64,
     mailbox: [u32; 16],
     pub steps: Vec<Step>,
@@ -130,6 +132,7 @@ impl Machine {
             out: Vec::new(),
             halted: None,
             trap: None,
+            fetched: None,
             mtimecmp: 0,
             mailbox: [0; 16],
             steps: Vec::with_capacity(TRACE),
@@ -154,7 +157,8 @@ impl Machine {
             return Ok(());
         }
         let pc = self.cpu.pc;
-        let word = self.read32_at(pc.get() as u32);
+        self.fetched = None;
+        let retired = self.cpu.retired;
         let before = self.cycles;
         self.cycles += 1;
 
@@ -162,12 +166,13 @@ impl Machine {
         let mut cpu = std::mem::replace(&mut self.cpu, Cpu::new());
         let result = cpu.step(self);
         self.cpu = cpu;
+        let word = self.fetched;
         let jumped = self.cpu.pc != pc.add(4);
         self.record(Step {
             pc: pc.get() as u32,
             word,
             cycle: before,
-            wrote: false,
+            wrote: self.cpu.retired != retired && word.is_some_and(is_store),
             jumped,
         });
         if let Err(trap) = result {
@@ -196,9 +201,7 @@ impl Machine {
         done
     }
 
-    fn record(&mut self, mut step: Step) {
-        // A store is `wrote` when the bus changed; the cheap test is the opcode family.
-        step.wrote = matches!(step.word & 0x7f, 0x23);
+    fn record(&mut self, step: Step) {
         if self.steps.len() == TRACE {
             self.steps.remove(0);
         }
@@ -208,6 +211,30 @@ impl Machine {
     /// The word at `addr`, for the memory panel.
     pub fn peek(&mut self, addr: u32) -> u32 {
         self.read32_at(addr)
+    }
+
+    fn instruction_at_pc(&self) -> Option<u32> {
+        let pc = self.cpu.pc.get();
+        if pc & 1 != 0 || !Windows::holds(self.windows.ram, u32::try_from(pc).ok()?) {
+            return None;
+        }
+        let permitted = |size| match self.cpu.csrs.pmp.check(isa::pmp::Access::Execute, pc, size) {
+            Ok(isa::pmp::Decision::Allow) => true,
+            Ok(isa::pmp::Decision::Deny(_)) | Err(isa::pmp::Invalid::AccessRange) => false,
+            other => panic!("invalid Pocket PMP state: {other:?}"),
+        };
+        if !permitted(2) {
+            return None;
+        }
+        let at = usize::try_from(pc).ok()?;
+        let half = u16::from_le_bytes(self.ram.get(at..at.checked_add(2)?)?.try_into().ok()?);
+        if half & 3 != 3 {
+            return Some(u32::from(half));
+        }
+        if !permitted(4) {
+            return None;
+        }
+        Some(u32::from_le_bytes(self.ram.get(at..at.checked_add(4)?)?.try_into().ok()?))
     }
 
     /// What the console has said, as text.
@@ -239,6 +266,10 @@ impl Bus for Machine {
 
     async fn write32(&mut self, addr: isa::Addr, value: u32) {
         self.write32_at(addr.get() as u32, value)
+    }
+
+    fn fetched(&mut self, word: u32) {
+        self.fetched = Some(word);
     }
 }
 
@@ -426,7 +457,7 @@ fn state(machine: &mut Machine, ran: Option<u64>) -> String {
     }
     out.push_str(",\"console\":");
     out.push_str(&quote(&machine.console()));
-    let instr = disassemble(machine.peek(machine.cpu.pc.get() as u32));
+    let instr = instruction_text(machine.instruction_at_pc());
     out.push_str(",\"instr\":");
     out.push_str(&quote(&instr));
     out.push_str(",\"breakpoint\":false");
@@ -473,13 +504,32 @@ fn trace(machine: &Machine) -> String {
             step.pc,
             step.pc,
             step.cycle,
-            quote(&disassemble(step.word)),
+            quote(&instruction_text(step.word)),
             step.wrote,
             step.jumped
         ));
     }
     out.push_str("]}\n");
     out
+}
+
+fn instruction_text(word: Option<u32>) -> String {
+    match word {
+        None => "<unknown>".to_string(),
+        Some(word) if word & 3 != 3 => match isa::expand(word as u16) {
+            Some(instr) => instr.to_string(),
+            None => format!("{word:04x} .hword"),
+        },
+        Some(word) => disassemble(word),
+    }
+}
+
+fn is_store(word: u32) -> bool {
+    if word & 3 != 3 {
+        matches!(isa::expand(word as u16), Some(isa::Instr::Store { .. }))
+    } else {
+        word & 0x7f == 0x23
+    }
 }
 
 fn hex(text: &str) -> Option<u32> {
@@ -559,6 +609,98 @@ mod tests {
         machine.reset();
         assert_eq!(machine.cpu.pc.get(), 0);
         assert_eq!(machine.peek(0), 0x13);
+    }
+
+    #[test]
+    fn denied_console_store_reports_fault_without_output_or_write_trace() {
+        let store = isa::Instr::Store {
+            k: isa::Store::B,
+            base: isa::Xreg::new(1),
+            src: isa::Xreg::new(2),
+            offset: isa::Simm(0),
+        }.encode();
+        let mut machine = Machine::with_image(&store.to_le_bytes());
+        let addr = machine.windows.console.0;
+        machine.cpu.regs[1] = addr;
+        machine.cpu.regs[2] = b'X' as u32;
+        machine.cpu.csrs.write(
+            isa::Csr::from_address(isa::pmp::ADDRESS_BASE).unwrap(), addr >> 2,
+        );
+        machine.cpu.csrs.write(
+            isa::Csr::from_address(isa::pmp::CONFIG_BASE).unwrap(), 0x90,
+        );
+        assert_eq!(machine.step(), Err(Trap::StoreAccessFault(isa::Addr(u64::from(addr)))));
+        assert!(machine.console().is_empty());
+        assert!(!machine.steps.last().unwrap().wrote);
+        let state = command(&mut machine, "state");
+        assert!(state.contains("StoreAccessFault"), "{state}");
+    }
+
+    #[test]
+    fn denied_fetch_at_end_of_ram_has_no_instruction() {
+        let mut machine = Machine::with_image(&[]);
+        let pc = machine.windows.ram.0 + machine.windows.ram.1 - 2;
+        machine.cpu.pc = isa::Addr(u64::from(pc));
+        machine.cpu.csrs.write(
+            isa::Csr::from_address(isa::pmp::ADDRESS_BASE).unwrap(),
+            (pc & !3) >> 2,
+        );
+        machine.cpu.csrs.write(
+            isa::Csr::from_address(isa::pmp::CONFIG_BASE).unwrap(),
+            0x90,
+        );
+        assert_eq!(
+            machine.step(),
+            Err(Trap::InstructionAccessFault(isa::Addr(u64::from(pc))))
+        );
+        assert_eq!(machine.cpu.pc.word(), pc);
+        assert_eq!(machine.cpu.retired, 0);
+        assert!(!machine.steps.last().unwrap().wrote);
+        assert!(trace(&machine).contains("\"instr\":\"<unknown>\""));
+        assert!(command(&mut machine, "state").contains("\"instr\":\"<unknown>\""));
+    }
+
+    #[test]
+    fn trace_records_only_complete_fetches() {
+        let mut machine = Machine::with_image(&0x0010_0093u32.to_le_bytes());
+        assert!(command(&mut machine, "state").contains("addi x1, x0, 1"));
+        machine.step().unwrap();
+        assert_eq!(machine.steps[0].word, Some(0x0010_0093));
+        assert!(trace(&machine).contains("addi x1, x0, 1"));
+
+        let pc = machine.windows.ram.0 + machine.windows.ram.1 - 2;
+        let mut machine = Machine::with_image(&[]);
+        machine.ram[pc as usize..pc as usize + 2].copy_from_slice(&0x0001u16.to_le_bytes());
+        machine.cpu.pc = isa::Addr(u64::from(pc));
+        machine.step().unwrap();
+        assert_eq!(machine.steps[0].word, Some(1));
+        assert!(trace(&machine).contains("addi"));
+
+        let mut machine = Machine::with_image(&[]);
+        machine.ram[pc as usize..pc as usize + 2].copy_from_slice(&0x0013u16.to_le_bytes());
+        machine.cpu.pc = isa::Addr(u64::from(pc));
+        machine.cpu.csrs.write(
+            isa::Csr::from_address(isa::pmp::ADDRESS_BASE).unwrap(),
+            (pc & !3) >> 2,
+        );
+        machine.cpu.csrs.write(
+            isa::Csr::from_address(isa::pmp::CONFIG_BASE).unwrap(),
+            0x94,
+        );
+        assert!(command(&mut machine, "state").contains("\"instr\":\"<unknown>\""));
+        machine.cpu.csrs.mtvec = 0x100;
+        machine.step().unwrap();
+        assert_eq!((machine.cpu.csrs.mcause, machine.cpu.csrs.mtval, machine.cpu.csrs.mepc), (1, pc, pc));
+        assert_eq!(machine.steps[0].word, None);
+        assert!(trace(&machine).contains("\"instr\":\"<unknown>\""));
+    }
+
+    #[test]
+    fn automatic_instruction_preview_does_not_read_devices() {
+        let mut machine = Machine::with_image(&[]);
+        machine.cpu.pc = isa::Addr(u64::from(machine.windows.timer.0));
+        assert!(command(&mut machine, "state").contains("\"instr\":\"<unknown>\""));
+        assert!(machine.steps.is_empty());
     }
 
     #[test]

@@ -69,8 +69,9 @@ anchors.
 - A locked config byte and its address ignore writes until reset. A locked TOR byte also blocks
   writes to its predecessor's address, including across config CSR boundaries. Other bytes in
   the same config CSR remain independently writable.
-- The core runs only in M-mode. Unlocked matching entries are ignored; locked entries enforce
-  permissions. No match allows M-mode. Reset leaves every entry OFF, so enforcement starts with
+- The core runs only in M-mode. Unlocked matching entries bypass permission checks but still require
+  a full-span match; locked entries enforce permissions. No match allows M-mode. Reset leaves every
+  entry OFF, so enforcement starts with
   unrestricted M-mode accesses; software must configure and lock policy explicitly before relying
   on PMP. The core does not install a boot policy or assume entries are locked.
 - Denied fetch, load and store operations raise access-fault causes 1, 5 and 7 respectively.
@@ -81,6 +82,23 @@ anchors.
 - [`tb_pmp.v`](../riscv/verify/tb_pmp.v) runs CSR instructions through the core; the shared fixture
   bench checks the same supported matcher cases as Rust, and core tests verify access-fault state
   and that denied requests never reach the bus.
+
+## Simulator enforcement
+
+- The ISA simulator checks M-mode accesses against the Pocket CSR state using the reference
+  matcher. Locked permissions apply; unlocked matches still require a full-span match. Fetch,
+  loads, stores, LR/SC, and atomic read-modify-write operations are checked before their bus
+  transactions. Atomic read-modify-write requires both read and write permissions.
+- Misaligned data and atomic operations trap before PMP checks. Fetch first checks its two-byte
+  read; a 32-bit instruction then checks the complete four-byte read before issuing it. A denied
+  operation does not reach the bus. The first fetch read can already have occurred when the
+  four-byte read is denied.
+- Faults report instruction/load/store access-fault causes 1/5/7 and the denied physical operation's
+  starting address. With a handler, `mepc` is the faulting instruction's PC; without one, the
+  simulator returns the trap without writing the trap CSRs, as for its other traps.
+- The simulator is not cycle-accurate PMP hardware. Unlike the core's four-byte fetch, it supports
+  compressed instructions and performs a preliminary halfword fetch; it also implements atomics
+  that the core traps. Its bus interface cannot report device or PMA faults.
 
 ## Shared fixtures
 
@@ -98,7 +116,9 @@ Access expectations are `allow`, `deny_no_match`, `deny_partial`, `deny_rights`,
 entries are OFF/zero. Entry counts are the spec's 0/16/64 choices. Each entry row belongs to the
 most recent case and names its index, so a bench can stream records, initialize its 64-entry
 array to OFF, and run a case when the next `case` record arrives. The Rust fixture runner in
-`pmp.rs` reports the case ID on failure.
+`pmp.rs` reports the case ID on failure. Cases with Pocket's 32-bit width, grain zero, 16 entries,
+and M privilege also run against the simulator's effective CSR state. Other cases do not exercise
+unsupported simulator privilege modes.
 
 The RTL fixture bench uses cases reducible to the core's 32-bit addresses, G=0, and at most 16
 entries; the standalone matcher also checks U/S fixture permissions. Rust continues to run the full

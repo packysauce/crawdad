@@ -85,3 +85,30 @@ case unlocked_config_can_lock cfg 34 0 M R 0x0 0 16 0 0x88 0x88
 entry unlocked_config_can_lock 0 0x08 0x40
 case unlocked_address_write addr 34 0 M R 0x0 0 16 0 0x44 0x44
 entry unlocked_address_write 0 0x00 0x40
+case pocket_unlocked_read access 32 0 M R 0x100 4 16 0 0x0 allow
+entry pocket_unlocked_read 0 0x10 0x40
+case pocket_locked_read access 32 0 M R 0x100 4 16 0 0x0 deny_rights
+entry pocket_locked_read 0 0x90 0x40
+case pocket_locked_write access 32 0 M W 0x100 4 16 0 0x0 allow
+entry pocket_locked_write 0 0x93 0x40
+case pocket_locked_execute access 32 0 M X 0x100 4 16 0 0x0 deny_rights
+entry pocket_locked_execute 0 0x93 0x40
+case pocket_tor_start access 32 0 M X 0x100 4 16 0 0x0 allow
+entry pocket_tor_start 0 0x00 0x40
+entry pocket_tor_start 1 0x8c 0x44
+case pocket_tor_end access 32 0 M X 0x110 4 16 0 0x0 allow
+entry pocket_tor_end 0 0x00 0x40
+entry pocket_tor_end 1 0x88 0x44
+case pocket_priority access 32 0 M W 0x100 4 16 0 0x0 deny_rights
+entry pocket_priority 0 0x91 0x40
+entry pocket_priority 1 0x9f 0x41
+case pocket_partial_priority access 32 0 M R 0x102 4 16 0 0x0 deny_partial
+entry pocket_partial_priority 0 0x10 0x40
+entry pocket_partial_priority 1 0x9f 0x41
+case pocket_locked_napot access 32 0 M X 0x107 1 16 0 0x0 allow
+entry pocket_locked_napot 0 0x9c 0x40
+case pocket_locked_cfg cfg 32 0 M R 0x0 0 16 0 0x00 0x90
+entry pocket_locked_cfg 0 0x90 0x40
+case pocket_locked_tor_predecessor addr 32 0 M R 0x0 0 16 0 0x44 0x40
+entry pocket_locked_tor_predecessor 0 0x00 0x40
+entry pocket_locked_tor_predecessor 1 0x88 0x44
