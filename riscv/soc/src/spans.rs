@@ -245,7 +245,35 @@ pub fn flame(trace: &Trace, title: &str) -> Result<String, String> {
         &mut svg,
     )
     .map_err(|e| format!("inferno: {e}"))?;
-    String::from_utf8(svg).map_err(|e| format!("inferno wrote non-utf8: {e}"))
+    let svg = String::from_utf8(svg).map_err(|e| format!("inferno wrote non-utf8: {e}"))?;
+    Ok(scoped(&svg))
+}
+
+/// The flamegraph's stylesheet, confined to the flamegraph.
+///
+/// inferno writes `text { font-family: monospace; font-size: 12px }` and a `.hide` class with no
+/// scope at all, which is correct for a standalone document and wrong for one this page embeds:
+/// an inline `<svg>`'s `<style>` applies to the whole document, so that one rule would restyle
+/// every label on the page. The root gets an id and the bare selectors are put under it.
+pub fn scoped(svg: &str) -> String {
+    const ID: &str = "flamegraph";
+    let Some(open) = svg.find("<svg ") else {
+        return svg.to_string();
+    };
+    let Some(after) = svg[open..].find('>').map(|at| open + at) else {
+        return svg.to_string();
+    };
+    let mut out = String::with_capacity(svg.len() + 32);
+    out.push_str(&svg[..after]);
+    out.push_str(" id=\"");
+    out.push_str(ID);
+    out.push('"');
+    out.push_str(&svg[after..]);
+    for selector in ["text {", ".hide {", ".parent {"] {
+        let scoped = format!("#{ID} {selector}");
+        out = out.replace(selector, &scoped);
+    }
+    out
 }
 
 pub fn summary(trace: &Trace) -> String {
@@ -507,6 +535,17 @@ mod fold_tests {
         assert!(folded.contains(&"addi 1".to_string()), "{folded:?}");
         // The sibling after the load is not under it.
         assert!(!folded.iter().any(|line| line.starts_with("lw;addi")), "{folded:?}");
+    }
+
+    /// An inline `<svg>` shares the document's stylesheet, so a bare `text` rule in it restyles
+    /// the whole page. The flamegraph is the one artefact here that is somebody else's document.
+    #[test]
+    fn the_stylesheet_is_confined_to_the_svg() {
+        let svg = "<svg width=\"10\"><style>text { font: monospace }.hide { x: y }</style></svg>";
+        let scoped = scoped(svg);
+        assert!(scoped.contains("<svg width=\"10\" id=\"flamegraph\">"), "{scoped}");
+        assert!(scoped.contains("#flamegraph text {"), "{scoped}");
+        assert!(!scoped.contains(">text {"), "{scoped}");
     }
 
     #[test]
