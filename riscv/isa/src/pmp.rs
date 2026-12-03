@@ -11,6 +11,75 @@ pub const CONFIG_CSRS: usize = ENTRIES / 4;
 pub const PHYSICAL_ADDRESS_BITS: u32 = 32;
 /// Grain zero permits OFF, TOR, NA4 and NAPOT configuration encodings.
 pub const GRAIN: u8 = 0;
+/// The bytes one granule covers: `2^(GRAIN + 2)`. `pmpaddr` holds an address in these units, so
+/// every window begins and ends on one of these boundaries and has one of these as its minimum
+/// size.
+pub const GRANULE: u64 = 1 << (GRAIN as u64 + 2);
+
+/// The width of one access.
+///
+/// Closed on purpose. This was `size: u64`, an open number, and exactly one value in that range
+/// was a bug: zero, where the alignment test `addr & (size - 1)` becomes `addr & u64::MAX` and
+/// every address but zero reads as misaligned. A protection file is asked about a byte, a
+/// halfword or a word and about nothing else, so the type says so.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Size {
+    Byte,
+    Half,
+    Word,
+}
+
+impl Size {
+    pub const fn bytes(self) -> u64 {
+        match self {
+            Size::Byte => 1,
+            Size::Half => 2,
+            Size::Word => 4,
+        }
+    }
+
+    /// The bits a correctly aligned address of this width must have clear.
+    pub const fn mask(self) -> u64 {
+        self.bytes() - 1
+    }
+
+    /// How many granules an access of this width at this address touches.
+    ///
+    /// This is where "permits two, forbids four" lives. A window is a whole number of granules, so
+    /// whether an access fits is decided by how many granules it crosses: a halfword at a
+    /// two-byte-aligned address one granule from the end crosses one and fits, and the word at
+    /// the same address crosses two and does not. That is a fact about the widths, and it is
+    /// decided at compile time — the *contents* of the entries are what a program writes at run
+    /// time, and no type can know those.
+    pub const fn granules(self, at: u64) -> u64 {
+        let within = at % GRANULE;
+        (within + self.bytes() + GRANULE - 1) / GRANULE
+    }
+}
+
+/// A configuration register packs four entries, so an entry count that does not divide by four
+/// leaves the last ones with no home in a `pmpcfg`.
+const _: () = assert!(ENTRIES % 4 == 0, "pmpcfg packs four entries per CSR");
+/// The two CSR banks are contiguous and ordered: `pmpcfg` first, then `pmpaddr`.
+const _: () = assert!(
+    CONFIG_BASE + CONFIG_CSRS as u32 <= ADDRESS_BASE,
+    "the PMP CSR banks overlap"
+);
+/// `GRAIN == 0` is what makes the NA4 encoding (mode 2) legal, and the matcher implements it. A
+/// build that raised the grain would have to stop accepting NA4, and this is the tripwire.
+const _: () = assert!(
+    GRAIN == 0 && GRANULE == 4,
+    "the matcher accepts NA4, which needs grain 0"
+);
+/// The case the fetch's two-step exists for, proved rather than described: the halfword at an
+/// address two bytes into the granule fits in one granule, and the word at the same address
+/// crosses into the next one.
+const _: () = {
+    assert!(Size::Half.granules(2) == 1);
+    assert!(Size::Word.granules(2) == 2);
+    assert!(Size::Word.granules(0) == 1);
+    assert!(Size::Byte.granules(3) == 1);
+};
 pub const ADDRESS_MASK: u32 = (1 << (PHYSICAL_ADDRESS_BITS - 2)) - 1;
 pub const CONFIG_BASE: u32 = 0x3a0;
 pub const ADDRESS_BASE: u32 = 0x3b0;

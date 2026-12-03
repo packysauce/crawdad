@@ -1589,7 +1589,7 @@ impl Cpu {
     pub(crate) fn check_access(
         &self,
         addr: Addr,
-        size: u64,
+        size: pmp::Size,
         access: pmp::Access,
     ) -> Result<(), Trap> {
         let fault = match access {
@@ -1597,7 +1597,7 @@ impl Cpu {
             pmp::Access::Read => Trap::LoadAccessFault(addr),
             pmp::Access::Write => Trap::StoreAccessFault(addr),
         };
-        match self.csrs.pmp.check(access, addr.get(), size) {
+        match self.csrs.pmp.check(access, addr.get(), size.bytes()) {
             Ok(pmp::Decision::Allow) => Ok(()),
             Ok(pmp::Decision::Deny(_)) | Err(pmp::Invalid::AccessRange) => Err(fault),
             other => panic!("invalid Pocket PMP state: {other:?}"),
@@ -1651,7 +1651,7 @@ impl Cpu {
         }
         // A compressed instruction is a halfword, a full one is a word; the fetch reads the
         // halfword first and asks again for the word, so it checks each at its own size.
-        core.check_fetch(pc, 2)?;
+        core.check_fetch(pc, pmp::Size::Half)?;
         let half = core.raw_read16(pc) as u16;
         if half & 0b11 != 0b11 {
             core.fetched(half as Word);
@@ -1660,7 +1660,7 @@ impl Cpu {
                 None => Err(Trap::Illegal(half as Word)),
             };
         }
-        core.check_fetch(pc, 4)?;
+        core.check_fetch(pc, pmp::Size::Word)?;
         let word = core.raw_read32(pc);
         core.fetched(word);
         decode_in(table, word).map_err(|_| unexplained(word)).map(|instr| (instr, 4))

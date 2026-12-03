@@ -236,7 +236,7 @@ impl<B: Bus> Core<'_, B> {
         detail = %format_args!("{:#010x} 32", at.get())
     )))]
     pub fn word(&mut self, at: Addr) -> Result<Word, Trap> {
-        self.allowed_to_load(at, 4)?;
+        self.allowed_to_load(at, pmp::Size::Word)?;
         Ok(self.read32(at))
     }
 
@@ -245,7 +245,7 @@ impl<B: Bus> Core<'_, B> {
         detail = %format_args!("{:#010x} 16", at.get())
     )))]
     pub fn half(&mut self, at: Addr) -> Result<Word, Trap> {
-        self.allowed_to_load(at, 2)?;
+        self.allowed_to_load(at, pmp::Size::Half)?;
         Ok(self.read16(at))
     }
 
@@ -254,27 +254,27 @@ impl<B: Bus> Core<'_, B> {
         detail = %format_args!("{:#010x} 8", at.get())
     )))]
     pub fn byte(&mut self, at: Addr) -> Result<Word, Trap> {
-        self.allowed_to_load(at, 1)?;
+        self.allowed_to_load(at, pmp::Size::Byte)?;
         Ok(self.read8(at))
     }
 
     /// Write a word.
     pub fn put_word(&mut self, at: Addr, value: Word) -> Result<(), Trap> {
-        self.allowed_to_store(at, 4)?;
+        self.allowed_to_store(at, pmp::Size::Word)?;
         self.write32(at, value);
         Ok(())
     }
 
     /// Write the low half of a value.
     pub fn put_half(&mut self, at: Addr, value: Word) -> Result<(), Trap> {
-        self.allowed_to_store(at, 2)?;
+        self.allowed_to_store(at, pmp::Size::Half)?;
         self.write16(at, value & 0xffff);
         Ok(())
     }
 
     /// Write the low byte of a value.
     pub fn put_byte(&mut self, at: Addr, value: Word) -> Result<(), Trap> {
-        self.allowed_to_store(at, 1)?;
+        self.allowed_to_store(at, pmp::Size::Byte)?;
         self.write8(at, value & 0xff);
         Ok(())
     }
@@ -282,21 +282,21 @@ impl<B: Bus> Core<'_, B> {
     /// A fetch asks the same question a load does, but reports the other trap: an instruction
     /// access fault is not a load fault, and a handler that cannot tell them apart cannot page
     /// one without paging the other.
-    pub(crate) fn check_fetch(&self, at: Addr, size: u64) -> Result<(), Trap> {
+    pub(crate) fn check_fetch(&self, at: Addr, size: pmp::Size) -> Result<(), Trap> {
         self.cpu.check_access(at, size, pmp::Access::Execute)
     }
 
     /// Alignment first, then the protection file. Both are "no" for different reasons, and only
     /// one of them is the program's fault, so they stay two traps.
-    fn allowed_to_load(&self, at: Addr, size: u64) -> Result<(), Trap> {
-        if at.get() & (size - 1) != 0 {
+    fn allowed_to_load(&self, at: Addr, size: pmp::Size) -> Result<(), Trap> {
+        if at.get() & size.mask() != 0 {
             return Err(Trap::LoadMisaligned(at));
         }
         self.cpu.check_access(at, size, pmp::Access::Read)
     }
 
-    fn allowed_to_store(&self, at: Addr, size: u64) -> Result<(), Trap> {
-        if at.get() & (size - 1) != 0 {
+    fn allowed_to_store(&self, at: Addr, size: pmp::Size) -> Result<(), Trap> {
+        if at.get() & size.mask() != 0 {
             return Err(Trap::StoreMisaligned(at));
         }
         self.cpu.check_access(at, size, pmp::Access::Write)
@@ -349,7 +349,7 @@ impl<B: Bus> Core<'_, B> {
     pub fn recycle(&mut self, at: Addr, other: Word, k: Amo) -> Result<Word, Trap> {
         // An atomic is a store that happens to read first: the alignment and the permission are
         // the store's, which is why a swap into a read-only window is a store access fault.
-        self.allowed_to_store(at, 4)?;
+        self.allowed_to_store(at, pmp::Size::Word)?;
         let old = self.read32(at);
         let new = match k {
             Amo::Swap => other,
@@ -375,7 +375,7 @@ impl<B: Bus> Core<'_, B> {
     pub fn store_if_reserved(&mut self, at: Addr, value: Word) -> Result<bool, Trap> {
         // A misaligned store is a fault whether or not the reservation would have held it, so
         // the check comes before the question of whether there is anything to store.
-        self.allowed_to_store(at, 4)?;
+        self.allowed_to_store(at, pmp::Size::Word)?;
         if self.reservation() != Some(at) {
             return Ok(false);
         }
