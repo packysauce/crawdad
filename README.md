@@ -20,7 +20,7 @@ disassembly, mnemonics and documentation — and what remains hand-written is wh
 ```
 riscv/src/main.spade
   -> swim build -> riscv/build/spade.sv
-    -> board/pocket/src/fpga/spade/spade.sv
+    -> board/pocket/src/fpga/generated/spade.sv
       -> Quartus (Cyclone V) -> ap_core.sof -> .rbf -> .rbf_r
         -> board/pocket/output/bitstream.rbf_r -> SD card
 ```

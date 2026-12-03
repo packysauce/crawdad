@@ -32,7 +32,7 @@ iverilog -g2005-sv -o sim/build/pocketsim \
   sim/build/io_bridge_peripheral.v sim/build/io_pad_controller.v \
   sim/build/core_top.v sim/build/core_bridge_cmd.v \
   "$FPGA/core/mf_pllbase.v" "$FPGA/core/pin_ddio_clk.v" \
-  "$FPGA/core/mf_pllbase/mf_pllbase_0002.v" "$FPGA/spade/spade.sv" 2>&1 | \
+  "$FPGA/core/mf_pllbase/mf_pllbase_0002.v" "$FPGA/generated/spade.sv" 2>&1 | \
   grep -vE "warning:|Pruning|coerced" || true
 
 cd sim && vvp build/pocketsim && cargo run --quiet --manifest-path ../../riscv/soc/Cargo.toml -- ppm2png frame.ppm frame.png

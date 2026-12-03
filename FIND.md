@@ -36,7 +36,7 @@ host program that turns it into RTL, constants and documentation.
 |---|---|
 | **the views** — every file `make machine` writes | [`riscv/soc/src/views/`](riscv/soc/src/views) and the registry in [`mod.rs`](riscv/soc/src/views/mod.rs) |
 | **the jobs** — every `make` target, in one list | [`riscv/soc/src/tasks.rs`](riscv/soc/src/tasks.rs) |
-| **the carrier's Verilog half** | [`riscv/soc/src/views/core_top.rs`](riscv/soc/src/views/core_top.rs) writes `board/pocket/src/fpga/core/machine.vh` |
+| **the carrier's Verilog half** | [`riscv/soc/src/views/core_top.rs`](riscv/soc/src/views/core_top.rs) writes `board/pocket/src/fpga/generated/machine.vh` |
 | **the figures** — bitfield, bus, wave, schematic, floorplan | [`riscv/soc/src/plot.rs`](riscv/soc/src/plot.rs), with interchange formats in [`interchange.rs`](riscv/soc/src/interchange.rs) |
 | **the maps** — address space, opcode space, ISA coverage, cell area, fit | `cargo soc map --help`, code in [`riscv/soc/src/map.rs`](riscv/soc/src/map.rs) and [`fit.rs`](riscv/soc/src/fit.rs) |
 

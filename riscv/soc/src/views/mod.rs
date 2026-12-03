@@ -59,7 +59,7 @@ pub fn all<M: Board>() -> [View; 25] {
         // The carrier's Verilog half: what `core_top.v` includes. A build input to Quartus, not
         // a committed file — it is generated from the table like the Spade it instantiates.
         View {
-            path: "board/pocket/src/fpga/core/machine.vh",
+            path: "board/pocket/src/fpga/generated/machine.vh",
             committed: false,
             render: |_| core_top::render::<M>(),
             stable: true,

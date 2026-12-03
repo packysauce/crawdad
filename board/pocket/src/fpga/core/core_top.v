@@ -556,7 +556,7 @@ assign video_hs = vidout_hs;
     //   `board/pocket/src/fpga/core/machine.vh` — a generated file, so the
     //   port widths come from the table instead of from this comment.
     // ---------------------------------------------------------------------
-`include "machine.vh"
+`include "../generated/machine.vh"
 
 //
 // audio i2s silence generator

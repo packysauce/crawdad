@@ -5,7 +5,7 @@ top. Only two files in it are ours in any meaningful sense:
 
 | file | who owns it |
 |---|---|
-| `pocket/src/fpga/core/core_top.v` | Analogue's skeleton, with our two Spade instances spliced in from the generated `machine.vh` |
+| `pocket/src/fpga/core/core_top.v` | Analogue's skeleton, with our two Spade instances spliced in from the generated `machine.vh` in `pocket/src/fpga/generated/` |
 | `pocket/src/fpga/core/core_constraints.sdc` | ours: the clock groups. The periods are checked against the machine table by a test |
 
 Everything else is vendor plumbing: `apf/` (framework), the PLL wizard, the SDRAM controller, the
