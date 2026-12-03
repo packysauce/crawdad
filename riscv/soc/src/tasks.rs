@@ -27,6 +27,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("sweep", "constrained-random programs against the simulator (SEEDS=, OPS=)"),
     ("tools", "what this box can build, and with which tool"),
     ("targets", "each machine's rustc target, against the ISA it declares"),
+    ("roadmap", "what the instruction database defines and this machine does not"),
     ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("schematic", "the core as a block schematic, read out of core.spade"),
@@ -79,6 +80,7 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
             }
         }
         "targets" => crate::targets::run(root, args),
+        "roadmap" => roadmap(args),
         "spans" => spans(args, root),
         "figures" => figures(args),
         "schematic" => schematic(args, root),
@@ -93,6 +95,50 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         "clean" => clean(root),
         _ => return None,
     })
+}
+
+/// `soc roadmap [--all]` — the gap between the database and this machine, by extension.
+///
+/// The list is generated: `riscv/isa/build.rs` reads every instruction in the downloaded database
+/// and sorts each one into "this crate implements it" or "it is missing". So the roadmap is the
+/// subtraction, not a second document — and a machine that grows an extension simply stops listing
+/// it here.
+fn roadmap(args: &[String]) -> ExitCode {
+    let all = args.iter().any(|arg| arg == "--all");
+    let width = isa::EXTENSIONS
+        .iter()
+        .map(|(name, _, _)| name.len())
+        .max()
+        .unwrap_or(0);
+    println!(
+        "{:<width$}  {:>7}  {:>8}  {}",
+        "extension", "defined", "executed", "missing"
+    );
+    for (name, defined, done) in isa::EXTENSIONS {
+        let missing = defined - done;
+        let mark = if missing == 0 { "  —" } else { "" };
+        println!("{name:<width$}  {defined:>7}  {done:>8}  {missing:>7}{mark}");
+    }
+    println!(
+        "\n{} of {} instructions, in {} extensions",
+        isa::IMPLEMENTED,
+        isa::DEFINED,
+        isa::EXTENSIONS.len()
+    );
+    if all {
+        println!();
+        for row in isa::MISSING {
+            println!("{:<18} {}", row.extension, row.mnemonic);
+        }
+    } else {
+        println!("`soc roadmap --all` names every missing instruction.");
+    }
+    println!(
+        "\n{} hint(s) execute under another name: {}, …",
+        isa::HINTS.len(),
+        isa::HINTS.first().map(|(name, _)| *name).unwrap_or("none")
+    );
+    ExitCode::SUCCESS
 }
 
 /// `soc board [--check]` — the carrier's APF files, rendered from the machine rather than typed

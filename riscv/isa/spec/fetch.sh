@@ -6,13 +6,17 @@
 # `riscv-opcodes` never had. It is not vendored: `riscv/isa/build.rs` reads what this writes, and
 # `soc` will not build until it exists, which is the one line of setup this repository needs.
 #
+# The whole instruction directory is fetched, not just the extensions this core implements: the
+# difference between the two sets is the roadmap, and a roadmap is cheaper to compute than to
+# maintain. `build.rs` sorts every row into "implemented" or "missing", so an extension this
+# machine lacks still has a name here.
+#
 # Pinned to a commit, so two machines building today's tree see the same instruction set.
 set -euo pipefail
 
 COMMIT=1006b18db0ae9b8aeae59651fc801cd47dbbb71c
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/udb"
-EXTENSIONS="I M Zicsr Zalrsc Zaamo"
 
 if [ -f "$OUT/COMMIT" ] && [ "$(cat "$OUT/COMMIT")" = "$COMMIT" ]; then
     echo "ok: riscv/isa/spec/udb at ${COMMIT:0:12}"
@@ -28,10 +32,8 @@ curl -fsSL -o "$TMP/udb.tgz" \
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-for extension in $EXTENSIONS; do
-    tar xzf "$TMP/udb.tgz" -C "$OUT" --strip-components=5 \
-        "riscv-unified-db-$COMMIT/spec/std/isa/inst/$extension"
-done
+tar xzf "$TMP/udb.tgz" -C "$OUT" --strip-components=5 \
+    "riscv-unified-db-$COMMIT/spec/std/isa/inst"
 curl -fsSL -o "$OUT/LICENSE" \
     "https://raw.githubusercontent.com/riscv/riscv-unified-db/$COMMIT/LICENSE-BSD-3-Clause-Clear.txt"
 echo "$COMMIT" > "$OUT/COMMIT"

@@ -6,11 +6,16 @@ An Analogue Pocket openFPGA core in [Spade](https://spade-lang.org), built on An
 Named for a hybrid: the kernel is Rust, whose mascot is a crab; the hardware is Spade, whose
 name is a fish; a crawdad is both at once.
 
-It boots. `make vsim` runs the kernel on the machine and prints `Hi` at cycle 46. The CPU is ours —
-`riscv/src/core.spade`, a five-phase RV32I with Zicsr and the standard trap model — and the kernel
-is `no_std` Rust against a HAL the SoC fills at compile time. Nothing below the kernel is
+It boots. `make vsim` runs the kernel on the machine and prints `Hi`. The CPU is ours —
+`riscv/src/core.spade`, a five-phase RV32I with Zicsr, the standard trap model and a PMP — and the
+kernel is `no_std` Rust against a HAL the SoC fills at compile time. Nothing below the kernel is
 borrowed: the core, the bus, the devices, the toolchain glue and the build are all in this tree,
 and the things that are borrowed are called out by name.
+
+The instruction set is not written here at all. It is generated from the
+[RISC-V unified database](https://github.com/riscv/riscv-unified-db) — decoder, encoder,
+disassembly, mnemonics and documentation — and what remains hand-written is what an instruction
+*does*, one three-line body each. See [the instruction algebra](#the-instruction-algebra).
 
 ```
 riscv/src/main.spade
@@ -44,31 +49,44 @@ Different renderers, one value:
 
 ## Layout
 
-Three concepts at the root, plus the two directories that span all of them.
+Two algebras, and the things that read them.
+
+An **instruction** is a Rust type generated from the RISC-V unified database, and running one is a
+three-line sentence over the machine's verbs. A **machine** is const data — regions, registers,
+IRQs, clocks, ports — and every artefact below is a view of one of the two. Nothing else in the
+tree is a third source of truth.
 
 | path | what |
 |---|---|
 | `riscv/` | **the SoC** — Spade RTL including the CPU, the ISA crate, the generator, and every testbench |
 | `board/` | **the Pocket** — APF seam, Quartus project, core JSONs, whole-core sim, bitstream scripts |
 | `os/` | **crawdad OS** — the kernel, and the HAL seam the SoC fills |
-| `docs/` | explainers, placement data, `PLAN.md`, `ROADMAP.md` |
-| `tools/` | scripts that serve all three |
+| `docs/` | explainers and project notes; the reference pages are generated |
+| `sim/` | everything that reads the machine from outside: the window, the debugger, the site |
 
 Inside them:
 
 | path | what |
 |---|---|
 | `riscv/src/main.spade` | the actual hardware design |
-| `riscv/soc/` | the SoC as a Rust type — memory map, registers, IRQs, clocks as associated consts — plus the wiring the kernel consumes and the views it generates |
-| `os/hal/` | the seam between kernel and machine: the slots a machine fills and the platform it seals |
+| `riscv/soc/` | the SoC as a Rust type — memory map, registers, IRQs, clocks, ports as associated consts — plus the wiring the kernel consumes and the views it generates |
+| `riscv/soc/src/machine.rs` | the machine algebra: one const table, validated at compile time (overlaps, sizes, alignment, port widths) |
 | `riscv/soc/src/consts.rs` | generated: the same table as constants, which the kernel links against (`soc::CONSOLE_BASE`) |
-| `riscv/src/core.spade` | the CPU: RV32I + Zicsr + traps, five phases, an RVFI port; diffed against `riscv/isa` |
-| `riscv/isa/` | the ISA as data — tables, decoder, encoder, simulator — and `rv32`/`rv64` arithmetic from one source |
+| `os/hal/` | the seam between kernel and machine: the slots a machine fills and the platform it seals |
+| `riscv/src/core.spade` | the CPU datapath: five phases, the CSR file, trap entry, an RVFI port; diffed against `riscv/isa` |
+| `riscv/isa/build.rs` | the instruction algebra: reads the database, emits the types, the decoder, the encoder, the mnemonics and the gap |
+| `riscv/isa/spec/fetch.sh` | downloads the whole database at a pinned commit into `spec/udb/` (ignored by git) |
+| `riscv/isa/src/execution.rs` | the machine as an instruction sees it: `Core`'s verbs, `Instruction`, `Outcome` |
+| `riscv/isa/src/microcode/` | what no specification states: one `impl Instruction` each, 439 lines for the lot |
+| `riscv/isa/src/pmp.rs` | the protection file, its matcher, and the decisions a load, a store and a fetch ask for |
 | `riscv/bench/` | generated vectors: the same constants the benches include, so a bench cannot describe a wire the machine lacks |
 | `riscv/verify/` | the benches, the static checks, and the random harness |
 | `riscv/swim.toml` | Spade build config. `verilog.sources` is empty: the machine is Spade |
 | `sim/ui/` | the gpui window: machine view, report, console — standalone, so `make verify` does not pay for gpui |
 | `sim/vscode/` | the debugger extension: tree views, preview pages, trace, an inline DAP |
+| `sim/dap/` | the debug adapter itself, and the machine model the extension steps |
+| `sim/napi`, `sim/web` | the same model behind a Node binding and a WebAssembly one |
+| `riscv/soc-macros/` | `#[device]`: a region's register block from one declaration |
 | `.devcontainer/` | one container that builds and tests everything above the bitstream |
 | `board/pocket/` | Analogue `open-fpga/core-template` @ `da3a021` (core JSONs, APF framework, Quartus project) |
 | `board/sim/` | whole-core simulation: APF + `core_top` + the Spade blocks |
@@ -76,6 +94,7 @@ Inside them:
 | `board/quartus.sh` | Quartus in an amd64 container, then `.sof` -> `.rbf` -> `bitstream.rbf_r` |
 | `board/package.sh` | assemble the SD card folder and zip it |
 | `riscv/soc/src/text.rs` | the host tools: `sanitize` (Spade's escaped identifiers, flattened for Quartus 22.1), `hoist` and `pads` (vendor RTL, made palatable to iverilog), `ppm2png` |
+| `riscv/soc/src/tasks.rs` | every job, in one list — `make` is a shim onto it and `soc help` prints it |
 
 ## Run it
 
@@ -118,13 +137,15 @@ make random     # constrained-random programs against the simulator (SEEDS=, OPS
 make vsim       # the machine as a C++ model: runs the kernel in milliseconds
 make sim        # the whole SoC in iverilog: APF, video, SDRAM, a captured frame
 make targets    # each machine's rustc target, checked against the ISA it declares
+make roadmap    # what the instruction database defines and this machine does not
 make bitstream  # Quartus -> .sof -> .rbf -> bitstream.rbf_r (container on macOS)
 make pkg        # the SD-card zip
+make spec       # download the instruction database (every target does this first)
 ```
 
 `cargo soc <task>` is the same thing without make (see [.cargo/config.toml](.cargo/config.toml)), and
 `cargo soc verify --list` prints every step in the gate — no count is written down here to go stale.
-The jobs live in [`riscv/soc/src/main.rs`](riscv/soc/src/main.rs) — the generator, the gate, the
+The jobs live in [`riscv/soc/src/tasks.rs`](riscv/soc/src/tasks.rs) — the generator, the gate, the
 builds and the sims — because a second entry point is a second place for the list to drift. The
 Makefile is a shim: every target is one line onto `soc`. The scripts a task shells out to
 (`board/quartus.sh`, `riscv/vsim/run.sh`) still run on their own.
@@ -145,6 +166,23 @@ docker run --rm -v "$PWD:/workspace" -w /workspace crawdad-dev bash -lc "make ve
 
 built with `docker build -f .devcontainer/Dockerfile -t crawdad-dev .` — or open the folder in VS
 Code and let the devcontainer do it.
+
+### The instruction algebra
+
+`riscv/isa/build.rs` reads the [RISC-V unified database](https://github.com/riscv/riscv-unified-db)
+and writes the instruction layer: a struct per instruction carrying its operands, the `Instr` enum,
+the decode, the encode, the disassembly, the mnemonics and the prose a hover shows. None of it is
+typed twice, and `make spec` is the only setup it needs.
+
+What is left in `riscv/isa/src` is the part no specification states — `microcode/`, 439 lines over
+`Core`'s verbs, where the whole of `addi` is `core.put(self.rd, core.alu(...))`. Decoding is
+mechanical and generated; execution is a decision about the machine, so it is written down.
+
+The database is fetched **whole** — all 69 extensions, not only this core's — because the
+difference is the roadmap. `make roadmap` prints it by extension, a word the decoder cannot place
+traps as `NotImplemented(0x0000200f, "cbo.zero")` rather than "illegal", and
+[the manual](https://packysauce.github.io/crawdad/CPU.html) carries the same table computed at
+build time.
 
 The SoC is a type in `riscv/soc/src/machine.rs` — `struct Pocket`, implementing a `Machine`
 trait of associated consts (what is cast) and a `Board` one (where it landed), each entry built by

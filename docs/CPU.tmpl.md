@@ -296,3 +296,19 @@ you are adding a class.
 What the framework cannot catch: **timing** (a three-cycle `mul` changes the pipeline and no table
 knows it), **traps** (semantics, not encoding — the simulator is the spec until the hardware
 disagrees), and **corner cases the manual argues about**. The row is cheap. The datapath is not.
+
+## What is missing, computed
+
+The database is downloaded whole — every extension, not only the ones this core has — because the
+difference between what it defines and what the machine executes *is* the roadmap. `build.rs`
+sorts every row into "this crate implements it" or "it is missing", and a word the decoder cannot
+place is a trap that names the instruction rather than calling it illegal:
+
+```
+trap: NotImplemented(0x0000200f, "cbo.zero")
+```
+
+The count below is generated from the same table, so a new extension makes it smaller by existing
+rather than by anyone editing a list:
+
+{{roadmap}}

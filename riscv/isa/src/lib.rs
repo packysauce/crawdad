@@ -882,6 +882,10 @@ impl core::fmt::Display for Xreg {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trap {
     Illegal(Word),
+    /// A word the database defines and this crate does not implement, named. The cause code is
+    /// the illegal-instruction one — the hardware is right to trap — but a handler, a trace or a
+    /// test reads *which* instruction was met, which is the whole roadmap in one value.
+    NotImplemented(Word, &'static str),
     /// The PMP refused a fetch, a load or a store. Separate from *misaligned* because the
     /// handler's answer differs: one is a bad pointer, the other is a policy.
     InstructionAccessFault(Addr),
@@ -903,7 +907,7 @@ impl Trap {
         match self {
             Trap::InstructionMisaligned(_) => 0,
             Trap::InstructionAccessFault(_) => 1,
-            Trap::Illegal(_) => 2,
+            Trap::Illegal(_) | Trap::NotImplemented(..) => 2,
             Trap::Ebreak => 3,
             Trap::LoadMisaligned(_) => 4,
             Trap::LoadAccessFault(_) => 5,
@@ -917,7 +921,7 @@ impl Trap {
     /// What `mtval` says: the offending word or address where there is one.
     pub const fn value(self) -> Word {
         match self {
-            Trap::Illegal(word) => word,
+            Trap::Illegal(word) | Trap::NotImplemented(word, _) => word,
             Trap::InstructionAccessFault(addr)
             | Trap::LoadMisaligned(addr)
             | Trap::LoadAccessFault(addr)
@@ -1077,6 +1081,18 @@ impl CsrOp {
 // `build.rs`, not a row here.
 include!(concat!(env!("OUT_DIR"), "/decoder.rs"));
 // endregion: table
+
+/// A word no table decodes, named if the database knows it at all.
+///
+/// This is where the roadmap earns its keep at runtime. `decode_in` is a table scan and knows only
+/// the rows it was given, so a word it cannot place is not necessarily nonsense: the database can
+/// say which instruction it is, and a handler, a trace and a test can all read *that*.
+pub const fn unexplained(word: Word) -> Trap {
+    match unimplemented(word) {
+        Some(mnemonic) => Trap::NotImplemented(word, mnemonic),
+        None => Trap::Illegal(word),
+    }
+}
 
 /// How many instructions a table holds, without walking it by hand.
 pub fn count_of(table: &[Class]) -> usize {
@@ -1633,7 +1649,7 @@ impl Cpu {
         core.check_fetch(pc, 4)?;
         let word = core.raw_read32(pc);
         core.fetched(word);
-        decode_in(table, word).map(|instr| (instr, 4))
+        decode_in(table, word).map_err(|_| unexplained(word)).map(|instr| (instr, 4))
     }
 
     /// One instruction.
@@ -1851,6 +1867,74 @@ mod tests {
         }
         assert_eq!(addresses.len(), 8, "the implemented file");
         assert_eq!(Csr::from_address(0x999), None);
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // The roadmap: what the database defines and this machine does not.
+    //
+    // The list is generated from the whole instruction directory, so these tests are what keep it
+    // from drifting into fiction — a row that the decoder already handles would be a lie, and a
+    // row that names itself wrongly would be a worse one.
+    // -----------------------------------------------------------------------------------------
+
+    /// Every row in the roadmap names the word it claims, and none of them is a word the tables
+    /// already decode. The second half is the one that catches an extension being counted twice.
+    #[test]
+    fn every_missing_row_names_itself_and_none_is_implemented() {
+        assert!(MISSING.len() > 1000, "the database is fully downloaded: {}", MISSING.len());
+        for row in MISSING {
+            // The name may be an alias — `pack rd, rs1, x0` and `zext.h rd, rs1` are one word —
+            // so the assertion is that *some* row with this encoding is named, not this row.
+            match unexplained(row.bits) {
+                Trap::NotImplemented(word, _) => assert_eq!(word, row.bits, "{}", row.mnemonic),
+                other => panic!("{}: {:#010x} -> {other:?}", row.mnemonic, row.bits),
+            }
+            assert!(
+                decode_in(RV32IM, row.bits).is_err(),
+                "{} is listed as missing but the table decodes it",
+                row.mnemonic
+            );
+        }
+    }
+
+    /// The summary and the list agree: every extension's counts add up to the rows the roadmap
+    /// was built from, and the implemented column is the mnemonics this crate has.
+    #[test]
+    fn the_extension_summary_counts_what_the_roadmap_saw() {
+        let defined: u32 = EXTENSIONS.iter().map(|(_, defined, _)| *defined).sum();
+        let done: u32 = EXTENSIONS.iter().map(|(_, _, done)| *done).sum();
+        assert_eq!(defined, DEFINED, "the summary and the total are one number");
+        assert_eq!(done, IMPLEMENTED);
+        assert_eq!(defined, 1397, "the pinned database's instruction count");
+        assert!(
+            done as usize >= <Mnemonic as strum::VariantArray>::VARIANTS.len(),
+            "everything with a mnemonic is counted"
+        );
+        assert!(MISSING.len() as u32 <= defined - done, "and nothing else is");
+        // Sorted, so two machines that download the same commit print the same roadmap.
+        let names: Vec<&str> = EXTENSIONS.iter().map(|(name, _, _)| *name).collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(names, sorted);
+    }
+
+    /// The point of the whole exercise: a program meets an instruction the machine lacks, and the
+    /// trap says its name.
+    #[test]
+    fn an_unimplemented_instruction_traps_by_name() {
+        // `cbo.zero` (Zicboz) is in the database and not in this core.
+        let Some(row) = MISSING.iter().find(|row| row.mnemonic == "cbo.zero") else {
+            panic!("the roadmap should know cbo.zero");
+        };
+        let mut ram = crate::tests::Ram::new(0x100);
+        ram.load_words(&[row.bits]);
+        let mut cpu = Cpu::new();
+        assert_eq!(
+            cpu.step(&mut ram),
+            Err(Trap::NotImplemented(row.bits, "cbo.zero"))
+        );
+        assert_eq!(cpu.retired, 0);
+        assert_eq!(cpu.csrs.mcause, 0, "no handler, so nothing was recorded");
     }
 
     // -----------------------------------------------------------------------------------------

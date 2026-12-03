@@ -16,6 +16,10 @@
 //! `{{isa}}` is the one fact that is not a code excerpt: the implemented ISA is `Machine::ISA`,
 //! so the manual states it from the declaration rather than retyping it — the retyped version
 //! said M for a core that traps it.
+//!
+//! `{{roadmap}}` is the same idea applied to what is *absent*: the instruction database defines
+//! 1397 rows and this machine executes some of them, so the difference is computed at build time
+//! and printed here. A roadmap maintained by hand is a roadmap that lies after the next slice.
 
 use std::path::{Path, PathBuf};
 
@@ -38,10 +42,35 @@ pub fn render<M: Machine>() -> String {
             }
         } else if line.contains("{{isa}}") {
             out.push_str(&line.replace("{{isa}}", &claim::<M>()));
+        } else if line.contains("{{roadmap}}") {
+            out.push_str(&line.replace("{{roadmap}}", &roadmap()));
         } else {
             out.push_str(line);
         }
         out.push('\n');
+    }
+    out
+}
+
+/// The gap between the database and this machine, as a table plus the hints that close part of it.
+fn roadmap() -> String {
+    let mut out = String::from("| extension | defined | executed | missing |\n|---|--:|--:|--:|\n");
+    for (name, defined, done) in isa::EXTENSIONS {
+        let missing = defined - done;
+        if missing == 0 {
+            continue;
+        }
+        out.push_str(&format!("| `{name}` | {defined} | {done} | {missing} |\n"));
+    }
+    out.push_str(&format!(
+        "\n{} of {} instructions in {} extensions, and `soc roadmap --all` names every gap.\n",
+        isa::IMPLEMENTED,
+        isa::DEFINED,
+        isa::EXTENSIONS.len()
+    ));
+    out.push_str("\nSome rows are executed under another name, which is why they are not in the table:\n\n");
+    for (name, why) in isa::HINTS {
+        out.push_str(&format!("- `{name}` — {why}\n"));
     }
     out
 }

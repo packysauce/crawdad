@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[path = "build/inst.rs"]
 mod inst;
@@ -119,6 +119,41 @@ const RV64IM: &[&str] = &[
 /// A row here is a decision, not a gap: remove one and the build fails until an `Op` exists for it.
 const ABSENT: &[(&str, &str)] = &[("wfi", "the core has no wait-for-interrupt state")];
 
+// region: compressed
+/// The compressed mnemonics this crate decodes, by expansion in `expand`.
+///
+/// RVC is the one instruction table still written by hand — a halfword is a bit-shuffle of a
+/// thirty-two-bit instruction's operands, so the table is shuffles into `Instr` rather than rows
+/// into a decoder. It therefore has no `FAMILIES` member, and without this list the roadmap would
+/// claim `c.add` is missing when the machine executes it. The rest of the C extension is
+/// genuinely absent and is listed as such.
+const COMPRESSED: &[&str] = &[
+    "c.add", "c.addi", "c.addi16sp", "c.addi4spn", "c.and", "c.andi", "c.beqz", "c.bnez", "c.ebreak",
+    "c.j", "c.jal", "c.jalr", "c.jr", "c.li", "c.lui", "c.lw", "c.lwsp", "c.mv", "c.nop", "c.or",
+    "c.slli", "c.srai", "c.srli", "c.sub", "c.sw", "c.swsp", "c.xor",
+];
+// endregion: compressed
+
+// region: hints
+/// Instructions this machine executes correctly while calling them something else.
+///
+/// The database files an `aq`/`rl` atomic separately from the plain one and a hint separately from
+/// the instruction it encodes as. This core ignores the ordering flags (it does not reorder memory)
+/// and a hint *is* a no-op, so each of these is implemented — just not under the name that reached
+/// it. Listing them is the rule; the alternative is a roadmap that claims work the machine does.
+const HINTS: &[(&str, &str)] = &[
+    ("fence.tso", "a total-store-order fence, executed as the fence it strengthens"),
+    ("lpad", "a landing-pad hint, executed as the no-op it encodes"),
+    ("ntl.all", "a non-temporal hint, executed as the no-op it encodes"),
+    ("ntl.p1", "a non-temporal hint, executed as the no-op it encodes"),
+    ("ntl.pall", "a non-temporal hint, executed as the no-op it encodes"),
+    ("ntl.s1", "a non-temporal hint, executed as the no-op it encodes"),
+    ("pause", "a spin-wait hint, executed as the fence it encodes"),
+    ("prefetch.i", "a prefetch hint, executed as the no-op it encodes"),
+    ("prefetch.r", "a prefetch hint, executed as the no-op it encodes"),
+    ("prefetch.w", "a prefetch hint, executed as the no-op it encodes"),
+];
+// endregion: hints
 
 // region: families
 /// One instruction family: the members, and the mnemonic the specification gives each.
@@ -294,7 +329,201 @@ fn main() {
         RV64IM.join(", ")
     );
 
+    emit_roadmap(&mut out, &udb);
+
     fs::write(out_dir.join("decoder.rs"), out).expect("write decoder.rs");
+}
+
+/// What the database defines, and what this crate does with it.
+///
+/// The gap is the roadmap. Every row in `spec/udb` is either implemented (a `FAMILIES` member, or a
+/// compressed form `expand` handles) or it is listed here by name and encoding, so the machine can
+/// say "`cbo.zero`, not implemented" instead of "illegal instruction", and the count per extension
+/// is computed rather than written down.
+fn emit_roadmap(out: &mut String, udb: &Path) {
+    struct Row {
+        extension: String,
+        mnemonic: String,
+        bits: u32,
+        mask: u32,
+    }
+
+    let mut rows: Vec<Row> = Vec::new();
+    let mut directories: Vec<PathBuf> = fs::read_dir(udb)
+        .unwrap_or_else(|e| panic!("{}: {e}", udb.display()))
+        .map(|entry| entry.expect("a directory entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    directories.sort();
+    for directory in directories {
+        let extension = directory
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("a directory name")
+            .to_string();
+        let mut files: Vec<PathBuf> = fs::read_dir(&directory)
+            .unwrap_or_else(|e| panic!("{}: {e}", directory.display()))
+            .map(|entry| entry.expect("a directory entry").path())
+            .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("yaml"))
+            .collect();
+        files.sort();
+        for path in files {
+            let text = fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let Some((name, matched)) = name_and_match(&text) else {
+                continue;
+            };
+            // A `.layout`-style file has no instruction name; the schema's own `kind` says which
+            // files are instructions, and the ones that are not never reach here with a `match`.
+            let Some((bits, mask)) = pattern(&matched) else {
+                continue;
+            };
+            rows.push(Row {
+                extension: extension.clone(),
+                mnemonic: name,
+                bits,
+                mask,
+            });
+        }
+    }
+
+    // Implemented is a question about the mnemonic, not about the file: `add` is in `I`, `mul` is
+    // in `M`, and both are this machine's.
+    let named = |name: &str| {
+        FAMILIES
+            .iter()
+            .any(|family| family.members.iter().any(|(_, mnemonic)| *mnemonic == name))
+            || COMPRESSED.contains(&name)
+    };
+    let implemented = |name: &str| {
+        // `amoadd.w.aq` is `amoadd.w` with a flag this core ignores, so the base row is the
+        // whole answer; the flags are not a second instruction.
+        let base = name
+            .strip_suffix(".aqrl")
+            .or_else(|| name.strip_suffix(".aq"))
+            .or_else(|| name.strip_suffix(".rl"))
+            .unwrap_or(name);
+        named(name) || named(base) || HINTS.iter().any(|(hint, _)| *hint == name)
+    };
+
+    let mut counts: BTreeMap<String, (u32, u32)> = BTreeMap::new();
+    for row in &rows {
+        let entry = counts.entry(row.extension.clone()).or_insert((0, 0));
+        entry.0 += 1;
+        if implemented(&row.mnemonic) {
+            entry.1 += 1;
+        }
+    }
+
+    let mut missing: Vec<&Row> = rows
+        .iter()
+        .filter(|row| !implemented(&row.mnemonic))
+        // Only a pattern that pins the whole opcode can name a word: anything less would claim
+        // half the encoding space. Compressed rows are sixteen bits wide, so they are counted in
+        // the summary and left out of the lookup.
+        .filter(|row| row.mask & 0x7f == 0x7f)
+        .collect();
+    missing.sort_by(|a, b| (a.extension.as_str(), a.mnemonic.as_str()).cmp(&(b.extension.as_str(), b.mnemonic.as_str())));
+    missing.dedup_by(|a, b| a.extension == b.extension && a.mnemonic == b.mnemonic);
+    // The most specific row first, which is how a decoder resolves an alias: `zext.h` pins the
+    // source register to zero and `pack` does not, so a word with a zero source is `zext.h` and
+    // any other is `pack`. Ties fall back to the sorted name, so two machines agree.
+    missing.sort_by(|a, b| {
+        b.mask.count_ones().cmp(&a.mask.count_ones()).then_with(|| {
+            (a.extension.as_str(), a.mnemonic.as_str()).cmp(&(b.extension.as_str(), b.mnemonic.as_str()))
+        })
+    });
+
+    let _ = writeln!(
+        out,
+        "\n/// One instruction the database defines and this crate does not implement.\n\
+         ///\n\
+         /// The encoding is here so a word can be named: `decode` reports the mnemonic instead of\n\
+         /// calling it illegal, which is the difference between a roadmap and a mystery.\n\
+         #[derive(Clone, Copy, PartialEq, Eq, Debug)]\n\
+         pub struct Missing {{\n\
+             /// The extension the database files it under, as its directory names it.\n\
+             pub extension: &'static str,\n\
+             pub mnemonic: &'static str,\n\
+             pub bits: Word,\n\
+             pub mask: Word,\n\
+         }}"
+    );
+    let _ = writeln!(out, "\npub const MISSING: &[Missing] = &[");
+    for row in &missing {
+        let _ = writeln!(
+            out,
+            "    Missing {{ extension: \"{}\", mnemonic: \"{}\", bits: 0b{:032b}, mask: 0b{:032b} }},",
+            row.extension, row.mnemonic, row.bits, row.mask
+        );
+    }
+    let _ = writeln!(out, "];");
+
+    let _ = writeln!(
+        out,
+        "\n/// The instructions this machine executes under another name: hints, and atomics whose\n\
+         /// ordering flags it ignores. The generator decides them; the manual prints them.\n\
+         pub const HINTS: &[(&str, &str)] = &["
+    );
+    for (name, why) in HINTS {
+        let _ = writeln!(out, "    (\"{name}\", \"{why}\"),");
+    }
+    let _ = writeln!(out, "];");
+
+    let defined: u32 = counts.values().map(|(defined, _)| *defined).sum();
+    let implemented: u32 = counts.values().map(|(_, done)| *done).sum();
+    let _ = writeln!(
+        out,
+        "\n/// How many instructions the database defines, and how many of them this crate executes.\n\
+         pub const DEFINED: u32 = {defined};\n\
+         pub const IMPLEMENTED: u32 = {implemented};"
+    );
+
+    let _ = writeln!(
+        out,
+        "\n/// Every extension the database has, with how many instructions it defines and how many\n\
+         /// of those this crate decodes. The subtraction is the roadmap, computed at build time.\n\
+         pub const EXTENSIONS: &[(&str, u32, u32)] = &["
+    );
+    for (extension, (defined, done)) in &counts {
+        let _ = writeln!(out, "    (\"{extension}\", {defined}, {done}),");
+    }
+    let _ = writeln!(out, "];");
+
+    let _ = writeln!(
+        out,
+        "\n/// The instruction this word is, when the database has it and this crate does not.\n\
+         pub const fn unimplemented(word: Word) -> Option<&'static str> {{\n\
+             let mut i = 0;\n\
+             while i < MISSING.len() {{\n\
+                 if word & MISSING[i].mask == MISSING[i].bits {{\n\
+                     return Some(MISSING[i].mnemonic);\n\
+                 }}\n\
+                 i += 1;\n\
+             }}\n\
+             None\n\
+         }}"
+    );
+}
+
+/// An instruction file's `name` and `match`, read without interpreting anything else — the roadmap
+/// has to survive extensions this crate will never implement, so it must not care about operands,
+/// widths or prose.
+fn name_and_match(text: &str) -> Option<(String, String)> {
+    let mut name = String::new();
+    let mut matched = String::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("name: ") {
+            if name.is_empty() {
+                name = rest.trim().to_string();
+            }
+        } else if let Some(rest) = line.trim_start().strip_prefix("match: ") {
+            if matched.is_empty() {
+                matched = rest.trim().trim_matches('"').to_string();
+            }
+        }
+    }
+    (!name.is_empty() && !matched.is_empty()).then_some((name, matched))
 }
 
 /// The families, as the enums the crate uses. The mnemonic is on the variant, so `strum` gives the
