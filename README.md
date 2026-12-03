@@ -170,43 +170,64 @@ $ cargo soc map timing --fit board/pocket/src/fpga/output_files
 timing
 
   clock                                          period   required       fmax   setup    hold  of the cycle
-  bridge_spiclk                                  13.468  74.25 MHz 228.52 MHz   9.092   0.523  ███████·············  32%
-  clk_74a                                        13.468  74.25 MHz  42.26 MHz -10.193   0.326  ████████████████████ 176%
+  bridge_spiclk                                  13.468  74.25 MHz 340.14 MHz  10.528   0.550  █████···············  22%
+  clk_74a                                        13.468  74.25 MHz  49.71 MHz  -6.647   0.452  ████████████████████ 149%
   clk_74b                                        13.468  74.25 MHz          -       -       -  ···················· no paths
-  …i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   81.359  12.29 MHz 136.02 MHz  74.007   0.564  ██··················   9%
+  …l_i|general[0].gpll~FRACTIONAL_PLL|vcoph[0]    1.660 602.41 MHz          -       -       -  ···················· no paths
+  …i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   81.359  12.29 MHz 137.59 MHz  74.091   0.589  ██··················   9%
 
-  worst setup slack -10.193 ns on clk_74a — the design does not close
+  worst setup slack -6.647 ns on clk_74a — the design does not close
 
 $ cargo soc map path --fit board/pocket/src/fpga/output_files
 path
 
-  20 setup paths, worst -10.193 ns
+  20 setup paths, worst -6.647 ns
 
-path #1 — clk_74a → clk_74a, 15 logic levels
-  from    core_top›pocket›core›instr[5]
-  to      core_top›bus›dataram›ram_block1a3~porta_datain_reg4
-  27.383 ns arrival · 17.190 ns required · -10.193 ns slack
+path #1 — clk_74a → clk_74a, 13 logic levels
+  from    core_top›pocket›core›instr[12]
+  to      core_top›bus›dataram›ram_block1a0~porta_we_reg
+  24.768 ns arrival · 18.121 ns required · -6.647 ns slack
 
   where the time goes
-    data, routing       15.285 ns    56%  █████████████···········
-    data, logic          7.915 ns    29%  ███████·················
-    the clock path       4.272 ns    16%  ████····················
+    data, routing       11.089 ns    45%  ███████████·············
+    data, logic          9.507 ns    38%  █████████···············
+    the clock path       4.172 ns    17%  ████····················
 
   time    incr    site                   element
-    4.183   0.655 FF_X25_Y17_N14         core_top›pocket›core›instr[5]
-    5.220   1.037 MLABCELL_X28_Y17_N45   core›decode›_e_12217[3]~4›datab
-    6.494   0.614 LABCELL_X29_Y16_N0     core›decode›_e_12217[2]~6›dataf
-    8.784   0.932 LABCELL_X26_Y17_N57    core›Equal65~0›datac
-   11.151   1.053 LABCELL_X25_Y21_N30    core›wrapping_add›Add0~69›datab
+    4.172   0.662 FF_X29_Y33_N47         core_top›pocket›core›instr[12]
+    5.559   0.713 LABCELL_X29_Y32_N30    core›decode›_e_12316[2]~3›combout
+    6.848   0.410 LABCELL_X29_Y32_N54    core›Decoder6~0›combout
+    9.427   1.256 MLABCELL_X28_Y25_N0    core›wrapping_add›Add0~117›cout
+   11.385   1.482 LABCELL_X35_Y23_N0     core›overlaps›LessThan1~22›datab
   …
 
-  12 logic sites, X25–X37, Y16–Y23
-  across the fabric: 25,17 → 28,17 → 29,16 → 28,17 → 26,17 → 25,21 → 37,23 → 25,21 → …
+  8 logic sites, X23–X35, Y23–Y33
+  across the fabric: 29,33 → 29,32 → 28,25 → 35,23 → 34,25 → 28,27 → 24,27 → 23,30
 ```
 
-`map path` is the bottom of the ladder: an instruction bit, the cells it wakes up, the device sites
-those cells sit on, and the split between routing and logic — which is what decides whether the fix
-is a pipeline stage or a floorplan.
+$ cargo soc map compare --before riscv/build/before --fit board/pocket/src/fpga/output_files
+compare
+
+  resource                               before        now     change
+  ALMs                                    7,586      7,192       -394
+  registers                               2,762      3,446       +684
+  RAM blocks                                 29         29          –
+  memory bits                           207,360    207,360          –
+
+  clock slack (ns)                       before        now     change
+  clk_74a                               -10.193     -6.647     +3.546
+
+  the worst path                         before        now     change
+  logic levels                               15         13         -2
+  arrival ns                             27.383     24.768     -2.615
+    of it routing                        15.285     11.089     -4.196
+    of it logic                           7.915      9.507     +1.592
+  slack ns                              -10.193     -6.647     +3.546
+```
+
+A change to the machine is never one number moving. `map compare` keeps the previous run's reports
+and prints the pairs that matter — registers up, routing down, the bottleneck moved — because that
+is what a timing-closure loop actually looks like.
 
 `make` takes targets, not arguments, so the variants are `cargo soc map <what>`.
 
@@ -217,7 +238,8 @@ than pretending the numbers are the core's.
 The four Quartus views are one directory and one report each: `fit` is what the design cost,
 `memory` is what the memories became (a memory missing from that list was not inferred at all, and
 is hiding as registers), `timing` is how much of each clock's period the design actually uses, and
-`path` is the worst line through the netlist, cell by cell and site by site. Today's answer to the
+`path` is the worst line through the netlist, cell by cell and site by site. `compare` puts two
+runs side by side, which is the only way to see whether a change helped. Today's answer to the
 third is that it does not close: the core reaches 42 MHz on this part, and `clk_74a` asks for 74.25.
 The fourth says why, and it is mostly routing — 56% of the arrival time — with the signal crossing
 fifteen columns of fabric and doubling back.

@@ -19,7 +19,15 @@ cargo soc map fit    --fit board/pocket/src/fpga/output_files   # what the desig
 cargo soc map memory --fit board/pocket/src/fpga/output_files   # what the memories became
 cargo soc map timing --fit board/pocket/src/fpga/output_files   # how much of each clock it uses
 cargo soc map path   --fit board/pocket/src/fpga/output_files   # the worst path, cell by cell
+cargo soc map compare --before <old dir> --fit board/pocket/src/fpga/output_files
 ```
+
+Copy `output_files/*.rpt` somewhere before a change and `map compare` will put the two runs side by
+side: ALMs, registers, per-clock slack, and the worst path's length and routing split.
+
+`PHYSICAL_SYNTHESIS_REGISTER_RETIMING` is **off** in `ap_core.qsf`. Retiming is a good default and
+the wrong setting for a machine with hand-placed pipeline stages: it moves them back across the
+logic they were meant to split.
 
 `map path` reads `output_files/ap_core.paths.rpt`, which `board/pocket/src/fpga/paths.tcl` writes
 after the fit. Every element on that path carries its device site, so the map can say which

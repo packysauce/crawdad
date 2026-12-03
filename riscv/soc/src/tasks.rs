@@ -131,6 +131,31 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
         }
         // Three views of one directory, one report each: what it cost, what it became, and how
         // fast it could run. They are the only maps whose input is not this repository.
+        // Two fits side by side: what a change to the RTL bought. `--before` is a directory of
+        // reports kept from the previous run; `--fit` is the one just written.
+        "compare" => {
+            let directory = args
+                .iter()
+                .position(|a| a == "--fit")
+                .and_then(|at| args.get(at + 1))
+                .map(String::as_str);
+            let before = args
+                .iter()
+                .position(|a| a == "--before")
+                .and_then(|at| args.get(at + 1))
+                .map(String::as_str);
+            let (Some(directory), Some(before)) = (directory, before) else {
+                eprintln!("map compare: --before <old output directory> --fit <new output directory>");
+                return ExitCode::FAILURE;
+            };
+            match soc::closure::compare(&root.join(before), &root.join(directory)) {
+                Ok(text) => print!("{text}"),
+                Err(e) => {
+                    eprintln!("map compare: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         "fit" | "memory" | "timing" | "path" => {
             let wanted = which.unwrap_or("fit");
             let directory = args
@@ -158,7 +183,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
             }
         }
         other => {
-            eprintln!("map: unknown map `{other}` (address, opcodes, isa, fit, memory, timing, path)");
+            eprintln!("map: unknown map `{other}` (address, opcodes, isa, fit, memory, timing, path, compare)");
             return ExitCode::FAILURE;
         }
     }
