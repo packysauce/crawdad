@@ -72,8 +72,9 @@ and do the same — vectors cannot rule out the case nobody thought of.
 
 ## Adding a device — the checklist
 
-1. `Region { .. .device("name::name") }` in `machine.rs`. Every `mmio` region must name one, and
-   the machine does not compile without it.
+1. Register the device's window in `machine.rs` with explicit `Rights`. These are requested
+   region policy, not register access, bus behavior, or proof of enforcement. Every `mmio` region
+   must name a device, and a buildable machine does not compile without one.
 2. `riscv/src/soc/name.spade` returning `DeviceOut` (`ready`, `rdata`, `irq`, `tx`, `halt`).
    The `mod` list is generated, so a missing file is a build error naming the path.
 3. If the kernel needs it: a branch in `wire()` and a `Need` in `os/hal`. If only the bus

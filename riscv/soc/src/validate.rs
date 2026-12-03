@@ -157,8 +157,11 @@ pub const fn check_parts(
                 i,
             ));
         }
-        // A core may fetch from any byte of RAM, so RAM begins where an instruction may begin.
-        if matches!(r.kind, Kind::Ram) && !r.base.get().is_multiple_of(space.fetch as u64) {
+        let rights = match r.rights {
+            Some(rights) => rights,
+            None => return Err(Invalid::at_region("region has no requested rights", i)),
+        };
+        if rights.execute && !r.base.get().is_multiple_of(space.fetch as u64) {
             return Err(Invalid::unaligned(
                 Align::Fetch,
                 "base is not aligned to the instruction width: code cannot be fetched from here",
@@ -406,7 +409,11 @@ const fn is_width(width: u16) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::machine::{clock, irq, pin, region, register, Clock, KiB, Pocket, Register, Source};
+    use crate::machine::{clock, irq, pin, register, Clock, KiB, Pocket, Register, Rights, Source};
+
+    fn region(name: &'static str) -> Region {
+        crate::machine::region(name).rights(Rights::new(true, true, true))
+    }
 
     const PINNED: Clock<'static> = clock("core", pin("pin", 1));
     const CLOCKS: &[&Clock<'static>] = &[&PINNED];
@@ -465,6 +472,63 @@ mod tests {
                 assert!(r.device.is_some(), "{} has no device", r.capability.key);
             }
         }
+    }
+
+    #[test]
+    fn requested_rights_are_explicit_and_backend_independent() {
+        let missing = [crate::machine::region("a").at(0).size(0x1000)];
+        assert!(why(&missing, &[]).contains("no requested rights"));
+        for read in [false, true] {
+            for write in [false, true] {
+                for execute in [false, true] {
+                    let regions = [region("a")
+                        .at(0)
+                        .size(0x1000)
+                        .rights(Rights::new(read, write, execute))];
+                    assert!(
+                        check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok()
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fetch_alignment_follows_policy_not_region_kind() {
+        let base = region("a").at(2).size(2);
+        let data = [base.kind(Kind::Ram).rights(Rights::new(true, true, false))];
+        assert!(check_parts(&data, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
+        let code = [base.kind(Kind::Mmio).rights(Rights::new(false, false, true))];
+        assert_eq!(
+            check_parts(&code, &[], CLOCKS, Space::of::<Pocket>(), false)
+                .unwrap_err()
+                .align,
+            Some(Align::Fetch)
+        );
+    }
+
+    #[test]
+    fn region_policy_does_not_override_register_access() {
+        const REGS: &[Register] = &[register("status").access(crate::Access::Ro)];
+        let regions = [region("device")
+            .at(0)
+            .size(0x1000)
+            .kind(Kind::Mmio)
+            .rights(Rights::new(false, true, false))
+            .registers(REGS)];
+        assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
+        assert_eq!(regions[0].registers[0].access, crate::Access::Ro);
+    }
+
+    #[test]
+    fn board_windows_choose_their_own_rights() {
+        let rights: Vec<_> = Pocket::REGIONS
+            .iter()
+            .map(|r| r.rights.unwrap().as_str())
+            .collect();
+        assert_eq!(rights, ["rwx", "rw-", "-w-", "rw-", "-w-", "rw-", "rwx"]);
+        check::<crate::Hifive>().unwrap();
+        check::<crate::Mos>().unwrap();
     }
 
     #[test]

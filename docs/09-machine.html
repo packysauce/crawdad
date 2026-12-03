@@ -313,6 +313,7 @@
   <div class="note" style="margin-bottom:12px">
     pocket: A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, no memory management: the kernel is trusted and so is everything it runs.
   </div>
+  <div class="note">Region rights are requested policy, not evidence of installed hardware enforcement. Register access and bus behavior are separate.</div>
   <div class="note" style="margin-bottom:14px">
     Generated from <span class="mono">riscv/soc/src/machine.rs</span> by the
     <span class="mono">machine</span> crate. The same table produces the RTL bus
@@ -402,14 +403,14 @@
 </figure>
 
   <table>
-    <tr><th>region</th><th>base</th><th>size</th><th>end</th><th>kind</th><th>what</th></tr>
-    <tr><td class="mono">memory0</td><td class="addr">0x00000000</td><td class="addr">8 KiB</td><td class="addr">0x00001FFF</td><td class="kind">ram</td><td>System memory: a window with no register map of its own.</td></tr>
-    <tr><td class="mono">framebuffer0</td><td class="addr">0x00002000</td><td class="addr">8 KiB</td><td class="addr">0x00003FFF</td><td class="kind">ram</td><td>The text layer: the top 320x120 of the 320x240 picture, one bit per pixel, 40 bytes a row. Text, not a picture: 40 columns of 15 8x8 cells is 4,800 bytes, which fits the block RAM this machine has, where a 320x240 8bpp buffer (76,800 bytes) would have to live in the DRAM window nothing answers yet. The kernel draws the glyphs and the video reads one bit per pixel; a font in the pixel domain would be a ROM and a fetch per pixel that the kernel could not change. The bottom half of the picture stays the video's gradient, so a broken scanout cannot hide behind the text. Its own generated memory answers here and starts blank; what is missing is the other end, the video entity reading it, which is the next slice.</td></tr>
-    <tr><td class="mono">console0</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="addr">0x80000FFF</td><td class="kind">mmio</td><td>Console.</td></tr>
-    <tr><td class="mono">timer0</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="addr">0x80040FFF</td><td class="kind">mmio</td><td>CLINT-shaped 64-bit counter and compare register.</td></tr>
-    <tr><td class="mono">exit0</td><td class="addr">0x80001000</td><td class="addr">4 KiB</td><td class="addr">0x80001FFF</td><td class="kind">mmio</td><td>Write a byte and the machine halts with it as its exit code.</td></tr>
-    <tr><td class="mono">mailbox0</td><td class="addr">0x80080000</td><td class="addr">4 KiB</td><td class="addr">0x80080FFF</td><td class="kind">mmio</td><td>Sixteen shared 32-bit words.</td></tr>
-    <tr><td class="mono">memory1</td><td class="addr">0x90000000</td><td class="addr">64 MiB</td><td class="addr">0x93FFFFFF</td><td class="kind">ram</td><td>System memory: a window with no register map of its own.</td></tr>
+    <tr><th>region</th><th>base</th><th>size</th><th>end</th><th>kind</th><th>requested rights</th><th>what</th></tr>
+    <tr><td class="mono">memory0</td><td class="addr">0x00000000</td><td class="addr">8 KiB</td><td class="addr">0x00001FFF</td><td class="kind">ram</td><td class="mono">rwx</td><td>System memory: a window with no register map of its own.</td></tr>
+    <tr><td class="mono">framebuffer0</td><td class="addr">0x00002000</td><td class="addr">8 KiB</td><td class="addr">0x00003FFF</td><td class="kind">ram</td><td class="mono">rw-</td><td>The text layer: the top 320x120 of the 320x240 picture, one bit per pixel, 40 bytes a row. Text, not a picture: 40 columns of 15 8x8 cells is 4,800 bytes, which fits the block RAM this machine has, where a 320x240 8bpp buffer (76,800 bytes) would have to live in the DRAM window nothing answers yet. The kernel draws the glyphs and the video reads one bit per pixel; a font in the pixel domain would be a ROM and a fetch per pixel that the kernel could not change. The bottom half of the picture stays the video's gradient, so a broken scanout cannot hide behind the text. Its own generated memory answers here and starts blank; what is missing is the other end, the video entity reading it, which is the next slice.</td></tr>
+    <tr><td class="mono">console0</td><td class="addr">0x80000000</td><td class="addr">4 KiB</td><td class="addr">0x80000FFF</td><td class="kind">mmio</td><td class="mono">-w-</td><td>Console.</td></tr>
+    <tr><td class="mono">timer0</td><td class="addr">0x80040000</td><td class="addr">4 KiB</td><td class="addr">0x80040FFF</td><td class="kind">mmio</td><td class="mono">rw-</td><td>CLINT-shaped 64-bit counter and compare register.</td></tr>
+    <tr><td class="mono">exit0</td><td class="addr">0x80001000</td><td class="addr">4 KiB</td><td class="addr">0x80001FFF</td><td class="kind">mmio</td><td class="mono">-w-</td><td>Write a byte and the machine halts with it as its exit code.</td></tr>
+    <tr><td class="mono">mailbox0</td><td class="addr">0x80080000</td><td class="addr">4 KiB</td><td class="addr">0x80080FFF</td><td class="kind">mmio</td><td class="mono">rw-</td><td>Sixteen shared 32-bit words.</td></tr>
+    <tr><td class="mono">memory1</td><td class="addr">0x90000000</td><td class="addr">64 MiB</td><td class="addr">0x93FFFFFF</td><td class="kind">ram</td><td class="mono">rwx</td><td>System memory: a window with no register map of its own.</td></tr>
   </table>
 
   <div class="h2">device registers</div>

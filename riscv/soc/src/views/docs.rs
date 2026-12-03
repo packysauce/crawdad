@@ -17,6 +17,10 @@ pub fn render<M: Board>() -> String {
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:12px\">");
     let _ = writeln!(out, "    {}: {}", M::NAME, escape(M::DOC));
     let _ = writeln!(out, "  </div>");
+    let _ = writeln!(
+        out,
+        "  <div class=\"note\">Region rights are requested policy, not evidence of installed hardware enforcement. Register access and bus behavior are separate.</div>"
+    );
     let _ = writeln!(out, "  <div class=\"note\" style=\"margin-bottom:14px\">");
     let _ = writeln!(
         out,
@@ -39,18 +43,19 @@ pub fn render<M: Board>() -> String {
     let _ = writeln!(out, "  <table>");
     let _ = writeln!(
         out,
-        "    <tr><th>region</th><th>base</th><th>size</th><th>end</th><th>kind</th><th>what</th></tr>"
+        "    <tr><th>region</th><th>base</th><th>size</th><th>end</th><th>kind</th><th>requested rights</th><th>what</th></tr>"
     );
     for r in M::REGIONS {
         let _ = writeln!(
             out,
             "    <tr><td class=\"mono\">{}</td><td class=\"addr\">{}</td><td class=\"addr\">{}</td>\
-             <td class=\"addr\">{}</td><td class=\"kind\">{}</td><td>{}</td></tr>",
+             <td class=\"addr\">{}</td><td class=\"kind\">{}</td><td class=\"mono\">{}</td><td>{}</td></tr>",
             r.name(),
             hex32(r.base.word()),
             human_size(r.size),
             hex32(r.end().word()),
             r.kind.as_str(),
+            r.rights.expect("region has no requested rights").as_str(),
             escape(r.doc)
         );
     }
@@ -113,6 +118,24 @@ pub fn render<M: Board>() -> String {
 
     let _ = writeln!(out, "</div>");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_labels_region_rights_as_requests() {
+        let output = render::<soc::Pocket>();
+        assert!(output.contains("not evidence of installed hardware enforcement"));
+        for region in soc::Pocket::REGIONS {
+            assert!(output.contains(&format!(
+                "<td class=\"kind\">{}</td><td class=\"mono\">{}</td>",
+                region.kind.as_str(),
+                region.rights.unwrap().as_str()
+            )));
+        }
+    }
 }
 
 fn escape(text: &str) -> String {

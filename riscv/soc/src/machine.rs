@@ -454,6 +454,9 @@ pub struct Region {
     pub base: isa::Addr,
     pub size: u32,
     pub kind: Kind,
+    /// Requested protection policy, independent of register access and bus behavior.
+    /// This does not install or imply hardware enforcement.
+    pub rights: Option<Rights>,
     pub doc: &'static str,
     pub registers: &'static [Register],
     /// The Spade entity that serves this region on the bus, as a module path
@@ -471,6 +474,7 @@ impl Region {
         base: isa::Addr(0),
         size: 0,
         kind: Kind::Ram,
+        rights: None,
         doc: "",
         registers: &[],
         device: None,
@@ -491,6 +495,11 @@ impl Region {
 
     pub const fn kind(mut self, kind: Kind) -> Self {
         self.kind = kind;
+        self
+    }
+
+    pub const fn rights(mut self, rights: Rights) -> Self {
+        self.rights = Some(rights);
         self
     }
 
@@ -624,6 +633,38 @@ pub enum Kind {
     Mmio,
 }
 
+/// Requested region rights. Every combination, including no rights, is meaningful;
+/// a protection backend must separately decide whether it can represent and enforce it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Rights {
+    pub read: bool,
+    pub write: bool,
+    pub execute: bool,
+}
+
+impl Rights {
+    pub const fn new(read: bool, write: bool, execute: bool) -> Self {
+        Self {
+            read,
+            write,
+            execute,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match (self.read, self.write, self.execute) {
+            (false, false, false) => "---",
+            (false, false, true) => "--x",
+            (false, true, false) => "-w-",
+            (false, true, true) => "-wx",
+            (true, false, false) => "r--",
+            (true, false, true) => "r-x",
+            (true, true, false) => "rw-",
+            (true, true, true) => "rwx",
+        }
+    }
+}
+
 impl Kind {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -702,16 +743,20 @@ impl Pocket {
         // Sixteen KiB of block RAM in two windows: the image and its stack in the low half, the
         // text layer in the high half. Each window is its own generated memory, so the text layer
         // starts blank and a screen write cannot be a program write.
-        Memory::init_device::<cap::At<0x0000_0000, { 8 * KiB }>>(t, Some("bram::bram"));
+        Memory::init_device::<cap::At<0x0000_0000, { 8 * KiB }>>(
+            t,
+            Rights::new(true, true, true),
+            Some("bram::bram"),
+        );
         // TODO(#38): the video entity reads this window instead of drawing its gradient. It scans
         // in the pixel clock domain while the CPU writes in the core domain, and
         // `riscv/verify/run.sh` asserts the pattern cycle for cycle, so it is its own slice.
-        Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t);
-        Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t);
-        Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t);
-        Exit::init::<cap::At<0x8000_1000, { 4 * KiB }>>(t);
-        Mailbox::init::<cap::At<0x8008_0000, { 4 * KiB }>>(t);
-        Memory::init::<cap::At<0x9000_0000, { 64 * MiB }>>(t);
+        Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t, Rights::new(true, true, false));
+        Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t, Rights::new(false, true, false));
+        Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
+        Exit::init::<cap::At<0x8000_1000, { 4 * KiB }>>(t, Rights::new(false, true, false));
+        Mailbox::init::<cap::At<0x8008_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
+        Memory::init::<cap::At<0x9000_0000, { 64 * MiB }>>(t, Rights::new(true, true, true));
     }
 }
 
@@ -897,10 +942,10 @@ pub struct Plic {
 
 impl Hifive {
     const fn init(t: &mut cap::Table) {
-        Clint::init::<cap::At<0x0200_0000, { 64 * KiB }>>(t);
-        Uart::init::<cap::At<0x1001_0000, { 4 * KiB }>>(t);
-        Plic::init::<cap::At<0x0c00_0000, { 4 * MiB }>>(t);
-        Memory::init::<cap::At<0x8000_0000, { 2 * GiB }>>(t);
+        Clint::init::<cap::At<0x0200_0000, { 64 * KiB }>>(t, Rights::new(true, true, false));
+        Uart::init::<cap::At<0x1001_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
+        Plic::init::<cap::At<0x0c00_0000, { 4 * MiB }>>(t, Rights::new(true, true, false));
+        Memory::init::<cap::At<0x8000_0000, { 2 * GiB }>>(t, Rights::new(true, true, true));
     }
 }
 
@@ -1143,8 +1188,8 @@ pub struct Mos;
 
 impl Mos {
     const fn init(t: &mut cap::Table) {
-        Memory::init::<cap::At<0x0000, { 2 * KiB }>>(t);
-        Memory::init::<cap::At<0xe000, { 8 * KiB }>>(t);
+        Memory::init::<cap::At<0x0000, { 2 * KiB }>>(t, Rights::new(true, true, false));
+        Memory::init::<cap::At<0xe000, { 8 * KiB }>>(t, Rights::new(true, false, true));
     }
 }
 

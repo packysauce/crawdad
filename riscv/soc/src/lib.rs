@@ -58,7 +58,8 @@ pub use rom::WORDS;
 pub use machine::{
     addr_space, bus_bits, data_align, fetch, fetch_align, irq, lanes, region, register, shamt_bits,
     clock, pin, shamt_mask, space, xlen, Access, Addr, Board, Clock, Ext, Field, Hifive, Irq, Isa,
-    KiB, Kind, Machine, MiB, Mos, Pocket, Region, Register, Repr, Riscv, Shape, Source, DEVICE_OUT,
+    KiB, Kind, Machine, MiB, Mos, Pocket, Region, Register, Repr, Rights, Riscv, Shape, Source,
+    DEVICE_OUT,
 };
 pub use validate::{check, check_parts, Align, Invalid, Space};
 
