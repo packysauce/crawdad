@@ -1,0 +1,71 @@
+# case <id> <op> <pa_bits> <G> <priv> <access> <address_hex> <size> <entries> <index> <value_hex> <expected>
+# entry <id> <index> <cfg_hex> <pmpaddr_hex>
+# Whitespace-separated records; rows are consumed in order.
+case machine_no_entries access 34 0 M R 0x100 4 0 0 0x0 allow
+case user_no_entries access 34 0 U R 0x100 4 0 0 0x0 allow
+case user_no_match access 34 0 U R 0x100 4 16 0 0x0 deny_no_match
+case tor_entry_zero access 34 0 S R 0x0 4 16 0 0x0 allow
+entry tor_entry_zero 0 0x09 0x40
+case tor_lower_inclusive access 34 0 S R 0x100 1 16 0 0x0 allow
+entry tor_lower_inclusive 1 0x09 0x44
+entry tor_lower_inclusive 0 0x00 0x40
+case tor_full_read access 34 0 S R 0x104 4 16 0 0x0 allow
+entry tor_full_read 0 0x00 0x40
+entry tor_full_read 1 0x09 0x44
+case tor_upper_exclusive access 34 0 S R 0x110 1 16 0 0x0 deny_no_match
+entry tor_upper_exclusive 0 0x00 0x40
+entry tor_upper_exclusive 1 0x09 0x44
+case tor_partial_overlap access 34 0 S R 0x10e 4 16 0 0x0 deny_partial
+entry tor_partial_overlap 0 0x00 0x40
+entry tor_partial_overlap 1 0x09 0x44
+case lower_index_wins access 34 0 S R 0x100 4 16 0 0x0 deny_rights
+entry lower_index_wins 0 0x18 0x40
+entry lower_index_wins 1 0x1f 0x41
+case first_partial_beats_later_full access 34 0 S R 0x102 4 16 0 0x0 deny_partial
+entry first_partial_beats_later_full 0 0x10 0x40
+entry first_partial_beats_later_full 1 0x1f 0x41
+case machine_partial_still_fails access 34 0 M R 0x102 4 16 0 0x0 deny_partial
+entry machine_partial_still_fails 0 0x10 0x40
+case na4_execute access 34 0 U X 0x103 1 16 0 0x0 allow
+entry na4_execute 0 0x14 0x40
+case na4_read_denied access 34 0 U R 0x100 4 16 0 0x0 deny_rights
+entry na4_read_denied 0 0x14 0x40
+case napot_end_exclusive access 34 0 U R 0x110 1 16 0 0x0 deny_no_match
+entry napot_end_exclusive 0 0x19 0x41
+case machine_unlocked_rule_ignored access 34 0 M R 0x100 4 16 0 0x0 allow
+entry machine_unlocked_rule_ignored 0 0x18 0x40
+case machine_locked_rule_enforced access 34 0 M R 0x100 4 16 0 0x0 deny_rights
+entry machine_locked_rule_enforced 0 0x98 0x40
+case user_locked_rule_permission access 34 0 U X 0x100 4 16 0 0x0 allow
+entry user_locked_rule_permission 0 0x9c 0x40
+case reserved_rights_user access 34 0 U W 0x100 4 16 0 0x0 unknown_reserved
+entry reserved_rights_user 0 0x12 0x40
+case reserved_rights_unlocked_machine access 34 0 M W 0x100 4 16 0 0x0 allow
+entry reserved_rights_unlocked_machine 0 0x1a 0x40
+case tor_empty_range access 34 0 S R 0x100 1 16 0 0x0 deny_no_match
+entry tor_empty_range 0 0x00 0x44
+entry tor_empty_range 1 0x09 0x40
+case napot_grain_1_minimum access 34 1 U R 0x107 1 16 0 0x0 allow
+entry napot_grain_1_minimum 0 0x19 0x40
+case napot_grain_2_minimum access 34 2 U R 0x10f 1 16 0 0x0 allow
+entry napot_grain_2_minimum 0 0x19 0x41
+case tor_masks_napot_predecessor access 34 2 U R 0x110 4 16 0 0x0 allow
+entry tor_masks_napot_predecessor 0 0x19 0x41
+entry tor_masks_napot_predecessor 1 0x09 0x48
+case max_pa_34 access 34 0 S X 0x3ffffffff 1 16 0 0x0 allow
+entry max_pa_34 0 0x1c 0xffffffff
+case max_pa_56 access 56 0 S X 0x00ffffffffffffff 1 16 0 0x0 allow
+entry max_pa_56 0 0x1c 0x003fffffffffffff
+case entry_63 access 34 0 S R 0x100 4 64 0 0x0 allow
+entry entry_63 63 0x19 0x40
+case locked_config_write cfg 34 0 M R 0x0 0 16 0 0x08 0x80
+entry locked_config_write 0 0x80 0x40
+case locked_address_write_self addr 34 0 M R 0x0 0 16 0 0x44 0x40
+entry locked_address_write_self 0 0x80 0x40
+case locked_tor_predecessor addr 34 0 M R 0x0 0 16 0 0x44 0x40
+entry locked_tor_predecessor 0 0x00 0x40
+entry locked_tor_predecessor 1 0x88 0x44
+case unlocked_config_can_lock cfg 34 0 M R 0x0 0 16 0 0x88 0x88
+entry unlocked_config_can_lock 0 0x08 0x40
+case unlocked_address_write addr 34 0 M R 0x0 0 16 0 0x44 0x44
+entry unlocked_address_write 0 0x00 0x40

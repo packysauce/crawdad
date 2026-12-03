@@ -20,6 +20,7 @@ extern crate alloc;
 
 pub mod asm;
 pub mod op;
+pub mod pmp;
 pub mod word;
 
 #[cfg(feature = "std")]
