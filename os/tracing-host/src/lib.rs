@@ -232,9 +232,13 @@ where
             lane: fields.lane + 1,
             start: now,
             duration: Duration::ZERO,
-            detail: fields
-                .detail
-                .unwrap_or_else(|| event.metadata().name().to_string()),
+            detail: fields.detail.unwrap_or_else(|| {
+                // The same fallback a span gets: a bus method that only knows its cost says so.
+                fields
+                    .edge
+                    .map(|edge| format!("edge {edge}"))
+                    .unwrap_or_else(|| event.metadata().name().to_string())
+            }),
         });
     }
 }

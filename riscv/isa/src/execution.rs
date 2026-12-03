@@ -47,8 +47,8 @@ pub enum Stored {
 }
 
 impl Stored {
-    /// The bytes this store writes, which is what its span says.
-    const fn width(self) -> u32 {
+    /// The bytes this store writes: the mask its span names, and what RVFI reports as `wmask`.
+    pub const fn width(self) -> u32 {
         match self {
             Stored::Byte(_) => 8,
             Stored::Half(_) => 16,

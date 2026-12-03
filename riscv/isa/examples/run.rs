@@ -167,8 +167,11 @@ fn program() -> [Word; 9] {
 }
 
 fn main() {
-    let path = std::env::args()
-        .nth(1)
+    let argv: Vec<String> = std::env::args().collect();
+    let path = argv
+        .get(1)
+        .filter(|arg| !arg.starts_with("--"))
+        .cloned()
         .unwrap_or_else(|| "riscv/build/trace/cpu.json".to_string());
     let recorder = tracing_host::Trace::start_named("cpu");
 
@@ -182,13 +185,17 @@ fn main() {
 
     // `--one` steps a single instruction: the trace of one instruction is the small widget, and
     // a trace of six is a run.
-    let steps = if std::env::args().any(|arg| arg == "--one") {
-        1
-    } else {
-        7
-    };
-    // Seven instructions: one that only touches the register file, a store, and a load. Not the
-    // `jal` after them — a spin is what a real program does, and would draw as a bar with no end.
+    // `--steps N` runs the program N times round its loop, which is what makes the trace long
+    // enough to say something about the machine rather than about one instruction.
+    let steps = argv
+        .iter()
+        .position(|arg| arg == "--steps")
+        .and_then(|at| argv.get(at + 1))
+        .and_then(|n| n.parse().ok())
+        .unwrap_or_else(|| if argv.iter().any(|arg| arg == "--one") { 1 } else { 7 });
+    // Seven instructions by default: one that only touches the register file, a store, and a load.
+    // Not the `jal` after them — a spin is what a real program does, and would draw as a bar with
+    // no end.
     for _ in 0..steps {
         match cpu.step(&mut bus) {
             Ok(()) => {}
