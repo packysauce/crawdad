@@ -323,6 +323,14 @@ impl Machine {
         let end = [windows.ram, windows.data, windows.framebuffer]
             .into_iter().map(|(base, size)| base + size).max().unwrap() as usize;
         assert!(image.len() <= end, "image exceeds physical memory");
+        assert!(
+            image.iter().enumerate().all(|(address, &byte)| {
+                byte == 0
+                    || Windows::holds(windows.ram, address as u32)
+                    || Windows::holds(windows.data, address as u32)
+            }),
+            "image contains data outside the kernel RAM windows"
+        );
         let mut ram = vec![0u8; end];
         for window in [windows.ram, windows.data] {
             let start = window.0 as usize;
@@ -1230,6 +1238,15 @@ mod tests {
         machine.reset();
         assert_eq!(machine.cpu.pc.get(), 0);
         assert_eq!(machine.peek(0), 0x13);
+    }
+
+    #[test]
+    #[should_panic(expected = "image contains data outside the kernel RAM windows")]
+    fn image_rejects_nonzero_bytes_in_the_framebuffer_gap() {
+        let windows = Windows::of::<Built>().unwrap();
+        let mut image = vec![0; windows.framebuffer.0 as usize + 1];
+        image[windows.framebuffer.0 as usize] = 1;
+        Machine::with_image(&image);
     }
 
     #[test]

@@ -30,6 +30,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
+    ("kernel-check", "link the kernel for a specified Rust target"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
     ("bitstream", "Quartus in a container -> .sof -> .rbf"),
     ("quartus-image", "fetch the Quartus container (about 19 GB, once)"),
@@ -53,6 +54,13 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
             crate::verify::run(&args, root)
         }
         "kernel" => report(kernel(root)),
+        "kernel-check" => match args {
+            [target] => report(build_kernel(root, target).map(|()| format!("kernel links for {target}\n"))),
+            _ => {
+                eprintln!("kernel-check: expected exactly one Rust target");
+                ExitCode::FAILURE
+            }
+        },
         "lint" => script("riscv/verify/lint.sh", root),
         // Not `random`: that is the generator the sweep calls, one program at a time.
         "sweep" => script("riscv/verify/run_random.sh", root),
@@ -120,6 +128,36 @@ pub fn kernel(root: &Path) -> Result<String> {
     // put a `mul` in the image whose destination register the silicon never fills. `soc targets`
     // is what keeps the declaration and the triple from drifting apart.
     let target = kernel_target_of_the_machine();
+    build_kernel(root, target)?;
+
+    let elf = root.join(format!("os/kernel/target/{target}/release/kernel"));
+    let image = root.join("riscv/build/kernel.bin");
+    if let Some(dir) = image.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+
+    let objcopy = llvm_objcopy().unwrap_or_else(|| PathBuf::from("llvm-objcopy"));
+    let copied = Command::new(&objcopy)
+        .args(["-O", "binary"])
+        .arg(&elf)
+        .arg(&image)
+        .output()?;
+    if !copied.status.success() {
+        return Err(Error::new(
+            ErrorKind::Other,
+            format!(
+                "{}: {}",
+                objcopy.display(),
+                String::from_utf8_lossy(&copied.stderr).trim()
+            ),
+        ));
+    }
+
+    let bytes = std::fs::metadata(&image).map(|m| m.len()).unwrap_or(0);
+    Ok(format!("{bytes} bytes -> riscv/build/kernel.bin\n"))
+}
+
+fn build_kernel(root: &Path, target: &str) -> Result<()> {
     let linker = root.join("os/kernel/link.ld");
     let regions = <soc::Built as soc::Board>::REGIONS;
     let window = |key| regions.iter().find(|r| r.capability.key == key)
@@ -152,31 +190,7 @@ pub fn kernel(root: &Path) -> Result<String> {
         ));
     }
 
-    let elf = root.join(format!("os/kernel/target/{target}/release/kernel"));
-    let image = root.join("riscv/build/kernel.bin");
-    if let Some(dir) = image.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-
-    let objcopy = llvm_objcopy().unwrap_or_else(|| PathBuf::from("llvm-objcopy"));
-    let copied = Command::new(&objcopy)
-        .args(["-O", "binary"])
-        .arg(&elf)
-        .arg(&image)
-        .output()?;
-    if !copied.status.success() {
-        return Err(Error::new(
-            ErrorKind::Other,
-            format!(
-                "{}: {}",
-                objcopy.display(),
-                String::from_utf8_lossy(&copied.stderr).trim()
-            ),
-        ));
-    }
-
-    let bytes = std::fs::metadata(&image).map(|m| m.len()).unwrap_or(0);
-    Ok(format!("{bytes} bytes -> riscv/build/kernel.bin\n"))
+    Ok(())
 }
 
 /// The rustc target of the machine this repository builds, from its one declaration.

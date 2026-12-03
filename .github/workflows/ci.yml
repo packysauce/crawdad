@@ -72,8 +72,4 @@ jobs:
       # built for the RISC-V targets. x86_64 and aarch64 are the libraries' business.
       - name: kernel
         if: startsWith(matrix.target, 'riscv')
-        run: >
-          cargo build --quiet --release --target ${{ matrix.target }}
-          --manifest-path os/kernel/Cargo.toml
-        env:
-          RUSTFLAGS: -C link-arg=-T${{ github.workspace }}/os/kernel/link.ld
+        run: cargo soc kernel-check "${{ matrix.target }}"
