@@ -1,5 +1,7 @@
 mod core;
 mod cpu;
+mod pmp;
+mod pmp_bank;
 mod soc;
 
 // Video generator for an Analogue Pocket openFPGA core, written in Spade.

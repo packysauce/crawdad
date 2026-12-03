@@ -1,8 +1,89 @@
 //! Reference for the base RISC-V PMP address matcher.
 //!
 //! The entries passed here are effective CSR values after implementation-specific WARL
-//! behavior. This module models matching and lock write protection; it does not model CSR
-//! discovery, WARL coercion, reset values, paging, PMAs, or Smepmp.
+//! behavior. The matcher does not model CSR discovery, paging, PMAs, or Smepmp.
+//! `CsrState` separately models Pocket's selected CSR reset, WARL and lock rules.
+
+/// The smallest nonzero architectural bank, for the current Pocket core.
+pub const ENTRIES: usize = 16;
+pub const CONFIG_CSRS: usize = ENTRIES / 4;
+/// The core and bus carry 32-bit physical byte addresses; `pmpaddr` stores bits 31:2.
+pub const PHYSICAL_ADDRESS_BITS: u32 = 32;
+/// Grain zero permits OFF, TOR, NA4 and NAPOT configuration encodings.
+pub const GRAIN: u8 = 0;
+pub const ADDRESS_MASK: u32 = (1 << (PHYSICAL_ADDRESS_BITS - 2)) - 1;
+pub const CONFIG_BASE: u32 = 0x3a0;
+pub const ADDRESS_BASE: u32 = 0x3b0;
+
+/// A checked index into the implemented PMP CSR banks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CsrIndex<const N: usize>(u8);
+
+impl<const N: usize> CsrIndex<N> {
+    pub const fn new(index: u8) -> Option<Self> {
+        if (index as usize) < N {
+            Some(Self(index))
+        } else {
+            None
+        }
+    }
+
+    pub const fn get(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Resettable PMP CSR storage, without access enforcement.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct CsrState {
+    cfg: [u8; ENTRIES],
+    addr: [u32; ENTRIES],
+}
+
+impl CsrState {
+    pub const fn new() -> Self {
+        Self {
+            cfg: [0; ENTRIES],
+            addr: [0; ENTRIES],
+        }
+    }
+
+    pub const fn config(&self, index: CsrIndex<CONFIG_CSRS>) -> u32 {
+        let start = index.get() * 4;
+        (self.cfg[start] as u32)
+            | ((self.cfg[start + 1] as u32) << 8)
+            | ((self.cfg[start + 2] as u32) << 16)
+            | ((self.cfg[start + 3] as u32) << 24)
+    }
+
+    pub const fn address(&self, index: CsrIndex<ENTRIES>) -> u32 {
+        self.addr[index.get()]
+    }
+
+    pub const fn write_config(&mut self, index: CsrIndex<CONFIG_CSRS>, value: u32) {
+        let start = index.get() * 4;
+        let mut lane = 0;
+        while lane < 4 {
+            let i = start + lane;
+            if self.cfg[i] & 0x80 == 0 {
+                let mut byte = ((value >> (lane * 8)) as u8) & 0x9f;
+                if byte & 3 == 2 {
+                    byte &= !2;
+                }
+                self.cfg[i] = byte;
+            }
+            lane += 1;
+        }
+    }
+
+    pub const fn write_address(&mut self, index: CsrIndex<ENTRIES>, value: u32) {
+        let i = index.get();
+        let next_locked_tor = i + 1 < ENTRIES && self.cfg[i + 1] & 0x98 == 0x88;
+        if self.cfg[i] & 0x80 == 0 && !next_locked_tor {
+            self.addr[i] = value & ADDRESS_MASK;
+        }
+    }
+}
 
 /// The supported privilege mode of one physical memory operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,8 +334,95 @@ fn tor_boundary(address: u64, grain: u8) -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Csr, Csrs};
 
     const FIXTURES: &str = include_str!("../../verify/pmp_cases.txt");
+
+    #[test]
+    fn pocket_csr_addresses_reset_warl_and_locks() {
+        let mut csrs = Csrs::default();
+        for address in (CONFIG_BASE..CONFIG_BASE + CONFIG_CSRS as u32)
+            .chain(ADDRESS_BASE..ADDRESS_BASE + ENTRIES as u32)
+        {
+            let csr = Csr::from_address(address).unwrap();
+            assert_eq!(csr.address(), address);
+            let instr = crate::Instr::Csr {
+                k: crate::CsrOp::Rw,
+                rd: crate::Xreg::new(1),
+                csr,
+                src: crate::Xreg::new(2),
+            };
+            assert_eq!(crate::decode(instr.encode()), Ok(instr));
+            assert_eq!(csrs.read(csr), 0);
+        }
+        for address in ADDRESS_BASE..ADDRESS_BASE + ENTRIES as u32 {
+            let csr = Csr::from_address(address).unwrap();
+            csrs.write(csr, u32::MAX);
+            assert_eq!(csrs.read(csr), 0x3fff_ffff);
+        }
+        assert_eq!(Csr::from_address(CONFIG_BASE + CONFIG_CSRS as u32), None);
+        assert_eq!(Csr::from_address(ADDRESS_BASE + ENTRIES as u32), None);
+
+        let cfg0 = Csr::from_address(CONFIG_BASE).unwrap();
+        let cfg1 = Csr::from_address(CONFIG_BASE + 1).unwrap();
+        let addr1 = Csr::from_address(ADDRESS_BASE + 1).unwrap();
+        let addr3 = Csr::from_address(ADDRESS_BASE + 3).unwrap();
+        let addr4 = Csr::from_address(ADDRESS_BASE + 4).unwrap();
+        csrs.write(cfg0, 0x7f1e_1009);
+        assert_eq!(csrs.read(cfg0), 0x1f1c_1009);
+        csrs.write(addr1, 0);
+        csrs.write(cfg0, 0x7f1e_1809);
+        assert_eq!(csrs.read(addr1), 0);
+        csrs.write(cfg0, 0x7f1e_1009);
+        csrs.write(cfg1, 0x89);
+        csrs.write(addr3, 0);
+        csrs.write(addr4, 0);
+        assert_eq!(csrs.read(addr3), 0x3fff_ffff);
+        assert_eq!(csrs.read(addr4), 0x3fff_ffff);
+        csrs.write(cfg1, 0);
+        assert_eq!(csrs.read(cfg1), 0x89);
+        csrs.write(cfg0, 0);
+        assert_eq!(csrs.read(cfg0), 0);
+        csrs = Csrs::default();
+        assert_eq!(csrs.read(cfg1), 0);
+        assert_eq!(csrs.read(addr3), 0);
+        csrs.write(addr3, 0x1234);
+        assert_eq!(csrs.read(addr3), 0x1234);
+
+        let cfg2 = Csr::from_address(CONFIG_BASE + 2).unwrap();
+        csrs.write(cfg2, 0x8000_0080);
+        csrs.write(cfg2, u32::MAX);
+        assert_eq!(csrs.read(cfg2), 0x809f_9f80);
+    }
+
+    #[test]
+    fn pocket_address_locks_match_the_reference_at_every_index() {
+        for index in 0..ENTRIES {
+            for own_cfg in [0x00, 0x80] {
+                for next_cfg in [0x00, 0x80, 0x88, 0x90, 0x98] {
+                    let mut state = CsrState::new();
+                    state.cfg[index] = own_cfg;
+                    state.addr[index] = 0x456;
+                    if index + 1 < ENTRIES {
+                        state.cfg[index + 1] = next_cfg;
+                    }
+                    let mut entries = [Entry::OFF; ENTRIES];
+                    for (i, entry) in entries.iter_mut().enumerate() {
+                        *entry = Entry {
+                            cfg: state.cfg[i],
+                            addr: state.addr[i] as u64,
+                        };
+                    }
+                    write_address(&mut entries, index, 0x123).unwrap();
+                    state.write_address(CsrIndex::new(index as u8).unwrap(), 0x123);
+                    assert_eq!(
+                        state.addr[index] as u64, entries[index].addr,
+                        "index {index}, own {own_cfg:x}, next {next_cfg:x}"
+                    );
+                }
+            }
+        }
+    }
 
     #[derive(Debug)]
     struct Case<'a> {
