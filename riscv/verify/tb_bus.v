@@ -4,11 +4,11 @@
 // This is the test that matters for the table: every address below comes from
 // riscv/machine/src/spec.rs, and the decode, the per-device offset and the mux are all
 // generated. If a region changes in the table and the bus is not regenerated, this fails.
-`include "../bench/device_io.vh"
+`include "../build/generated/bench/device_io.vh"
 `include "trace.vh"
 
 module tb_bus;
-    `include "../bench/kernel_memory.vh"
+    `include "../build/generated/bench/kernel_memory.vh"
     reg clk = 0;
     reg rst = 1;
     always #5 clk = ~clk;

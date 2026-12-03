@@ -2,7 +2,7 @@
 // The generated bus decode, checked at every machine region boundary.
 module tb_machine;
     `include "trace.vh"
-    `include "../bench/region_decode.vh"
+    `include "../build/generated/bench/region_decode.vh"
     reg  [31:0] addr = 32'h0;
     wire [DECODE_BITS-1:0] sel;
 

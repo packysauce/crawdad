@@ -3,7 +3,7 @@
 
 module tb_pmp_match;
     `include "trace.vh"
-    `include "../bench/kernel_memory.vh"
+    `include "../build/generated/bench/kernel_memory.vh"
 
     reg [127:0] configs = 0;
     reg [511:0] addresses = 0;

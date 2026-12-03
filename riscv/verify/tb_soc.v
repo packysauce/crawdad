@@ -2,7 +2,7 @@
 // The whole machine, running the first program.
 //
 // The generated include names the packed SocOut fields, including each option tag and payload.
-`include "../bench/soc_io.vh"
+`include "../build/generated/bench/soc_io.vh"
 `include "trace.vh"
 module tb_soc;
     reg clk = 0;

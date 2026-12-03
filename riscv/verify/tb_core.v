@@ -11,8 +11,8 @@
 // repo keeps re-learning.
 //
 // +VERBOSE prints every register and memory check; +TRACEFILE=<path> records them.
-`include "../bench/core_vectors.vh"
-`include "../bench/core_io.vh"
+`include "../build/generated/bench/core_vectors.vh"
+`include "../build/generated/bench/core_io.vh"
 `include "trace.vh"
 
 module tb_core;

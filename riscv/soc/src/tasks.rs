@@ -472,6 +472,16 @@ fn vscode(root: &Path) -> ExitCode {
 }
 
 fn clean(root: &Path) -> ExitCode {
+    // The generated Spade modules are links in the tree the compiler reads; removing `build/`
+    // without them leaves a directory of dangling symlinks.
+    let linked = root.join("riscv/src/soc");
+    if let Ok(entries) = std::fs::read_dir(&linked) {
+        for entry in entries.flatten() {
+            if entry.path().is_symlink() {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
     for path in [
         "riscv/build",
         "os/target",

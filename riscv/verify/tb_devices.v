@@ -3,7 +3,7 @@
 //
 // Nothing above them exists yet, so this is the bottom layer's harness: console bytes out,
 // time in, memory that remembers. If a port or a field position changes, this fails.
-`include "../bench/device_io.vh"
+`include "../build/generated/bench/device_io.vh"
 
 module tb_devices;
     reg clk = 0;

@@ -22,7 +22,7 @@ the wayfinding.
 |---|---|
 | **the CPU** — five phases, the register file, CSRs, trap entry | [`riscv/src/core.spade`](riscv/src/core.spade) |
 | **the machine** — the core wired to the bus | [`riscv/src/machine.spade`](riscv/src/machine.spade) |
-| **the devices** — bram, dataram, console, timer, mailbox, exit, sdram | [`riscv/src/soc/`](riscv/src/soc) — *generated* from the table, so edit the table or the view, not these |
+| **the devices** | hand-written: `console`, `timer`, `exit`, `mailbox`, `sdram` in [`riscv/src/soc/`](riscv/src/soc); rendered: `decode`, `exec`, `alu`, the bus and the memories arrive there as **symlinks** from [`riscv/build/generated/`](riscv/build/generated) |
 | **the video generator** | [`riscv/src/main.spade`](riscv/src/main.spade) |
 | **the PMP** — the matcher and its register bank | [`riscv/src/pmp_match.spade`](riscv/src/pmp_match.spade), [`riscv/src/pmp_bank.spade`](riscv/src/pmp_bank.spade) |
 | **the generated decoder and execution slice** | [`riscv/soc/src/views/isa.rs`](riscv/soc/src/views/isa.rs) and [`riscv/soc/src/views/exec.rs`](riscv/soc/src/views/exec.rs) render them |
@@ -63,7 +63,10 @@ host program that turns it into RTL, constants and documentation.
 
 - **`riscv/src/` is Spade; `riscv/isa/` and `riscv/soc/` are Rust.** The first is the hardware, the
   second is the model of the instruction set, the third is the model of the machine plus the
-  generator. `riscv/src/soc/` is *generated Spade*, and is not the same thing as `riscv/soc/`.
+  generator. `riscv/src/soc/` is where Spade *finds* its modules: hand-written devices are files,
+  generated ones are symlinks into `riscv/build/generated/`.
+- **Generated files are not in the tree.** Rendered Spade, bench vectors and the kernel constants
+  live under `riscv/build/generated/` or `riscv/soc/gen/`; what is in `src/` is what a person wrote.
 - **`core` is the CPU; `machine` is the core plus the bus.** It used to be the other way round.
 - **"microcode" is not `const fn`.** The bodies are `fn exec`, because they transact with a bus and
   a bus is not a compile-time thing. The `const fn`s are the encoding path: `encode`, `decode`,

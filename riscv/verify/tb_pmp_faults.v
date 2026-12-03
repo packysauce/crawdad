@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-`include "../bench/core_io.vh"
+`include "../build/generated/bench/core_io.vh"
 `include "trace.vh"
 
 module tb_pmp_faults;

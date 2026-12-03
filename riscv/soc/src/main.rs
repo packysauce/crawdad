@@ -306,6 +306,41 @@ fn machine_arg(args: &[String]) -> Result<Which, String> {
 /// Render or check one machine's views. The built machine owns the canonical paths; a sketch
 /// renders into `riscv/build/machines/<name>/`, and `check` there validates the table and proves
 /// every view renders rather than comparing files nobody committed.
+/// Link the generated Spade modules into the tree the compiler reads.
+///
+/// `riscv/src/main.spade` says `mod soc;` and Spade resolves modules under `src/`, in the same
+/// directory — so `src/soc/` holds the devices a person wrote (`console`, `timer`, `sdram`) *and*
+/// the modules `make machine` renders. The rendered ones are symlinks into
+/// `riscv/build/generated/soc`: one entry each, obviously not source, and `make clean` takes them
+/// away. This is the link step, and it runs wherever the views are written.
+fn link(root: &Path) {
+    let generated = root.join("riscv/build/generated/soc");
+    let at = root.join("riscv/src/soc");
+    let Ok(entries) = std::fs::read_dir(&generated) else {
+        return;
+    };
+    if let Err(e) = std::fs::create_dir_all(&at) {
+        eprintln!("machine: {}: {e}", at.display());
+        return;
+    }
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let link = at.join(&name);
+        let target = std::path::Path::new("../../build/generated/soc").join(&name);
+        // Never touch a file a person wrote: only a symlink or a missing path is ours to replace.
+        match std::fs::symlink_metadata(&link) {
+            Ok(meta) if !meta.file_type().is_symlink() => continue,
+            Ok(_) => {
+                let _ = std::fs::remove_file(&link);
+            }
+            Err(_) => {}
+        }
+        if let Err(e) = std::os::unix::fs::symlink(&target, &link) {
+            eprintln!("machine: {}: {e}", link.display());
+        }
+    }
+}
+
 fn run_machine<M: Board>(
     root: &Path,
     canonical: bool,
@@ -383,6 +418,11 @@ fn run_machine<M: Board>(
             return ExitCode::FAILURE;
         }
         println!("ok: {}", view.path);
+    }
+
+    // The Spade compiler finds modules under `src/`; the generated ones are linked in.
+    if canonical {
+        link(root);
     }
 
     if !check {

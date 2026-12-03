@@ -8,8 +8,12 @@ Three things live here, and their names are the first thing to get straight.
 | `isa/` | the instruction set as data: generated table, decoder, encoder, microcode, PMP, a simulator | Rust |
 | `soc/` | the machine as data: memory map, registers, IRQs, clocks — **and** the generator that turns it into RTL, constants and docs | Rust |
 
-`src/soc/` is *generated* Spade from `soc/` — the devices and the bus. Do not edit it; edit the
-table (`soc/src/machine.rs`) or the view that renders it (`soc/src/views/`).
+`src/soc/` holds the devices a person wrote — `console`, `timer`, `exit`, `mailbox`, `sdram` — and,
+beside them, **symlinks** to the modules `make machine` renders (`decode`, `exec`, `alu`, the bus,
+the three memories). Spade resolves modules inside `src/`, so the link is how generated code reaches
+the compiler without living in the tree: the rendered files are in `riscv/build/generated/`, one
+symlink each, and `make clean` takes them away. Never edit a symlinked module — edit the table
+(`soc/src/machine.rs`) or the view (`soc/src/views/`).
 
 ## The loop
 

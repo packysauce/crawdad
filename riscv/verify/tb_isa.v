@@ -5,7 +5,7 @@
 // ISA the Rust side does not have: every legal word must decode to its row's tag, every word the
 // table does not describe must come back Illegal, and the immediate of each format — field full
 // of ones, sign and all — must be the pattern the ISA crate says it is.
-`include "../bench/isa_vectors.vh"
+`include "../build/generated/bench/isa_vectors.vh"
 `include "trace.vh"
 
 module tb_isa;

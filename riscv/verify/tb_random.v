@@ -6,7 +6,7 @@
 // compares is the whole architectural state: thirty-two registers and sixteen words of memory.
 //
 // +PROGRAM=<hex> +WANT=<hex> +WORDS=<n> are required; the script passes all three.
-`include "../bench/core_io.vh"
+`include "../build/generated/bench/core_io.vh"
 `include "trace.vh"
 
 module tb_random;

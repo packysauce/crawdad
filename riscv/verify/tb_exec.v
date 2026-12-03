@@ -10,7 +10,7 @@
 // at zero the way the hardware will.
 //
 // +VERBOSE prints a line per instruction; +TRACEFILE=<path> records every check.
-`include "../bench/exec_vectors.vh"
+`include "../build/generated/bench/exec_vectors.vh"
 `include "trace.vh"
 
 module tb_exec;

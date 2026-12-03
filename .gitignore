@@ -59,3 +59,16 @@ board/pocket/src/fpga/core/machine.vh
 # The bitstream is what `make bitstream` produces, and a stale one beside the design is a lie:
 # rebuild it rather than reading a copy from git.
 board/pocket/output/bitstream.rbf_r
+
+# Everything `make machine` writes lives under `riscv/build/generated`, next to the other build
+# output. `riscv/src/soc` and `riscv/build/generated/bench` used to be committed; they are not
+# sources, and a person reading `riscv/src` should see only what was written by hand.
+riscv/build/generated/
+# The rendered Spade modules are linked into the directory the compiler reads, one symlink each.
+riscv/src/soc/*.spade
+# ... except the devices, which are written by hand and tracked.
+!riscv/src/soc/console.spade
+!riscv/src/soc/exit.spade
+!riscv/src/soc/mailbox.spade
+!riscv/src/soc/sdram.spade
+!riscv/src/soc/timer.spade

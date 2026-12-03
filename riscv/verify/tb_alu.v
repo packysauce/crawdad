@@ -7,7 +7,7 @@
 // overflow into the sign bit, an operand that is nothing but the sign bit.
 //
 // +VERBOSE shows every case and +TRACEFILE=<path> records all of them; see trace.vh.
-`include "../bench/alu_vectors.vh"
+`include "../build/generated/bench/alu_vectors.vh"
 `include "trace.vh"
 
 module tb_alu;
