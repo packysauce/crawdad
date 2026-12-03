@@ -94,7 +94,7 @@ fn encode_one(
     }
     let base = region.base();
     let size = region.size();
-    if base % 4 != 0 || size % 4 != 0 {
+    if !base.is_multiple_of(4) || !size.is_multiple_of(4) {
         return Err(EncodeError::Alignment);
     }
     let permissions = u8::from(rights.read)
@@ -108,7 +108,7 @@ fn encode_one(
             addr: base >> 2,
         };
         Ok((entries, 1))
-    } else if size.is_power_of_two() && base % size == 0 {
+    } else if size.is_power_of_two() && base.is_multiple_of(size) {
         entries[0] = Entry {
             cfg: permissions | NAPOT,
             addr: (base >> 2) | ((size >> 3) - 1),
@@ -220,9 +220,9 @@ impl<T: CsrAccess> ProtectionBackend for Backend<T> {
             .ok_or_else(|| fail(Error::Capacity, InstallEffect::NotApplied))?;
 
         let partial = InstallEffect::PossiblyPartial { observed: None };
-        for i in 0..layout.len {
+        for (i, entry) in layout.entries.iter().take(layout.len).enumerate() {
             let index = start + i;
-            let value = layout.entries[i].addr as u32;
+            let value = entry.addr as u32;
             self.csr.write_address(index, value);
             addr[index] = value;
             let actual = self.csr.read_address(index);
