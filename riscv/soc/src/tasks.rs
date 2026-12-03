@@ -99,8 +99,8 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
     })
 }
 
-/// `soc map [address|opcodes|isa|area|fit|memory|timing]` — the shapes a table cannot show, in a
-/// character cell.
+/// `soc map [address|opcodes|isa|area|fit|memory|timing|path]` — the shapes a table cannot show,
+/// in a character cell.
 ///
 /// Each of the first four is derived from something that already exists: the address map from the
 /// machine's regions, the opcode map from the generated decoder, the coverage map from the
@@ -131,7 +131,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
         }
         // Three views of one directory, one report each: what it cost, what it became, and how
         // fast it could run. They are the only maps whose input is not this repository.
-        "fit" | "memory" | "timing" => {
+        "fit" | "memory" | "timing" | "path" => {
             let wanted = which.unwrap_or("fit");
             let directory = args
                 .iter()
@@ -146,7 +146,8 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
             let report = match wanted {
                 "fit" => soc::fit::occupancy(&root.join(directory)),
                 "memory" => soc::fit::memory(&root.join(directory)),
-                _ => soc::timing::clocks(&root.join(directory)),
+                "timing" => soc::timing::clocks(&root.join(directory)),
+                _ => soc::paths::critical(&root.join(directory)),
             };
             match report {
                 Ok(text) => print!("{text}"),
@@ -157,7 +158,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
             }
         }
         other => {
-            eprintln!("map: unknown map `{other}` (address, opcodes, isa, fit, memory, timing)");
+            eprintln!("map: unknown map `{other}` (address, opcodes, isa, fit, memory, timing, path)");
             return ExitCode::FAILURE;
         }
     }

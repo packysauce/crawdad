@@ -49,6 +49,8 @@ pub mod fit;
 #[cfg(feature = "std")]
 pub mod timing;
 #[cfg(feature = "std")]
+pub mod paths;
+#[cfg(feature = "std")]
 pub mod map;
 #[cfg(feature = "std")]
 pub mod schematic;

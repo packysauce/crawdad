@@ -176,7 +176,37 @@ timing
   …i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   81.359  12.29 MHz 136.02 MHz  74.007   0.564  ██··················   9%
 
   worst setup slack -10.193 ns on clk_74a — the design does not close
+
+$ cargo soc map path --fit board/pocket/src/fpga/output_files
+path
+
+  20 setup paths, worst -10.193 ns
+
+path #1 — clk_74a → clk_74a, 15 logic levels
+  from    core_top›pocket›core›instr[5]
+  to      core_top›bus›dataram›ram_block1a3~porta_datain_reg4
+  27.383 ns arrival · 17.190 ns required · -10.193 ns slack
+
+  where the time goes
+    data, routing       15.285 ns    56%  █████████████···········
+    data, logic          7.915 ns    29%  ███████·················
+    the clock path       4.272 ns    16%  ████····················
+
+  time    incr    site                   element
+    4.183   0.655 FF_X25_Y17_N14         core_top›pocket›core›instr[5]
+    5.220   1.037 MLABCELL_X28_Y17_N45   core›decode›_e_12217[3]~4›datab
+    6.494   0.614 LABCELL_X29_Y16_N0     core›decode›_e_12217[2]~6›dataf
+    8.784   0.932 LABCELL_X26_Y17_N57    core›Equal65~0›datac
+   11.151   1.053 LABCELL_X25_Y21_N30    core›wrapping_add›Add0~69›datab
+  …
+
+  12 logic sites, X25–X37, Y16–Y23
+  across the fabric: 25,17 → 28,17 → 29,16 → 28,17 → 26,17 → 25,21 → 37,23 → 25,21 → …
 ```
+
+`map path` is the bottom of the ladder: an instruction bit, the cells it wakes up, the device sites
+those cells sit on, and the split between routing and logic — which is what decides whether the fix
+is a pipeline stage or a floorplan.
 
 `make` takes targets, not arguments, so the variants are `cargo soc map <what>`.
 
@@ -184,11 +214,13 @@ The first three come from the table and the decoder, so they cannot drift. The l
 fitter's reports — external data, parsed by shape — and each says which design it measured rather
 than pretending the numbers are the core's.
 
-The three Quartus views are one directory and one report each: `fit` is what the design cost,
+The four Quartus views are one directory and one report each: `fit` is what the design cost,
 `memory` is what the memories became (a memory missing from that list was not inferred at all, and
-is hiding as registers), and `timing` is how much of each clock's period the design actually uses.
-Today's answer to the last one is that it does not close: the core reaches 42 MHz on this part, and
-`clk_74a` asks for 74.25.
+is hiding as registers), `timing` is how much of each clock's period the design actually uses, and
+`path` is the worst line through the netlist, cell by cell and site by site. Today's answer to the
+third is that it does not close: the core reaches 42 MHz on this part, and `clk_74a` asks for 74.25.
+The fourth says why, and it is mostly routing — 56% of the arrival time — with the signal crossing
+fifteen columns of fabric and doubling back.
 
 ## Run it
 

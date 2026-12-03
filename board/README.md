@@ -18,7 +18,12 @@ make pkg         # the SD-card folder and zip
 cargo soc map fit    --fit board/pocket/src/fpga/output_files   # what the design cost
 cargo soc map memory --fit board/pocket/src/fpga/output_files   # what the memories became
 cargo soc map timing --fit board/pocket/src/fpga/output_files   # how much of each clock it uses
+cargo soc map path   --fit board/pocket/src/fpga/output_files   # the worst path, cell by cell
 ```
+
+`map path` reads `output_files/ap_core.paths.rpt`, which `board/pocket/src/fpga/paths.tcl` writes
+after the fit. Every element on that path carries its device site, so the map can say which
+`LABCELL` the signal walks through and where it doubles back.
 
 The carrier instantiates `pocket` — the core *and* its bus, with the program already in the block
 RAM — and reads its packed output at the bridge window `0x1000_0000`. That read is what keeps the
