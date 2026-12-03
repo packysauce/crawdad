@@ -8,6 +8,7 @@
 `include "trace.vh"
 
 module tb_bus;
+    `include "../bench/kernel_memory.vh"
     reg clk = 0;
     reg rst = 1;
     always #5 clk = ~clk;
@@ -99,22 +100,22 @@ module tb_bus;
         check(printed[1], 8'h69, "tx byte 1");
 
         // bram: word round trip through the bus
-        xact(1'b1, 32'h0000_0010, 32'hCAFE_F00D, 4'b1111, got, acked);
+        xact(1'b1, KERNEL_CODE_BASE + 16, 32'hCAFE_F00D, 4'b1111, got, acked);
         check({31'd0, acked}, 1, "bram ack");
-        xact(1'b0, 32'h0000_0010, 32'd0, 4'b1111, got, acked);
+        xact(1'b0, KERNEL_CODE_BASE + 16, 32'd0, 4'b1111, got, acked);
         check(got, 32'hCAFE_F00D, "bram word");
 
         // bram: a byte store leaves the neighbours alone
-        xact(1'b1, 32'h0000_0010, 32'h0000_0055, 4'b0001, got, acked);
-        xact(1'b0, 32'h0000_0010, 32'd0, 4'b1111, got, acked);
+        xact(1'b1, KERNEL_CODE_BASE + 16, 32'h0000_0055, 4'b0001, got, acked);
+        xact(1'b0, KERNEL_CODE_BASE + 16, 32'd0, 4'b1111, got, acked);
         check(got, 32'hCAFE_F055, "bram byte");
 
         // Distinct physical RAMs must not alias, even at the same local offset.
-        xact(1'b1, 32'h0000_4010, 32'h1234_5678, 4'b1111, got, acked);
+        xact(1'b1, KERNEL_DATA_BASE + 16, 32'h1234_5678, 4'b1111, got, acked);
         check({31'd0, acked}, 1, "data ack");
-        xact(1'b0, 32'h0000_4010, 32'd0, 4'b1111, got, acked);
+        xact(1'b0, KERNEL_DATA_BASE + 16, 32'd0, 4'b1111, got, acked);
         check(got, 32'h1234_5678, "data word");
-        xact(1'b0, 32'h0000_0010, 32'd0, 4'b1111, got, acked);
+        xact(1'b0, KERNEL_CODE_BASE + 16, 32'd0, 4'b1111, got, acked);
         check(got, 32'hCAFE_F055, "no alias");
 
         // timer: mtime advances, and its offset is region-local

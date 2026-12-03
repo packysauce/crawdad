@@ -8,6 +8,21 @@ use std::fmt::Write as _;
 
 use soc::{bus_bits, Board, Field, DEVICE_OUT};
 
+/// Decode bit positions and bounds from the machine's region table.
+pub fn region_decode<M: Board>() -> String {
+    let mut out = String::from("// Generated from the machine table — do not edit.\n");
+    let _ = writeln!(out, "localparam DECODE_BITS = {};", M::REGIONS.len() + 1);
+    for (index, region) in M::REGIONS.iter().enumerate() {
+        let name = upper(&region.name());
+        let bit = M::REGIONS.len() - index;
+        let _ = writeln!(out, "localparam [DECODE_BITS-1:0] DECODE_{name} = 1 << {bit};");
+        let _ = writeln!(out, "localparam [31:0] REGION_{name}_BASE = 32'h{:08x};", region.base.word());
+        let _ = writeln!(out, "localparam [31:0] REGION_{name}_SIZE = 32'h{:08x};", region.size);
+    }
+    let _ = writeln!(out, "localparam [DECODE_BITS-1:0] DECODE_UNMAPPED = 1;");
+    out
+}
+
 /// Machine-derived code/data PMP entries for the hardware matcher bench.
 pub fn kernel_memory<M: Board>() -> String {
     use hal::protection::{pmp, PolicyRequest, Region};

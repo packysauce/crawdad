@@ -1,51 +1,43 @@
 `timescale 1ns/1ps
-// The generated bus decode, checked at every region boundary in riscv/machine/src/spec.rs.
-//
-// Bit order follows the Decode struct: the first field, bram, is the most significant bit
-// and unmapped the least. Adding a region shifts every constant here, which is the point —
-// the bench cannot silently pass against a decode it no longer describes.
+// The generated bus decode, checked at every machine region boundary.
 module tb_machine;
+    `include "trace.vh"
+    `include "../bench/region_decode.vh"
     reg  [31:0] addr = 32'h0;
-    wire [8:0]  sel;
-
-    integer checks = 0;
-    integer errors = 0;
+    wire [DECODE_BITS-1:0] sel;
 
     bus_decode dut (.addr_i(addr), .output__(sel));
 
-    localparam [8:0] BRAM     = 9'b10000_0000;
-    localparam [8:0] SCREEN   = 9'b01000_0000;
-    localparam [8:0] DATA     = 9'b00100_0000;
-    localparam [8:0] CONSOLE  = 9'b00010_0000;
-    localparam [8:0] TIMER    = 9'b00001_0000;
-    localparam [8:0] EXIT     = 9'b00000_1000;
-    localparam [8:0] MAILBOX  = 9'b00000_0100;
-    localparam [8:0] SDRAM    = 9'b00000_0010;
-    localparam [8:0] UNMAPPED = 9'b00000_0001;
+    localparam [DECODE_BITS-1:0] BRAM = DECODE_MEMORY0;
+    localparam [DECODE_BITS-1:0] SCREEN = DECODE_FRAMEBUFFER0;
+    localparam [DECODE_BITS-1:0] DATA = DECODE_DATARAM0;
+    localparam [DECODE_BITS-1:0] CONSOLE = DECODE_CONSOLE0;
+    localparam [DECODE_BITS-1:0] TIMER = DECODE_TIMER0;
+    localparam [DECODE_BITS-1:0] EXIT = DECODE_EXIT0;
+    localparam [DECODE_BITS-1:0] MAILBOX = DECODE_MAILBOX0;
+    localparam [DECODE_BITS-1:0] SDRAM = DECODE_MEMORY1;
+    localparam [DECODE_BITS-1:0] UNMAPPED = DECODE_UNMAPPED;
 
-    task automatic check(input [31:0] a, input [8:0] want, input [8*32-1:0] what);
+    task automatic check(input [31:0] a, input [DECODE_BITS-1:0] want, input [8*32-1:0] what);
         begin
             addr = a;
             #1;
-            checks = checks + 1;
-            if (sel !== want) begin
-                errors = errors + 1;
-                $display("FAIL %0s at %08x: sel=%b want=%b", what, a, sel, want);
-            end
+            trace_case(what, a, 0, sel, want);
         end
     endtask
 
     initial begin
+        trace_begin("bus_decode");
         // bram: 0x0000_0000 .. 0x0000_1fff, then the text layer
-        check(32'h0000_0000, BRAM,     "bram base");
-        check(32'h0000_0004, BRAM,     "bram word 1");
-        check(32'h0000_1ffc, BRAM,     "bram last word");
-        check(32'h0000_2000, SCREEN,   "first byte past bram");
-        check(32'h0000_2004, SCREEN,   "text layer word 1");
-        check(32'h0000_3ffc, SCREEN,   "text layer last word");
-        check(32'h0000_4000, DATA,     "data base");
-        check(32'h0000_5fff, DATA,     "data top");
-        check(32'h0000_6000, UNMAPPED, "past data");
+        check(REGION_MEMORY0_BASE, BRAM, "bram base");
+        check(REGION_MEMORY0_BASE + 4, BRAM, "bram word 1");
+        check(REGION_MEMORY0_BASE + REGION_MEMORY0_SIZE - 4, BRAM, "bram last word");
+        check(REGION_FRAMEBUFFER0_BASE, SCREEN, "first byte past bram");
+        check(REGION_FRAMEBUFFER0_BASE + 4, SCREEN, "text layer word 1");
+        check(REGION_FRAMEBUFFER0_BASE + REGION_FRAMEBUFFER0_SIZE - 4, SCREEN, "text layer last word");
+        check(REGION_DATARAM0_BASE, DATA, "data base");
+        check(REGION_DATARAM0_BASE + REGION_DATARAM0_SIZE - 1, DATA, "data top");
+        check(REGION_DATARAM0_BASE + REGION_DATARAM0_SIZE, UNMAPPED, "past data");
         check(32'h0000_8000, UNMAPPED, "gap above memory");
         check(32'h7fff_ffff, UNMAPPED, "top of the low half");
 
@@ -76,12 +68,7 @@ module tb_machine;
         check(32'h9400_0000, UNMAPPED, "past sdram");
         check(32'hffff_ffff, UNMAPPED, "top of the address space");
 
-        if (errors == 0) begin
-            $display("--- %0d decode checks, 0 failures", checks);
-            $display("RESULT: PASS - bus decode matches the table at every boundary");
-        end else begin
-            $display("RESULT: FAIL - %0d of %0d decode checks failed", errors, checks);
-        end
+        trace_end("bus decode matches the table at every boundary");
         $finish;
     end
 endmodule
