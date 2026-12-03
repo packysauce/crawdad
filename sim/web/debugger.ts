@@ -37,6 +37,48 @@ interface MachineState {
   retired: number;
   regs: number[];
   console: string;
+  fault?: {
+    access?: string | null;
+    address?: number | null;
+    cause?: number | null;
+    pc?: number | null;
+  } | null;
+  protection?: {
+    scope?: string;
+    backend?: string | null;
+    availability?: string;
+    enforcement?: string;
+    error?: string;
+    complete?: boolean;
+    snapshot?: string;
+    failureEffect?: string;
+    failureObserved?: {
+      base?: number | null;
+      size?: number | null;
+      rights?: string | null;
+      context?: string | null;
+    } | null;
+    requested?: Array<{
+      name?: string | null;
+      base?: number | null;
+      size?: number | null;
+      requestedRights?: string | null;
+    }> | null;
+    effective?: Array<{
+      base?: number | null;
+      size?: number | null;
+      rights?: string | null;
+      context?: string | null;
+    }> | null;
+    pmp?: {
+      scope?: string;
+      entries?: Array<{
+        index?: number | null;
+        config?: number | null;
+        address?: number | null;
+      }> | null;
+    } | null;
+  } | null;
 }
 
 interface MemoryWord {
@@ -59,6 +101,13 @@ interface Trace {
 }
 
 interface Elements {
+  backend: HTMLSelectElement;
+  configure: HTMLButtonElement;
+  protection: HTMLElement;
+  "pmp-bank": HTMLSelectElement;
+  "pmp-index": HTMLInputElement;
+  "pmp-value": HTMLInputElement;
+  "pmp-write": HTMLButtonElement;
   reset: HTMLButtonElement;
   step: HTMLButtonElement;
   run: HTMLButtonElement;
@@ -89,7 +138,7 @@ function byId<K extends keyof Elements>(id: K): Elements[K] {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-const controls = ["reset", "step", "run", "set", "read"] as const;
+const controls = ["reset", "step", "run", "set", "read", "configure", "pmp-write"] as const;
 const abi = [
   "zero",
   "ra",
@@ -136,7 +185,13 @@ function command<T>(line: string): T {
   if (!wasm.execute(bytes.length)) throw new Error("Simulator rejected the command");
   const output = wasm.output_ptr();
   const length = wasm.output_len();
-  return JSON.parse(decoder.decode(new Uint8Array(wasm.memory.buffer, output, length))) as T;
+  const result: unknown = JSON.parse(
+    decoder.decode(new Uint8Array(wasm.memory.buffer, output, length)),
+  );
+  if (typeof result === "object" && result !== null && "error" in result) {
+    throw new Error(String(result.error));
+  }
+  return result as T;
 }
 
 function address(text: string): string {
@@ -172,9 +227,74 @@ function deviceValue(register: Register): string {
   return `0x${words.join("")}`;
 }
 
+function hex32(value: number): string {
+  return `0x${value.toString(16).padStart(8, "0")}`;
+}
+
+function protectionText(current: MachineState): string {
+  const protection = current.protection;
+  const location = (value: number | null | undefined): string =>
+    value == null ? "unknown" : hex32(value);
+  const fault =
+    current.fault === null
+      ? "none"
+      : current.fault === undefined
+        ? "unknown"
+        : `${current.fault.access ?? "unknown"} ${location(current.fault.address)} cause ${current.fault.cause ?? "unknown"} at ${location(current.fault.pc)}`;
+  const lines = [
+    `Scope: ${protection?.scope ?? "unknown"}`,
+    `Backend: ${protection?.backend === null ? "not-installed" : (protection?.backend ?? "unknown")}`,
+    `Availability: ${protection?.availability ?? "unknown"}`,
+    `Backend enforcement: ${protection?.enforcement ?? "unknown"}`,
+    `Last access fault: ${fault}`,
+  ];
+  if (protection?.error !== undefined) lines.push(`Error: ${protection.error}`);
+  lines.push(`Result snapshot: ${protection?.snapshot ?? "unknown"}`);
+  if (protection?.complete === false) lines.push("Effective areas complete: no");
+  if (protection?.failureEffect !== undefined)
+    lines.push(`Failure effect: ${protection.failureEffect}`);
+  if (protection?.failureObserved) {
+    const area = protection.failureObserved;
+    lines.push(
+      `Failure observed: ${location(area.base)} + ${area.size ?? "unknown"} ${area.rights ?? "unknown"} (${area.context ?? "unknown"})`,
+    );
+  } else if (protection?.failureEffect !== undefined) {
+    lines.push(
+      `Failure observed: ${protection.failureEffect === "not-applied" ? "none" : "unknown"}`,
+    );
+  }
+  if (protection?.requested == null) lines.push("Requested areas: unknown");
+  else if (protection.requested.length === 0) lines.push("Requested areas: none");
+  else
+    for (const area of protection.requested) {
+      lines.push(
+        `Requested ${area.name ?? "unknown"}: ${location(area.base)} + ${area.size ?? "unknown"} ${area.requestedRights ?? "unknown"}`,
+      );
+    }
+  if (protection?.effective == null)
+    lines.push(`Effective areas: ${protection?.effective === null ? "not available" : "unknown"}`);
+  else if (protection.effective.length === 0) lines.push("Effective areas: none");
+  else
+    for (const area of protection.effective) {
+      const label = protection.backend === "recording" ? "Recorded" : "Effective at install";
+      lines.push(
+        `${label} ${location(area.base)} + ${area.size ?? "unknown"}: ${area.rights ?? "unknown"} (${area.context ?? "unknown"})`,
+      );
+    }
+  if (protection?.pmp?.entries == null) lines.push("Simulator PMP: unknown");
+  else
+    for (const entry of protection.pmp.entries) {
+      lines.push(
+        `Simulator PMP ${entry.index ?? "unknown"}: config ${location(entry.config)} address CSR ${location(entry.address)}`,
+      );
+    }
+  return lines.join("\n");
+}
+
 function refresh(next: MachineState): void {
   const previous = state;
   state = next;
+  byId("protection").textContent = protectionText(state);
   byId("status").textContent = state.trap
     ? `Trap: ${state.trap}`
     : state.halted !== null
@@ -250,6 +370,24 @@ async function start(): Promise<void> {
   wasm = module.instance.exports as SimulatorExports;
   model = loadedModel;
   byId("report").addEventListener("load", paintReport);
+  byId("configure").addEventListener("click", () =>
+    action(() => {
+      const backend = byId("backend").value;
+      if (!["none", "recording", "unsupported", "pocket-pmp-sim"].includes(backend))
+        throw new Error("Invalid debugger backend");
+      refresh(command<MachineState>(`protection ${backend}`));
+    }),
+  );
+  byId("pmp-write").addEventListener("click", () =>
+    action(() => {
+      const bank = byId("pmp-bank").value;
+      const index = Number(byId("pmp-index").value);
+      if (!["address", "config"].includes(bank) || !Number.isInteger(index) || index < 0) {
+        throw new Error("Invalid PMP CSR bank or index");
+      }
+      refresh(command<MachineState>(`pmp ${bank} ${index} ${address(byId("pmp-value").value)}`));
+    }),
+  );
   byId("reset").addEventListener("click", () =>
     action(() => {
       refresh(command("reset"));

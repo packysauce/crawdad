@@ -21,6 +21,7 @@ const extension = join(here, "..");
 const root = join(extension, "..", "..");
 
 const { CrawdadSession } = await import(join(extension, "out", "debug.js"));
+const { Engine } = await import(join(extension, "out", "engine.js"));
 const { registerLabel, watchLabel, watchesOf } = await import(
   join(extension, "out", "workbench.js")
 );
@@ -78,7 +79,7 @@ frames.on("data", (chunk) => {
   }
 });
 
-const input = new PassThrough();
+let input = new PassThrough();
 const seen = [];
 let reports = [];
 
@@ -132,7 +133,7 @@ assert.equal(initialize.body.supportsSteppingGranularity, true);
 assert.equal(initialize.body.supportsExceptionInfoRequest, true);
 await event("initialized");
 
-send("launch", { stopOnEntry: true });
+send("launch", { stopOnEntry: true, protectionBackend: "recording" });
 await response("launch");
 const entry = await event("stopped");
 assert.equal(entry.body.reason, "entry");
@@ -166,10 +167,18 @@ send("scopes", { frameId: 1 });
 const scopes = await response("scopes");
 assert.deepEqual(
   scopes.body.scopes.map((scope) => scope.name),
-  ["Core", "Registers", "Devices"],
+  ["Core", "Registers", "Devices", "Protection"],
 );
 const registersScope = scopes.body.scopes.find((scope) => scope.name === "Registers");
 const devicesScope = scopes.body.scopes.find((scope) => scope.name === "Devices");
+const protectionScope = scopes.body.scopes.find((scope) => scope.name === "Protection");
+
+send("variables", { variablesReference: protectionScope.variablesReference });
+const protection = await response("variables");
+assert.equal(protection.body.variables.find((variable) => variable.name === "backend").value, "recording");
+assert.equal(protection.body.variables.find((variable) => variable.name === "backend enforcement").value, "not-installed");
+assert.ok(protection.body.variables.some((variable) => variable.name.includes("requested")));
+assert.ok(protection.body.variables.some((variable) => variable.name.includes("recorded")));
 
 send("variables", { variablesReference: registersScope.variablesReference });
 const registers = await response("variables");
@@ -313,6 +322,13 @@ const consoleEvents = transcript
   .join("");
 assert.equal(final.state.console, consoleEvents, "output and state agree");
 assert.ok(final.state.console.length > 0, "the image said something");
+const consoleLines = final.state.console.trimEnd().split("\n");
+const foreground = consoleLines.filter((line) => line !== "tick");
+assert.deepEqual(foreground.slice(0, 6), ["Hi", "beat", "Hi", "Hi", "beat", "beat"]);
+assert.equal(foreground.length, 7, "heartbeat output does not split a foreground line");
+assert.match(foreground[6], /^ran \d+ edges, \d+ polls$/);
+assert.ok(consoleLines.filter((line) => line === "tick").length >= 3, "timer interrupts reach the console");
+assert.ok(final.state.console.endsWith("\n"), "the last console line is complete");
 assert.equal(final.state.halted, exited.body.exitCode, "the exit event is the machine's halt");
 assert.ok(final.state.trap === null);
 assert.ok(final.steps.length > 0, "the trace carries the run");
@@ -329,9 +345,80 @@ assert.equal(restarted.body.reason, "restart");
 assert.equal(reports.at(-1).state.pc, 0);
 assert.equal(reports.at(-1).state.console, "");
 
+send("evaluate", { expression: "protection pocket-pmp-sim", context: "repl" });
+assert.equal((await response("evaluate")).success, true);
+send("variables", { variablesReference: protectionScope.variablesReference });
+const pocket = await response("variables");
+assert.equal(pocket.body.variables.find((variable) => variable.name === "backend enforcement").value, "simulator");
+assert.equal(pocket.body.variables.find((variable) => variable.name === "effective areas complete").value, "no");
+assert.equal(pocket.body.variables.find((variable) => variable.name === "error").value, "UnrepresentableRights");
+assert.ok(pocket.body.variables.some((variable) => variable.name.startsWith("effective at install")));
+send("restart");
+await response("restart");
+await event("stopped");
+send("variables", { variablesReference: protectionScope.variablesReference });
+assert.equal((await response("variables")).body.variables.find((variable) => variable.name === "backend").value, "not-installed");
+
+send("evaluate", { expression: "protection unsupported", context: "repl" });
+assert.equal((await response("evaluate")).success, true);
+send("variables", { variablesReference: protectionScope.variablesReference });
+const unsupported = await response("variables");
+assert.equal(unsupported.body.variables.find((variable) => variable.name === "availability").value, "unsupported");
+assert.equal(unsupported.body.variables.find((variable) => variable.name === "effective areas").value, "not available");
+
+send("evaluate", { expression: "pmp config 999 0", context: "repl" });
+assert.equal((await response("evaluate")).success, false, "invalid PMP indices are reported");
+for (const expression of ["pmp address 0 0", "pmp config 0 0x90"]) {
+  send("evaluate", { expression, context: "repl" });
+  assert.equal((await response("evaluate")).success, true, expression);
+}
+send("next", { threadId: 1 });
+assert.equal((await response("next")).success, true);
+assert.equal((await event("stopped")).body.reason, "exception");
+send("variables", { variablesReference: protectionScope.variablesReference });
+const fault = await response("variables");
+assert.match(fault.body.variables.find((variable) => variable.name === "fault").value, /execute .*cause 1/);
+send("exceptionInfo", { threadId: 1 });
+assert.match((await response("exceptionInfo")).body.description, /InstructionAccessFault/);
+
 send("disconnect", {});
 await response("disconnect");
 await event("terminated");
+
+// Exercise an older or incomplete engine response through the actual DAP session.
+const originalReset = Engine.prototype.reset;
+Engine.prototype.reset = async function () {
+  const state = await originalReset.call(this);
+  state.fault = { address: null };
+  state.protection = { requested: null, pmp: { entries: [{ config: null }] }, failureEffect: "possibly-partial", failureObserved: null };
+  return state;
+};
+input = new PassThrough();
+const incomplete = new CrawdadSession({
+  root,
+  log: (message) => seen.push(message),
+  report: (update) => reports.push(update),
+  watches,
+  image: model.image,
+});
+incomplete.start(input, frames);
+send("initialize", { adapterID: "crawdad", pathFormat: "path", linesStartAt1: true, columnsStartAt1: true });
+assert.equal((await response("initialize")).success, true);
+await event("initialized");
+send("launch", { stopOnEntry: true });
+assert.equal((await response("launch")).success, true);
+await event("stopped");
+send("variables", { variablesReference: protectionScope.variablesReference });
+const unknown = await response("variables");
+assert.equal(unknown.body.variables.find((variable) => variable.name === "backend").value, "unknown");
+assert.equal(unknown.body.variables.find((variable) => variable.name === "requested areas").value, "unknown");
+assert.match(unknown.body.variables.find((variable) => variable.name === "fault").value, /unknown/);
+assert.match(unknown.body.variables.find((variable) => variable.name === "simulator PMP unknown").value, /unknown/);
+assert.equal(unknown.body.variables.find((variable) => variable.name === "failure observed").value, "unknown");
+send("disconnect", {});
+await response("disconnect");
+await event("terminated");
+Engine.prototype.reset = originalReset;
 
 console.log(`dap checks: ok (${seen.length} engine lines, ${reports.length} reports)`);
 process.exit(0);

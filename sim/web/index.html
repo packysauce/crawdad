@@ -85,6 +85,18 @@
         </div>
         <details class="lab-panel explore-more">
           <summary><span><span class="eyebrow">LOOK CLOSER</span><strong>Devices, memory &amp; the live map</strong></span><span>＋</span></summary>
+          <section aria-labelledby="protection-title">
+            <h3 id="protection-title">Protection</h3>
+            <p class="panel-description">Requested policy is not proof of enforcement. Installation results describe the selected backend, never hardware.</p>
+            <div class="controls"><label>Debugger backend <select id="backend"><option value="none">None</option><option value="recording">Recording</option><option value="unsupported">Unsupported</option><option value="pocket-pmp-sim">Pocket PMP (simulator)</option></select></label><button id="configure" class="button control-button" disabled>Configure</button></div>
+            <pre id="protection" class="data-well"></pre>
+            <details class="advanced-controls"><summary>Write a simulated PMP CSR</summary>
+              <p>These controls change only the simulator. Locked entries remain locked until reset.</p>
+              <div class="controls"><label>Bank <select id="pmp-bank"><option value="address">Address</option><option value="config">Config</option></select></label>
+                <label>Index <input id="pmp-index" type="number" min="0" value="0"></label>
+                <label>Value <input id="pmp-value" value="0x0"></label><button id="pmp-write" class="button control-button" disabled>Write CSR</button></div>
+            </details>
+          </section>
           <div class="workspace-grid">
             <section><h3>Device registers</h3><p class="panel-description">Values read from the machine's live MMIO regions.</p><pre id="devices" class="data-well"></pre></section>
             <section><h3>Read memory</h3><div class="controls"><label>Word address <input id="address" value="0x0"></label><button id="read" class="button control-button" disabled>Read word</button></div><pre id="memory" class="data-well"></pre></section>

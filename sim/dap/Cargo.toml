@@ -8,8 +8,6 @@ publish = false
 license-file = "../../LICENSE"
 
 [dependencies]
+hal = { path = "../../os/hal" }
 isa = { path = "../../riscv/isa" }
 soc = { path = "../../riscv/soc" }
-
-[dev-dependencies]
-hal = { path = "../../os/hal" }

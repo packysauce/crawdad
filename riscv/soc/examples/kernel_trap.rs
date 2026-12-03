@@ -115,8 +115,68 @@ impl Bus for Machine {
     }
 }
 
+fn check_linked_image(image: &[u8]) {
+    let target = <soc::Built as soc::Machine>::TARGET.unwrap();
+    let elf = std::fs::read(format!("os/kernel/target/{target}/release/kernel"))
+        .expect("build the kernel ELF first");
+    let u16_at = |at: usize| u16::from_le_bytes(elf[at..at + 2].try_into().unwrap());
+    let u32_at = |at: usize| u32::from_le_bytes(elf[at..at + 4].try_into().unwrap());
+    assert_eq!(&elf[..6], b"\x7fELF\x01\x01", "expected little-endian ELF32");
+    assert_eq!(u32_at(24), soc::MEMORY0_BASE, "reset entry");
+    let section_table = u32_at(32) as usize;
+    let section_size = u16_at(46) as usize;
+    let count = u16_at(48) as usize;
+    let strings = section_table + u16_at(50) as usize * section_size;
+    let string_offset = u32_at(strings + 16) as usize;
+    let string_size = u32_at(strings + 20) as usize;
+    let names = &elf[string_offset..string_offset + string_size];
+    let mut seen = [false; 4];
+    for index in 0..count {
+        let section = section_table + index * section_size;
+        let flags = u32_at(section + 8);
+        if flags & 2 == 0 {
+            continue;
+        }
+        let name_start = u32_at(section) as usize;
+        let name_end = name_start + names[name_start..].iter().position(|&b| b == 0).unwrap();
+        let name = std::str::from_utf8(&names[name_start..name_end]).unwrap();
+        let address = u32_at(section + 12);
+        let offset = u32_at(section + 16) as usize;
+        let size = u32_at(section + 20);
+        let writable = flags & 1 != 0;
+        let executable = flags & 4 != 0;
+        assert!(!(writable && executable), "{name} is writable and executable");
+        let (base, length) = if writable {
+            (soc::DATARAM0_BASE, soc::DATARAM0_SIZE)
+        } else {
+            (soc::MEMORY0_BASE, soc::MEMORY0_SIZE)
+        };
+        assert!(
+            address >= base && u64::from(address) + u64::from(size) <= u64::from(base) + u64::from(length),
+            "{name} lies outside its physical RAM"
+        );
+        if u32_at(section + 4) != 8 {
+            let start = address as usize;
+            assert_eq!(
+                &image[start..start + size as usize],
+                &elf[offset..offset + size as usize],
+                "{name} was not preserved in the binary image"
+            );
+        }
+        match name {
+            ".text" => { assert!(executable && !writable); seen[0] = true; }
+            ".rodata" => { assert!(!executable && !writable); seen[1] = true; }
+            ".data" => { assert!(writable && size > 0); seen[2] = true; }
+            ".bss" => { assert!(writable && size > 0 && u32_at(section + 4) == 8); seen[3] = true; }
+            _ => {}
+        }
+    }
+    assert!(seen.into_iter().all(|present| present), "kernel is missing an expected section");
+}
+
 fn main() {
     let image = std::fs::read("riscv/build/kernel.bin").expect("build the kernel first");
+    check_linked_image(&image);
     let mut machine = Machine::new(&image);
     let mut cpu = Cpu::new();
     let mut budget = 1_000_000;

@@ -247,6 +247,17 @@
                 "description": "Stop before the first instruction of the image.",
                 "default": true
               },
+              "protectionBackend": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "recording",
+                  "unsupported",
+                  "pocket-pmp-sim"
+                ],
+                "default": "none",
+                "description": "Debugger-only backend; pocket-pmp-sim installs in the simulator, never on hardware."
+              },
               "budget": {
                 "type": "number",
                 "description": "Instructions a continue may run before it reports back.",

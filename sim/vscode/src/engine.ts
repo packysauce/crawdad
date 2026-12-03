@@ -18,6 +18,30 @@ export interface Step {
   jumped: boolean;
 }
 
+export interface Protection {
+  scope?: string;
+  backend?: string | null;
+  availability?: string;
+  enforcement?: string;
+  error?: string;
+  complete?: boolean;
+  snapshot?: string;
+  failureEffect?: string;
+  failureObserved?: { base?: number | null; size?: number | null; rights?: string | null; context?: string | null } | null;
+  requested?: Array<{ name?: string | null; base?: number | null; size?: number | null; requestedRights?: string | null }> | null;
+  effective?: Array<{ base?: number | null; size?: number | null; rights?: string | null; context?: string | null }> | null;
+  pmp?: { scope?: string; entries?: Array<{ index?: number | null; config?: number | null; address?: number | null }> | null } | null;
+}
+
+export type ProtectionBackend = "none" | "recording" | "unsupported" | "pocket-pmp-sim";
+
+export interface Fault {
+  access?: string | null;
+  address?: number | null;
+  cause?: number | null;
+  pc?: number | null;
+}
+
 export interface State {
   pc: number;
   pcHex: string;
@@ -26,6 +50,8 @@ export interface State {
   retired: number;
   halted: number | null;
   trap: string | null;
+  fault?: Fault | null;
+  protection?: Protection | null;
   console: string;
   instr: string;
   ran?: number;
@@ -88,7 +114,6 @@ export class Engine {
       let settled = false;
       const waiter = (line: string): void => {
         settled = true;
-        this.pending.shift();
         resolve(line);
       };
       this.pending.push(waiter);
@@ -111,6 +136,16 @@ export class Engine {
 
   async state(): Promise<State> {
     return JSON.parse(await this.ask("state")) as State;
+  }
+
+  async protection(backend: ProtectionBackend): Promise<State> {
+    return JSON.parse(await this.ask(`protection ${backend}`)) as State;
+  }
+
+  async pmp(bank: "address" | "config", index: number, value: string): Promise<State> {
+    const result = JSON.parse(await this.ask(`pmp ${bank} ${index} ${value}`)) as State | { error: string };
+    if ("error" in result) throw new Error(result.error);
+    return result;
   }
 
   async step(): Promise<State> {

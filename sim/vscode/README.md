@@ -112,6 +112,25 @@ that.
 Trace entries use completed CPU fetches; a failed fetch is `<unknown>`. The automatic next-instruction
 preview only reads in-bounds RAM when PMP permits the full fetch; it never probes devices.
 
+The Protection scope shows the machine table's **requested** rights, the selected injected
+backend's results and the simulator's raw PMP CSRs separately. The optional `protectionBackend`
+launch setting selects a recording or unsupported test backend, or `pocket-pmp-sim`, the Pocket
+installer wired to the simulator's CSRs. Recording is not hardware installation; the PMP option
+changes only the simulator. Results are installation-time snapshots, not proof of the current
+state after subsequent execution. Partial installs and their failure effects remain visible.
+The Pocket backend cannot represent write-only regions, so installing the machine table may stop
+after earlier regions were installed; locked entries remain until reset.
+The most recent access fault includes
+its access, address, cause and instruction PC, including a fault delivered to a handler. Reset
+clears the fault and simulated CSRs.
+The instruction-level timer advances once per simulator step and delivers its compare interrupt;
+its timing is not cycle-accurate hardware timing.
+
+The Debug Console accepts `protection none|recording|unsupported|pocket-pmp-sim` and
+`pmp address|config INDEX HEXVALUE`. PMP writes affect only the simulator and follow its CSR lock
+and coercion rules. The web lab exposes the same controls. Neither surface claims the machine's
+requested rights were installed by the kernel or on an FPGA.
+
 The point of writing an adapter rather than a panel is that the editor's debug UI is the
 inspection UI: the toolbar, the variables pane, the watch pane, the disassembly view, the hex
 viewer and the Debug Console all work because the adapter answers for them, not because we drew
@@ -121,7 +140,7 @@ them.
 
 | capability | what it gives you |
 | --- | --- |
-| `variables` (Core, Registers, Devices) | pc/instruction/cycles/retired/halted/trap/console; x0..x31 with ABI names; the table's device registers, read from the bus on every stop |
+| `variables` (Core, Registers, Devices, Protection) | core state, x0..x31, device registers, requested and observed protection, and the last access fault |
 | `setVariable` | edit any register in the variables pane; `x0` is the number zero and stays zero |
 | `evaluate` | `xN`, `pc`, `mem[0x…]`, and device registers by name (`mtime`, `timer.mtime`) — so they work in **Watch** and in the Debug Console |
 | `readMemory` | the editor's hex viewer, any byte range |

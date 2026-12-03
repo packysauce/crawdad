@@ -2707,6 +2707,8 @@ pub struct Cpu {
     pub csrs: Csrs,
     /// Instructions retired, for traces and for the differential harness.
     pub retired: u64,
+    /// Trap entered by the most recent step, including traps delivered to a handler.
+    pub last_trap: Option<Trap>,
 }
 
 impl Default for Cpu {
@@ -2733,6 +2735,7 @@ impl Cpu {
                 pmp: pmp::CsrState::new(),
             },
             retired: 0,
+            last_trap: None,
         }
     }
 
@@ -2818,6 +2821,7 @@ impl Cpu {
     /// With `mtvec` unset there is no handler, and a trap is reported to the caller instead — which
     /// is what a boot program wants, because a trap before the handler exists is a bug.
     pub fn enter(&mut self, trap: Trap) -> Result<(), Trap> {
+        self.last_trap = Some(trap);
         if self.csrs.mtvec == 0 {
             return Err(trap);
         }
@@ -2883,6 +2887,7 @@ impl Cpu {
         table: &[Class],
         bus: &mut impl Bus,
     ) -> Result<(), Trap> {
+        self.last_trap = None;
         // An interrupt lands between instructions, so `mepc` names the instruction that has not
         // run yet and a resume re-runs it.
         if let Some(irq) = self.csrs.taken() {
