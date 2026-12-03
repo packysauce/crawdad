@@ -312,3 +312,11 @@ The count below is generated from the same table, so a new extension makes it sm
 rather than by anyone editing a list:
 
 {{roadmap}}
+
+**All assembly compiles.** `isa::assemble` answers for every mnemonic the database spells — 1321 of
+them, since the compressed ones assemble through `expand` — and the test
+`every_instruction_the_database_spells_assembles` requires that each one produces a word this crate
+can place: either an instruction the machine runs, or a trap that names it. That is the compile-time
+half of validation, and it needs no toolchain. The runtime half is other people's binaries:
+`riscv-tests` and `riscv-arch-test` decide whether the executed half does the right thing, and they
+are the reason to prefer a named trap over a silent zero.

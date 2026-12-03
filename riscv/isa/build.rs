@@ -346,6 +346,8 @@ fn emit_roadmap(out: &mut String, udb: &Path) {
         mnemonic: String,
         bits: u32,
         mask: u32,
+        /// Whether the instruction's immediate field is a CSR address rather than a number.
+        csr: bool,
     }
 
     let mut rows: Vec<Row> = Vec::new();
@@ -370,7 +372,7 @@ fn emit_roadmap(out: &mut String, udb: &Path) {
         for path in files {
             let text = fs::read_to_string(&path)
                 .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let Some((name, matched)) = name_and_match(&text) else {
+            let Some((name, matched, assembly)) = name_and_match(&text) else {
                 continue;
             };
             // A `.layout`-style file has no instruction name; the schema's own `kind` says which
@@ -382,6 +384,7 @@ fn emit_roadmap(out: &mut String, udb: &Path) {
                 extension: extension.clone(),
                 mnemonic: name,
                 bits,
+                csr: assembly.contains("csr"),
                 mask,
             });
         }
@@ -395,29 +398,39 @@ fn emit_roadmap(out: &mut String, udb: &Path) {
             .any(|family| family.members.iter().any(|(_, mnemonic)| *mnemonic == name))
             || COMPRESSED.contains(&name)
     };
-    let implemented = |name: &str| {
-        // `amoadd.w.aq` is `amoadd.w` with a flag this core ignores, so the base row is the
-        // whole answer; the flags are not a second instruction.
-        let base = name
-            .strip_suffix(".aqrl")
-            .or_else(|| name.strip_suffix(".aq"))
-            .or_else(|| name.strip_suffix(".rl"))
-            .unwrap_or(name);
-        named(name) || named(base) || HINTS.iter().any(|(hint, _)| *hint == name)
+    let implemented = |name: &str, opcode: u32| {
+        // `amoadd.w.aq` is `amoadd.w` with a flag this core ignores, so the base row is the whole
+        // answer — but only on the atomic opcode. `lb.aq` is Zabha's atomic *load*, a different
+        // instruction at `0b0101111`, and its base `lb` is a plain load at `0b0000011`.
+        // The base has to be an *atomic* this crate has: Zabha's `lb.aq` shares the atomic opcode
+        // but its base `lb` is a plain load at another opcode entirely, so the name is not proof.
+        let base = if opcode == 0b0101111 {
+            name.strip_suffix(".aqrl")
+                .or_else(|| name.strip_suffix(".aq"))
+                .or_else(|| name.strip_suffix(".rl"))
+                .unwrap_or(name)
+        } else {
+            name
+        };
+        let amo_base = FAMILIES
+            .iter()
+            .find(|family| family.name == "Amo")
+            .is_some_and(|family| family.members.iter().any(|(_, mnemonic)| *mnemonic == base));
+        named(name) || amo_base || HINTS.iter().any(|(hint, _)| *hint == name)
     };
 
     let mut counts: BTreeMap<String, (u32, u32)> = BTreeMap::new();
     for row in &rows {
         let entry = counts.entry(row.extension.clone()).or_insert((0, 0));
         entry.0 += 1;
-        if implemented(&row.mnemonic) {
+        if implemented(&row.mnemonic, row.bits & 0x7f) {
             entry.1 += 1;
         }
     }
 
     let mut missing: Vec<&Row> = rows
         .iter()
-        .filter(|row| !implemented(&row.mnemonic))
+        .filter(|row| !implemented(&row.mnemonic, row.bits & 0x7f))
         // Only a pattern that pins the whole opcode can name a word: anything less would claim
         // half the encoding space. Compressed rows are sixteen bits wide, so they are counted in
         // the summary and left out of the lookup.
@@ -470,6 +483,42 @@ fn emit_roadmap(out: &mut String, udb: &Path) {
     }
     let _ = writeln!(out, "];");
 
+    // Every mnemonic the database spells, with the word it encodes when its operands are zero.
+    // This is what "all assembly compiles" means here: a name the specification uses is a name this
+    // crate can turn into a word, whether or not the machine has a body for it.
+    let mut assembleable: Vec<(String, u32)> = Vec::new();
+    for row in &rows {
+        if row.mask & 0x7f != 0x7f {
+            // Compressed rows are sixteen bits and `expand` is hand-written; they assemble through
+            // `expand`'s inverse, not through this table.
+            continue;
+        }
+        // A CSR instruction's "immediate" is an address, and address zero is not a register this
+        // machine has, so the zero-operand word would be undecodable by construction. `mscratch`
+        // is the one the table's own sample word uses, for the same reason.
+        let bits = if row.mask & 0x7f == 0x7f && row.bits & 0x7f == 0b1110011 && row.csr {
+            row.bits | (0x340 << 20)
+        } else {
+            row.bits
+        };
+        assembleable.push((row.mnemonic.clone(), bits));
+    }
+    assembleable.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+    assembleable.dedup_by(|a, b| a.0 == b.0);
+    let _ = writeln!(
+        out,
+        "\n/// Every mnemonic the database spells, with the word it encodes with every operand zero.\n\
+         ///\n\
+         /// Sorted by name, so `assemble` can binary-search it. A name here that the machine does\n\
+         /// not execute is not a failure: the word decodes, and `decode` names it, so the trap says\n\
+         /// which instruction was met rather than that something went wrong.\n\
+         pub const ASSEMBLABLE: &[(&str, Word)] = &["
+    );
+    for (mnemonic, bits) in &assembleable {
+        let _ = writeln!(out, "    (\"{mnemonic}\", 0b{bits:032b}),");
+    }
+    let _ = writeln!(out, "];");
+
     let defined: u32 = counts.values().map(|(defined, _)| *defined).sum();
     let implemented: u32 = counts.values().map(|(_, done)| *done).sum();
     let _ = writeln!(
@@ -509,13 +558,18 @@ fn emit_roadmap(out: &mut String, udb: &Path) {
 /// An instruction file's `name` and `match`, read without interpreting anything else — the roadmap
 /// has to survive extensions this crate will never implement, so it must not care about operands,
 /// widths or prose.
-fn name_and_match(text: &str) -> Option<(String, String)> {
+fn name_and_match(text: &str) -> Option<(String, String, String)> {
     let mut name = String::new();
     let mut matched = String::new();
+    let mut assembly = String::new();
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("name: ") {
             if name.is_empty() {
                 name = rest.trim().to_string();
+            }
+        } else if let Some(rest) = line.strip_prefix("assembly: ") {
+            if assembly.is_empty() {
+                assembly = rest.trim().to_string();
             }
         } else if let Some(rest) = line.trim_start().strip_prefix("match: ") {
             if matched.is_empty() {
@@ -523,7 +577,7 @@ fn name_and_match(text: &str) -> Option<(String, String)> {
             }
         }
     }
-    (!name.is_empty() && !matched.is_empty()).then_some((name, matched))
+    (!name.is_empty() && !matched.is_empty()).then_some((name, matched, assembly))
 }
 
 /// The families, as the enums the crate uses. The mnemonic is on the variant, so `strum` gives the

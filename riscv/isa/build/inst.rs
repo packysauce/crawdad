@@ -648,8 +648,15 @@ pub const fn decode_in(table: &[Class], word: Word) -> Result<Instr, Trap> {{
 }}
 
 /// Decode against the set this machine implements.
+///
+/// A word the table cannot place is not automatically nonsense: the database may know it, and
+/// naming it makes the trap useful. `decode_in` stays the pure table scan — a test needs the
+/// unnamed answer to ask whether a row is really implemented.
 pub const fn decode(word: Word) -> Result<Instr, Trap> {{
-    decode_in(RV32IM, word)
+    match decode_in(RV32IM, word) {{
+        Ok(instr) => Ok(instr),
+        Err(_) => Err(crate::unexplained(word)),
+    }}
 }}
 "#
     );

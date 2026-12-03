@@ -1082,6 +1082,20 @@ impl CsrOp {
 include!(concat!(env!("OUT_DIR"), "/decoder.rs"));
 // endregion: table
 
+/// The word a mnemonic encodes with every operand zero, or `None` for a name the specification
+/// does not use.
+///
+/// This is the compile-time half of the validation story: an assembly line from the database, from
+/// a vendor manual or from a test suite names something this crate can turn into a word. Whether
+/// the machine *executes* it is the other half, and `decode` answers that — a mnemonic with no body
+/// decodes to [`Trap::NotImplemented`].
+pub fn assemble(mnemonic: &str) -> Option<Word> {
+    ASSEMBLABLE
+        .binary_search_by(|(name, _)| (*name).cmp(mnemonic))
+        .ok()
+        .map(|index| ASSEMBLABLE[index].1)
+}
+
 /// A word no table decodes, named if the database knows it at all.
 ///
 /// This is where the roadmap earns its keep at runtime. `decode_in` is a table scan and knows only
@@ -1916,6 +1930,51 @@ mod tests {
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);
+    }
+
+    /// Every name the database spells assembles, and every word it assembles to is either an
+    /// instruction this machine runs or one it names and refuses.
+    ///
+    /// This is the "all assembly compiles" gate. It is not the ISA's whole story — `arch-test` and
+    /// `riscv-tests` supply the binaries that say whether the executed half does the right thing —
+    /// but it is the half that can be answered without them, and it fails the moment a row in the
+    /// database is a name nothing here can encode.
+    #[test]
+    fn every_instruction_the_database_spells_assembles() {
+        assert!(ASSEMBLABLE.len() > 1000, "{}", ASSEMBLABLE.len());
+        let mut executed = 0;
+        let mut named = 0;
+        for (mnemonic, word) in ASSEMBLABLE {
+            assert_eq!(
+                assemble(mnemonic),
+                Some(*word),
+                "{mnemonic}: the sorted table is the lookup"
+            );
+            // Either width: `addiw` is this crate's instruction even though the machine this
+            // tree builds is the thirty-two-bit one.
+            match decode_in(RV32IM, *word).or_else(|_| decode_in(RV64IM, *word)) {
+                Ok(_) => executed += 1,
+                Err(_) => match unexplained(*word) {
+                    Trap::NotImplemented(_, name) => {
+                        named += 1;
+                        assert!(!name.is_empty());
+                    }
+                    other => panic!("{mnemonic} assembles to a word nothing can place: {other:?}"),
+                },
+            }
+        }
+        // The scoreboard, as an assertion: the halves have to add up to the whole.
+        assert_eq!(executed + named, ASSEMBLABLE.len());
+        assert!(executed >= <Mnemonic as strum::VariantArray>::VARIANTS.len());
+        assert!(named > 1000, "the machine is honest about what it lacks: {named}");
+    }
+
+    /// A name nobody uses is not silently an instruction.
+    #[test]
+    fn a_mnemonic_the_specification_does_not_have_is_not_assembled() {
+        assert_eq!(assemble("addi"), Some(0b00000000000000000000000000010011));
+        assert_eq!(assemble("nonsense"), None);
+        assert_eq!(assemble(""), None);
     }
 
     /// The point of the whole exercise: a program meets an instruction the machine lacks, and the

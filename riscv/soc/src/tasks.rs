@@ -125,6 +125,12 @@ fn roadmap(args: &[String]) -> ExitCode {
         isa::DEFINED,
         isa::EXTENSIONS.len()
     );
+    println!(
+        "{} mnemonics assemble: {} execute, the other {} trap by name",
+        isa::ASSEMBLABLE.len(),
+        isa::IMPLEMENTED,
+        isa::ASSEMBLABLE.len() as u32 - isa::IMPLEMENTED
+    );
     if all {
         println!();
         for row in isa::MISSING {

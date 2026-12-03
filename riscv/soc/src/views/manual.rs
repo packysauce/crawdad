@@ -68,6 +68,13 @@ fn roadmap() -> String {
         isa::DEFINED,
         isa::EXTENSIONS.len()
     ));
+    out.push_str(&format!(
+        "\nAll {} mnemonics the database spells assemble — that is [`assemble`]'s table, and the \
+         compiled-in answer to `all assembly compiles`. {} of them execute; the rest decode to a \
+         trap that names them.\n",
+        isa::ASSEMBLABLE.len(),
+        isa::IMPLEMENTED
+    ));
     out.push_str("\nSome rows are executed under another name, which is why they are not in the table:\n\n");
     for (name, why) in isa::HINTS {
         out.push_str(&format!("- `{name}` — {why}\n"));
