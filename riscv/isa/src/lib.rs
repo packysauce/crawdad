@@ -1660,8 +1660,11 @@ impl core::fmt::Display for Instr {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trap {
     Illegal(Word),
+    InstructionAccessFault(Addr),
     LoadMisaligned(Addr),
+    LoadAccessFault(Addr),
     StoreMisaligned(Addr),
+    StoreAccessFault(Addr),
     Ecall,
     Ebreak,
     Interrupt(Interrupt),
@@ -1675,10 +1678,13 @@ impl Trap {
     pub const fn cause(self) -> Word {
         match self {
             Trap::InstructionMisaligned(_) => 0,
+            Trap::InstructionAccessFault(_) => 1,
             Trap::Illegal(_) => 2,
             Trap::Ebreak => 3,
             Trap::LoadMisaligned(_) => 4,
+            Trap::LoadAccessFault(_) => 5,
             Trap::StoreMisaligned(_) => 6,
+            Trap::StoreAccessFault(_) => 7,
             Trap::Ecall => 11, // from machine mode, which is the only mode there is
             Trap::Interrupt(irq) => irq.cause(),
         }
@@ -1689,6 +1695,9 @@ impl Trap {
         match self {
             Trap::Illegal(word) => word,
             Trap::LoadMisaligned(addr)
+            | Trap::InstructionAccessFault(addr)
+            | Trap::LoadAccessFault(addr)
+            | Trap::StoreAccessFault(addr)
             | Trap::StoreMisaligned(addr)
             | Trap::InstructionMisaligned(addr) => addr.word(),
             Trap::Ebreak | Trap::Ecall | Trap::Interrupt(_) => 0,
@@ -2737,6 +2746,19 @@ impl Cpu {
         }
     }
 
+    fn check_access(&self, addr: Addr, size: u64, access: pmp::Access) -> Result<(), Trap> {
+        let fault = match access {
+            pmp::Access::Execute => Trap::InstructionAccessFault(addr),
+            pmp::Access::Read => Trap::LoadAccessFault(addr),
+            pmp::Access::Write => Trap::StoreAccessFault(addr),
+        };
+        match self.csrs.pmp.check(access, addr.get(), size) {
+            Ok(pmp::Decision::Allow) => Ok(()),
+            Ok(pmp::Decision::Deny(_)) | Err(pmp::Invalid::AccessRange) => Err(fault),
+            other => panic!("invalid Pocket PMP state: {other:?}"),
+        }
+    }
+
     /// A device asks for an interrupt. The bit stays set until the handler deals with the device,
     /// which is why this is separate from the enable in `mie`.
     pub fn raise(&mut self, irq: Interrupt) {
@@ -2774,6 +2796,7 @@ impl Cpu {
         if self.pc.get() & 1 != 0 {
             return Err(Trap::InstructionMisaligned(self.pc));
         }
+        self.check_access(self.pc, 2, pmp::Access::Execute)?;
         let half = bus.read16(self.pc).await as u16;
         if half & 0b11 != 0b11 {
             return match expand(half) {
@@ -2781,6 +2804,7 @@ impl Cpu {
                 None => Err(Trap::Illegal(half as Word)),
             };
         }
+        self.check_access(self.pc, 4, pmp::Access::Execute)?;
         decode_in(table, bus.read32(self.pc).await).map(|instr| (instr, 4))
     }
 
@@ -2949,6 +2973,32 @@ impl Cpu {
             }
             Instr::Amo { k, rd, rs1, rs2 } => {
                 let addr = Addr::from_word(self.get(rs1));
+                if matches!(k, Amo::LrD | Amo::ScD | Amo::SwapD | Amo::AddD | Amo::XorD
+                    | Amo::AndD | Amo::OrD | Amo::MinD | Amo::MaxD | Amo::MinuD | Amo::MaxuD) {
+                    needs_a_wider_machine();
+                }
+                let is_lr = k == Amo::Lr;
+                if addr.get() & 3 != 0 {
+                    return self.enter(if is_lr {
+                        Trap::LoadMisaligned(addr)
+                    } else {
+                        Trap::StoreMisaligned(addr)
+                    });
+                }
+                if is_lr {
+                    if let Err(trap) = self.check_access(addr, 4, pmp::Access::Read) {
+                        return self.enter(trap);
+                    }
+                } else {
+                    if let Err(trap) = self.check_access(addr, 4, pmp::Access::Write) {
+                        return self.enter(trap);
+                    }
+                    if k != Amo::Sc
+                        && self.check_access(addr, 4, pmp::Access::Read).is_err()
+                    {
+                        return self.enter(Trap::StoreAccessFault(addr));
+                    }
+                }
                 // The reservation is the whole of lr/sc's machinery, and it is one word of state.
                 let reserved = self.reservation == Some(addr);
                 let value = match k {
@@ -3285,6 +3335,206 @@ mod tests {
         let mut cpu = Cpu::new();
         cpu.step(&mut ram).unwrap();
         assert_eq!(cpu.step(&mut ram), Err(Trap::LoadMisaligned(Addr(2))));
+    }
+
+    struct Observed {
+        ram: Ram,
+        calls: Vec<(char, Addr, u8)>,
+    }
+
+    impl Bus for Observed {
+        async fn read8(&mut self, a: Addr) -> Word {
+            self.calls.push(('r', a, 1));
+            self.ram.read8(a).await
+        }
+        async fn read16(&mut self, a: Addr) -> Word {
+            self.calls.push(('r', a, 2));
+            self.ram.read16(a).await
+        }
+        async fn read32(&mut self, a: Addr) -> Word {
+            self.calls.push(('r', a, 4));
+            self.ram.read32(a).await
+        }
+        async fn write8(&mut self, a: Addr, v: Word) {
+            self.calls.push(('w', a, 1));
+            self.ram.write8(a, v).await;
+        }
+        async fn write16(&mut self, a: Addr, v: Word) {
+            self.calls.push(('w', a, 2));
+            self.ram.write16(a, v).await;
+        }
+        async fn write32(&mut self, a: Addr, v: Word) {
+            self.calls.push(('w', a, 4));
+            self.ram.write32(a, v).await;
+        }
+    }
+
+    fn observed(words: &[Word]) -> Observed {
+        let mut ram = Ram::new(0x1000);
+        ram.load_words(words);
+        Observed { ram, calls: Vec::new() }
+    }
+
+    fn set_pmp(cpu: &mut Cpu, addr: Word, cfg: Word) {
+        cpu.csrs.write(Csr::from_address(pmp::ADDRESS_BASE).unwrap(), addr);
+        cpu.csrs.write(Csr::from_address(pmp::CONFIG_BASE).unwrap(), cfg);
+    }
+
+    #[test]
+    fn executing_csr_setup_denies_loads_and_stores_without_bus_effects() {
+        let csr = |address| Instr::Csr {
+            k: CsrOp::Rw,
+            rd: Xreg::ZERO,
+            csr: Csr::from_address(address).unwrap(),
+            src: Xreg::new(1),
+        }.encode();
+        let load = Instr::Load {
+            k: Load::W, rd: Xreg::new(3), base: Xreg::new(2), offset: Simm(0),
+        }.encode();
+        let store = Instr::Store {
+            k: Store::W, base: Xreg::new(2), src: Xreg::new(3), offset: Simm(0),
+        }.encode();
+        for (instruction, cause) in [(load, 5), (store, 7)] {
+            let mut bus = observed(&[
+                addi(1, 0, 0x40), csr(pmp::ADDRESS_BASE),
+                addi(1, 0, 0x90), csr(pmp::CONFIG_BASE),
+                addi(2, 0, 0x100), instruction,
+            ]);
+            let mut cpu = Cpu::new();
+            cpu.csrs.mtvec = 0x200;
+            cpu.regs[3] = 0x1234;
+            for _ in 0..5 { cpu.step(&mut bus).unwrap(); }
+            bus.calls.clear();
+            cpu.step(&mut bus).unwrap();
+            assert_eq!((cpu.csrs.mcause, cpu.csrs.mtval, cpu.csrs.mepc), (cause, 0x100, 20));
+            assert_eq!((cpu.pc.word(), cpu.retired, cpu.regs[3]), (0x200, 5, 0x1234));
+            assert_eq!(bus.calls, [('r', Addr(20), 2), ('r', Addr(20), 4)]);
+            assert_eq!(&bus.ram.bytes[0x100..0x104], &[0; 4]);
+            cpu.csrs.write(Csr::from_address(pmp::CONFIG_BASE).unwrap(), 0);
+            assert_eq!(cpu.csrs.read(Csr::from_address(pmp::CONFIG_BASE).unwrap()), 0x90);
+        }
+    }
+
+    #[test]
+    fn fetch_checks_each_actual_physical_operation() {
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[addi(1, 0, 1)]);
+        set_pmp(&mut cpu, 0, 0x90);
+        assert_eq!(cpu.step(&mut bus), Err(Trap::InstructionAccessFault(Addr(0))));
+        assert!(bus.calls.is_empty());
+
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[]);
+        bus.ram.bytes[0x102..0x106].copy_from_slice(&addi(1, 0, 1).to_le_bytes());
+        cpu.pc = Addr(0x102);
+        cpu.csrs.mtvec = 0x200;
+        set_pmp(&mut cpu, 0x40, 0x94);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(bus.calls, [('r', Addr(0x102), 2)]);
+        assert_eq!((cpu.csrs.mcause, cpu.csrs.mtval, cpu.csrs.mepc), (1, 0x102, 0x102));
+        assert_eq!(cpu.retired, 0);
+
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[]);
+        bus.ram.bytes[0x102..0x104].copy_from_slice(&0x0001u16.to_le_bytes());
+        cpu.pc = Addr(0x102);
+        set_pmp(&mut cpu, 0x40, 0x94);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(cpu.pc, Addr(0x104));
+        assert_eq!(bus.calls, [('r', Addr(0x102), 2)]);
+    }
+
+    #[test]
+    fn atomic_checks_precede_reservations_and_bus_transactions() {
+        for (op, cfg, expected) in [
+            (Amo::Lr, 0x90, Trap::LoadAccessFault(Addr(0x100))),
+            (Amo::Sc, 0x91, Trap::StoreAccessFault(Addr(0x100))),
+            (Amo::Swap, 0x94, Trap::StoreAccessFault(Addr(0x100))),
+        ] {
+            let instruction = Instr::Amo {
+                k: op, rd: Xreg::new(3), rs1: Xreg::new(2), rs2: Xreg::new(4),
+            }.encode();
+            let mut bus = observed(&[instruction]);
+            let mut cpu = Cpu::new();
+            cpu.regs[2] = 0x100;
+            cpu.regs[3] = 42;
+            cpu.reservation = Some(Addr(0x100));
+            set_pmp(&mut cpu, 0x40, cfg);
+            assert_eq!(cpu.step(&mut bus), Err(expected));
+            assert_eq!(bus.calls, [('r', Addr(0), 2), ('r', Addr(0), 4)]);
+            assert_eq!(cpu.regs[3], 42);
+            assert_eq!(cpu.reservation, Some(Addr(0x100)));
+            assert_eq!(cpu.retired, 0);
+        }
+    }
+
+    #[test]
+    fn executable_load_store_widths_obey_locked_and_unlocked_permissions() {
+        let loads = [(Load::B, 1), (Load::Bu, 1), (Load::H, 2), (Load::Hu, 2), (Load::W, 4)];
+        for (op, size) in loads {
+            for (cfg, allowed) in [(0x90, false), (0x91, true), (0x10, true)] {
+                let word = Instr::Load {
+                    k: op, rd: Xreg::new(3), base: Xreg::new(2), offset: Simm(0),
+                }.encode();
+                let mut bus = observed(&[word]);
+                bus.ram.bytes[0x100..0x104].copy_from_slice(&0x0102_0304u32.to_le_bytes());
+                let mut cpu = Cpu::new();
+                cpu.regs[2] = 0x100;
+                cpu.regs[3] = 99;
+                set_pmp(&mut cpu, 0x40, cfg);
+                let result = cpu.step(&mut bus);
+                if allowed {
+                    assert_eq!(result, Ok(()));
+                    assert_eq!(bus.calls.last(), Some(&('r', Addr(0x100), size)));
+                    assert_eq!(cpu.regs[3] & 0xff, 4);
+                } else {
+                    assert_eq!(result, Err(Trap::LoadAccessFault(Addr(0x100))));
+                    assert_eq!(bus.calls.len(), 2);
+                    assert_eq!(cpu.regs[3], 99);
+                }
+            }
+        }
+        for (op, size) in [(Store::B, 1), (Store::H, 2), (Store::W, 4)] {
+            for (cfg, allowed) in [(0x91, false), (0x93, true), (0x10, true)] {
+                let word = Instr::Store {
+                    k: op, base: Xreg::new(2), src: Xreg::new(3), offset: Simm(0),
+                }.encode();
+                let mut bus = observed(&[word]);
+                let mut cpu = Cpu::new();
+                cpu.regs[2] = 0x100;
+                cpu.regs[3] = 0x0102_0304;
+                set_pmp(&mut cpu, 0x40, cfg);
+                let result = cpu.step(&mut bus);
+                if allowed {
+                    assert_eq!(result, Ok(()));
+                    assert_eq!(bus.calls.last(), Some(&('w', Addr(0x100), size)));
+                    assert_eq!(bus.ram.bytes[0x100], 4);
+                } else {
+                    assert_eq!(result, Err(Trap::StoreAccessFault(Addr(0x100))));
+                    assert_eq!(bus.calls.len(), 2);
+                    assert_eq!(&bus.ram.bytes[0x100..0x104], &[0; 4]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn atomic_misalignment_takes_priority_without_touching_data_bus() {
+        for (op, expected) in [
+            (Amo::Lr, Trap::LoadMisaligned(Addr(0x101))),
+            (Amo::Sc, Trap::StoreMisaligned(Addr(0x101))),
+            (Amo::Add, Trap::StoreMisaligned(Addr(0x101))),
+        ] {
+            let word = Instr::Amo {
+                k: op, rd: Xreg::new(3), rs1: Xreg::new(2), rs2: Xreg::new(4),
+            }.encode();
+            let mut bus = observed(&[word]);
+            let mut cpu = Cpu::new();
+            cpu.regs[2] = 0x101;
+            set_pmp(&mut cpu, 0x40, 0x90);
+            assert_eq!(cpu.step(&mut bus), Err(expected));
+            assert_eq!(bus.calls.len(), 2);
+        }
     }
 }
 

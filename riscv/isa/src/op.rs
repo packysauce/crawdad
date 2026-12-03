@@ -16,7 +16,7 @@
 
 use crate::{
     alu32, alu_imm32, mul32, sext, shift32, Addr, Alu, AluImm, Bus, Cpu, Load, Mul, Shift,
-    Store, Trap, Word, Xreg,
+    pmp, Store, Trap, Word, Xreg,
 };
 
 /// One operator's effect on the machine.
@@ -92,13 +92,20 @@ impl OpCode for Load {
         _: Word,
     ) -> Result<(), Trap> {
         let addr = Addr::from_word(addr);
+        let size: u64 = match self {
+            Load::B | Load::Bu => 1,
+            Load::H | Load::Hu => 2,
+            Load::W | Load::Wu => 4,
+            Load::D => u64::from(crate::needs_a_wider_machine()),
+        };
+        if addr.get() & (size - 1) != 0 {
+            return Err(Trap::LoadMisaligned(addr));
+        }
+        cpu.check_access(addr, size, pmp::Access::Read)?;
         let value = match self {
             Load::B => sext(bus.read8(addr).await, 8),
             Load::Bu => bus.read8(addr).await & 0xff,
             Load::H | Load::Hu => {
-                if addr.get() & 1 != 0 {
-                    return Err(Trap::LoadMisaligned(addr));
-                }
                 let half = bus.read16(addr).await;
                 match self {
                     Load::H => sext(half, 16),
@@ -106,9 +113,6 @@ impl OpCode for Load {
                 }
             }
             Load::W | Load::Wu => {
-                if addr.get() & 3 != 0 {
-                    return Err(Trap::LoadMisaligned(addr));
-                }
                 // `lwu` zero-extends to the word, which at thirty-two bits is the load.
                 bus.read32(addr).await
             }
@@ -128,25 +132,29 @@ impl OpCode for Store {
 
     async fn exec(
         &self,
-        _: &mut Cpu,
+        cpu: &mut Cpu,
         bus: &mut impl Bus,
         _: Xreg,
         addr: Word,
         value: Word,
     ) -> Result<(), Trap> {
         let addr = Addr::from_word(addr);
+        let size: u64 = match self {
+            Store::B => 1,
+            Store::H => 2,
+            Store::W => 4,
+            Store::D => u64::from(crate::needs_a_wider_machine()),
+        };
+        if addr.get() & (size - 1) != 0 {
+            return Err(Trap::StoreMisaligned(addr));
+        }
+        cpu.check_access(addr, size, pmp::Access::Write)?;
         match self {
             Store::B => bus.write8(addr, value & 0xff).await,
             Store::H => {
-                if addr.get() & 1 != 0 {
-                    return Err(Trap::StoreMisaligned(addr));
-                }
                 bus.write16(addr, value & 0xffff).await;
             }
             Store::W => {
-                if addr.get() & 3 != 0 {
-                    return Err(Trap::StoreMisaligned(addr));
-                }
                 bus.write32(addr, value).await;
             }
             Store::D => crate::needs_a_wider_machine_here(),

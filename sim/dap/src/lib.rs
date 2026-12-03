@@ -155,6 +155,7 @@ impl Machine {
         }
         let pc = self.cpu.pc;
         let word = self.read32_at(pc.get() as u32);
+        let retired = self.cpu.retired;
         let before = self.cycles;
         self.cycles += 1;
 
@@ -167,7 +168,7 @@ impl Machine {
             pc: pc.get() as u32,
             word,
             cycle: before,
-            wrote: false,
+            wrote: self.cpu.retired != retired && matches!(word & 0x7f, 0x23),
             jumped,
         });
         if let Err(trap) = result {
@@ -196,9 +197,7 @@ impl Machine {
         done
     }
 
-    fn record(&mut self, mut step: Step) {
-        // A store is `wrote` when the bus changed; the cheap test is the opcode family.
-        step.wrote = matches!(step.word & 0x7f, 0x23);
+    fn record(&mut self, step: Step) {
         if self.steps.len() == TRACE {
             self.steps.remove(0);
         }
@@ -559,6 +558,31 @@ mod tests {
         machine.reset();
         assert_eq!(machine.cpu.pc.get(), 0);
         assert_eq!(machine.peek(0), 0x13);
+    }
+
+    #[test]
+    fn denied_console_store_reports_fault_without_output_or_write_trace() {
+        let store = isa::Instr::Store {
+            k: isa::Store::B,
+            base: isa::Xreg::new(1),
+            src: isa::Xreg::new(2),
+            offset: isa::Simm(0),
+        }.encode();
+        let mut machine = Machine::with_image(&store.to_le_bytes());
+        let addr = machine.windows.console.0;
+        machine.cpu.regs[1] = addr;
+        machine.cpu.regs[2] = b'X' as u32;
+        machine.cpu.csrs.write(
+            isa::Csr::from_address(isa::pmp::ADDRESS_BASE).unwrap(), addr >> 2,
+        );
+        machine.cpu.csrs.write(
+            isa::Csr::from_address(isa::pmp::CONFIG_BASE).unwrap(), 0x90,
+        );
+        assert_eq!(machine.step(), Err(Trap::StoreAccessFault(isa::Addr(u64::from(addr)))));
+        assert!(machine.console().is_empty());
+        assert!(!machine.steps.last().unwrap().wrote);
+        let state = command(&mut machine, "state");
+        assert!(state.contains("StoreAccessFault"), "{state}");
     }
 
     #[test]

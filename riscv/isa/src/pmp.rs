@@ -27,7 +27,6 @@ impl<const N: usize> CsrIndex<N> {
             None
         }
     }
-
     pub const fn get(self) -> usize {
         self.0 as usize
     }
@@ -82,6 +81,28 @@ impl CsrState {
         if self.cfg[i] & 0x80 == 0 && !next_locked_tor {
             self.addr[i] = value & ADDRESS_MASK;
         }
+    }
+
+    /// Check a physical operation against the effective Pocket CSR state.
+    pub fn check(&self, access: Access, address: u64, size: u64) -> Result<Decision, Invalid> {
+        let mut entries = [Entry::OFF; ENTRIES];
+        for (i, entry) in entries.iter_mut().enumerate() {
+            *entry = Entry {
+                cfg: self.cfg[i],
+                addr: u64::from(self.addr[i]),
+            };
+        }
+        check(
+            Parameters {
+                physical_address_bits: PHYSICAL_ADDRESS_BITS as u8,
+                grain: GRAIN,
+            },
+            &entries,
+            Privilege::Machine,
+            access,
+            address,
+            size,
+        )
     }
 }
 
@@ -355,6 +376,7 @@ mod tests {
             assert_eq!(crate::decode(instr.encode()), Ok(instr));
             assert_eq!(csrs.read(csr), 0);
         }
+
         for address in ADDRESS_BASE..ADDRESS_BASE + ENTRIES as u32 {
             let csr = Csr::from_address(address).unwrap();
             csrs.write(csr, u32::MAX);
@@ -393,6 +415,13 @@ mod tests {
         csrs.write(cfg2, 0x8000_0080);
         csrs.write(cfg2, u32::MAX);
         assert_eq!(csrs.read(cfg2), 0x809f_9f80);
+    }
+
+    #[test]
+    fn pocket_physical_access_cannot_wrap() {
+        let state = CsrState::new();
+        assert_eq!(state.check(Access::Read, u32::MAX as u64, 1), Ok(Decision::Allow));
+        assert_eq!(state.check(Access::Read, u32::MAX as u64, 2), Err(Invalid::AccessRange));
     }
 
     #[test]
@@ -514,6 +543,13 @@ mod tests {
     }
 
     fn run_case(mut case: Case<'_>) {
+        if case.parameters.physical_address_bits == PHYSICAL_ADDRESS_BITS as u8
+            && case.parameters.grain == GRAIN
+            && case.privilege == Privilege::Machine
+            && case.count == ENTRIES
+        {
+            run_pocket_case(&case);
+        }
         let entries = &mut case.entries[..case.count];
         match case.operation {
             "access" => {
@@ -534,6 +570,7 @@ mod tests {
                     | (Decision::Unspecified(Unspecified::ReservedReadWrite), "unknown_reserved") => {
                         true
                     }
+
                     _ => false,
                 };
                 assert!(
@@ -565,6 +602,60 @@ mod tests {
                     entries[case.index].addr, expected,
                     "{}: address write",
                     case.id
+                );
+            }
+            other => panic!("{}: unknown operation {other:?}", case.id),
+        }
+    }
+
+    fn run_pocket_case(case: &Case<'_>) {
+        let mut state = CsrState::new();
+        for (i, entry) in case.entries[..ENTRIES].iter().enumerate() {
+            let index = CsrIndex::new(i as u8).unwrap();
+            state.write_address(index, entry.addr as u32);
+            assert_eq!(u64::from(state.address(index)), entry.addr, "{}: unsupported address", case.id);
+        }
+        for group in 0..CONFIG_CSRS {
+            let mut value = 0;
+            for lane in 0..4 {
+                value |= u32::from(case.entries[group * 4 + lane].cfg) << (lane * 8);
+            }
+            let index = CsrIndex::new(group as u8).unwrap();
+            state.write_config(index, value);
+            assert_eq!(state.config(index), value, "{}: unsupported config", case.id);
+        }
+        match case.operation {
+            "access" => {
+                let expected = match case.expected {
+                    "allow" => Decision::Allow,
+                    "deny_partial" => Decision::Deny(Denial::PartialMatch),
+                    "deny_rights" => Decision::Deny(Denial::Permission),
+                    other => panic!("{}: unsupported Pocket expectation {other}", case.id),
+                };
+                assert_eq!(
+                    state.check(case.access, case.address, case.size),
+                    Ok(expected),
+                    "{}: Pocket access", case.id
+                );
+            }
+            "cfg" => {
+                let group = CsrIndex::new((case.index / 4) as u8).unwrap();
+                let shift = (case.index % 4) * 8;
+                let value = (state.config(group) & !(0xff << shift)) | (case.value as u32) << shift;
+                state.write_config(group, value);
+                assert_eq!(
+                    (state.config(group) >> shift) & 0xff,
+                    parse_expected_hex(case.expected, case.id) as u32,
+                    "{}: Pocket config write", case.id
+                );
+            }
+            "addr" => {
+                let index = CsrIndex::new(case.index as u8).unwrap();
+                state.write_address(index, case.value as u32);
+                assert_eq!(
+                    state.address(index),
+                    parse_expected_hex(case.expected, case.id) as u32,
+                    "{}: Pocket address write", case.id
                 );
             }
             other => panic!("{}: unknown operation {other:?}", case.id),

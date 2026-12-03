@@ -68,10 +68,26 @@ anchors.
 - A locked config byte and its address ignore writes until reset. A locked TOR byte also blocks
   writes to its predecessor's address, including across config CSR boundaries. Other bytes in
   the same config CSR remain independently writable.
-- PMP CSRs are observable state only: there is **no memory access enforcement**, boot locking,
-  U/S mode, paging, or Smepmp. Do not rely on these CSRs for protection.
+- The RTL has **no memory access enforcement** or boot locking. Do not rely on its PMP CSRs for
+  protection. Neither the core nor the simulator supports U/S mode, paging, or Smepmp.
 - [`tb_pmp.v`](../riscv/verify/tb_pmp.v) runs CSR instructions through the core; the Rust tests
-  independently exercise the state and the original matching reference.
+  exercise the state and the matching reference.
+
+## Simulator enforcement
+
+- The ISA simulator checks M-mode accesses against the Pocket CSR state using the reference
+  matcher. Locked permissions apply; unlocked matches still require a full-span match. Fetch,
+  loads, stores, LR/SC, and atomic read-modify-write operations are checked before their bus
+  transactions. Atomic read-modify-write requires both read and write permissions.
+- Misaligned data and atomic operations trap before PMP checks. Fetch first checks its two-byte
+  read; a 32-bit instruction then checks the complete four-byte read before issuing it. A denied
+  operation does not reach the bus. The first fetch read can already have occurred when the
+  four-byte read is denied.
+- Faults report instruction/load/store access-fault causes 1/5/7 and the denied physical operation's
+  starting address. With a handler, `mepc` is the faulting instruction's PC; without one, the
+  simulator returns the trap without writing the trap CSRs, as for its other traps.
+- The bus interface itself cannot report device or PMA faults. The simulator is not cycle-accurate
+  PMP hardware, and enforcement intentionally differs from the current RTL until #66 lands.
 
 ## Shared fixtures
 
@@ -89,6 +105,8 @@ Access expectations are `allow`, `deny_no_match`, `deny_partial`, `deny_rights`,
 entries are OFF/zero. Entry counts are the spec's 0/16/64 choices. Each entry row belongs to the
 most recent case and names its index, so a bench can stream records, initialize its 64-entry
 array to OFF, and run a case when the next `case` record arrives. The Rust fixture runner in
-`pmp.rs` reports the case ID on failure.
+`pmp.rs` reports the case ID on failure. Cases with Pocket's 32-bit width, grain zero, 16 entries,
+and M privilege also run against the simulator's effective CSR state. Other cases exercise only
+the parameterized reference, not unsupported simulator privilege modes.
 
 The matcher fixtures remain semantic input only; the core does not yet consume them.
