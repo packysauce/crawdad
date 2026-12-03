@@ -120,36 +120,75 @@ pocket address space
 
 $ cargo soc map opcodes         # what the decoder has to tell apart, and what is free
 $ cargo soc map isa             # a bar per extension: defined, executed
-$ cargo soc map area core         # what a top costs in cells, from yosys (four seconds)
-core, synthesised by yosys
+$ cargo soc map area              # what a top costs in cells, from yosys (four seconds)
+pocket, synthesised by yosys
 
   cell            count
-  flip-flops       4042
-  logic cells     85373
-  muxes            9636
+  flip-flops     398802
+  logic cells    473684
+  muxes          296820
+
+  398802 flip-flops, 3 cell kinds
+  memories are counted as flip-flops here; `map memory --fit <dir>` is what Quartus built
 
 $ cargo soc map fit --fit board/pocket/src/fpga/output_files
 fit — apf_top on 5CEBA4F23C8
 
-  Logic utilization (in ALMs)  507 / 18,480 ( 3 % )
-  Total registers              799
+  Logic utilization (in ALMs)  7,586 / 18,480 ( 41 % )
+  Total registers              2762
+  Total block memory bits      207,360 / 3,153,920 ( 7 % )
+  Total RAM Blocks             29 / 308 ( 9 % )
 
   ALMs needed
-  apf_top                        ████████████████████████████████     506.5
-    core_top                       █████████████████████               328.6
-      core_bridge_cmd                ██████████                             163
-      sdram                           ████                                    71
-      video                           ███                                  53.5
+  apf_top                        ████████████████████████████    7585.5
+    core_top                       ███████████████████████████     7394.6
+      core_bridge_cmd                █                                149.6
+      pocket                         ██████████████████████████      7091.7
+        bus                            █                                289.5
+        core                           █████████████████████████       6802.1
+          exec                           █                                368.3
+          matcher                        █████████████████               4632.4
+            pmp_match_check                █████████████████               4632.4
+              pmp_match_overlaps ×16         ████                            1021.3
+              pmp_match_region                                                130.9
+  …
 
-  the machine is not in this fit: `core_top` instantiates `sdram` and `video`,
-  not the CPU — these numbers are the carrier's, not the core's
+$ cargo soc map memory --fit board/pocket/src/fpga/output_files
+memory
+
+  6 memories — 202.5 KiB of block memory in 29 M10K
+
+  memory                                 mode                depth  width       bits   M10K  lanes
+  core_bridge_cmd|mf_datatable           True Dual Port        256     32       8192      2  1
+  bus|bram                               Simple Dual Port     2048      8      65536      8  4
+  bus|dataram                            Simple Dual Port     2048      8      65536      8  4
+  bus|framebuffer                        Simple Dual Port     2048      8      65536      8  4
+  bus|mailbox                            Simple Dual Port       16     32        512      1  1
+  pocket|core                            Simple Dual Port       32     32       2048      2  2
+
+$ cargo soc map timing --fit board/pocket/src/fpga/output_files
+timing
+
+  clock                                          period   required       fmax   setup    hold  of the cycle
+  bridge_spiclk                                  13.468  74.25 MHz 228.52 MHz   9.092   0.523  ███████·············  32%
+  clk_74a                                        13.468  74.25 MHz  42.26 MHz -10.193   0.326  ████████████████████ 176%
+  clk_74b                                        13.468  74.25 MHz          -       -       -  ···················· no paths
+  …i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   81.359  12.29 MHz 136.02 MHz  74.007   0.564  ██··················   9%
+
+  worst setup slack -10.193 ns on clk_74a — the design does not close
 ```
 
 `make` takes targets, not arguments, so the variants are `cargo soc map <what>`.
 
-The first three come from the table and the decoder, so they cannot drift. The last one is the
-fitter's report — external data, read tolerantly, and it says which design it fitted rather than
-pretending the numbers are the core's.
+The first three come from the table and the decoder, so they cannot drift. The last three read the
+fitter's reports — external data, parsed by shape — and each says which design it measured rather
+than pretending the numbers are the core's.
+
+The three Quartus views are one directory and one report each: `fit` is what the design cost,
+`memory` is what the memories became (a memory missing from that list was not inferred at all, and
+is hiding as registers), and `timing` is how much of each clock's period the design actually uses.
+Today's answer to the last one is that it does not close: the core reaches 42 MHz on this part, and
+`clk_74a` asks for 74.25.
 
 ## Run it
 

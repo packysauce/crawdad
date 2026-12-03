@@ -114,53 +114,66 @@ pub fn occupancy(directory: &Path) -> Result<String, String> {
         .find(|column| fit.entities.iter().any(|e| e.number(column).is_some()))
         .ok_or("the report has no resource column this map knows")?;
 
-    let mut rows: Vec<&Entity> = fit
+    // The report's own order is the tree: a child follows its parent and siblings are adjacent.
+    // Sorting by size would put a grandchild under the wrong parent, which is a picture that lies.
+    let rows: Vec<&Entity> = fit
         .entities
         .iter()
-        .filter(|entity| entity.number(column).unwrap_or(0.0) > 0.0)
+        .filter(|entity| entity.number(column).unwrap_or(0.0) > 0.0 || entity.depth() < 2)
         .collect();
-    rows.sort_by(|a, b| {
-        b.number(column)
-            .unwrap_or(0.0)
-            .total_cmp(&a.number(column).unwrap_or(0.0))
-    });
-
-    let top = rows.first().and_then(|row| row.number(column)).unwrap_or(0.0);
-    let width = 32usize;
+    let top = rows
+        .iter()
+        .filter_map(|row| row.number(column))
+        .fold(0.0f64, f64::max);
+    let width = 28usize;
     let _ = writeln!(out, "  {column}");
-    for row in rows.iter().take(24) {
+
+    // Sixteen identical PMP matchers are sixteen rows that say one thing, so a run of siblings
+    // with the same name is one row with a count.
+    let mut runs: Vec<(usize, String, f64, usize)> = Vec::new();
+    for row in &rows {
+        let name = truncate(&row.name, 30);
         let value = row.number(column).unwrap_or(0.0);
+        match runs.last_mut() {
+            Some((depth, seen, total, count)) if *depth == row.depth() && *seen == name => {
+                *total += value;
+                *count += 1;
+            }
+            _ => runs.push((row.depth(), name, value, 1)),
+        }
+    }
+
+    for (depth, name, value, count) in runs.iter().take(28) {
         let filled = if top > 0.0 {
             (value / top * width as f64).round() as usize
         } else {
             0
         };
         let bar: String = (0..width)
-            .map(|i| if i < filled { '█' } else { ' ' })
+            .map(|i| if i < filled {'█'} else { ' ' })
             .collect();
-        let indent = "  ".repeat(row.depth().min(4));
-        let _ = writeln!(
-            out,
-            "  {indent}{:<30} {bar} {:>9}",
-            truncate(&row.name, 30),
-            number(value)
-        );
+        let indent = "  ".repeat((*depth).min(6));
+        let mut name = name.clone();
+        if *count > 1 {
+            name = format!("{name} ×{count}");
+        }
+        let _ = writeln!(out, "  {indent}{name:<30} {bar} {:>9}", number(*value));
     }
-    if rows.len() > 24 {
-        let _ = writeln!(out, "  … {} more", rows.len() - 24);
+    if runs.len() > 28 {
+        let _ = writeln!(out, "  … {} more", runs.len() - 28);
     }
 
-    // A map of the wrong design is worse than no map, so say which design this is. The CPU is the
-    // Spade entity `core`; the carrier's top currently instantiates the video generator and the
-    // SDRAM controller, and a fit of those is a fit of everything *except* the machine.
+    // A map of the wrong design is worse than no map, so say which design this is. The machine is
+    // the Spade entity `pocket` — core and bus — and the carrier instantiates it in `machine.vh`.
+    // A fit without it is a fit of the video generator and the bridge, not of the CPU.
     let machine = fit
         .entities
         .iter()
-        .any(|entity| entity.name.contains("|core:") || entity.name.ends_with("|core"));
+        .any(|entity| entity.name.contains("|pocket:") || entity.name.ends_with("|pocket"));
     if !machine {
         out.push_str(
             "\n  the machine is not in this fit: `core_top` instantiates `sdram` and `video`,\n  \
-not the CPU — these numbers are the carrier's, not the core's\n",
+not `pocket` — these numbers are the carrier's, not the core's\n",
         );
     }
     Ok(out)
@@ -168,6 +181,11 @@ not the CPU — these numbers are the carrier's, not the core's\n",
 
 /// The newest `.fit.rpt` in a directory, which is the last fit that actually finished.
 fn newest_rpt(directory: &Path) -> Result<std::path::PathBuf, String> {
+    newest(directory, ".fit.rpt")
+}
+
+/// The newest report with this suffix — the last run that got far enough to write one.
+pub(crate) fn newest(directory: &Path, suffix: &str) -> Result<std::path::PathBuf, String> {
     let entries = std::fs::read_dir(directory)
         .map_err(|e| format!("{}: {e} — run `make bitstream`", directory.display()))?;
     let mut candidates: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
@@ -176,7 +194,7 @@ fn newest_rpt(directory: &Path) -> Result<std::path::PathBuf, String> {
             entry
                 .path()
                 .to_str()
-                .is_some_and(|path| path.ends_with(".fit.rpt"))
+                .is_some_and(|path| path.ends_with(suffix))
         })
         .map(|entry| {
             let when = entry
@@ -190,7 +208,12 @@ fn newest_rpt(directory: &Path) -> Result<std::path::PathBuf, String> {
     candidates
         .pop()
         .map(|(_, path)| path)
-        .ok_or_else(|| format!("{}: no *.fit.rpt — run `make bitstream`", directory.display()))
+        .ok_or_else(|| {
+            format!(
+                "{}: no *{suffix} — run `make bitstream`",
+                directory.display()
+            )
+        })
 }
 
 /// The resource table, from the report's text.
@@ -288,7 +311,7 @@ fn indent_of(line: &str) -> usize {
 }
 
 /// A boxed table row as cells, or `None` when the line is not a row.
-fn cells(line: &str) -> Option<Vec<String>> {
+pub(crate) fn cells(line: &str) -> Option<Vec<String>> {
     let trimmed = line.trim();
     if !trimmed.starts_with(';') && !trimmed.starts_with('+') {
         return None;
@@ -327,6 +350,149 @@ fn number(value: f64) -> String {
         format!("{}", value.trunc() as i64)
     } else {
         format!("{value:.1}")
+    }
+}
+
+/// The memories the fitter turned into hardware: the fit report's RAM summary.
+///
+/// This is the map that answers "did my memory become block RAM", which is the difference between
+/// a design that fits and one that spends two hundred thousand registers pretending to be a
+/// memory. A `Memory` that was *not* inferred does not appear here at all, so a count that looks
+/// short is the signal.
+pub fn memory(directory: &Path) -> Result<String, String> {
+    let report = newest_rpt(directory)?;
+    let raw = std::fs::read(&report).map_err(|e| format!("{}: {e}", report.display()))?;
+    let text: String = raw.into_iter().map(char::from).collect();
+    let mut out = String::from("memory\n\n");
+
+    // The header row is the one that puts a hierarchy name beside "Port A Depth"; the table of
+    // contents mentions the section, so the last such header is the table itself.
+    let all: Vec<&str> = text.lines().collect();
+    let Some(header_at) = all.iter().rposition(|line| {
+        cells(line).is_some_and(|row| {
+            row.first().is_some_and(|cell| cell == "Name")
+                && row.iter().any(|cell| cell == "Port A Depth")
+        })
+    }) else {
+        return Ok(out + "  no RAM summary in the report\n");
+    };
+    let header = cells(all[header_at]).expect("checked above");
+    let column = |prefix: &str| -> Option<usize> {
+        header
+            .iter()
+            .position(|name| name.to_ascii_lowercase().starts_with(&prefix.to_ascii_lowercase()))
+    };
+    let (name_at, mode_at) = (column("Name"), column("Mode"));
+    let (depth_at, width_at) = (column("Port A Depth"), column("Port A Width"));
+    // `Implementation Bits` is what the fitter built; `Size` is what was asked for. A version that
+    // writes only the second still gets a number, and the two agree for a memory that inferred.
+    let bits_at = column("Implementation Bits").or_else(|| column("Size"));
+    let m10k_at = column("M10K blocks");
+    let mlab_at = column("MLABs");
+
+    // One entry per megafunction Quartus built. The four byte lanes of one device are four
+    // entries that say the same thing, so they are added up and shown as one row.
+    let mut rows: Vec<Row> = Vec::new();
+    for line in &all[header_at + 1..] {
+        let Some(row) = cells(line) else {
+            // A rule closes the table; the next one is a different summary.
+            if !rows.is_empty() {
+                break;
+            }
+            continue;
+        };
+        let get = |at: Option<usize>| at.and_then(|at| row.get(at)).cloned().unwrap_or_default();
+        let path = get(name_at);
+        if path.is_empty() {
+            continue;
+        }
+        let number = |at: Option<usize>| get(at).replace(',', "").parse::<u64>().unwrap_or(0);
+        let lane = Row {
+            name: memory_name(&path, 38),
+            mode: get(mode_at),
+            depth: get(depth_at),
+            width: get(width_at),
+            bits: number(bits_at),
+            m10k: number(m10k_at),
+            mlab: number(mlab_at),
+            lanes: 1,
+        };
+        match rows.last_mut() {
+            Some(last)
+                if last.name == lane.name && last.depth == lane.depth && last.width == lane.width =>
+            {
+                last.bits += lane.bits;
+                last.m10k += lane.m10k;
+                last.mlab += lane.mlab;
+                last.lanes += 1;
+            }
+            _ => rows.push(lane),
+        }
+    }
+    if rows.is_empty() {
+        return Ok(out + "  the report lists no block RAM\n");
+    }
+
+    let bits: u64 = rows.iter().map(|row| row.bits).sum();
+    let blocks: u64 = rows.iter().map(|row| row.m10k).sum();
+    let in_mlab: u64 = rows.iter().map(|row| row.mlab).sum();
+    let _ = writeln!(
+        out,
+        "  {} memories — {} of block memory in {blocks} M10K\n",
+        rows.len(),
+        crate::map::bytes_scale(bits),
+    );
+    let _ = writeln!(
+        out,
+        "  {:<38} {:<18} {:>6} {:>6} {:>10} {:>6}  lanes",
+        "memory", "mode", "depth", "width", "bits", "M10K"
+    );
+    for row in &rows {
+        let _ = writeln!(
+            out,
+            "  {:<38} {:<18} {:>6} {:>6} {:>10} {:>6}  {}",
+            row.name, row.mode, row.depth, row.width, row.bits, row.m10k, row.lanes
+        );
+    }
+    if in_mlab > 0 {
+        let _ = writeln!(
+            out,
+            "\n  {in_mlab} landed in MLABs, which is not a block RAM: the read is not registered"
+        );
+    }
+    Ok(out)
+}
+
+/// One memory, with its byte lanes already added up.
+struct Row {
+    name: String,
+    mode: String,
+    depth: String,
+    width: String,
+    bits: u64,
+    m10k: u64,
+    mlab: u64,
+    lanes: usize,
+}
+
+/// A memory's name, two hierarchy levels deep: the leaf is a byte lane, and a lane is only
+/// meaningful beside the device that owns it.
+fn memory_name(path: &str, width: usize) -> String {
+    let parts: Vec<&str> = path
+        .split('|')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| part.split(':').next().unwrap_or(part))
+        // `altsyncram*` is the megafunction Quartus wrapped the array in, not a name in the
+        // design: the interesting leaf is the entity that declared the memory.
+        .filter(|part| !part.to_ascii_lowercase().starts_with("altsyncram"))
+        .filter(|part| part.to_ascii_lowercase() != "auto_generated")
+        .collect();
+    let name = parts[parts.len().saturating_sub(2)..].join("|");
+    if name.chars().count() <= width {
+        name
+    } else {
+        name.chars().take(width - 1).collect::<String>() + "…"
     }
 }
 

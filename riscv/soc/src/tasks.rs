@@ -99,12 +99,13 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
     })
 }
 
-/// `soc map [address|opcodes|isa]` — the shapes a table cannot show, in a character cell.
+/// `soc map [address|opcodes|isa|area|fit|memory|timing]` — the shapes a table cannot show, in a
+/// character cell.
 ///
-/// Each one is derived from something that already exists: the address map from the machine's
-/// regions, the opcode map from the generated decoder, the coverage map from the roadmap. Nothing
-/// here is a second source; `--fit <dir>` reads a Quartus report instead, which is a source this
-/// tree does not carry and cannot invent.
+/// Each of the first four is derived from something that already exists: the address map from the
+/// machine's regions, the opcode map from the generated decoder, the coverage map from the
+/// roadmap, the cell count from yosys. The last three read Quartus reports instead, which is a
+/// source this tree does not carry and cannot invent.
 fn maps(args: &[String], root: &Path) -> ExitCode {
     let which = args.iter().find(|a| !a.starts_with("--")).map(String::as_str);
     match which.unwrap_or("address") {
@@ -128,27 +129,35 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
                 }
             }
         }
-        "fit" => {
+        // Three views of one directory, one report each: what it cost, what it became, and how
+        // fast it could run. They are the only maps whose input is not this repository.
+        "fit" | "memory" | "timing" => {
+            let wanted = which.unwrap_or("fit");
             let directory = args
                 .iter()
                 .position(|a| a == "--fit")
                 .and_then(|at| args.get(at + 1))
                 .map(String::as_str);
             let Some(directory) = directory else {
-                eprintln!("map fit: --fit <quartus output directory>");
+                eprintln!("map {wanted}: --fit <quartus output directory>");
                 eprintln!("         `make bitstream` writes board/pocket/src/fpga/output_files");
                 return ExitCode::FAILURE;
             };
-            match soc::fit::occupancy(&root.join(directory)) {
+            let report = match wanted {
+                "fit" => soc::fit::occupancy(&root.join(directory)),
+                "memory" => soc::fit::memory(&root.join(directory)),
+                _ => soc::timing::clocks(&root.join(directory)),
+            };
+            match report {
                 Ok(text) => print!("{text}"),
                 Err(e) => {
-                    eprintln!("map fit: {e}");
+                    eprintln!("map {wanted}: {e}");
                     return ExitCode::FAILURE;
                 }
             }
         }
         other => {
-            eprintln!("map: unknown map `{other}` (address, opcodes, isa, fit)");
+            eprintln!("map: unknown map `{other}` (address, opcodes, isa, fit, memory, timing)");
             return ExitCode::FAILURE;
         }
     }

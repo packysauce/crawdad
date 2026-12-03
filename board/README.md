@@ -15,8 +15,14 @@ Everything else is vendor plumbing: `apf/` (framework), the PLL wizard, the SDRA
 make build       # swim build + sanitise + the generated instantiation -> the Quartus project
 make bitstream   # Quartus in an amd64 container -> .sof -> .rbf -> bitstream.rbf_r
 make pkg         # the SD-card folder and zip
-cargo soc map fit --fit board/pocket/src/fpga/output_files   # what the fitter decided
+cargo soc map fit    --fit board/pocket/src/fpga/output_files   # what the design cost
+cargo soc map memory --fit board/pocket/src/fpga/output_files   # what the memories became
+cargo soc map timing --fit board/pocket/src/fpga/output_files   # how much of each clock it uses
 ```
+
+The carrier instantiates `pocket` — the core *and* its bus, with the program already in the block
+RAM — and reads its packed output at the bridge window `0x1000_0000`. That read is what keeps the
+machine in the fit; nothing else observes the CPU, and the fitter deletes logic nothing observes.
 
 The bitstream is a build output: it is not tracked, because a stale one beside a changed design is a
 lie.

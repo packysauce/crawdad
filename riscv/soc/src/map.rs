@@ -30,14 +30,14 @@ pub fn address<M: Board>() -> String {
         let start = region.base.get();
         let end = start + region.size as u64 - 1;
         if start > cursor {
-            let _ = writeln!(out, "  ·  {:>10} unclaimed", bytes(start - cursor));
+            let _ = writeln!(out, "  ·  {:>10} unclaimed", bytes_scale(start - cursor));
         }
         let _ = writeln!(
             out,
             "  {:#010x}-{:#010x}  {:>9}  {:<4}  {:<16} {}",
             start,
             end,
-            bytes(region.size as u64),
+            bytes_scale(region.size as u64),
             region.kind.as_str(),
             region.capability.key,
             region.device.unwrap_or("—"),
@@ -156,6 +156,13 @@ pub fn area(verilog: &std::path::Path, top: &str) -> Result<String, String> {
         .map(|(_, count)| *count)
         .sum();
     let _ = writeln!(out, "\n  {registers} flip-flops, {} cell kinds", counts.len());
+    // `synth` maps every memory to registers, so a design with 200 KiB of block RAM reports a
+    // quarter of a million flip-flops that the fitter will never build. Say so rather than let the
+    // number stand on its own: `map memory` is the one that knows.
+    let _ = writeln!(
+        out,
+        "  memories are counted as flip-flops here; `map memory --fit <dir>` is what Quartus built"
+    );
     Ok(out)
 }
 
@@ -226,7 +233,7 @@ fn yosys(script: &str) -> Result<String, String> {
 /// Rounded, not exact: the gaps in an address space are rarely round numbers — the 2 GiB between
 /// the block RAM and the first device is 2 GiB minus the 24 KiB the RAM already took — and a map
 /// that answers "2097128 KiB" has told the reader nothing they can hold in their head.
-fn bytes(n: u64) -> String {
+pub(crate) fn bytes_scale(n: u64) -> String {
     for (unit, div) in [("GiB", 1u64 << 30), ("MiB", 1 << 20), ("KiB", 1 << 10)] {
         if n >= div {
             let scaled = (n as f64 / div as f64 * 10.0).round() / 10.0;
