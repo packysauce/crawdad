@@ -55,18 +55,19 @@ pub struct Critical {
     pub required: f64,
     /// The report's own "Number of Logic Levels".
     pub levels: u32,
-    /// `(phase, kind, count, nanoseconds)` from the delay breakdown: `Data`/`IC` is the routing.
-    pub breakdown: Vec<(String, String, u32, f64)>,
+    /// `(phase, group, kind, count, nanoseconds)` from the delay breakdown. `Arrival`/`Data`/`IC`
+    /// is the routing between cells, which is the number that decides what to do about a path.
+    pub breakdown: Vec<(String, String, String, u32, f64)>,
     pub elements: Vec<Element>,
 }
 
 impl Critical {
     /// Nanoseconds of the arrival spent on this phase and kind.
-    pub fn leg(&self, phase: &str, kind: &str) -> f64 {
+    pub fn leg(&self, group: &str, kind: &str) -> f64 {
         self.breakdown
             .iter()
-            .filter(|(p, k, _, _)| p == phase && k.eq_ignore_ascii_case(kind))
-            .map(|(_, _, _, ns)| ns)
+            .filter(|(phase, g, k, _, _)| phase == "Arrival" && g == group && k.eq_ignore_ascii_case(kind))
+            .map(|(_, _, _, _, ns)| ns)
             .sum()
     }
 
@@ -155,17 +156,18 @@ pub fn draw(paths: &[Critical]) -> String {
     // `CELL` is a logic-depth problem, and they are fixed in different files.
     if worst.arrival > 0.0 {
         let _ = writeln!(out, "\n  where the time goes");
-        for (phase, kind) in [("Data", "IC"), ("Data", "CELL"), ("Clock", "IC"), ("Clock", "CELL")] {
-            let ns = worst.leg(phase, kind);
+        let legs = [
+            ("data, routing", worst.leg("Data", "IC")),
+            ("data, logic", worst.leg("Data", "Cell")),
+            (
+                "the clock path",
+                worst.leg("Clock", "IC") + worst.leg("Clock", "Cell"),
+            ),
+        ];
+        for (label, ns) in legs {
             if ns <= 0.0 {
                 continue;
             }
-            let label = match (phase, kind) {
-                ("Data", "IC") => "data, routing",
-                ("Data", "CELL") => "data, logic",
-                ("Clock", _) => "the clock path",
-                _ => "clock to the latch",
-            };
             let share = ns / worst.arrival * 100.0;
             let _ = writeln!(
                 out,
@@ -334,7 +336,7 @@ fn section(lines: &[&str]) -> Critical {
                 continue;
             }
             "Arrival Path" | "Required Path" => {
-                phase = head.to_string();
+                phase = head.trim_end_matches(" Path").to_string();
                 group.clear();
                 in_summary = false;
                 continue;
@@ -346,6 +348,7 @@ fn section(lines: &[&str]) -> Critical {
             "IC" | "Cell" => {
                 if !phase.is_empty() {
                     path.breakdown.push((
+                        phase.clone(),
                         group.clone(),
                         head.to_string(),
                         cell(&cells, 2).parse().unwrap_or(0),
