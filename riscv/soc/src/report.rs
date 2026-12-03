@@ -156,6 +156,77 @@ fn clock_row(c: &Clock) -> ClockRow {
 }
 
 /// `7_425` for 74_250_000 at three decimals of a MHz.
+impl Report {
+    /// The same model as the page and the JSON, for a terminal.
+    ///
+    /// A page is for a reader who has already decided to look; this is for the one who ran a
+    /// command and wants to know what the machine is. It is the third renderer of one value, and
+    /// it is written here — beside the model — so it cannot format a fact it does not have.
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("{}\n{}\n\n", self.name, self.tagline));
+
+        out.push_str("regions\n");
+        for region in &self.regions {
+            let end = region.base.get() + region.size as u64 - 1;
+            out.push_str(&format!(
+                "  {:#012x}-{:#012x}  {:<5}  {:<12}  {}  {}\n",
+                region.base.get(),
+                end,
+                size(region.size),
+                region.kind.as_str(),
+                region.name,
+                region.device.unwrap_or("—"),
+            ));
+            for (name, offset, bits) in &region.registers {
+                out.push_str(&format!(
+                    "      +{offset:#06x}  {name}  {bits} bit{}\n",
+                    if *bits == 1 { "" } else { "s" }
+                ));
+            }
+        }
+
+        out.push_str("\nclocks\n");
+        for clock in &self.clocks {
+            out.push_str(&format!(
+                "  {:<10} {:>12}  from {}\n",
+                clock.name,
+                mhz(clock.hz),
+                clock.source
+            ));
+        }
+
+        if !self.interrupts.is_empty() {
+            out.push_str("\ninterrupts\n");
+            for irq in &self.interrupts {
+                out.push_str(&format!("  {:<8} cause {}\n", irq.name, irq.code));
+            }
+        }
+
+        out.push_str(&format!(
+            "\nbus  {} bits, packed from {} field{}\n",
+            self.bus_bits,
+            self.fields.len(),
+            if self.fields.len() == 1 { "" } else { "s" }
+        ));
+        for field in &self.fields {
+            out.push_str(&format!(
+                "  {:<10} {:>3} bit{}  {}\n",
+                field.name,
+                field.bits,
+                if field.bits == 1 { "" } else { "s" },
+                field.note
+            ));
+        }
+
+        out.push_str(&format!(
+            "\nsource  {} Spade files, {} lines\nimage   {}\n",
+            self.spade_files, self.spade_lines, self.image
+        ));
+        out
+    }
+}
+
 pub fn mhz(hz: u32) -> String {
     let whole = hz / 1_000_000;
     let frac = (hz % 1_000_000) / 1_000;

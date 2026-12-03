@@ -234,6 +234,8 @@ fn main() -> ExitCode {
     let json = named == Some("json") || args.iter().any(|a| a == "--json");
     // `--report` writes only the page that reads the world (the file tree).
     let report_only = named == Some("report") || args.iter().any(|a| a == "--report");
+    // `--text` prints the same report for a terminal instead of writing the page.
+    let text = args.iter().any(|a| a == "--text");
 
     let which = match machine_arg(&args) {
         Ok(which) => which,
@@ -243,9 +245,9 @@ fn main() -> ExitCode {
         }
     };
     match which {
-        Which::Pocket => run_machine::<soc::Built>(&root, true, check, json, report_only),
-        Which::Hifive => run_machine::<soc::Hifive>(&root, false, check, json, report_only),
-        Which::Mos => run_machine::<soc::Mos>(&root, false, check, json, report_only),
+        Which::Pocket => run_machine::<soc::Built>(&root, true, check, json, text, report_only),
+        Which::Hifive => run_machine::<soc::Hifive>(&root, false, check, json, text, report_only),
+        Which::Mos => run_machine::<soc::Mos>(&root, false, check, json, text, report_only),
     }
 }
 
@@ -309,6 +311,7 @@ fn run_machine<M: Board>(
     canonical: bool,
     check: bool,
     json: bool,
+    text: bool,
     report_only: bool,
 ) -> ExitCode {
     if let Err(invalid) = soc::check::<M>() {
@@ -320,6 +323,12 @@ fn run_machine<M: Board>(
 
     if json {
         print!("{}", soc::json::render::<M>(&Facts::collect(root)));
+        return ExitCode::SUCCESS;
+    }
+
+    // The same report the page and the JSON carry, for the one reader who ran a command.
+    if text {
+        print!("{}", soc::Report::of::<M>(&Facts::collect(root)).text());
         return ExitCode::SUCCESS;
     }
 

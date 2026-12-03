@@ -40,6 +40,7 @@ Different renderers, one value:
 | HTML/SVG, generated | all four zooms | [docs/14-zoom.html](https://packysauce.github.io/crawdad/14-zoom.html) |
 | markdown, generated | the manual, from the source it quotes | [the CPU manual](https://packysauce.github.io/crawdad/CPU.html) |
 | JSON, generated | the same rows for a webview | `soc --json` |
+| text, live | the same rows for a terminal | `soc report --text` |
 | gpui, live | zoom 1, with the plan and the console | [`make ui`](#run-it) |
 | PNG, headless | zoom 1 as pixels, asserted to have drawn | [docs/images/machine-view.png](docs/images/machine-view.png) |
 

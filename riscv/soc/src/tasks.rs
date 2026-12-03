@@ -18,7 +18,7 @@ use std::process::{Command, ExitCode};
 pub const TASKS: &[(&str, &str)] = &[
     ("machine", "write the views, the kernel constants and the docs"),
     ("check", "fail if a committed view is stale"),
-    ("report", "write only the progress page (it counts files on disk)"),
+    ("report", "write only the progress page (it counts files on disk); --text prints it"),
     ("json", "print the report as JSON"),
     ("board", "the carrier's APF files, rendered from the machine (--check)"),
     ("verify", "the whole gate: kernel, unit tests, every bench, ALU equivalence"),
