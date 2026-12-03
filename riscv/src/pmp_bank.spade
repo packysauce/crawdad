@@ -1,10 +1,11 @@
 // Generated from riscv/isa/src/pmp.rs; do not edit.
 use super::pmp::entry;
 
-pub struct BankOut { known: bool, value: uint<32> }
+pub struct BankOut { known: bool, value: uint<32>, configs: [uint<8>; 16], addresses: [uint<32>; 16] }
 
 pub entity bank(clk: clock, rst: bool, address: uint<12>, write: bool, value: uint<32>) -> BankOut {
     let configs = port();
+    let addresses = port();
     let e0 = inst entry(clk, rst, write && address == 0x3a0, write && address == 0x3b0, trunc(value >> 0), value, 0x3fffffffu32, configs.0[1]);
     let e1 = inst entry(clk, rst, write && address == 0x3a0, write && address == 0x3b1, trunc(value >> 8), value, 0x3fffffffu32, configs.0[2]);
     let e2 = inst entry(clk, rst, write && address == 0x3a0, write && address == 0x3b2, trunc(value >> 16), value, 0x3fffffffu32, configs.0[3]);
@@ -22,6 +23,7 @@ pub entity bank(clk: clock, rst: bool, address: uint<12>, write: bool, value: ui
     let e14 = inst entry(clk, rst, write && address == 0x3a3, write && address == 0x3be, trunc(value >> 16), value, 0x3fffffffu32, configs.0[15]);
     let e15 = inst entry(clk, rst, write && address == 0x3a3, write && address == 0x3bf, trunc(value >> 24), value, 0x3fffffffu32, 0u8);
     set configs.1 = [e0.0, e1.0, e2.0, e3.0, e4.0, e5.0, e6.0, e7.0, e8.0, e9.0, e10.0, e11.0, e12.0, e13.0, e14.0, e15.0];
+    set addresses.1 = [e0.1, e1.1, e2.1, e3.1, e4.1, e5.1, e6.1, e7.1, e8.1, e9.1, e10.1, e11.1, e12.1, e13.1, e14.1, e15.1];
     let read: uint<32> = if address == 0x3a0 { (zext(e0.0) | (zext(e1.0) << 8) | (zext(e2.0) << 16) | (zext(e3.0) << 24)) }
     else if address == 0x3a1 { (zext(e4.0) | (zext(e5.0) << 8) | (zext(e6.0) << 16) | (zext(e7.0) << 24)) }
     else if address == 0x3a2 { (zext(e8.0) | (zext(e9.0) << 8) | (zext(e10.0) << 16) | (zext(e11.0) << 24)) }
@@ -43,5 +45,5 @@ pub entity bank(clk: clock, rst: bool, address: uint<12>, write: bool, value: ui
     else if address == 0x3be { e14.1 }
     else if address == 0x3bf { e15.1 } else { 0 };
     let known: bool = (address >= 0x3a0 && address < 0x3a4) || (address >= 0x3b0 && address < 0x3c0);
-    BankOut { known: known, value: read }
+    BankOut { known: known, value: read, configs: configs.0, addresses: addresses.0 }
 }

@@ -26,6 +26,22 @@ entry first_partial_beats_later_full 0 0x10 0x40
 entry first_partial_beats_later_full 1 0x1f 0x41
 case machine_partial_still_fails access 34 0 M R 0x102 4 16 0 0x0 deny_partial
 entry machine_partial_still_fails 0 0x10 0x40
+case machine_napot_end_exclusive access 32 0 M R 0x110 1 16 0 0x0 allow
+entry machine_napot_end_exclusive 0 0x98 0x41
+case machine_napot_partial access 32 0 M R 0x10e 4 16 0 0x0 deny_partial
+entry machine_napot_partial 0 0x98 0x41
+case machine_napot_half_access access 32 0 M R 0x10e 2 16 0 0x0 allow
+entry machine_napot_half_access 0 0x99 0x41
+case machine_napot_read_denied access 32 0 M R 0x100 4 16 0 0x0 deny_rights
+entry machine_napot_read_denied 0 0x98 0x41
+case machine_napot_write_allowed access 32 0 M W 0x100 4 16 0 0x0 allow
+entry machine_napot_write_allowed 0 0x9b 0x41
+case machine_tor_locked_permission access 32 0 M R 0x100 4 16 0 0x0 deny_rights
+entry machine_tor_locked_permission 0 0x00 0x40
+entry machine_tor_locked_permission 1 0x88 0x44
+case machine_priority_first_partial access 32 0 M R 0x10e 4 16 0 0x0 deny_partial
+entry machine_priority_first_partial 0 0x90 0x43
+entry machine_priority_first_partial 1 0x9f 0x43
 case na4_execute access 34 0 U X 0x103 1 16 0 0x0 allow
 entry na4_execute 0 0x14 0x40
 case na4_read_denied access 34 0 U R 0x100 4 16 0 0x0 deny_rights
