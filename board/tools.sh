@@ -45,14 +45,14 @@ else
     if found "$rt" && "$rt" info >/dev/null 2>&1; then
       img="${QUARTUS_IMAGE:-didiermalenfant/quartus:22.1-apple-silicon}"
       if "$rt" image inspect "$img" >/dev/null 2>&1; then
-        # Intel ships Quartus for x86-64 Linux only, so an arm64 host emulates whatever image it
-        # has. Whether that emulation is Rosetta or QEMU is worth two lines: the difference is
-        # about twenty times, and the setting is one Docker Desktop checkbox nobody remembers.
+        # Intel ships Quartus for x86-64 Linux only, so an arm64 host translates whatever image it
+        # has. Say so plainly: the number is not a mystery, it is a different instruction set.
+        # Measured here, Rosetta runs a real integer workload (gzip -6 over 20 MB) at parity with
+        # native, so "emulated" is not a synonym for "slow" — an earlier version of this line
+        # claimed a twenty-fold penalty, and it was comparing two different shells.
         arch="$("$rt" image inspect "$img" --format '{{.Architecture}}' 2>/dev/null)"
         case "$(uname -m):$arch" in
-          arm64:amd64|aarch64:amd64)
-            say quartus "$rt, $img (local) — amd64 emulated; enable Rosetta in Docker Desktop"
-            ;;
+          arm64:amd64|aarch64:amd64) say quartus "$rt, $img (local) — amd64, translated on arm64" ;;
           *) say quartus "$rt, $img (local)" ;;
         esac
       else
