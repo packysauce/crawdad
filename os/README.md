@@ -19,3 +19,5 @@ nothing at all.
 The protection contract reports requested and effective rights separately and rejects unsupported
 or unrepresentable policy rather than widening it. Its host recording test exercises the seam;
 it does not establish a hosted OS port or hardware enforcement.
+Candidate x86-64 and AArch64 mappings and the current contract's limits are in
+[the protection design notes](../docs/protection.md).
