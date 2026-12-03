@@ -154,6 +154,47 @@ a lock has already taken effect. Preflight failures leave state unchanged. A suc
 reports the requested region and rights only after exact readback; it does not claim coverage
 of unmapped gaps or a whole machine policy.
 
+## Pocket boot-policy decision
+
+The current `Pocket::REGIONS` table is not exactly encodable as one boot policy. The
+`pocket_pmp_preflight_rejects_the_exact_map_without_widening` test derives requests from that
+table and checks every region with the pure encoder before any CSR transport can be called:
+
+- `memory0`, `timer`, `mailbox0`, and `memory1` each encode as one NAPOT entry.
+- `framebuffer0`, `console0`, and `exit0` request write-only rights. Base PMP reserves `R=0,
+  W=1`; the reference leaves that behavior unspecified, and Pocket's CSR model clears `W`.
+  The encoder therefore rejects all three. Giving any of them `RW` is encodable but would
+  widen the requested read permission; giving it no permissions would lose requested writes.
+- A locked, full-physical-address-space NAPOT entry with no permissions is encodable by itself.
+  The matcher test places it after explicit entries to demonstrate that it can deny an unmapped
+  access, and that placing it first shadows the explicit entries. This is only a matcher proof:
+  no complete exact policy can be installed while the three write-only requests remain.
+
+The companion matcher test uses the current memory and timer rows, checks complete 4-byte code
+and stack operations plus the timer's split 64-bit counter/compare accesses, and puts the
+catch-all at the final PMP index. It also checks the machine-mode no-match rule: without a
+catch-all, an unmapped access is allowed. The current linker puts entry, trap, text, read-only
+data, writable data, and BSS in `memory0`, whose requested rights are RWX; its stack grows down
+from the end of that same region. This is not W^X. Issue #64's proposed physical split is not in
+this source revision and must separately prove image loading, BSS placement, and stack capacity.
+
+Pocket has 16 entries, a 32-bit physical address width, and grain zero. With the proposed #64
+split, the geometric layout would need at least nine entries if each declared region uses one
+NAPOT entry: code, data/stack, framebuffer, console, exit, timer, mailbox, DRAM, and a final
+full-space catch-all. That budget is not an installable-policy claim: the three write-only
+regions remain unrepresentable, and any TOR decomposition or additional region costs more
+entries. No-match cannot substitute for the catch-all because unmatched M-mode operations are
+allowed.
+
+No production boot installation or lock is enabled. Reset leaves all entries OFF, so M-mode
+remains unrestricted. The backend locks each accepted region as it is installed; locked entries
+and a locked TOR predecessor remain write-protected until reset. A later failure can leave a
+possibly-partial, irreversible configuration, and CSR traps are not caught. Exact rights and
+capacity must be established before the first CSR write, and every intermediate state must keep
+the current instruction stream, stack, timer path, and trap path usable. Until the write-only
+policy has a reviewed resolution and that transition is proved, this issue remains blocked at
+preflight rather than boot enforcement.
+
 The `pmp-target` verification step links the RV32 installer without an allocator. Its
 [`pmp-link`](../os/hal/tests/pmp-link/src/main.rs) harness retains the code but never calls it.
 
