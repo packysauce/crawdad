@@ -322,6 +322,13 @@ const consoleEvents = transcript
   .join("");
 assert.equal(final.state.console, consoleEvents, "output and state agree");
 assert.ok(final.state.console.length > 0, "the image said something");
+const consoleLines = final.state.console.trimEnd().split("\n");
+const foreground = consoleLines.filter((line) => line !== "tick");
+assert.deepEqual(foreground.slice(0, 6), ["Hi", "beat", "Hi", "Hi", "beat", "beat"]);
+assert.equal(foreground.length, 7, "heartbeat output does not split a foreground line");
+assert.match(foreground[6], /^ran \d+ edges, \d+ polls$/);
+assert.ok(consoleLines.filter((line) => line === "tick").length >= 3, "timer interrupts reach the console");
+assert.ok(final.state.console.endsWith("\n"), "the last console line is complete");
 assert.equal(final.state.halted, exited.body.exitCode, "the exit event is the machine's halt");
 assert.ok(final.state.trap === null);
 assert.ok(final.steps.length > 0, "the trace carries the run");

@@ -4,7 +4,7 @@ The kernel and the programs above it — the L5/L6 planes in [PLAN.md](../docs/P
 
 | path | what |
 |---|---|
-| `kernel/` | the first kernel: no_std, our own `_start`, `panic`, the screen and the exit port — built by `make kernel` to `riscv/build/kernel.bin`, which the generated RAM starts with. It runs two tasks on the core clock, so it also zeroes `.bss` and points `sp` at the top of the program memory before any Rust runs |
+| `kernel/` | the first kernel: no_std, our own `_start`, `panic`, the screen, timer trap entry and exit port — built by `make kernel` to `riscv/build/kernel.bin`, which the generated RAM starts with. It zeroes `.bss`, sets `sp`, and runs two tasks on the core clock. The timer handler counts heartbeats; the foreground prints them between scheduler passes, after tasks finish their console lines. A task that never yields cannot reach a safe point |
 | `hal/` | the seam between kernel and machine: `Need`, `Hal` (what a machine fills), `Soc` (what the kernel gets) — the clock, `Clock`/`Domain`/`Executor` for one future, `schedule` for a run queue with deadlines, `display` for the text layer, and an injectable protection contract with an opt-in Pocket PMP backend |
 | `riscv/soc/src/consts.rs` | generated: the one table as constants, for the addresses and rates the kernel boots with |
 

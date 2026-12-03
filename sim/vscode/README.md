@@ -123,6 +123,8 @@ after earlier regions were installed; locked entries remain until reset.
 The most recent access fault includes
 its access, address, cause and instruction PC, including a fault delivered to a handler. Reset
 clears the fault and simulated CSRs.
+The instruction-level timer advances once per simulator step and delivers its compare interrupt;
+its timing is not cycle-accurate hardware timing.
 
 The Debug Console accepts `protection none|recording|unsupported|pocket-pmp-sim` and
 `pmp address|config INDEX HEXVALUE`. PMP writes affect only the simulator and follow its CSR lock

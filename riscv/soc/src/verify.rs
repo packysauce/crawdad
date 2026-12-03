@@ -53,6 +53,14 @@ pub const STEPS: &[Step] = &[
         cmd: Cmd::Task(tasks::kernel),
     },
     Step {
+        tag: "kernel-trap",
+        name: "kernel — trap frame and console serialization in the ISA simulator",
+        cmd: Cmd::Cargo {
+            target: "riscv/build/soc",
+            args: &["run", "--quiet", "--example", "kernel_trap", "--manifest-path", SOCC],
+        },
+    },
+    Step {
         tag: "isa",
         name: "isa — the table, the decoder and the simulator",
         cmd: Cmd::Cargo {

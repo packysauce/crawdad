@@ -1,32 +1,61 @@
 `timescale 1ns/1ps
 // The whole machine, running the first program.
 //
-// SocOut is packed most significant first: tx (tag + byte), halt (tag + code), trap. That
-// ordering cost a debugging session once — the bench read the payload bits as tags and saw
-// nothing — so the field offsets are named here once.
+// The generated include names the packed SocOut fields, including each option tag and payload.
+`include "../bench/soc_io.vh"
+`include "trace.vh"
 module tb_soc;
     reg clk = 0;
     reg rst = 1;
     always #5 clk = ~clk;
 
-    wire [18:0] out;
-    wire        trap       = out[0];
-    wire        halt_tag   = out[9];
-    wire [7:0]  halt_code  = out[8:1];
-    wire        tx_tag     = out[18];
-    wire [7:0]  tx         = out[17:10];
+    wire [SOC_BITS-1:0] out;
+    wire                trap      = out[SOC_TRAP_MSB:SOC_TRAP_LSB];
+    wire                halt_tag  = out[SOC_HALT_TAG_MSB:SOC_HALT_TAG_LSB];
+    wire [7:0]          halt_code = out[SOC_HALT_CODE_MSB:SOC_HALT_CODE_LSB];
+    wire                tx_tag    = out[SOC_TX_TAG_MSB:SOC_TX_TAG_LSB];
+    wire [7:0]          tx        = out[SOC_TX_BYTE_MSB:SOC_TX_BYTE_LSB];
 
     pocket dut (.clk_i(clk), .rst_i(rst), .output__(out));
 
     reg [7:0] seen [0:15];
     integer seen_n = 0;
+    reg [39:0] recent_bytes = 0;
+    reg [8*64-1:0] line = 0;
+    integer line_len = 0;
+    integer foreground_lines = 0;
+    integer bad_lines = 0;
+    integer heartbeats = 0;
     integer halted = 0;
     reg [7:0] code = 0;
 
     always @(posedge clk) begin
-        if (tx_tag && seen_n < 16) begin
-            seen[seen_n] = tx;
-            seen_n = seen_n + 1;
+        if (tx_tag) begin
+            if (trace_verbose) $write("%c", tx);
+            if (seen_n < 16) begin
+                seen[seen_n] = tx;
+                seen_n = seen_n + 1;
+            end
+            recent_bytes = {recent_bytes[31:0], tx};
+            if (recent_bytes == {8'h74, 8'h69, 8'h63, 8'h6b, 8'h0a})
+                heartbeats = heartbeats + 1;
+            if (tx == 8'h0a) begin
+                if (line != "tick") begin
+                    case (foreground_lines)
+                        0, 2, 3: if (line != "Hi") bad_lines = bad_lines + 1;
+                        1, 4, 5: if (line != "beat") bad_lines = bad_lines + 1;
+                        6: if (line != "ran 222751 edges, 8 polls") bad_lines = bad_lines + 1;
+                        default: bad_lines = bad_lines + 1;
+                    endcase
+                    foreground_lines = foreground_lines + 1;
+                end
+                line = 0;
+                line_len = 0;
+            end else begin
+                if (line_len >= 64) bad_lines = bad_lines + 1;
+                line = (line << 8) | tx;
+                line_len = line_len + 1;
+            end
         end
         if (halt_tag && !halted) begin
             halted = 1;
@@ -35,47 +64,33 @@ module tb_soc;
     end
 
     integer cycles = 0;
-    integer errors = 0;
-
-    task automatic want(input [8*8-1:0] what, input [7:0] got, input [7:0] expecting);
-        begin
-            if (got !== expecting) begin
-                errors = errors + 1;
-                $display("FAIL %0s: got %02x want %02x", what, got, expecting);
-            end
-        end
-    endtask
 
     initial begin
+        trace_begin("soc");
         repeat (3) @(negedge clk);
         rst = 0;
         // A watchdog, not a performance target: the kernel clears 4,800 bytes of text layer one
-        // word at a time, which is ~1,200 bus transactions before it prints anything. Big enough
-        // for that, small enough that a program stuck on an unacknowledged access fails here
-        // rather than hanging the gate.
-        while (!halted && cycles < 100000) begin
+        // word at a time and waits for three 1 ms timer heartbeats. The budget covers both, while
+        // still making a stuck access fail rather than hanging the gate.
+        while (!halted && cycles < 400000) begin
             @(negedge clk);
             cycles = cycles + 1;
         end
 
-        $display("--- %0d cycles, trap=%b, %0d bytes out, halted=%0d code=%0d",
-                 cycles, trap, seen_n, halted, code);
+        $display("--- %0d cycles, trap=%b, %0d bytes out, %0d heartbeats, halted=%0d code=%0d",
+                 cycles, trap, seen_n, heartbeats, halted, code);
 
-        if (!halted) begin
-            errors = errors + 1;
-            $display("FAIL the program never halted");
-        end
-        want("byte 0", seen_n > 0 ? seen[0] : 8'hff, 8'h48);
-        want("byte 1", seen_n > 1 ? seen[1] : 8'hff, 8'h69);
-        want("byte 2", seen_n > 2 ? seen[2] : 8'hff, 8'h0a);
-        want("exit code", code, 8'h00);
-        want("trap", {7'd0, trap}, 8'h00);
-
-        if (errors == 0) begin
-            $display("RESULT: PASS - the machine ran its first program");
-        end else begin
-            $display("RESULT: FAIL - %0d checks", errors);
-        end
+        trace_case("halted", 0, 0, halted, 1);
+        trace_case("console H", 0, 0, seen_n > 0 ? seen[0] : 8'hff, 8'h48);
+        trace_case("console i", 0, 0, seen_n > 1 ? seen[1] : 8'hff, 8'h69);
+        trace_case("console nl", 0, 0, seen_n > 2 ? seen[2] : 8'hff, 8'h0a);
+        trace_case("heartbeat", 0, 0, heartbeats >= 2, 1);
+        trace_case("lines", 0, 0, foreground_lines, 7);
+        trace_case("line errors", 0, 0, bad_lines, 0);
+        trace_case("partial line", 0, 0, line_len, 0);
+        trace_case("exit code", 0, 0, code, 0);
+        trace_case("trap", 0, 0, trap, 0);
+        trace_end("the machine traps, returns, and repeats its timer heartbeat");
         $finish;
     end
 endmodule

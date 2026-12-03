@@ -33,12 +33,14 @@ pub mod exit;
 pub mod mmio;
 pub mod protection;
 pub mod schedule;
+pub mod timer;
 
 pub use clock::{Clock, ClockDomain, Domain, Executor, Overrun};
 pub use display::{ConsolePort, Display};
 pub use exit::ExitPort;
 pub use mmio::{MmioError, MmioWindow, ReadOnly, ReadWrite, WriteOnly};
 pub use schedule::{yield_now, Busy, Run, Scheduler, State, Task, Ticker, Wait, MAX_WAIT};
+pub use timer::TimerPort;
 
 /// The device a [`Display`] draws on: the window a kernel's text layer lives in.
 ///
@@ -190,7 +192,11 @@ impl Hal {
             display.base.is_multiple_of(core::mem::align_of::<u32>()),
             "the screen window is not word-aligned"
         );
-        assert!(timer.size > 0, "the timer region is empty");
+        assert!(timer.size >= TimerPort::BYTES, "the timer window is too small");
+        assert!(
+            timer.base.is_multiple_of(core::mem::align_of::<u32>()),
+            "the timer window is not word-aligned"
+        );
         assert!(exit.size > 0, "the exit region is empty");
         assert!(
             console.requested.write,
@@ -199,6 +205,14 @@ impl Hal {
         assert!(
             display.requested.write,
             "the screen's requested policy does not allow writes"
+        );
+        assert!(
+            timer.requested.read,
+            "the timer's requested policy does not allow reads"
+        );
+        assert!(
+            timer.requested.write,
+            "the timer's requested policy does not allow writes"
         );
         assert!(
             exit.requested.write,
@@ -233,6 +247,7 @@ pub struct Soc {
 /// A running platform's typed device consumers.
 pub struct MappedPlatform<'a> {
     pub display: Display<'a>,
+    pub timer: TimerPort<'a>,
     pub exit: ExitPort<'a>,
     /// The table's timer interrupt code, unchanged by MMIO binding.
     pub irq_timer: u32,
@@ -267,9 +282,11 @@ impl Soc {
     /// Each region must be a live mapping of its declared device for the machine's lifetime and
     /// valid for volatile access under the target's MMIO model. The display region must be at
     /// least `Display::BYTES` long and word-aligned; the console and exit regions must each be at
-    /// least one byte long. No conflicting CPU-side access may occur while the returned consumers
+    /// least one byte long. The timer must be word-aligned and at least `TimerPort::BYTES` long.
+    /// No conflicting CPU-side access may occur while the returned consumers
     /// exist. The console and exit regions must implement one-byte write ports at offset zero;
     /// the display region must permit byte and aligned word writes throughout the text layer.
+    /// The timer must implement the counter and compare registers documented on `TimerPort`.
     /// `requested` rights are retained as machine intent only: this function does not install or
     /// imply hardware protection.
     pub const unsafe fn map(&self) -> MappedPlatform<'static> {
@@ -279,10 +296,14 @@ impl Soc {
             unsafe { MmioWindow::<WriteOnly>::from_address(self.display.base, self.display.size) };
         let exit_window =
             unsafe { MmioWindow::<WriteOnly>::from_address(self.exit.base, self.exit.size) };
+        let timer_window =
+            unsafe { MmioWindow::<ReadWrite>::from_address(self.timer.base, self.timer.size) };
         let display = unsafe { Display::from_mmio(display_window, Some(console)) };
         let exit = unsafe { ExitPort::from_mmio(exit_window) };
+        let timer = unsafe { TimerPort::from_mmio(timer_window) };
         MappedPlatform {
             display,
+            timer,
             exit,
             irq_timer: self.irq_timer,
         }
@@ -299,14 +320,16 @@ mod tests {
     static mut PIXELS: TestScreen = TestScreen([0; Display::BYTES as usize]);
     static mut CONSOLE: [u8; 1] = [0];
     static mut EXIT: [u8; 1] = [0];
+    static mut TIMER: [u32; 4] = [0; 4];
 
     #[test]
     fn mapped_devices_use_the_bound_windows_and_keep_timer_irq() {
-        let (pixels, console, exit) = unsafe {
+        let (pixels, console, exit, timer) = unsafe {
             (
                 core::ptr::addr_of_mut!(PIXELS.0).cast::<u8>(),
                 core::ptr::addr_of_mut!(CONSOLE).cast::<u8>(),
                 core::ptr::addr_of_mut!(EXIT).cast::<u8>(),
+                core::ptr::addr_of_mut!(TIMER).cast::<u32>(),
             )
         };
         let mut hal = Hal::new();
@@ -320,19 +343,24 @@ mod tests {
             Display::BYTES as usize,
             Rights::new(false, true, false),
         );
-        hal.region::<Timer>(0x4000, 0x1000, Rights::new(true, true, false));
+        hal.region::<Timer>(timer as usize, TimerPort::BYTES, Rights::new(true, true, false));
         hal.irq::<Timer>(7);
         hal.region::<Exit>(exit as usize, 1, Rights::new(false, true, false));
 
         {
-            // SAFETY: the three buffers stay live and exclusively accessed by the mapped
-            // platform until it is dropped; each models the corresponding device's write port.
+            // SAFETY: the buffers stay live and exclusive until the mapped platform is dropped.
+            unsafe {
+                core::ptr::write_volatile(timer, 0x1234_5678);
+                core::ptr::write_volatile(timer.add(1), 0x9abc_def0);
+            }
             let platform = unsafe { hal.seal().map() };
             assert!(platform.display.console().is_some());
             platform.display.console().unwrap().write(b'!');
             platform.display.clear();
             platform.display.print("T\n");
             platform.exit.write(0x5a);
+            assert_eq!(platform.timer.now(), 0x9abc_def0_1234_5678);
+            platform.timer.set_compare(0x1122_3344_5566_7788);
             assert_eq!(platform.irq_timer, 7);
         }
 
@@ -346,6 +374,8 @@ mod tests {
         assert_ne!(first_pixel, 0);
         assert_eq!(console_byte, b'\n');
         assert_eq!(exit_byte, 0x5a);
+        assert_eq!(unsafe { core::ptr::read_volatile(timer.add(2)) }, 0x5566_7788);
+        assert_eq!(unsafe { core::ptr::read_volatile(timer.add(3)) }, 0x1122_3344);
     }
 
     const COMPLETE: Hal = {
@@ -405,6 +435,46 @@ mod tests {
     fn the_same_wiring_works_in_a_const() {
         const PLATFORM: Soc = COMPLETE.seal();
         assert_eq!(PLATFORM.console.base, 0x8000_0000);
+    }
+
+    #[test]
+    #[should_panic(expected = "timer window is too small")]
+    fn refuses_a_short_timer_window() {
+        let mut hal = COMPLETE;
+        hal.region::<Timer>(0x8004_0000, 12, Rights::new(true, true, false));
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "timer window is not word-aligned")]
+    fn refuses_an_unaligned_timer_window() {
+        let mut hal = COMPLETE;
+        hal.region::<Timer>(0x8004_0001, 16, Rights::new(true, true, false));
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "timer's requested policy does not allow reads")]
+    fn refuses_a_timer_without_requested_read_access() {
+        let mut hal = COMPLETE;
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(false, true, false));
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "timer's requested policy does not allow writes")]
+    fn refuses_a_timer_without_requested_write_access() {
+        let mut hal = COMPLETE;
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(true, false, false));
+        hal.seal();
+    }
+
+    #[test]
+    #[should_panic(expected = "timer's requested policy does not allow reads")]
+    fn refuses_an_inaccessible_timer() {
+        let mut hal = COMPLETE;
+        hal.region::<Timer>(0x8004_0000, 0x1000, Rights::new(false, false, false));
+        hal.seal();
     }
 
     #[test]

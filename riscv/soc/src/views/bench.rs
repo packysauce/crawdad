@@ -98,34 +98,67 @@ pub const CORE_OUT: &[(&str, u32)] = &[
     ("rvfi_mem_wdata", 32),
 ];
 
+/// The top-level machine output, in packing order, most significant first: `SocOut` in
+/// `riscv/src/cpu.spade`. The option tags and payloads are separate fields in the packed port.
+pub const SOC_OUT: &[(&str, u32)] = &[
+    ("tx_tag", 1),
+    ("tx_byte", 8),
+    ("halt_tag", 1),
+    ("halt_code", 8),
+    ("trap", 1),
+];
+
 /// Where the core's fields sit, for the bench that drives it.
 pub fn core_io() -> String {
+    flat_io(
+        &[
+            "",
+            "Where each field of the core's output sits. The struct it describes is `CoreOut` in",
+            "`riscv/src/core.spade`; a field added there is a field added here and to the bench.",
+        ],
+        "CORE",
+        CORE_OUT,
+    )
+}
+
+/// Where the whole machine's output fields sit, for the integration bench.
+pub fn soc_io() -> String {
+    flat_io(
+        &[
+            "",
+            "Where each field of the machine's output sits. The struct it describes is `SocOut`",
+            "in `riscv/src/cpu.spade`; option tags and payloads each have their own offset.",
+        ],
+        "SOC",
+        SOC_OUT,
+    )
+}
+
+fn flat_io(header: &[&str], prefix: &str, fields: &[(&str, u32)]) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
         "// Generated from riscv/soc/src/views/bench.rs by the `machine` crate — do not edit."
     );
-    let _ = writeln!(out, "//");
-    let _ = writeln!(
-        out,
-        "// Where each field of the core's output sits. The struct it describes is `CoreOut` in"
-    );
-    let _ = writeln!(
-        out,
-        "// `riscv/src/core.spade`; a field added there is a field added here and to the bench."
-    );
+    for line in header {
+        if line.is_empty() {
+            let _ = writeln!(out, "//");
+        } else {
+            let _ = writeln!(out, "// {line}");
+        }
+    }
     out.push('\n');
 
-    let total: u32 = CORE_OUT.iter().map(|(_, bits)| *bits).sum();
-    let _ = writeln!(out, "localparam CORE_BITS = {total};");
+    let total: u32 = fields.iter().map(|(_, bits)| *bits).sum();
+    let _ = writeln!(out, "localparam {prefix}_BITS = {total};");
     let _ = writeln!(out);
 
     let mut offset = total;
-    for (name, bits) in CORE_OUT {
+    for (name, bits) in fields {
         let hi = offset - 1;
-        let lo = offset - bits;
-        let _ = writeln!(out, "localparam CORE_{}_MSB = {hi};", upper(name));
-        let _ = writeln!(out, "localparam CORE_{}_LSB = {lo};", upper(name));
+        let lo = offset - *bits;
+        let _ = writeln!(out, "localparam {prefix}_{}_MSB = {hi};", upper(name));
+        let _ = writeln!(out, "localparam {prefix}_{}_LSB = {lo};", upper(name));
         offset = lo;
     }
     out

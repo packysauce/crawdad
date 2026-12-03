@@ -326,7 +326,7 @@ impl Machine {
             trap: None,
             fault: None,
             fetched: None,
-            mtimecmp: 0,
+            mtimecmp: u64::MAX,
             mailbox: [0; 16],
             steps: Vec::with_capacity(TRACE),
             backend: Backend::None,
@@ -366,6 +366,11 @@ impl Machine {
 
         // The bus is `self`, so the register file is lifted out for the call and put back.
         let mut cpu = std::mem::replace(&mut self.cpu, Cpu::new());
+        if before >= self.mtimecmp {
+            cpu.raise(isa::Interrupt::MachineTimer);
+        } else {
+            cpu.clear(isa::Interrupt::MachineTimer);
+        }
         let result = cpu.step(self);
         if let Some(
             trap @ (Trap::InstructionAccessFault(_)
@@ -564,6 +569,8 @@ impl Machine {
         } else if Windows::holds(windows.timer, addr) {
             if addr - windows.timer.0 == windows.mtimecmp {
                 self.mtimecmp = (self.mtimecmp & !0xffff_ffff) | value as u64;
+            } else if addr - windows.timer.0 == windows.mtimecmp + 4 {
+                self.mtimecmp = (self.mtimecmp & 0xffff_ffff) | ((value as u64) << 32);
             }
         } else {
             self.write_bytewise(addr, value);
@@ -928,7 +935,7 @@ mod tests {
 
     /// How many instructions a test may run before it gives up on the image. A debugger test says
     /// nothing about *which* program is in the RAM, so this is only a guard against a hang.
-    const BUDGET: u64 = 200_000;
+    const BUDGET: u64 = 1_000_000;
 
     #[test]
     fn protection_state_distinguishes_requests_from_installed_policy() {
@@ -1126,10 +1133,54 @@ mod tests {
             Some(0),
             "the image ends by writing the exit device, which is the kernel's contract"
         );
+        let console = machine.console();
+        let lines: Vec<_> = console.lines().collect();
+        let foreground: Vec<_> = lines
+            .iter()
+            .copied()
+            .filter(|line| *line != "tick")
+            .collect();
+        assert_eq!(foreground.len(), 7, "unexpected console: {console:?}");
+        assert_eq!(&foreground[..6], ["Hi", "beat", "Hi", "Hi", "beat", "beat"]);
+        assert!(foreground[6].starts_with("ran ") && foreground[6].ends_with(" polls"));
         assert!(
-            !machine.console().is_empty(),
-            "and it says something on the way"
+            lines.iter().filter(|line| **line == "tick").count() >= 3,
+            "{console:?}"
         );
+        assert!(console.ends_with('\n'), "partial console line: {console:?}");
+    }
+
+    #[test]
+    fn timer_compare_controls_the_level_interrupt() {
+        let mut machine = Machine::with_image(&[0x13, 0, 0, 0, 0x13, 0, 0, 0]);
+        let compare = machine.windows.timer.0 + machine.windows.mtimecmp;
+        assert_eq!(machine.peek(compare), u32::MAX);
+        assert_eq!(machine.peek(compare + 4), u32::MAX);
+        machine.write32_at(compare, 0);
+        machine.write32_at(compare + 4, 1);
+        machine.cpu.csrs.mtvec = 0x40;
+        machine.cpu.csrs.mie = isa::Interrupt::MachineTimer.bit();
+        machine.cpu.csrs.mstatus = isa::Mstatus::enabled();
+        machine.step().unwrap();
+        assert_eq!(
+            machine.cpu.pc.word(),
+            4,
+            "future high word prevents an interrupt"
+        );
+        machine.write32_at(compare + 4, 0);
+        machine.step().unwrap();
+        assert_eq!(machine.cpu.pc.word(), 0x40);
+        assert_eq!(
+            machine.cpu.csrs.mcause,
+            isa::Interrupt::MachineTimer.cause()
+        );
+        machine.write32_at(compare, u32::MAX);
+        machine.ram[0x40..0x44].copy_from_slice(&0x0000_0013u32.to_le_bytes());
+        machine.step().unwrap();
+        assert_eq!(machine.cpu.csrs.mip & isa::Interrupt::MachineTimer.bit(), 0);
+        machine.reset();
+        assert_eq!(machine.peek(compare), u32::MAX);
+        assert_eq!(machine.peek(compare + 4), u32::MAX);
     }
 
     #[test]
