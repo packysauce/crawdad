@@ -18,6 +18,7 @@ pub mod exec;
 pub mod isa;
 pub mod kernel;
 pub mod manual;
+pub mod pmp;
 pub mod ram;
 pub mod gates;
 pub mod spade;
@@ -52,7 +53,7 @@ pub struct View {
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
 pub const PROGRESS: &str = "docs/11-progress.html";
 
-pub fn all<M: Board>() -> [View; 19] {
+pub fn all<M: Board>() -> [View; 20] {
     [
         View {
             path: "riscv/src/soc/main.spade",
@@ -124,6 +125,12 @@ pub fn all<M: Board>() -> [View; 19] {
             path: "riscv/src/soc/decode.spade",
             committed: true,
             render: |_| isa::spade(),
+            stable: true,
+        },
+        View {
+            path: "riscv/src/pmp_bank.spade",
+            committed: true,
+            render: |_| pmp::spade(),
             stable: true,
         },
         View {

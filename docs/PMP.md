@@ -42,8 +42,7 @@ anchors.
   reference accepts effective physical address widths through the spec's 56-bit RV64 encoding
   (with narrower widths also parameterized). See
   [`pmp_addr_encoding`](https://docs.riscv.org/reference/isa/v20260120/priv/machine.html#norm:pmp_addr_encoding).
-  No entry count, physical address width, grain, reset value, or lock-at-boot policy is selected
-  for Pocket.
+  The matcher remains parameterized; Pocket's CSR choices are separate, below.
   See [`pmp_entry_count`](https://docs.riscv.org/reference/isa/v20260120/priv/machine.html#norm:pmp_entry_count),
   [`pmp_csrs_warl_access`](https://docs.riscv.org/reference/isa/v20260120/priv/machine.html#norm:pmp_csrs_warl_access),
   and [`pmp_addr_warl`](https://docs.riscv.org/reference/isa/v20260120/priv/machine.html#norm:pmp_addr_warl).
@@ -57,6 +56,22 @@ anchors.
   already formed physical operation.
 - `Decision::Deny` means this operation fails the PMP check; it is not a boot policy, a permanent
   deny entry, or a claim that the hardware implements any particular deny configuration.
+
+## Pocket CSR state
+
+- [`pmp.rs`](../riscv/isa/src/pmp.rs) declares the entry count, bus-width physical addresses,
+  grain, CSR bases and address mask. The count is the smallest nonzero architectural bank; the
+  selected grain makes OFF, TOR, NA4 and NAPOT writable. No matching is performed by the core.
+- Reset clears all configuration and address registers. Reserved config bits read zero; the
+  reserved write-without-read encoding is coerced by clearing W. Address bits outside the
+  declared physical width read zero. Other config and address bits retain their written values.
+- A locked config byte and its address ignore writes until reset. A locked TOR byte also blocks
+  writes to its predecessor's address, including across config CSR boundaries. Other bytes in
+  the same config CSR remain independently writable.
+- PMP CSRs are observable state only: there is **no memory access enforcement**, boot locking,
+  U/S mode, paging, or Smepmp. Do not rely on these CSRs for protection.
+- [`tb_pmp.v`](../riscv/verify/tb_pmp.v) runs CSR instructions through the core; the Rust tests
+  independently exercise the state and the original matching reference.
 
 ## Shared fixtures
 
@@ -76,5 +91,4 @@ most recent case and names its index, so a bench can stream records, initialize 
 array to OFF, and run a case when the next `case` record arrives. The Rust fixture runner in
 `pmp.rs` reports the case ID on failure.
 
-The fixture file is semantic input only. No HAL, RTL, boot enforcement, or SoC PMP parameter is
-changed by this work.
+The matcher fixtures remain semantic input only; the core does not yet consume them.
