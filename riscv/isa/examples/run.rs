@@ -185,10 +185,10 @@ fn main() {
     let steps = if std::env::args().any(|arg| arg == "--one") {
         1
     } else {
-        6
+        7
     };
-    // Six instructions: three that only touch the register file, a store, a load, and no spin — a
-    // spin is what a real program does, and would draw as a bar with no end.
+    // Seven instructions: one that only touches the register file, a store, and a load. Not the
+    // `jal` after them — a spin is what a real program does, and would draw as a bar with no end.
     for _ in 0..steps {
         match cpu.step(&mut bus) {
             Ok(()) => {}

@@ -29,7 +29,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("roadmap", "what the instruction database defines and this machine does not"),
     ("map", "text maps: address space, opcode space, instruction coverage, cell area"),
-    ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
+    ("spans", "run a host harness traced — the scheduler, or --cpu; draw it (--ui in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("schematic", "the core as a block schematic, read out of core.spade"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
@@ -555,53 +555,37 @@ fn report(outcome: Result<String>) -> ExitCode {
     }
 }
 
-/// `soc spans [trace.json] [out.html] [--ui]` — run the host harness, then read what it recorded.
+/// `soc spans [trace.json] [out.html] [--cpu] [--ui]` — run a host harness, then read what it
+/// recorded.
 ///
 /// With no arguments this is the whole loop: build and run the scheduler on the host with the
 /// `trace` feature on, read the Chrome trace it wrote, and draw the page. The file is the same one
 /// Perfetto opens, so the picture on the page and the timeline in a profiler cannot disagree.
 fn spans(args: &[String], root: &Path) -> ExitCode {
     let positional: Vec<&String> = args.iter().filter(|arg| !arg.starts_with("--")).collect();
-    let trace_path = positional
-        .first()
-        .map(|path| (*path).clone())
-        .unwrap_or_else(|| "riscv/build/trace/scheduler.json".to_string());
 
     // `--one` is the CPU harness with one step, which is the widget rather than the run: a single
-    // instruction is a card, and six are a chart.
+    // instruction is a card, and a program is a chart.
     if args.iter().any(|arg| arg == "--one") {
         return one_instruction(root);
     }
+    // `--cpu` records the machine instead of the scheduler. Same recorder, same file shape: what
+    // reads the trace below does not need to know which ran.
+    let cpu = args.iter().any(|arg| arg == "--cpu");
+    let trace_path = positional.first().map(|path| (*path).clone()).unwrap_or_else(|| {
+        if cpu {
+            "riscv/build/trace/cpu.json".to_string()
+        } else {
+            "riscv/build/trace/scheduler.json".to_string()
+        }
+    });
 
     // No path given: record first. A path given: read what is there, because the caller may have
     // a trace from somewhere else entirely — a real run, another machine, a profiler export.
     if positional.is_empty() {
-        let recorded = std::process::Command::new("cargo")
-            .current_dir(root)
-            .env("CARGO_TARGET_DIR", root.join("os/target"))
-            .args([
-                "run",
-                "--quiet",
-                "--features",
-                "trace",
-                "--manifest-path",
-                "os/hal/Cargo.toml",
-                "--example",
-                "trace",
-                "--",
-                &trace_path,
-            ])
-            .status();
-        match recorded {
-            Ok(status) if status.success() => {}
-            Ok(status) => {
-                eprintln!("spans: the host harness exited with {status}");
-                return ExitCode::FAILURE;
-            }
-            Err(e) => {
-                eprintln!("spans: could not run the host harness: {e}");
-                return ExitCode::FAILURE;
-            }
+        if let Err(e) = record(root, &trace_path, cpu, &[]) {
+            eprintln!("spans: {e}");
+            return ExitCode::FAILURE;
         }
     }
 
@@ -652,8 +636,10 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    // The page written when nothing is asked for is the scheduler's timeline. A CPU trace asked
+    // for with `--cpu` is printed, not written over it.
     let out = args.get(1).cloned().unwrap_or_else(|| {
-        if positional.is_empty() {
+        if positional.is_empty() && !cpu {
             "docs/15-timeline.html".to_string()
         } else {
             String::new()
@@ -674,6 +660,47 @@ fn spans(args: &[String], root: &Path) -> ExitCode {
     println!("{}", crate::spans::summary(&trace));
     eprintln!("wrote {}", out.display());
     ExitCode::SUCCESS
+}
+
+/// Run a harness under the recorder, writing the Chrome trace `spans` reads.
+///
+/// Two harnesses, one recorder: the scheduler on a thread, the CPU against a bus with wait states.
+/// This is the only place that knows which manifest to build, so a new harness is a row here and
+/// nothing else.
+fn record(
+    root: &Path,
+    trace_path: &str,
+    cpu: bool,
+    extra: &[&str],
+) -> std::result::Result<(), String> {
+    let (manifest, target, example) = if cpu {
+        ("riscv/isa/Cargo.toml", "riscv/build/isa", "run")
+    } else {
+        ("os/hal/Cargo.toml", "os/target", "trace")
+    };
+    let status = std::process::Command::new("cargo")
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", root.join(target))
+        .args([
+            "run",
+            "--quiet",
+            "--features",
+            "trace",
+            "--manifest-path",
+            manifest,
+            "--example",
+            example,
+            "--",
+            trace_path,
+        ])
+        .args(extra)
+        .status()
+        .map_err(|e| format!("could not run the harness: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("the harness exited with {status}"))
+    }
 }
 
 /// `soc figures [--mermaid|--ui]` — the machine page's pictures, for a surface that draws them.
@@ -799,33 +826,9 @@ pub fn json(figures: &[soc::plot::Figure]) -> String {
 
 /// `soc spans --one` — one instruction, traced, as the card chat can draw.
 fn one_instruction(root: &Path) -> ExitCode {
-    let recorded = std::process::Command::new("cargo")
-        .current_dir(root)
-        .env("CARGO_TARGET_DIR", root.join("riscv/build/isa"))
-        .args([
-            "run",
-            "--quiet",
-            "--features",
-            "trace",
-            "--manifest-path",
-            "riscv/isa/Cargo.toml",
-            "--example",
-            "run",
-            "--",
-            "riscv/build/trace/one.json",
-            "--one",
-        ])
-        .status();
-    match recorded {
-        Ok(status) if status.success() => {}
-        Ok(status) => {
-            eprintln!("spans: the CPU harness exited with {status}");
-            return ExitCode::FAILURE;
-        }
-        Err(e) => {
-            eprintln!("spans: could not run the CPU harness: {e}");
-            return ExitCode::FAILURE;
-        }
+    if let Err(e) = record(root, "riscv/build/trace/one.json", true, &["--one"]) {
+        eprintln!("spans: {e}");
+        return ExitCode::FAILURE;
     }
     match std::fs::read_to_string(root.join("riscv/build/trace/one.json")) {
         Ok(text) => {
