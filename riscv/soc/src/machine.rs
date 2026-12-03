@@ -960,7 +960,7 @@ pub const fn field(name: &'static str, repr: Repr) -> Field {
 }
 
 /// What every device returns to the bus. Order is the packing order, most significant first.
-/// The machine's own top-level entity, as the hardware sees it: what `cpu.spade`'s `SocOut`
+/// The machine's own top-level entity, as the hardware sees it: what `machine.spade`'s `SocOut`
 /// packs, first field most significant.
 ///
 /// This is the one place the carrier's Verilog meets the Spade, so it is data rather than a

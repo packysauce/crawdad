@@ -1,5 +1,5 @@
 mod core;
-mod cpu;
+mod machine;
 mod pmp;
 mod pmp_bank;
 mod pmp_match;

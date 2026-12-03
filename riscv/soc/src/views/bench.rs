@@ -144,7 +144,7 @@ pub const CORE_OUT: &[(&str, u32)] = &[
 ];
 
 /// The top-level machine output, in packing order, most significant first: `SocOut` in
-/// `riscv/src/cpu.spade`. The option tags and payloads are separate fields in the packed port.
+/// `riscv/src/machine.spade`. The option tags and payloads are separate fields in the packed port.
 pub const SOC_OUT: &[(&str, u32)] = &[
     ("tx_tag", 1),
     ("tx_byte", 8),
@@ -172,7 +172,7 @@ pub fn soc_io() -> String {
         &[
             "",
             "Where each field of the machine's output sits. The struct it describes is `SocOut`",
-            "in `riscv/src/cpu.spade`; option tags and payloads each have their own offset.",
+            "in `riscv/src/machine.spade`; option tags and payloads each have their own offset.",
         ],
         "SOC",
         SOC_OUT,

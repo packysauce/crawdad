@@ -55,7 +55,7 @@
 
 ## Two lanes
 
-- **Core lane** owns behaviour: `riscv/src/machine/*.spade`, `riscv/src/cpu.spade`, `os/`,
+- **Core lane** owns behaviour: `riscv/src/machine/*.spade`, `riscv/src/machine.spade`, `os/`,
   and `machine.rs` as the data.
 - **Docs lane** owns presentation: `html.rs`, `views/page/*`, `docs/*.html`.
 - They meet at `machine.rs`: a region or field added there becomes a card on the map for free.

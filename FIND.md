@@ -1,0 +1,71 @@
+# Find it
+
+A map for the question you already have. Every row is a path and the reason it is that path; if a
+row is wrong, the map is the bug.
+
+## The two algebras
+
+Everything in this repository is a view of one of two tables. Knowing which one you want is most of
+the wayfinding.
+
+| I want | go to |
+|---|---|
+| **what an instruction means** — the body that runs when `addi` executes | [`riscv/isa/src/microcode/`](riscv/isa/src/microcode) — one `impl Instruction` per instruction, ~440 lines in total. `i.rs` is the integer set, `a.rs` the atomics, `zicsr.rs` the CSR ops, `value.rs` the twenty-seven that share one body |
+| **the verbs those bodies speak** — `word`, `put`, `store`, `jump`, `csr_update` | [`riscv/isa/src/execution.rs`](riscv/isa/src/execution.rs) — `Core`, the capability surface an instruction is given, and the rule each verb carries once |
+| **the instruction table itself** — opcodes, masks, mnemonics, docstrings | [`riscv/isa/build.rs`](riscv/isa/build.rs) reads the downloaded database and emits them; [`riscv/isa/build/inst.rs`](riscv/isa/build/inst.rs) is the emission half |
+| **what the machine *is*** — regions, registers, IRQs, clocks, ports | [`riscv/soc/src/machine.rs`](riscv/soc/src/machine.rs) — one const table, validated at compile time |
+| **what the machine *is*, as the kernel sees it** | [`riscv/soc/src/consts.rs`](riscv/soc/src/consts.rs) (generated addresses) and [`riscv/soc/src/wire.rs`](riscv/soc/src/wire.rs) (the HAL wiring, sealed at compile time) |
+
+## The hardware
+
+| I want | go to |
+|---|---|
+| **the CPU** — five phases, the register file, CSRs, trap entry | [`riscv/src/core.spade`](riscv/src/core.spade) |
+| **the machine** — the core wired to the bus | [`riscv/src/machine.spade`](riscv/src/machine.spade) |
+| **the devices** — bram, dataram, console, timer, mailbox, exit, sdram | [`riscv/src/soc/`](riscv/src/soc) — *generated* from the table, so edit the table or the view, not these |
+| **the video generator** | [`riscv/src/main.spade`](riscv/src/main.spade) |
+| **the PMP** — the matcher and its register bank | [`riscv/src/pmp_match.spade`](riscv/src/pmp_match.spade), [`riscv/src/pmp_bank.spade`](riscv/src/pmp_bank.spade) |
+| **the generated decoder and execution slice** | [`riscv/soc/src/views/isa.rs`](riscv/soc/src/views/isa.rs) and [`riscv/soc/src/views/exec.rs`](riscv/soc/src/views/exec.rs) render them |
+
+## The generator
+
+`riscv/soc/` is a Rust crate that is two things: the machine table a kernel links against, and the
+host program that turns it into RTL, constants and documentation.
+
+| I want | go to |
+|---|---|
+| **the views** — every file `make machine` writes | [`riscv/soc/src/views/`](riscv/soc/src/views) and the registry in [`mod.rs`](riscv/soc/src/views/mod.rs) |
+| **the jobs** — every `make` target, in one list | [`riscv/soc/src/tasks.rs`](riscv/soc/src/tasks.rs) |
+| **the carrier's Verilog half** | [`riscv/soc/src/views/core_top.rs`](riscv/soc/src/views/core_top.rs) writes `board/pocket/src/fpga/core/machine.vh` |
+| **the figures** — bitfield, bus, wave, schematic, floorplan | [`riscv/soc/src/plot.rs`](riscv/soc/src/plot.rs), with interchange formats in [`interchange.rs`](riscv/soc/src/interchange.rs) |
+| **the maps** — address space, opcode space, ISA coverage, cell area, fit | `cargo soc map --help`, code in [`riscv/soc/src/map.rs`](riscv/soc/src/map.rs) and [`fit.rs`](riscv/soc/src/fit.rs) |
+
+## The system
+
+| I want | go to |
+|---|---|
+| **the kernel** | [`os/kernel/src/main.rs`](os/kernel/src/main.rs) |
+| **the HAL seam** — the slots a machine fills | [`os/hal/src/lib.rs`](os/hal/src/lib.rs), schedule in [`schedule.rs`](os/hal/src/schedule.rs), protection in [`protection.rs`](os/hal/src/protection.rs) |
+| **the debugger** | [`sim/dap/src/lib.rs`](sim/dap/src/lib.rs) and the extension in [`sim/vscode/`](sim/vscode) |
+| **the window** | [`sim/ui/`](sim/ui) |
+| **the site** | [`sim/vscode/scripts/build-site.mts`](sim/vscode/scripts/build-site.mts) |
+| **the Pocket's project** — Quartus files, constraints, the carrier's top | [`board/pocket/src/fpga/`](board/pocket/src/fpga) |
+
+## Prove it
+
+| I want | go to |
+|---|---|
+| **the gate, and what each step proves** | `make verify`, steps in [`riscv/soc/src/verify.rs`](riscv/soc/src/verify.rs) |
+| **the benches** | [`riscv/verify/`](riscv/verify) — one script per gate, `run_*.sh` |
+| **what is *not* implemented** | `make roadmap`; the list is generated in [`riscv/isa/build.rs`](riscv/isa/build.rs) from the whole instruction database |
+
+## Three naming traps
+
+- **`riscv/src/` is Spade; `riscv/isa/` and `riscv/soc/` are Rust.** The first is the hardware, the
+  second is the model of the instruction set, the third is the model of the machine plus the
+  generator. `riscv/src/soc/` is *generated Spade*, and is not the same thing as `riscv/soc/`.
+- **`core` is the CPU; `machine` is the core plus the bus.** It used to be the other way round.
+- **"microcode" is not `const fn`.** The bodies are `fn exec`, because they transact with a bus and
+  a bus is not a compile-time thing. The `const fn`s are the encoding path: `encode`, `decode`,
+  `expand` and the row constructors — they are the table being *read*, not the instruction being
+  *run*.

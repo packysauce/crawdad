@@ -50,6 +50,12 @@ Different renderers, one value:
 
 ## Layout
 
+## Finding your way
+
+New here? [**FIND.md**](FIND.md) maps questions to paths — "where is an instruction implemented",
+"where is the CPU", "where is the memory map", "what does the gate prove". Every directory with more
+than a couple of files also has its own README saying what it is and what is next to it.
+
 Two algebras, and the things that read them.
 
 An **instruction** is a Rust type generated from the RISC-V unified database, and running one is a

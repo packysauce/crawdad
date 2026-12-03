@@ -1,7 +1,7 @@
 // Generated from riscv/soc/src/views/bench.rs by the `machine` crate — do not edit.
 //
 // Where each field of the machine's output sits. The struct it describes is `SocOut`
-// in `riscv/src/cpu.spade`; option tags and payloads each have their own offset.
+// in `riscv/src/machine.spade`; option tags and payloads each have their own offset.
 
 localparam SOC_BITS = 19;
 

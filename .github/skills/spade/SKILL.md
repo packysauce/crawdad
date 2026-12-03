@@ -95,7 +95,7 @@ reg(clk) rdata: uint<32> = inst read_memory(words, addr);   // read_memory is as
 
 ## Modules, externs and vendor Verilog (learned wiring picorv32)
 
-- **Cross-module paths are absolute from the project name.** From `cpu.spade`, refer to a
+- **Cross-module paths are absolute from the project name.** From `machine.spade`, refer to a
   sibling as `use pocket_spade::machine;` — `crate::`, `super::` are not accepted. The root is
   whatever `name` says in `swim.toml`.
 - **Any directory under `src/` becomes a module** and then demands `src/<dir>/main.spade`.
