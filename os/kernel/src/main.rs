@@ -53,6 +53,8 @@ static BEAT: Task = Task::new();
 
 // Written by the timer handler and taken by the foreground with interrupts disabled.
 static mut PENDING_HEARTBEATS: u32 = 0;
+static mut BOOT_DATA: u32 = 0x4b45_524e;
+static mut BOOT_BSS: u32 = 0;
 
 fn exit(code: u8) -> ! {
     platform().exit.write(code);
@@ -252,8 +254,25 @@ fn zero_bss() {
     }
 }
 
+fn check_boot_memory() {
+    let mut stack_word = 0u32;
+    unsafe {
+        core::ptr::write_volatile(&raw mut stack_word, 0x5354_414b);
+        if core::ptr::read_volatile(&raw const BOOT_DATA) != 0x4b45_524e
+            || core::ptr::read_volatile(&raw const BOOT_BSS) != 0
+            || core::ptr::read_volatile(&raw const stack_word) != 0x5354_414b
+        {
+            exit(2);
+        }
+        core::ptr::write_volatile(&raw mut BOOT_BSS, 1);
+        if core::ptr::read_volatile(&raw const BOOT_BSS) != 1 {
+            exit(2);
+        }
+    }
+}
+
 /// The top of the machine's own memory: where the stack starts, from the table rather than here.
-const STACK_TOP: u32 = soc::MEMORY0_BASE + soc::MEMORY0_SIZE;
+const STACK_TOP: u32 = soc::DATARAM0_BASE + soc::DATARAM0_SIZE;
 
 /// The reset vector, as words from the ISA table: `sp` becomes the top of memory.
 ///
@@ -293,6 +312,7 @@ pub extern "C" fn _start() -> ! {
 
 fn main() -> ! {
     zero_bss();
+    check_boot_memory();
     platform().display.clear();
     let timer_started = start_timer();
 

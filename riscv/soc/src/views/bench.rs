@@ -8,6 +8,51 @@ use std::fmt::Write as _;
 
 use soc::{bus_bits, Board, Field, DEVICE_OUT};
 
+/// Decode bit positions and bounds from the machine's region table.
+pub fn region_decode<M: Board>() -> String {
+    let mut out = String::from("// Generated from the machine table — do not edit.\n");
+    let _ = writeln!(out, "localparam DECODE_BITS = {};", M::REGIONS.len() + 1);
+    for (index, region) in M::REGIONS.iter().enumerate() {
+        let name = upper(&region.name());
+        let bit = M::REGIONS.len() - index;
+        let _ = writeln!(out, "localparam [DECODE_BITS-1:0] DECODE_{name} = 1 << {bit};");
+        let _ = writeln!(out, "localparam [31:0] REGION_{name}_BASE = 32'h{:08x};", region.base.word());
+        let _ = writeln!(out, "localparam [31:0] REGION_{name}_SIZE = 32'h{:08x};", region.size);
+    }
+    let _ = writeln!(out, "localparam [DECODE_BITS-1:0] DECODE_UNMAPPED = 1;");
+    out
+}
+
+/// Machine-derived code/data PMP entries for the hardware matcher bench.
+pub fn kernel_memory<M: Board>() -> String {
+    use hal::protection::{pmp, PolicyRequest, Region};
+    let Some(code) = M::REGIONS.iter().find(|r| r.capability.key == "memory" && r.device == Some("bram::bram")) else {
+        return "// This machine has no kernel memory layout.\n".to_string();
+    };
+    let Some(data) = M::REGIONS.iter().find(|r| r.capability.key == "dataram") else {
+        return "// This machine has no kernel memory layout.\n".to_string();
+    };
+    let policy = [code, data].map(|r| PolicyRequest {
+        region: Region::new(r.base.get(), r.size as u64).expect("kernel region"),
+        rights: r.rights.expect("kernel region rights"),
+        context: pmp::Context::MachineLocked,
+    });
+    let encoded = pmp::encode(&policy, isa::pmp::ENTRIES, true)
+        .expect("kernel regions must be representable by Pocket PMP");
+    assert_eq!(encoded.len, 2, "each kernel region needs one PMP entry");
+    let mut out = String::from("// Generated from the machine table and PMP encoder — do not edit.\n");
+    for (name, region, entry) in [
+        ("CODE", code, encoded.entries[0]),
+        ("DATA", data, encoded.entries[1]),
+    ] {
+        let _ = writeln!(out, "localparam [31:0] KERNEL_{name}_BASE = 32'h{:08x};", region.base.word());
+        let _ = writeln!(out, "localparam [31:0] KERNEL_{name}_SIZE = 32'h{:08x};", region.size);
+        let _ = writeln!(out, "localparam [7:0] KERNEL_{name}_CFG = 8'h{:02x};", entry.cfg);
+        let _ = writeln!(out, "localparam [31:0] KERNEL_{name}_PMPADDR = 32'h{:08x};", entry.addr);
+    }
+    out
+}
+
 pub fn render<M: Board>() -> String {
     let mut out = String::new();
     let _ = writeln!(

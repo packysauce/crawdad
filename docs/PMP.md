@@ -74,6 +74,10 @@ anchors.
   entry OFF, so enforcement starts with
   unrestricted M-mode accesses; software must configure and lock policy explicitly before relying
   on PMP. The core does not install a boot policy or assume entries are locked.
+- Kernel code and writable data/stack now occupy distinct aligned RAM windows and the requested
+  RX and RW rights encode as separate PMP entries. This is a representable layout, not installed
+  or enforced W^X. The current write-only framebuffer, console and exit requests cannot be
+  represented exactly by base PMP; whole-machine boot policy remains #71.
 - Denied fetch, load and store operations raise access-fault causes 1, 5 and 7 respectively.
   `mepc` names the denied fetch address or faulting instruction, and `mtval` names the denied
   address.
@@ -160,7 +164,8 @@ The current `Pocket::REGIONS` table is not exactly encodable as one boot policy.
 `pocket_pmp_preflight_rejects_the_exact_map_without_widening` test derives requests from that
 table and checks every region with the pure encoder before any CSR transport can be called:
 
-- `memory0`, `timer`, `mailbox0`, and `memory1` each encode as one NAPOT entry.
+- `memory0` (code), `dataram0` (data/stack), `timer`, `mailbox0`, and `memory1` each encode as
+  one NAPOT entry.
 - `framebuffer0`, `console0`, and `exit0` request write-only rights. Base PMP reserves `R=0,
   W=1`; the reference leaves that behavior unspecified, and Pocket's CSR model clears `W`.
   The encoder therefore rejects all three. Giving any of them `RW` is encodable but would
@@ -170,17 +175,17 @@ table and checks every region with the pure encoder before any CSR transport can
   access, and that placing it first shadows the explicit entries. This is only a matcher proof:
   no complete exact policy can be installed while the three write-only requests remain.
 
-The companion matcher test uses the current memory and timer rows, checks complete 4-byte code
-and stack operations plus the timer's split 64-bit counter/compare accesses, and puts the
-catch-all at the final PMP index. It also checks the machine-mode no-match rule: without a
-catch-all, an unmapped access is allowed. The current linker puts entry, trap, text, read-only
-data, writable data, and BSS in `memory0`, whose requested rights are RWX; its stack grows down
-from the end of that same region. This is not W^X. Issue #64's proposed physical split is not in
-this source revision and must separately prove image loading, BSS placement, and stack capacity.
+The companion matcher test uses separate code, data/stack, and timer rows, checks code fetch and
+read versus denied writes, data and stack reads and writes versus denied fetches, boundary-spanning
+accesses, and the timer's split 64-bit counter/compare accesses. It puts the catch-all at the final
+PMP index and checks the machine-mode no-match rule: without a catch-all, an unmapped access is
+allowed. Entry, trap, text, and read-only data occupy `memory0` (requested RX); initialized data,
+BSS, and the downward-growing stack occupy `dataram0` (requested RW). The image and boot checks
+exercise initialized data, BSS clearing, and the reserved stack. This is not enforced W^X.
 
-Pocket has 16 entries, a 32-bit physical address width, and grain zero. With the proposed #64
-split, the geometric layout would need at least nine entries if each declared region uses one
-NAPOT entry: code, data/stack, framebuffer, console, exit, timer, mailbox, DRAM, and a final
+Pocket has 16 entries, a 32-bit physical address width, and grain zero. The split map needs at
+least nine entries if each declared region uses one NAPOT entry: code, data/stack, framebuffer,
+console, exit, timer, mailbox, DRAM, and a final
 full-space catch-all. That budget is not an installable-policy claim: the three write-only
 regions remain unrepresentable, and any TOR decomposition or additional region costs more
 entries. No-match cannot substitute for the catch-all because unmatched M-mode operations are

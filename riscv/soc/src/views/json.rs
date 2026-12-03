@@ -193,7 +193,8 @@ mod tests {
         assert!(json.contains("\"mhz\":\"74.250 MHz\""));
         // A register carries its own address, so `base + offset` is not left to the renderer.
         assert!(json.contains("\"addressHex\":\"0x80040008\""));
-        assert!(json.contains("\"requestedRights\":\"rwx\""));
+        assert!(json.contains("\"requestedRights\":\"r-x\""));
+        assert!(json.contains("\"requestedRights\":\"rw-\""));
         assert!(json.contains("\"requestedRights\":\"-w-\""));
         assert!(json.contains("not evidence of enforcement"));
         // And the palette travels with it, so the renderer cannot invent one.

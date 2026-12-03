@@ -191,6 +191,7 @@ mod tests {
         let mut representable_regions = 0;
         let mut representable_entries = 0;
         let mut memory0_encodable = false;
+        let mut dataram_encodable = false;
         let mut timer_encodable = false;
         let mut mailbox_encodable = false;
         let mut memory1_encodable = false;
@@ -207,6 +208,7 @@ mod tests {
                     assert_eq!(layout.entries[0].cfg & 0x18, 0x18);
                     match region.name().as_str() {
                         "memory0" => memory0_encodable = true,
+                        "dataram0" => dataram_encodable = true,
                         "timer0" => timer_encodable = true,
                         "mailbox0" => mailbox_encodable = true,
                         "memory1" => memory1_encodable = true,
@@ -238,9 +240,12 @@ mod tests {
             }
         }
 
-        assert_eq!(representable_regions, 4);
-        assert_eq!(representable_entries, 4);
-        assert!(memory0_encodable && timer_encodable && mailbox_encodable && memory1_encodable);
+        assert_eq!(representable_regions, 5);
+        assert_eq!(representable_entries, 5);
+        assert!(
+            memory0_encodable && dataram_encodable && timer_encodable
+                && mailbox_encodable && memory1_encodable
+        );
         assert!(framebuffer_blocked && console_blocked && exit_blocked);
 
         let catchall = PolicyRequest {
@@ -264,17 +269,25 @@ mod tests {
     }
 
     #[test]
-    fn pocket_code_stack_and_timer_subset_match_before_a_low_priority_catchall() {
+    fn pocket_code_data_stack_and_timer_subset_match_before_a_low_priority_catchall() {
         let code_region = Pocket::REGIONS
             .iter()
             .find(|region| region.base.get() == u64::from(crate::MEMORY0_BASE))
             .expect("the kernel image starts in MEMORY0");
+        let data_region = Pocket::REGIONS
+            .iter()
+            .find(|region| region.capability.key == "dataram")
+            .expect("the kernel data and stack have their own RAM");
         let timer_region = Pocket::REGIONS
             .iter()
             .find(|region| region.capability.key == "timer")
             .expect("the Pocket map has a timer");
         let code = pmp_policy(code_region);
+        let data = pmp_policy(data_region);
         let timer = pmp_policy(timer_region);
+        assert_eq!(code.rights, Rights::new(true, false, true));
+        assert_eq!(data.rights, Rights::new(true, true, false));
+        assert!(code.region.end() <= u128::from(data.region.base()));
         let catchall = PolicyRequest {
             region: PolicyRegion::new(0, 1u64 << pmp_matcher::PHYSICAL_ADDRESS_BITS).unwrap(),
             rights: Rights::new(false, false, false),
@@ -282,6 +295,10 @@ mod tests {
         };
         let code_entry =
             pmp_backend::encode(core::slice::from_ref(&code), pmp_matcher::ENTRIES, true)
+                .unwrap()
+                .entries[0];
+        let data_entry =
+            pmp_backend::encode(core::slice::from_ref(&data), pmp_matcher::ENTRIES, true)
                 .unwrap()
                 .entries[0];
         let timer_entry =
@@ -295,31 +312,48 @@ mod tests {
 
         let mut entries = [Entry::OFF; pmp_matcher::ENTRIES];
         entries[0] = code_entry;
-        entries[1] = timer_entry;
+        entries[1] = data_entry;
+        entries[2] = timer_entry;
         entries[pmp_matcher::ENTRIES - 1] = catchall_entry;
 
         let code_base = code.region.base();
         let code_end = code.region.end() as u64;
-        assert!(code.rights.execute);
-        assert_eq!(
-            pmp_check(&entries, Access::Execute, code_base, 4),
-            Decision::Allow
-        );
-        assert_eq!(
-            pmp_check(&entries, Access::Execute, code_end - 4, 4),
-            Decision::Allow
-        );
-        for (access, allowed) in [
-            (Access::Read, code.rights.read),
-            (Access::Write, code.rights.write),
-        ] {
+        let data_base = data.region.base();
+        let data_end = data.region.end() as u64;
+        let stack_bottom = data_end - u64::from(crate::machine::KERNEL_STACK_RESERVE);
+        assert!(stack_bottom >= data_base);
+        for address in [code_base, code_end - 4] {
             assert_eq!(
-                pmp_check(&entries, access, code_end - 4, 4),
-                if allowed {
-                    Decision::Allow
-                } else {
-                    Decision::Deny(Denial::Permission)
-                }
+                pmp_check(&entries, Access::Execute, address, 4),
+                Decision::Allow
+            );
+            assert_eq!(
+                pmp_check(&entries, Access::Read, address, 4),
+                Decision::Allow
+            );
+            assert_eq!(
+                pmp_check(&entries, Access::Write, address, 4),
+                Decision::Deny(Denial::Permission)
+            );
+        }
+        for address in [data_base, stack_bottom, data_end - 4] {
+            assert_eq!(
+                pmp_check(&entries, Access::Read, address, 4),
+                Decision::Allow
+            );
+            assert_eq!(
+                pmp_check(&entries, Access::Write, address, 4),
+                Decision::Allow
+            );
+            assert_eq!(
+                pmp_check(&entries, Access::Execute, address, 4),
+                Decision::Deny(Denial::Permission)
+            );
+        }
+        for (access, end) in [(Access::Execute, code_end), (Access::Write, data_end)] {
+            assert_eq!(
+                pmp_check(&entries, access, end - 2, 4),
+                Decision::Deny(Denial::PartialMatch)
             );
         }
 
@@ -364,6 +398,10 @@ mod tests {
         catchall_first[pmp_matcher::ENTRIES - 1] = code_entry;
         assert_eq!(
             pmp_check(&catchall_first, Access::Execute, code_base, 4),
+            Decision::Deny(Denial::Permission)
+        );
+        assert_eq!(
+            pmp_check(&catchall_first, Access::Write, data_end - 4, 4),
             Decision::Deny(Denial::Permission)
         );
     }

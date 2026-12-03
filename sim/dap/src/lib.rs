@@ -13,7 +13,7 @@ use hal::protection::{
     ProtectionBackend, Rights,
 };
 use isa::{disassemble, Bus, Cpu, Trap};
-use soc::{image, Board, Built, WORDS};
+use soc::{image, Board, Built};
 
 const RECORDABLE_RIGHTS: &[Rights] = &[
     Rights::new(false, false, false),
@@ -197,6 +197,8 @@ where
 #[derive(Clone, Copy, Debug)]
 pub struct Windows {
     ram: (u32, u32),
+    data: (u32, u32),
+    framebuffer: (u32, u32),
     console: (u32, u32),
     timer: (u32, u32),
     exit: (u32, u32),
@@ -227,6 +229,8 @@ impl Windows {
         };
         Ok(Windows {
             ram: region("memory").ok_or("memory")?,
+            data: region("dataram").ok_or("dataram")?,
+            framebuffer: region("framebuffer").ok_or("framebuffer")?,
             console: region("console").ok_or("console")?,
             timer: region("timer").ok_or("timer")?,
             exit: region("exit").ok_or("exit")?,
@@ -239,6 +243,10 @@ impl Windows {
 
     fn holds(window: (u32, u32), addr: u32) -> bool {
         addr >= window.0 && addr < window.0 + window.1
+    }
+
+    fn memory(self, addr: u32) -> bool {
+        [self.ram, self.data, self.framebuffer].into_iter().any(|w| Self::holds(w, addr))
     }
 }
 
@@ -264,7 +272,7 @@ pub struct Machine {
     /// Where the devices are, from the table rather than from a copy of it.
     pub windows: Windows,
     /// The block RAM, as bytes so a `sb` and a `sw` land in the same memory.
-    ram: [u8; WORDS * 4],
+    ram: Vec<u8>,
     image: Option<Vec<u8>>,
     pub cycles: u64,
     /// Console output, in order. The window shows the tail.
@@ -312,9 +320,26 @@ impl Machine {
     pub fn with_image(image: &[u8]) -> Machine {
         let windows = Windows::of::<Built>()
             .unwrap_or_else(|missing| panic!("the machine table declares no {missing}"));
-        let mut ram = [0u8; WORDS * 4];
-        let len = image.len().min(ram.len());
-        ram[..len].copy_from_slice(&image[..len]);
+        let end = [windows.ram, windows.data, windows.framebuffer]
+            .into_iter().map(|(base, size)| base + size).max().unwrap() as usize;
+        assert!(image.len() <= end, "image exceeds physical memory");
+        assert!(
+            image.iter().enumerate().all(|(address, &byte)| {
+                byte == 0
+                    || Windows::holds(windows.ram, address as u32)
+                    || Windows::holds(windows.data, address as u32)
+            }),
+            "image contains data outside the kernel RAM windows"
+        );
+        let mut ram = vec![0u8; end];
+        for window in [windows.ram, windows.data] {
+            let start = window.0 as usize;
+            let end = (window.0 + window.1) as usize;
+            if start < image.len() {
+                let end = end.min(image.len());
+                ram[start..end].copy_from_slice(&image[start..end]);
+            }
+        }
         Machine {
             cpu: Cpu::new(),
             windows,
@@ -430,7 +455,7 @@ impl Machine {
 
     fn instruction_at_pc(&self) -> Option<u32> {
         let pc = self.cpu.pc.get();
-        if pc & 1 != 0 || !Windows::holds(self.windows.ram, u32::try_from(pc).ok()?) {
+        if pc & 1 != 0 || !self.windows.memory(u32::try_from(pc).ok()?) {
             return None;
         }
         let permitted = |size| match self.cpu.csrs.pmp.check(isa::pmp::Access::Execute, pc, size) {
@@ -505,7 +530,7 @@ impl Machine {
 
     fn read32_at(&mut self, addr: u32) -> u32 {
         let windows = self.windows;
-        if Windows::holds(windows.ram, addr) {
+        if windows.memory(addr) {
             let at = addr as usize;
             return u32::from_le_bytes([
                 self.ram[at],
@@ -541,7 +566,7 @@ impl Machine {
     fn write8_at(&mut self, addr: u32, value: u32) {
         let windows = self.windows;
         let byte = (value & 0xff) as u8;
-        if Windows::holds(windows.ram, addr) {
+        if windows.memory(addr) {
             self.ram[addr as usize] = byte;
         } else if Windows::holds(windows.exit, addr) {
             self.halted = Some(byte);
@@ -561,7 +586,7 @@ impl Machine {
         let in_mailbox = windows
             .mailbox
             .is_some_and(|mailbox| Windows::holds(mailbox, addr));
-        if Windows::holds(windows.ram, addr) {
+        if windows.memory(addr) {
             self.ram[addr as usize..addr as usize + 4].copy_from_slice(&value.to_le_bytes());
         } else if in_mailbox {
             let mailbox = windows.mailbox.unwrap_or((0, 0));
@@ -1213,6 +1238,53 @@ mod tests {
         machine.reset();
         assert_eq!(machine.cpu.pc.get(), 0);
         assert_eq!(machine.peek(0), 0x13);
+    }
+
+    #[test]
+    #[should_panic(expected = "image contains data outside the kernel RAM windows")]
+    fn image_rejects_nonzero_bytes_in_the_framebuffer_gap() {
+        let windows = Windows::of::<Built>().unwrap();
+        let mut image = vec![0; windows.framebuffer.0 as usize + 1];
+        image[windows.framebuffer.0 as usize] = 1;
+        Machine::with_image(&image);
+    }
+
+    #[test]
+    fn machine_code_and_data_ranges_can_be_enforced_separately() {
+        use hal::protection::{pmp, PolicyRequest, Region};
+        let regions: Vec<_> = ["memory", "dataram"].into_iter().map(|key| {
+            let r = Built::REGIONS.iter().find(|r| r.capability.key == key).unwrap();
+            PolicyRequest {
+                region: Region::new(r.base.get(), r.size as u64).unwrap(),
+                rights: r.rights.unwrap(),
+                context: pmp::Context::MachineLocked,
+            }
+        }).collect();
+        let policy = pmp::encode(&regions, isa::pmp::ENTRIES, true).unwrap();
+        assert_eq!(policy.len, 2);
+        let store = isa::Instr::Store {
+            k: isa::Store::W,
+            base: isa::Xreg::new(1),
+            src: isa::Xreg::new(2),
+            offset: isa::Simm(0),
+        }.encode();
+        let mut machine = Machine::with_image(&store.to_le_bytes());
+        for (i, entry) in policy.entries[..policy.len].iter().enumerate() {
+            machine.cpu.csrs.write(isa::Csr::from_address(isa::pmp::ADDRESS_BASE + i as u32).unwrap(), entry.addr as u32);
+        }
+        let cfg = u32::from(policy.entries[0].cfg) | (u32::from(policy.entries[1].cfg) << 8);
+        machine.cpu.csrs.write(isa::Csr::from_address(isa::pmp::CONFIG_BASE).unwrap(), cfg);
+        machine.cpu.regs[1] = machine.windows.data.0;
+        machine.cpu.regs[2] = 0x1234_5678;
+        machine.step().unwrap();
+        assert_eq!(machine.peek(machine.windows.data.0), 0x1234_5678);
+        machine.cpu.pc = isa::Addr(0);
+        machine.cpu.regs[1] = machine.windows.ram.0;
+        assert_eq!(machine.step(), Err(Trap::StoreAccessFault(isa::Addr(u64::from(machine.windows.ram.0)))));
+        assert_eq!(machine.peek(machine.windows.ram.0), store);
+        machine.trap = None;
+        machine.cpu.pc = isa::Addr(u64::from(machine.windows.data.0));
+        assert_eq!(machine.step(), Err(Trap::InstructionAccessFault(isa::Addr(u64::from(machine.windows.data.0)))));
     }
 
     #[test]
