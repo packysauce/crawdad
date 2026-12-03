@@ -221,6 +221,8 @@ pub fn run(args: &[String], root: &Path) -> ExitCode {
             println!("  {:<14} {}", step.tag, step.name);
         }
         println!("\n  soc verify <tag>…   runs the steps whose tag or name matches");
+        println!("  --fail-fast        stop at the first failure instead of running the rest");
+        println!("  --benches          only the hardware benches");
         return ExitCode::SUCCESS;
     }
 
@@ -252,42 +254,60 @@ pub fn run(args: &[String], root: &Path) -> ExitCode {
 
     let total = chosen.len();
     let mut failed: Vec<(&Step, PathBuf)> = Vec::new();
+    let began = std::time::Instant::now();
 
+    // One line per step, as it finishes: the name on the left, the verdict on the right. The
+    // verdict is what a person is watching for, so it goes on the same line and it is flushed —
+    // a dump that only appears when the whole gate is done is not progress, it is a receipt.
     for (position, (index, step)) in chosen.iter().enumerate() {
         let log = logs.join(format!("{:02}-{}.log", index + 1, step.tag));
-        print!("[{:2}/{total}] {} ", position + 1, step.name);
+        print!("[{:2}/{total}] {:<58} ", position + 1, step.name);
         let _ = std::io::stdout().flush();
 
+        let started = std::time::Instant::now();
         match run_step(step, root, &log) {
-            Ok(()) => println!(),
+            Ok(()) => println!("PASS  {:>5.1}s", started.elapsed().as_secs_f64()),
             Err(said) => {
-                println!();
-                println!("        FAILED — {}", log.display());
+                println!("FAIL  {:>5.1}s", started.elapsed().as_secs_f64());
+                println!("           log: {}", log.display());
                 for line in said.lines().take(12) {
-                    println!("        {line}");
+                    println!("           {line}");
                 }
-                println!();
                 failed.push((step, log));
                 if fail_fast {
-                    println!("stopping at the first failure (--fail-fast)");
+                    println!("\nstopping at the first failure (--fail-fast)");
                     return ExitCode::FAILURE;
                 }
             }
         }
+        let _ = std::io::stdout().flush();
     }
 
+    let passed = total - failed.len();
+    let seconds = began.elapsed().as_secs_f64();
+    println!();
     if !failed.is_empty() {
-        println!("\n{} of {total} steps failed:", failed.len());
+        println!("{total} steps in {seconds:.0}s: {passed} passed, {} failed", failed.len());
         for (step, log) in &failed {
-            println!("  {:<14} {}  ->  {}", step.tag, step.name, log.display());
+            println!("  FAIL  {:<14} {}  ->  {}", step.tag, step.name, log.display());
         }
         return ExitCode::FAILURE;
     }
 
-    println!("\nall {total} steps passed; logs in {}", logs.display());
+    println!("{total} steps in {seconds:.0}s: all passed; logs in {}", logs.display());
     for line in passing_summary(&logs) {
         println!("{line}");
     }
+    // The progress report, live: what the machine executes out of what the specification
+    // defines. It costs a lookup, and it is the number the gate is slowly moving.
+    let assembled = isa::ASSEMBLABLE.len() as u32;
+    println!(
+        "\nisa: {} of {} instructions executed ({} mnemonics assemble, {} trap by name)",
+        isa::IMPLEMENTED,
+        isa::DEFINED,
+        assembled,
+        assembled.saturating_sub(isa::IMPLEMENTED)
+    );
     ExitCode::SUCCESS
 }
 

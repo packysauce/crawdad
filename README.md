@@ -257,6 +257,23 @@ test never looked at the whole picture.
 
 ## Verification
 
+`make verify` is a live pass/fail dump: one line per gate as it finishes, the verdict on the same
+line, and the instruction coverage at the end. Nothing waits for the run to be over.
+
+```
+[ 1/22] kernel — the image the bram is loaded with                 PASS    0.1s
+…
+[19/22] soc — the machine runs its first program                   PASS   27.7s
+[22/22] decode — the bus decode at every boundary                  PASS    0.5s
+
+22 steps in 51s: all passed; logs in riscv/build/verify
+
+isa: 197 of 1397 instructions executed (1321 mnemonics assemble, 1124 trap by name)
+```
+
+A failure keeps its line, prints the log path, and shows the last twelve lines there rather than
+the first twelve — the tail is where a bench says what it wanted.
+
 [docs/12-gates.html](https://packysauce.github.io/crawdad/12-gates.html) is the matrix: thirteen
 gates, what each proves, and what each is blind to. The shape of it:
 
