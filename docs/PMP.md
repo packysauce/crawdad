@@ -123,3 +123,17 @@ unsupported simulator privilege modes.
 The RTL fixture bench uses cases reducible to the core's 32-bit addresses, G=0, and at most 16
 entries; the standalone matcher also checks U/S fixture permissions. Rust continues to run the full
 parameterized reference fixture set, including 64 entries, wider address spans and nonzero grain.
+
+## HAL policy boundary
+
+[`hal::protection`](../os/hal/src/protection.rs) defines an allocator-free, target-neutral
+installation seam. Backends advertise representable rights per execution context, address width
+and byte granularity; callers receive requested and effective policy separately. Unsupported
+contexts, unrepresentable ranges or rights, no-ops, scope changes and widened rights are explicit
+errors.
+
+This contract does not install PMP. In M-mode, an unlocked PMP entry does not constrain the
+machine; a locked entry does enforce its R/W/X permissions there, but cannot be changed until
+reset. A future PMP backend must advertise M-mode only when it can meet that context's policy
+requirements. The test recorder is not a hardware backend, and host tests do not imply hosted OS
+support.

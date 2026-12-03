@@ -17,6 +17,8 @@
 
 use crate::{cap, device};
 
+pub use hal::protection::Rights;
+
 #[allow(non_upper_case_globals)]
 pub const KiB: u32 = 1024;
 #[allow(non_upper_case_globals)]
@@ -660,38 +662,6 @@ pub const fn irq(name: &'static str) -> Irq {
 pub enum Kind {
     Ram,
     Mmio,
-}
-
-/// Requested region rights. Every combination, including no rights, is meaningful;
-/// a protection backend must separately decide whether it can represent and enforce it.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Rights {
-    pub read: bool,
-    pub write: bool,
-    pub execute: bool,
-}
-
-impl Rights {
-    pub const fn new(read: bool, write: bool, execute: bool) -> Self {
-        Self {
-            read,
-            write,
-            execute,
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match (self.read, self.write, self.execute) {
-            (false, false, false) => "---",
-            (false, false, true) => "--x",
-            (false, true, false) => "-w-",
-            (false, true, true) => "-wx",
-            (true, false, false) => "r--",
-            (true, false, true) => "r-x",
-            (true, true, false) => "rw-",
-            (true, true, true) => "rwx",
-        }
-    }
 }
 
 impl Kind {
