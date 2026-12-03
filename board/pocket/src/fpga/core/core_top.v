@@ -350,9 +350,10 @@ always @(*) begin
         bridge_rd_data <= 0;
     end
     32'h10xxxxxx: begin
-        // example
-        // bridge_rd_data <= example_device_data;
-        bridge_rd_data <= 0;
+        // The core, for the host to read: `spade_core` is the Spade entity `core`, unpacked in
+        // `machine.vh`. Bit 0 is the trap flag; the rest is the RVFI reply, which is what keeps
+        // the logic alive long enough for the fitter to say what it costs.
+        bridge_rd_data <= spade_core[31:0];
     end
     32'hF8xxxxxx: begin
         bridge_rd_data <= cmd_bridge_rd_data;
@@ -550,23 +551,12 @@ assign video_vs = vidout_vs;
 assign video_hs = vidout_hs;
 
     // ---------------------------------------------------------------------
-    // video generator: Spade-generated Verilog
-    //   source: ../../spade/src/main.spade   (build: `swim build`)
-    //   packed as { r[7:0], g[7:0], b[7:0], de, vs, hs }
+    // the Spade half: the video generator and the machine.
+    //   source: `riscv/src`, built by `swim build`, widened and wired by
+    //   `board/pocket/src/fpga/core/machine.vh` — a generated file, so the
+    //   port widths come from the table instead of from this comment.
     // ---------------------------------------------------------------------
-    wire [26:0] spade_video;
-
-    video spade_video_inst (
-        .clk_i     ( clk_core_12288 ),
-        .rst_i     ( ~reset_n ),          // Spade uses a synchronous active-high reset
-        .output__  ( spade_video )
-    );
-
-    wire [23:0] vidout_rgb  = { spade_video[26:19], spade_video[18:11], spade_video[10:3] };
-    wire        vidout_de   = spade_video[2];
-    wire        vidout_vs   = spade_video[1];
-    wire        vidout_hs   = spade_video[0];
-    wire        vidout_skip = 1'b0;
+`include "machine.vh"
 
 //
 // audio i2s silence generator

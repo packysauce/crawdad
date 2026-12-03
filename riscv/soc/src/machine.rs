@@ -917,6 +917,8 @@ pub struct Field {
 pub enum Repr {
     Bool,
     Word,
+    /// Eight data bits and no tag: a computed value, not an `Option`.
+    Octet,
     Byte,
 }
 
@@ -927,6 +929,7 @@ impl Repr {
         match self {
             Repr::Bool => 1,
             Repr::Word => bus,
+            Repr::Octet => 8,
             Repr::Byte => 9,
         }
     }
@@ -937,6 +940,7 @@ impl Repr {
         match self {
             Repr::Bool => "bool",
             Repr::Word => word,
+            Repr::Octet => "uint<8>",
             Repr::Byte => "Option<uint<8>>",
         }
     }
@@ -945,6 +949,7 @@ impl Repr {
         match self {
             Repr::Bool => "a single wire",
             Repr::Word => "whatever you asked for",
+            Repr::Octet => "eight data bits",
             Repr::Byte => "a flag bit and 8 data bits",
         }
     }
@@ -955,6 +960,28 @@ pub const fn field(name: &'static str, repr: Repr) -> Field {
 }
 
 /// What every device returns to the bus. Order is the packing order, most significant first.
+/// The machine's own top-level entity, as the hardware sees it: what `cpu.spade`'s `SocOut`
+/// packs, first field most significant.
+///
+/// This is the one place the carrier's Verilog meets the Spade, so it is data rather than a
+/// comment: `views/core_top.rs` writes the instance from it, and the width it sums is checked
+/// against the compiled module when the Verilog is there.
+pub const MACHINE_OUT: &[Field] = &[
+    field("tx", Repr::Byte),
+    field("halt", Repr::Byte),
+    field("trap", Repr::Bool),
+];
+
+/// The video entity's output, in the order `main.spade`'s `VideoOut` declares its fields.
+pub const VIDEO_OUT: &[Field] = &[
+    field("r", Repr::Octet),
+    field("g", Repr::Octet),
+    field("b", Repr::Octet),
+    field("de", Repr::Bool),
+    field("vs", Repr::Bool),
+    field("hs", Repr::Bool),
+];
+
 pub const DEVICE_OUT: &[Field] = &[
     field("ready", Repr::Bool),
     field("rdata", Repr::Word),
@@ -965,10 +992,15 @@ pub const DEVICE_OUT: &[Field] = &[
 
 /// Total width of the packed `DeviceOut`.
 pub const fn bus_bits(bus: u32) -> u32 {
+    packed_bits(DEVICE_OUT, bus)
+}
+
+/// The width of a packed struct: the sum of its fields, which is what a port declaration needs.
+pub const fn packed_bits(fields: &[Field], bus: u32) -> u32 {
     let mut i = 0;
     let mut sum = 0;
-    while i < DEVICE_OUT.len() {
-        sum += DEVICE_OUT[i].repr.bits(bus);
+    while i < fields.len() {
+        sum += fields[i].repr.bits(bus);
         i += 1;
     }
     sum

@@ -220,6 +220,7 @@ fn fmt_specs() -> String {
         parts.push(match f.repr {
             soc::Repr::Bool => format!("{} %0d", f.name),
             soc::Repr::Word => format!("{} %08x", f.name),
+            soc::Repr::Octet => format!("{} %02x", f.name),
             soc::Repr::Byte => format!("{} %s", f.name),
         });
     }
@@ -230,7 +231,9 @@ fn fmt_specs() -> String {
 fn label(f: &Field) -> String {
     let up = upper(f.name);
     match f.repr {
-        soc::Repr::Bool | soc::Repr::Word => format!("v[DEVOUT_{up}_MSB:DEVOUT_{up}_LSB]"),
+        soc::Repr::Bool | soc::Repr::Word | soc::Repr::Octet => {
+            format!("v[DEVOUT_{up}_MSB:DEVOUT_{up}_LSB]")
+        }
         soc::Repr::Byte => format!(
             "v[DEVOUT_{up}_MSB] ? $sformatf(\"%02x\", v[DEVOUT_{up}_LSB+7:DEVOUT_{up}_LSB]) : \"none\""
         ),

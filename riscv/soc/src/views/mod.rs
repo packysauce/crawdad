@@ -13,6 +13,7 @@ use soc::page;
 pub mod alu;
 pub mod bench;
 pub mod core;
+pub mod core_top;
 pub mod docs;
 pub mod exec;
 pub mod isa;
@@ -53,8 +54,16 @@ pub struct View {
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
 pub const PROGRESS: &str = "docs/11-progress.html";
 
-pub fn all<M: Board>() -> [View; 24] {
+pub fn all<M: Board>() -> [View; 25] {
     [
+        // The carrier's Verilog half: what `core_top.v` includes. A build input to Quartus, not
+        // a committed file — it is generated from the table like the Spade it instantiates.
+        View {
+            path: "board/pocket/src/fpga/core/machine.vh",
+            committed: false,
+            render: |_| core_top::render::<M>(),
+            stable: true,
+        },
         View {
             path: "riscv/src/soc/main.spade",
             committed: true,

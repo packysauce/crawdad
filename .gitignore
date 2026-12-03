@@ -52,3 +52,10 @@ riscv/isa/spec/udb/
 
 # macOS
 .DS_Store
+
+# The carrier's Spade half, generated from the machine table by `soc machine`.
+board/pocket/src/fpga/core/machine.vh
+
+# The bitstream is what `make bitstream` produces, and a stale one beside the design is a lie:
+# rebuild it rather than reading a copy from git.
+board/pocket/output/bitstream.rbf_r

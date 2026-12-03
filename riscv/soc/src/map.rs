@@ -128,6 +128,99 @@ pub fn isa_coverage() -> String {
     out
 }
 
+/// What a top costs in cells, from yosys: registers, memory and the logic between them.
+///
+/// Quartus answers in ALMs and needs a fit; yosys answers in cells and needs four seconds, which
+/// is the difference between a number you check while thinking and a number you go and get. It is
+/// the same synthesis the lint gate runs, so the tool is already a dependency.
+pub fn area(verilog: &std::path::Path, top: &str) -> Result<String, String> {
+    let script = format!(
+        "read_verilog -sv {}; synth -top {top}; stat",
+        verilog.display()
+    );
+    let output = yosys(&script)?;
+    let counts = cells(&output, top);
+    if counts.is_empty() {
+        return Err(format!("{top}: yosys found no cells (is it a module?)"));
+    }
+
+    let mut out = String::new();
+    let _ = writeln!(out, "{top}, synthesised by yosys\n");
+    let _ = writeln!(out, "  {:<12} {:>8}", "cell", "count");
+    for (group, count) in &counts {
+        let _ = writeln!(out, "  {group:<12} {count:>8}");
+    }
+    let registers: u64 = counts
+        .iter()
+        .filter(|(group, _)| group == "flip-flops")
+        .map(|(_, count)| *count)
+        .sum();
+    let _ = writeln!(out, "\n  {registers} flip-flops, {} cell kinds", counts.len());
+    Ok(out)
+}
+
+/// The `stat` block as `(kind, count)`, grouped: every `$_DFF*` is a register however it is
+/// clock-enabled, and the rest are named as yosys names them.
+fn cells(output: &str, top: &str) -> Vec<(String, u64)> {
+    let mut groups: std::collections::BTreeMap<String, u64> = Default::default();
+    let mut inside = false;
+    for line in output.lines() {
+        let heading = format!("=== {top} ===");
+        if line.starts_with(&heading) {
+            // The block appears twice: local counts, then the hierarchy. The first is the one.
+            if inside {
+                break;
+            }
+            inside = true;
+            continue;
+        }
+        if !inside || line.starts_with("===") {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        let (Some(count), Some(name)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(count) = count.parse::<u64>() else {
+            continue;
+        };
+        let group = if name.starts_with("$_DFF") || name.starts_with("$_SDFF") {
+            "flip-flops".to_string()
+        } else if name.starts_with("$_MUX") {
+            "muxes".to_string()
+        } else if name.starts_with("$_") {
+            "logic cells".to_string()
+        } else if name.contains("mem") {
+            "memory cells".to_string()
+        } else {
+            continue;
+        };
+        *groups.entry(group).or_insert(0) += count;
+    }
+    groups.into_iter().collect()
+}
+
+/// `yosys`, from PATH or from the oss-cad-suite that `swim install-tools` writes.
+fn yosys(script: &str) -> Result<String, String> {
+    let bundled = std::env::var("HOME")
+        .map(|home| format!("{home}/.local/share/swim/bin/oss-cad-suite/bin"));
+    let mut candidates: Vec<std::path::PathBuf> = vec!["yosys".into()];
+    if let Ok(dir) = bundled {
+        candidates.push(std::path::Path::new(&dir).join("yosys"));
+    }
+    let mut last = String::new();
+    for candidate in candidates {
+        match std::process::Command::new(&candidate).arg("-p").arg(script).output() {
+            Ok(output) if output.status.success() => {
+                return Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+            }
+            Ok(output) => last = String::from_utf8_lossy(&output.stderr).into_owned(),
+            Err(e) => last = format!("{}: {e}", candidate.display()),
+        }
+    }
+    Err(format!("yosys: {last}\n       `make tools` says what this box is missing"))
+}
+
 /// A count of bytes, in the unit a person reads it in.
 ///
 /// Rounded, not exact: the gaps in an address space are rarely round numbers — the 2 GiB between

@@ -28,7 +28,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("tools", "what this box can build, and with which tool"),
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("roadmap", "what the instruction database defines and this machine does not"),
-    ("map", "text maps: address space, opcode space, instruction coverage"),
+    ("map", "text maps: address space, opcode space, instruction coverage, cell area"),
     ("spans", "run the scheduler on the host, traced; draw it (--ui renders in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("schematic", "the core as a block schematic, read out of core.spade"),
@@ -111,6 +111,23 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
         "address" => print!("{}", soc::map::address::<soc::Built>()),
         "opcodes" => print!("{}", soc::map::opcodes()),
         "isa" => print!("{}", soc::map::isa_coverage()),
+        "area" => {
+            // The generated Verilog, and the top whose cost you want. Defaults to the machine.
+            let top = args
+                .iter()
+                .skip_while(|arg| *arg != "area")
+                .nth(1)
+                .map(String::as_str)
+                .unwrap_or("pocket");
+            let verilog = root.join("riscv/build/spade.sv");
+            match soc::map::area(&verilog, top) {
+                Ok(text) => print!("{text}"),
+                Err(e) => {
+                    eprintln!("map area: {e}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         "fit" => {
             let directory = args
                 .iter()

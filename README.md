@@ -114,6 +114,14 @@ pocket address space
 
 $ cargo soc map opcodes         # what the decoder has to tell apart, and what is free
 $ cargo soc map isa             # a bar per extension: defined, executed
+$ cargo soc map area core         # what a top costs in cells, from yosys (four seconds)
+core, synthesised by yosys
+
+  cell            count
+  flip-flops       4042
+  logic cells     85373
+  muxes            9636
+
 $ cargo soc map fit --fit board/pocket/src/fpga/output_files
 fit — apf_top on 5CEBA4F23C8
 
