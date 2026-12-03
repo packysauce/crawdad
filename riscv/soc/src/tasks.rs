@@ -203,6 +203,31 @@ pub fn kernel_target(root: &Path) -> Result<String> {
     Ok(format!("soc builds for {target} with std off\n"))
 }
 
+/// Link the opt-in installer without an allocator; the harness never installs a policy.
+pub fn pmp_target(root: &Path) -> Result<String> {
+    let target = kernel_target_of_the_machine();
+    let built = Command::new("cargo")
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", root.join("os/target"))
+        .args([
+            "build",
+            "--quiet",
+            "--release",
+            "--target",
+            target,
+            "--manifest-path",
+            "os/hal/tests/pmp-link/Cargo.toml",
+        ])
+        .output()?;
+    if !built.status.success() {
+        return Err(Error::new(
+            ErrorKind::Other,
+            String::from_utf8_lossy(&built.stderr).into_owned(),
+        ));
+    }
+    Ok(format!("PMP installer links for {target} without an allocator\n"))
+}
+
 /// The toolchain's `llvm-objcopy`, which is the one that matches the linker that produced the ELF.
 /// Discovered rather than assumed: `llvm-objcopy` on `PATH` may be a different version.
 fn llvm_objcopy() -> Option<PathBuf> {
