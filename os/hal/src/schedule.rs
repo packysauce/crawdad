@@ -426,6 +426,21 @@ impl<'a, C: ClockDomain> Scheduler<'a, C> {
         }
     }
 
+    /// Run with a foreground callback between queue passes, outside every task poll.
+    ///
+    /// A callback sharing a stream with tasks must arrange for each task to yield only at a safe
+    /// boundary. A task that never yields cannot reach the callback.
+    pub fn run_with<const CAP: usize>(
+        &self,
+        tasks: &[&'static Task<CAP>],
+        on_pass: impl FnMut(),
+    ) -> Run {
+        match self.run_within_hook(tasks, u64::MAX, on_pass) {
+            Ok(run) => run,
+            Err(over) => unreachable!("u64::MAX edges: {over:?}"),
+        }
+    }
+
     /// The same, with a watchdog: a queue that has not finished inside `edges` edges is a failure
     /// rather than a hang.
     ///
@@ -437,6 +452,15 @@ impl<'a, C: ClockDomain> Scheduler<'a, C> {
         &self,
         tasks: &[&'static Task<CAP>],
         edges: u64,
+    ) -> Result<Run, Overrun> {
+        self.run_within_hook(tasks, edges, || {})
+    }
+
+    fn run_within_hook<const CAP: usize>(
+        &self,
+        tasks: &[&'static Task<CAP>],
+        edges: u64,
+        mut on_pass: impl FnMut(),
     ) -> Result<Run, Overrun> {
         let start = self.now();
         let mut polls = 0u64;
@@ -479,6 +503,7 @@ impl<'a, C: ClockDomain> Scheduler<'a, C> {
                     }
                 }
             }
+            on_pass();
             cursor = (cursor + 1) % tasks.len();
             self.ticker.tick(self.gap(tasks));
         }
@@ -549,6 +574,27 @@ mod tests {
                 Poll::Ready(())
             }
         }
+    }
+
+    #[test]
+    fn callback_runs_while_a_task_is_still_live() {
+        let task = slot();
+        let completed = counter();
+        task.spawn(async move {
+            while completed.get() == 0 {
+                yield_now().await;
+            }
+        })
+        .expect("a fresh slot");
+        let mut live_passes = 0;
+        scheduler(ticker()).run_with(&[task], || {
+            if task.is_live() {
+                live_passes += 1;
+                completed.set(1);
+            }
+        });
+        assert!(live_passes > 0);
+        assert_eq!(task.state(), State::Done);
     }
 
     /// The claim the whole module exists for: two tasks on one clock interleave, and the edges they

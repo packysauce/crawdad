@@ -189,9 +189,10 @@ fn bus<M: Board>(out: &mut String) {
     };
     let _ = writeln!(out, "    let ready: bool = {ready};");
 
+    // Interrupts are device levels, not responses to the current address on the bus.
     let irqs: Vec<String> = live
         .iter()
-        .map(|r| format!("(d.{} && {}_out.irq)", r.name(), r.name()))
+        .map(|r| format!("{}_out.irq", r.name()))
         .collect();
     let irq = if irqs.is_empty() {
         "false".to_string()

@@ -4325,9 +4325,16 @@ mod system {
     #[test]
     fn a_second_interrupt_behaves_like_the_first() {
         let (mut cpu, mut ram) = interruptible();
+        for (index, register) in cpu.regs.iter_mut().enumerate().skip(1) {
+            *register = 0x1000_0000 | index as Word;
+        }
+        let saved = cpu.regs;
+
         cpu.raise(Interrupt::MachineTimer);
         cpu.step(&mut ram).expect("handled");
+        assert_eq!(cpu.regs, saved, "trap entry leaves integer registers intact");
         cpu.step(&mut ram).expect("mret");
+        assert_eq!(cpu.pc.word(), 0, "mret resumes the interrupted instruction");
 
         assert!(
             cpu.csrs.mstatus.interrupts_enabled(),
@@ -4339,6 +4346,13 @@ mod system {
         cpu.raise(Interrupt::MachineTimer);
         cpu.step(&mut ram).expect("handled");
         assert_eq!(cpu.pc.word(), 0x40, "the second interrupt is taken too");
+        assert_eq!(cpu.regs, saved, "the second trap preserves integer registers too");
+        cpu.step(&mut ram).expect("second mret");
+        assert_eq!(cpu.pc.word(), 0, "the second return resumes the same instruction");
+        assert!(
+            cpu.csrs.mstatus.interrupts_enabled(),
+            "the second mret restores the global enable"
+        );
     }
 
     /// Pending is not enough: the enable and the global enable are both gates.
