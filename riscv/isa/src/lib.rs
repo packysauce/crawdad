@@ -497,6 +497,8 @@ pub enum Csr {
     Mcause,
     Mtval,
     Mip,
+    Pmpcfg(pmp::CsrIndex<{ pmp::CONFIG_CSRS }>),
+    Pmpaddr(pmp::CsrIndex<{ pmp::ENTRIES }>),
 }
 
 impl Csr {
@@ -510,6 +512,8 @@ impl Csr {
             Csr::Mcause => 0x342,
             Csr::Mtval => 0x343,
             Csr::Mip => 0x344,
+            Csr::Pmpcfg(i) => pmp::CONFIG_BASE + i.get() as Word,
+            Csr::Pmpaddr(i) => pmp::ADDRESS_BASE + i.get() as Word,
         }
     }
 
@@ -523,6 +527,18 @@ impl Csr {
             0x342 => Some(Csr::Mcause),
             0x343 => Some(Csr::Mtval),
             0x344 => Some(Csr::Mip),
+            x if x >= pmp::CONFIG_BASE && x < pmp::CONFIG_BASE + pmp::CONFIG_CSRS as Word => {
+                match pmp::CsrIndex::new((address - pmp::CONFIG_BASE) as u8) {
+                    Some(i) => Some(Csr::Pmpcfg(i)),
+                    None => None,
+                }
+            }
+            x if x >= pmp::ADDRESS_BASE && x < pmp::ADDRESS_BASE + pmp::ENTRIES as Word => {
+                match pmp::CsrIndex::new((address - pmp::ADDRESS_BASE) as u8) {
+                    Some(i) => Some(Csr::Pmpaddr(i)),
+                    None => None,
+                }
+            }
             _ => None,
         }
     }
@@ -537,6 +553,12 @@ impl Csr {
             Csr::Mcause => "mcause",
             Csr::Mtval => "mtval",
             Csr::Mip => "mip",
+            Csr::Pmpcfg(i) => ["pmpcfg0", "pmpcfg1", "pmpcfg2", "pmpcfg3"][i.get()],
+            Csr::Pmpaddr(i) => [
+                "pmpaddr0", "pmpaddr1", "pmpaddr2", "pmpaddr3", "pmpaddr4", "pmpaddr5",
+                "pmpaddr6", "pmpaddr7", "pmpaddr8", "pmpaddr9", "pmpaddr10", "pmpaddr11",
+                "pmpaddr12", "pmpaddr13", "pmpaddr14", "pmpaddr15",
+            ][i.get()],
         }
     }
 }
@@ -644,6 +666,7 @@ pub struct Csrs {
     pub mcause: Word,
     pub mtval: Word,
     pub mip: Word,
+    pub pmp: pmp::CsrState,
 }
 
 impl Csrs {
@@ -657,6 +680,8 @@ impl Csrs {
             Csr::Mcause => self.mcause,
             Csr::Mtval => self.mtval,
             Csr::Mip => self.mip,
+            Csr::Pmpcfg(i) => self.pmp.config(i),
+            Csr::Pmpaddr(i) => self.pmp.address(i),
         }
     }
 
@@ -673,6 +698,8 @@ impl Csrs {
             Csr::Mcause => self.mcause = value,
             Csr::Mtval => self.mtval = value,
             Csr::Mip => self.mip = value,
+            Csr::Pmpcfg(i) => self.pmp.write_config(i, value),
+            Csr::Pmpaddr(i) => self.pmp.write_address(i, value),
         }
     }
 
@@ -2692,6 +2719,7 @@ impl Cpu {
                 mcause: 0,
                 mtval: 0,
                 mip: 0,
+                pmp: pmp::CsrState::new(),
             },
             retired: 0,
         }

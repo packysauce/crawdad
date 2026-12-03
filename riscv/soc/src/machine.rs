@@ -852,13 +852,13 @@ impl Pocket {
         // TODO(#38): the video entity reads this window instead of drawing its gradient. It scans
         // in the pixel clock domain while the CPU writes in the core domain, and
         // `riscv/verify/run.sh` asserts the pattern cycle for cycle, so it is its own slice.
-        Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t, Rights::new(true, true, false))
+        Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t, Rights::new(false, true, false))
             .ports = BUS_PORTS;
         Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t, Rights::new(false, true, false));
         Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
         Exit::init::<cap::At<0x8000_1000, { 4 * KiB }>>(t, Rights::new(false, true, false));
         Mailbox::init::<cap::At<0x8008_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
-        Memory::init::<cap::At<0x9000_0000, { 64 * MiB }>>(t, Rights::new(true, true, true));
+        Memory::init::<cap::At<0x9000_0000, { 64 * MiB }>>(t, Rights::new(true, true, false));
     }
 }
 

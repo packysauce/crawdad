@@ -1,0 +1,16 @@
+// One PMP entry. The bank wires the shared CSR numbers and neighbouring locks.
+pub entity entry(
+    clk: clock, rst: bool, cfg_write: bool, addr_write: bool,
+    cfg_value: uint<8>, addr_value: uint<32>, addr_mask: uint<32>, next_cfg: uint<8>,
+) -> (uint<8>, uint<32>) {
+    let cfg_masked: uint<8> = cfg_value & 0x9f;
+    let legal_cfg: uint<8> = if (cfg_masked & 3) == 2 { cfg_masked & 0xfd } else { cfg_masked };
+    reg(clk) cfg: uint<8> reset(rst: 0) =
+        if cfg_write && (cfg & 0x80) == 0 { legal_cfg } else { cfg };
+    let predecessor_locked: bool = (next_cfg & 0x98) == 0x88;
+    reg(clk) addr: uint<32> reset(rst: 0) =
+        if addr_write && (cfg & 0x80) == 0 && !predecessor_locked {
+            addr_value & addr_mask
+        } else { addr };
+    (cfg, addr)
+}

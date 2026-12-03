@@ -161,7 +161,10 @@ pub const fn check_parts(
             Some(rights) => rights,
             None => return Err(Invalid::at_region("region has no requested rights", i)),
         };
-        if rights.execute && !r.base.get().is_multiple_of(space.fetch as u64) {
+        // Policy is not enforcement: a RAM remains fetchable even without requested execute.
+        if (matches!(r.kind, Kind::Ram) || rights.execute)
+            && !r.base.get().is_multiple_of(space.fetch as u64)
+        {
             return Err(Invalid::unaligned(
                 Align::Fetch,
                 "base is not aligned to the instruction width: code cannot be fetched from here",
@@ -596,10 +599,15 @@ mod tests {
     }
 
     #[test]
-    fn fetch_alignment_follows_policy_not_region_kind() {
+    fn fetch_alignment_covers_ram_and_executable_requests() {
         let base = region("a").at(2).size(2);
         let data = [base.kind(Kind::Ram).rights(Rights::new(true, true, false))];
-        assert!(check_parts(&data, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
+        assert_eq!(
+            check_parts(&data, &[], CLOCKS, Space::of::<Pocket>(), false)
+                .unwrap_err()
+                .align,
+            Some(Align::Fetch)
+        );
         let code = [base.kind(Kind::Mmio).rights(Rights::new(false, false, true))];
         assert_eq!(
             check_parts(&code, &[], CLOCKS, Space::of::<Pocket>(), false)
@@ -607,6 +615,8 @@ mod tests {
                 .align,
             Some(Align::Fetch)
         );
+        let device = [base.kind(Kind::Mmio).rights(Rights::new(false, true, false))];
+        assert!(check_parts(&device, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
     }
 
     #[test]
@@ -631,7 +641,7 @@ mod tests {
             .iter()
             .map(|r| r.rights.unwrap().as_str())
             .collect();
-        assert_eq!(rights, ["rwx", "rw-", "-w-", "rw-", "-w-", "rw-", "rwx"]);
+        assert_eq!(rights, ["rwx", "-w-", "-w-", "rw-", "-w-", "rw-", "rw-"]);
         for region in &Pocket::REGIONS[..2] {
             assert_eq!(region.ports, &[crate::machine::port("cpu")]);
         }

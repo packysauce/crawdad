@@ -8,3 +8,5 @@ swim build
 cd verify
 iverilog -g2012 -I ../hdl -o sim_core tb_core.v ../build/spade.sv
 vvp sim_core "$@"
+iverilog -g2012 -s tb_pmp -I ../hdl -o sim_pmp tb_pmp.v ../build/spade.sv
+vvp sim_pmp "$@"

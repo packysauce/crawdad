@@ -75,5 +75,11 @@ mod tests {
             )));
         }
         assert!(output.contains("Requested policy; not evidence of hardware enforcement."));
+        assert!(output.contains(
+            "FRAMEBUFFER0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(false, true, false)"
+        ));
+        assert!(output.contains(
+            "MEMORY1_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, true, false)"
+        ));
     }
 }

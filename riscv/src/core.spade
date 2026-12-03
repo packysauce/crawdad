@@ -20,6 +20,7 @@ use super::soc::decode::decode;
 use super::soc::decode::immediate;
 use super::soc::decode::Op;
 use super::soc::exec::exec;
+use super::pmp_bank::bank;
 
 /// Sign-extend the low bits of a value from the bit named by `sign`.
 ///
@@ -210,6 +211,9 @@ pub entity core(
     let mip: uint<32> = if irq { 0x80 } else { 0 };
 
     let csr_addr: uint<12> = trunc(instr >> 20);
+    let pmp_write = port();
+    let pmp_value = port();
+    let pmp = inst bank(clk, rst, csr_addr, pmp_write.0, pmp_value.0);
     let is_csr: bool = match op {
         Op::Csrrw => true,
         Op::Csrrs => true,
@@ -243,6 +247,8 @@ pub entity core(
         mtval
     } else if csr_addr == 0x344 {
         mip
+    } else if pmp.known {
+        pmp.value
     } else {
         0
     };
@@ -255,6 +261,7 @@ pub entity core(
         Op::Csrrci => csr_old & (csr_src ^ 0xFFFF_FFFF),
         _ => csr_old,
     };
+    set pmp_value.1 = csr_new;
     // Two rules, not one. The set/clear forms *read* `rd` whether or not the source is zero; what
     // a zero source changes is the CSR, and writing back `old` is the no-op that says so. Only
     // `csrrw`/`csrrwi` into `x0` skip the register write.
@@ -270,7 +277,8 @@ pub entity core(
         || csr_addr == CSR_MEPC
         || csr_addr == CSR_MCAUSE
         || csr_addr == CSR_MTVAL
-        || csr_addr == 0x344;
+        || csr_addr == 0x344
+        || pmp.known;
 
     // --- memory --------------------------------------------------------------------------
     let is_load: bool = match op {
@@ -464,6 +472,7 @@ pub entity core(
     // The CSRs, one next-value each: a trap writes three of them, a `csrrw` writes one, and
     // both can happen in the same cycle only for different registers.
     let csr_writing: bool = state.0 == act && is_csr && !faulting;
+    set pmp_write.1 = csr_writing;
     let set_csr: bool = csr_writing;
     let mstatus_next: uint<32> = if trapping || returning {
         mstatus_across_trap(mstatus, !returning)

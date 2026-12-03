@@ -13,7 +13,7 @@ pub const MEMORY0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(t
 pub const FRAMEBUFFER0_BASE: u32 = 0x0000_2000;
 pub const FRAMEBUFFER0_SIZE: u32 = 0x0000_2000;
 /// Requested policy; not evidence of hardware enforcement.
-pub const FRAMEBUFFER0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, true, false);
+pub const FRAMEBUFFER0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(false, true, false);
 
 /// Console.
 pub const CONSOLE0_BASE: u32 = 0x8000_0000;
@@ -49,7 +49,7 @@ pub const MAILBOX0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(
 pub const MEMORY1_BASE: u32 = 0x9000_0000;
 pub const MEMORY1_SIZE: u32 = 0x0400_0000;
 /// Requested policy; not evidence of hardware enforcement.
-pub const MEMORY1_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, true, true);
+pub const MEMORY1_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, true, false);
 
 /// The CPU, the bus and every device on it run here.
 pub const CLK_CORE_HZ: u32 = 74250000;
