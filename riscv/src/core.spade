@@ -107,6 +107,19 @@ pub struct CoreOut {
     rvfi: Rvfi,
 }
 
+/// A phase of the machine. The variant *is* the state encoding now: `uint<3>` was a number whose
+/// ordering meant nothing to the compiler, and a `next_state` written as an if-chain could reach
+/// any state from any other without a word. A `match` over this has to name every transition.
+enum Phase {
+    Fetch,
+    Fetched,
+    Act,
+    Check,
+    Issue,
+    Waited,
+    Drain,
+}
+
 #[no_mangle]
 pub entity core(
     clk: clock,
@@ -131,14 +144,6 @@ pub entity core(
     // overlap comparators -> the data RAM's write port, all in one cycle: 27.4 ns against a
     // 13.5 ns budget, 56% of it routing. Splitting it costs two cycles per load or store and
     // changes what the fitter has to place into one cone per cycle.
-    let fetch: uint<3> = 0;
-    let fetched: uint<3> = 1;
-    let act: uint<3> = 2;
-    let check: uint<3> = 3;
-    let issue: uint<3> = 4;
-    let waited: uint<3> = 5;
-    let drain: uint<3> = 6;
-
     // The three `mstatus` bits this machine implements. `mstatus_across_trap` owns them; this
     // is the mask a `csrrw` is held to.
     let IMPLEMENTED: uint<32> = 0x1888;
@@ -167,7 +172,32 @@ pub entity core(
 
 
     let state = port();
-    let asking: bool = state.0 == fetch || state.0 == fetched;
+    let at_fetch: bool = match state.0 {
+        Phase::Fetch => true,
+        _ => false,
+    };
+    let at_fetched: bool = match state.0 {
+        Phase::Fetched => true,
+        _ => false,
+    };
+    let at_act: bool = match state.0 {
+        Phase::Act => true,
+        _ => false,
+    };
+    let at_check: bool = match state.0 {
+        Phase::Check => true,
+        _ => false,
+    };
+    let at_issue: bool = match state.0 {
+        Phase::Issue => true,
+        _ => false,
+    };
+    let at_waited: bool = match state.0 {
+        Phase::Waited => true,
+        _ => false,
+    };
+
+    let asking: bool = at_fetch || at_fetched;
 
     reg(clk) instr: uint<32> reset(rst: 0) = if ready && asking { rdata } else { instr };
 
@@ -330,13 +360,13 @@ pub entity core(
     // The pipeline register: everything the bus needs, captured at the end of `act`. The address
     // is the long one — it is what the PMP check and the bus both want, and it used to be
     // recomputed from the instruction in the same cycle as both.
-    reg(clk) request_addr: uint<32> reset(rst: 0) = if state.0 == act { target } else {
+    reg(clk) request_addr: uint<32> reset(rst: 0) = if at_act { target } else {
         request_addr
     };
-    reg(clk) request_data: uint<32> reset(rst: 0) = if state.0 == act { store_data } else {
+    reg(clk) request_data: uint<32> reset(rst: 0) = if at_act { store_data } else {
         request_data
     };
-    reg(clk) request_strb: uint<4> reset(rst: 0) = if state.0 == act { store_strb } else {
+    reg(clk) request_strb: uint<4> reset(rst: 0) = if at_act { store_strb } else {
         request_strb
     };
 
@@ -360,8 +390,8 @@ pub entity core(
     };
     let access_size: uint<3> = if width == 1 { 1 } else if width == 3 { 2 } else { 4 };
     let access_kind: uint<2> = if is_load { 0 } else { 1 };
-    let checking_fetch: bool = state.0 == fetch;
-    let checking_data: bool = state.0 == check;
+    let checking_fetch: bool = at_fetch;
+    let checking_data: bool = at_check;
     let pmp_address: uint<32> = if checking_fetch { pc.0 } else { request_addr };
     let pmp_size: uint<3> = if checking_fetch { 4 } else { access_size };
     let pmp_access: uint<2> = if checking_fetch { 2 } else { access_kind };
@@ -412,7 +442,7 @@ pub entity core(
     };
     let linking: bool = jump && (rd != 0);
     let returning: bool = match op {
-        Op::Mret => state.0 == act,
+        Op::Mret => at_act,
         _ => false,
     };
 
@@ -498,35 +528,47 @@ pub entity core(
     // Instruction faults are decided in `act`; fetch faults are decided before the request.
     // Either path traps before its instruction or memory side effects.
     let trapping: bool = fetch_fault
-        || (state.0 == act && faulting)
+        || (at_act && faulting)
         || (checking_data && access_denied);
     let interrupted: bool = trapping && pending;
 
-    let reading: bool = state.0 == waited && is_load && ready;
+    let reading: bool = at_waited && is_load && ready;
     // Exactly one cycle of `write`, the `issue` cycle: a device that acts on a write (the console,
     // the exit port) would take a second one if this stayed high while the bus answered.
-    let writing: bool = state.0 == issue && is_store;
-    let answering: bool = state.0 == issue || state.0 == waited;
+    let writing: bool = at_issue && is_store;
+    let answering: bool = at_issue || at_waited;
 
-    let next_state: uint<3> = if state.0 == fetch && fetch_fault {
-        fetch
-    } else if asking {
-        if ready { act } else { fetched }
-    } else if state.0 == act {
-        if faulting { fetch } else if memory { check } else { fetch }
-    } else if state.0 == check {
-        if access_denied { fetch } else { issue }
-    } else if state.0 == issue {
-        waited
-    } else if state.0 == waited {
-        if ready { drain } else { waited }
-    } else {
-        fetch
+    // Every phase, every successor. No `_` arm: a phase added above is a build error here until
+    // it says where it goes, which is the check a `uint<3>` could never give.
+    let next_state: Phase = match state.0 {
+        Phase::Fetch => if fetch_fault {
+            Phase::Fetch
+        } else if ready {
+            Phase::Act
+        } else {
+            Phase::Fetched
+        },
+        Phase::Fetched => if ready { Phase::Act } else { Phase::Fetched },
+        Phase::Act => if faulting {
+            Phase::Fetch
+        } else if memory {
+            Phase::Check
+        } else {
+            Phase::Fetch
+        },
+        Phase::Check => if access_denied {
+            Phase::Fetch
+        } else {
+            Phase::Issue
+        },
+        Phase::Issue => Phase::Waited,
+        Phase::Waited => if ready { Phase::Drain } else { Phase::Waited },
+        Phase::Drain => Phase::Fetch,
     };
 
     // What a register write is worth this cycle: the datapath's answer, a load's answer, or a
     // CSR read. Nothing writes when a trap is being taken.
-    let write_rd: bool = if state.0 == act {
+    let write_rd: bool = if at_act {
         !faulting && ((e.write && (e.rd != 0)) || linking || (is_csr && csr_rd_gets))
     } else {
         reading && (rd != 0)
@@ -534,12 +576,12 @@ pub entity core(
     let rd_value: uint<32> = if is_csr { csr_old } else if jump { pc.0 +. 4 } else { e.value };
     let rd_index: uint<5> = if is_csr || jump { rd } else { e.rd };
     set w_en.1 = write_rd;
-    set w_addr.1 = if state.0 == act { rd_index } else { rd };
-    set w_data.1 = if state.0 == act { rd_value } else { loaded };
+    set w_addr.1 = if at_act { rd_index } else { rd };
+    set w_data.1 = if at_act { rd_value } else { loaded };
 
     // The CSRs, one next-value each: a trap writes three of them, a `csrrw` writes one, and
     // both can happen in the same cycle only for different registers.
-    let csr_writing: bool = state.0 == act && is_csr && !faulting;
+    let csr_writing: bool = at_act && is_csr && !faulting;
     set pmp_write.1 = csr_writing;
     let set_csr: bool = csr_writing;
     let mstatus_next: uint<32> = if trapping {
@@ -609,16 +651,16 @@ pub entity core(
     // retires nothing and is not reported.
     let retiring: bool = if faulting {
         false
-    } else if state.0 == act {
+    } else if at_act {
         !memory
     } else {
-        state.0 == waited && ready
+        at_waited && ready
     };
     // The value and index the register file is about to take, named once so the write port and
     // RVFI cannot disagree about them.
-    let written_index: uint<5> = if state.0 == act { rd_index } else { rd };
-    let written_value: uint<32> = if state.0 == act { rd_value } else { loaded };
-    let writes_now: bool = if state.0 == act {
+    let written_index: uint<5> = if at_act { rd_index } else { rd };
+    let written_value: uint<32> = if at_act { rd_value } else { loaded };
+    let writes_now: bool = if at_act {
         write_rd
     } else {
         reading && (rd != 0)
@@ -668,12 +710,12 @@ pub entity core(
     };
 
     reg(clk) pc_q: uint<32> reset(rst: 0) =
-        if state.0 == act || fetch_fault { target_pc }
+        if at_act || fetch_fault { target_pc }
         else if checking_data && access_denied { mtvec & 0xFFFF_FFFC }
         else { pc_q };
     set pc.1 = pc_q;
 
-    reg(clk) state_q: uint<3> reset(rst: fetch) = next_state;
+    reg(clk) state_q: Phase reset(rst: Phase::Fetch) = next_state;
     set state.1 = state_q;
 
     CoreOut {
