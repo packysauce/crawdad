@@ -1586,6 +1586,9 @@ impl Cpu {
 
     /// Ask the protection file whether this access is allowed, and turn a refusal into the trap
     /// the privilege spec names for that kind of access.
+    #[cfg_attr(feature = "trace", tracing::instrument(name = "pmp", skip_all, fields(
+        detail = %format_args!("{:#010x} {:?} {}B {}g", addr.get(), access, size.bytes(), size.granules(addr.get()))
+    )))]
     pub(crate) fn check_access(
         &self,
         addr: Addr,
