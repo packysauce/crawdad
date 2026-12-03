@@ -21,6 +21,10 @@ module tb_soc;
     reg [7:0] seen [0:15];
     integer seen_n = 0;
     reg [39:0] recent_bytes = 0;
+    reg [8*64-1:0] line = 0;
+    integer line_len = 0;
+    integer foreground_lines = 0;
+    integer bad_lines = 0;
     integer heartbeats = 0;
     integer halted = 0;
     reg [7:0] code = 0;
@@ -34,6 +38,25 @@ module tb_soc;
             recent_bytes = {recent_bytes[31:0], tx};
             if (recent_bytes == {8'h74, 8'h69, 8'h63, 8'h6b, 8'h0a})
                 heartbeats = heartbeats + 1;
+            if (tx == 8'h0a) begin
+                if (line == "tick") begin
+                    if (foreground_lines != 7) bad_lines = bad_lines + 1;
+                end else begin
+                    case (foreground_lines)
+                        0, 2, 3: if (line != "Hi") bad_lines = bad_lines + 1;
+                        1, 4, 5: if (line != "beat") bad_lines = bad_lines + 1;
+                        6: if (line != "ran 222751 edges, 8 polls") bad_lines = bad_lines + 1;
+                        default: bad_lines = bad_lines + 1;
+                    endcase
+                    foreground_lines = foreground_lines + 1;
+                end
+                line = 0;
+                line_len = 0;
+            end else begin
+                if (line_len >= 64) bad_lines = bad_lines + 1;
+                line = (line << 8) | tx;
+                line_len = line_len + 1;
+            end
         end
         if (halt_tag && !halted) begin
             halted = 1;
@@ -63,6 +86,9 @@ module tb_soc;
         trace_case("console i", 0, 0, seen_n > 1 ? seen[1] : 8'hff, 8'h69);
         trace_case("console nl", 0, 0, seen_n > 2 ? seen[2] : 8'hff, 8'h0a);
         trace_case("heartbeat", 0, 0, heartbeats >= 2, 1);
+        trace_case("lines", 0, 0, foreground_lines, 7);
+        trace_case("line errors", 0, 0, bad_lines, 0);
+        trace_case("partial line", 0, 0, line_len, 0);
         trace_case("exit code", 0, 0, code, 0);
         trace_case("trap", 0, 0, trap, 0);
         trace_end("the machine traps, returns, and repeats its timer heartbeat");

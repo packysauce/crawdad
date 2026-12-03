@@ -53,6 +53,9 @@ static BEAT: Task = Task::new();
 /// about this kernel, that the cursor is contended.
 static SCREEN: Display = Display::new(soc::READY);
 
+// Written by the timer handler and taken by the foreground with interrupts disabled.
+static mut PENDING_HEARTBEATS: u32 = 0;
+
 fn exit(code: u8) -> ! {
     unsafe { core::ptr::write_volatile(EXIT, code) };
     loop {
@@ -122,6 +125,23 @@ fn console_write(bytes: &[u8]) {
     }
 }
 
+fn flush_heartbeats() {
+    let status: u32;
+    // The handler cannot update the count between the read and reset.
+    let pending = unsafe {
+        asm!("csrrci {status}, mstatus, 8", status = out(reg) status, options(nostack));
+        let pending = core::ptr::read_volatile(&raw const PENDING_HEARTBEATS);
+        core::ptr::write_volatile(&raw mut PENDING_HEARTBEATS, 0);
+        if status & 8 != 0 {
+            asm!("csrsi mstatus, 8", options(nostack));
+        }
+        pending
+    };
+    for _ in 0..pending {
+        console_write(b"tick\n");
+    }
+}
+
 extern "C" fn timer_interrupt(_frame: &mut TrapFrame) {
     let cause: u32;
     // SAFETY: mcause is the machine-mode trap cause captured by hardware on entry.
@@ -138,7 +158,10 @@ extern "C" fn timer_interrupt(_frame: &mut TrapFrame) {
     }
 
     arm_timer();
-    console_write(b"tick\n");
+    unsafe {
+        let pending = core::ptr::read_volatile(&raw const PENDING_HEARTBEATS);
+        core::ptr::write_volatile(&raw mut PENDING_HEARTBEATS, pending.saturating_add(1));
+    }
 }
 
 /// Save every integer register and mepc on a 16-byte-aligned stack before entering Rust. The
@@ -321,8 +344,9 @@ fn main() -> ! {
     SCREEN.number(polls);
     SCREEN.print(" polls\n");
     while read_mtime().wrapping_sub(timer_started) < HEARTBEAT_WAIT_CYCLES {
-        core::hint::spin_loop();
+        flush_heartbeats();
     }
+    flush_heartbeats();
     exit(0)
 }
 
