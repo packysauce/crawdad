@@ -7,7 +7,9 @@
 //!
 //! Context is an associated backend type because privilege levels and fault records are not
 //! universal. This crate defines no hardware backend; the recording backend in the tests only
-//! exercises this seam and says nothing about hosted operating-system support.
+//! exercises this seam and says nothing about hosted operating-system support. Preflight errors
+//! mean the backend was not called. Backend failures carry an explicit effect state; callers must
+//! not infer that a failed installation left hardware unchanged.
 
 /// Requested read, write and execute rights for a region.
 ///
@@ -119,14 +121,44 @@ pub struct PolicyResult<C> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BackendOutcome<C> {
     Installed(PolicyRequest<C>),
+    Rejected {
+        reason: BackendRejection,
+        effect: InstallEffect<C>,
+    },
+}
+
+/// Why a backend rejected a request.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BackendRejection {
     NoOp,
     Unsupported,
     Unrepresentable,
 }
 
-/// Why an installation request was not accepted.
+/// What is known about protection state after an install attempt.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum InstallError<E> {
+pub enum InstallEffect<C> {
+    /// The backend guarantees this request did not change protection state.
+    NotApplied,
+    /// The backend knows this policy is installed.
+    Applied(PolicyRequest<C>),
+    /// The backend cannot guarantee whether or how much of the request took effect.
+    PossiblyPartial {
+        /// A best-known policy snapshot, if one was observed; it may not describe all effects.
+        observed: Option<PolicyRequest<C>>,
+    },
+}
+
+/// A backend error with the state certainty available at the failure point.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BackendFailure<C, E> {
+    pub error: E,
+    pub effect: InstallEffect<C>,
+}
+
+/// Why an installation request did not produce an accepted result.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InstallFailure<E> {
     UnsupportedContext,
     UnsupportedOperation,
     UnrepresentableRange,
@@ -134,17 +166,46 @@ pub enum InstallError<E> {
     UnrepresentablePolicy,
     NoOp,
     EffectivePolicyMismatch,
-    WidenedRights {
-        requested: Rights,
-        effective: Rights,
-    },
+    WidenedRights,
     InvalidCapabilities,
     Backend(E),
 }
 
+/// A failed installation, including the original request and any observed side effects.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InstallError<C, E> {
+    pub requested: PolicyRequest<C>,
+    pub reason: InstallFailure<E>,
+    pub effect: InstallEffect<C>,
+}
+
+impl<C, E> InstallError<C, E> {
+    fn not_applied(requested: PolicyRequest<C>, reason: InstallFailure<E>) -> Self {
+        Self {
+            requested,
+            reason,
+            effect: InstallEffect::NotApplied,
+        }
+    }
+
+    fn applied(
+        requested: PolicyRequest<C>,
+        reason: InstallFailure<E>,
+        effective: PolicyRequest<C>,
+    ) -> Self {
+        Self {
+            requested,
+            reason,
+            effect: InstallEffect::Applied(effective),
+        }
+    }
+}
+
 /// The open set of target-specific protection installers.
 ///
-/// Implementations must return [`BackendOutcome::NoOp`] when they did not apply the request.
+/// Capability queries must not change protection state. An install error or rejection must
+/// report [`InstallEffect`] explicitly; use `NotApplied` only when the backend can guarantee it,
+/// and `PossiblyPartial` whenever side effects are incomplete or uncertain.
 pub trait ProtectionBackend {
     type Context: Copy + Eq + 'static;
     type Error;
@@ -154,7 +215,7 @@ pub trait ProtectionBackend {
     fn install(
         &mut self,
         requested: PolicyRequest<Self::Context>,
-    ) -> Result<BackendOutcome<Self::Context>, Self::Error>;
+    ) -> Result<BackendOutcome<Self::Context>, BackendFailure<Self::Context, Self::Error>>;
 }
 
 /// Request protection from an injected backend and retain both policy views.
@@ -164,15 +225,24 @@ pub trait ProtectionBackend {
 pub fn install<B: ProtectionBackend>(
     backend: &mut B,
     requested: PolicyRequest<B::Context>,
-) -> Result<PolicyResult<B::Context>, InstallError<B::Error>> {
-    let capabilities = backend
-        .capabilities(&requested.context)
-        .map_err(|CapabilityError::UnsupportedContext| InstallError::UnsupportedContext)?;
+) -> Result<PolicyResult<B::Context>, InstallError<B::Context, B::Error>> {
+    let capabilities = match backend.capabilities(&requested.context) {
+        Ok(capabilities) => capabilities,
+        Err(CapabilityError::UnsupportedContext) => {
+            return Err(InstallError::not_applied(
+                requested,
+                InstallFailure::UnsupportedContext,
+            ));
+        }
+    };
     if capabilities.address_bits == 0
         || capabilities.address_bits > 64
         || capabilities.granularity == 0
     {
-        return Err(InstallError::InvalidCapabilities);
+        return Err(InstallError::not_applied(
+            requested,
+            InstallFailure::InvalidCapabilities,
+        ));
     }
 
     let address_limit = 1u128 << capabilities.address_bits;
@@ -181,36 +251,70 @@ pub fn install<B: ProtectionBackend>(
         || requested.region.base() % capabilities.granularity != 0
         || requested.region.size() % capabilities.granularity != 0
     {
-        return Err(InstallError::UnrepresentableRange);
+        return Err(InstallError::not_applied(
+            requested,
+            InstallFailure::UnrepresentableRange,
+        ));
     }
     if !capabilities.rights.contains(&requested.rights) {
-        return Err(InstallError::UnrepresentableRights);
+        return Err(InstallError::not_applied(
+            requested,
+            InstallFailure::UnrepresentableRights,
+        ));
     }
 
-    match backend.install(requested).map_err(InstallError::Backend)? {
+    let outcome = match backend.install(requested) {
+        Ok(outcome) => outcome,
+        Err(failure) => {
+            return Err(InstallError {
+                requested,
+                reason: InstallFailure::Backend(failure.error),
+                effect: failure.effect,
+            });
+        }
+    };
+    match outcome {
         BackendOutcome::Installed(effective) => {
             if effective.region != requested.region || effective.context != requested.context {
-                return Err(InstallError::EffectivePolicyMismatch);
+                return Err(InstallError::applied(
+                    requested,
+                    InstallFailure::EffectivePolicyMismatch,
+                    effective,
+                ));
             }
             if !capabilities.rights.contains(&effective.rights) {
-                return Err(InstallError::EffectivePolicyMismatch);
+                return Err(InstallError::applied(
+                    requested,
+                    InstallFailure::EffectivePolicyMismatch,
+                    effective,
+                ));
             }
             if (effective.rights.read && !requested.rights.read)
                 || (effective.rights.write && !requested.rights.write)
                 || (effective.rights.execute && !requested.rights.execute)
             {
-                return Err(InstallError::WidenedRights {
-                    requested: requested.rights,
-                    effective: effective.rights,
-                });
+                return Err(InstallError::applied(
+                    requested,
+                    InstallFailure::WidenedRights,
+                    effective,
+                ));
             }
             Ok(PolicyResult {
                 requested,
                 effective,
             })
         }
-        BackendOutcome::NoOp => Err(InstallError::NoOp),
-        BackendOutcome::Unsupported => Err(InstallError::UnsupportedOperation),
-        BackendOutcome::Unrepresentable => Err(InstallError::UnrepresentablePolicy),
+        BackendOutcome::Rejected { reason, effect } => {
+            let reason = match reason {
+                BackendRejection::NoOp => InstallFailure::NoOp,
+                BackendRejection::Unsupported => InstallFailure::UnsupportedOperation,
+                BackendRejection::Unrepresentable => InstallFailure::UnrepresentablePolicy,
+            };
+            Err(InstallError {
+                requested,
+                reason,
+                effect,
+            })
+        }
     }
 }

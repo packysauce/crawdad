@@ -137,3 +137,10 @@ machine; a locked entry does enforce its R/W/X permissions there, but cannot be 
 reset. A future PMP backend must advertise M-mode only when it can meet that context's policy
 requirements. The test recorder is not a hardware backend, and host tests do not imply hosted OS
 support.
+
+Every backend `Err` and `Unsupported` or `Unrepresentable` rejection carries an
+`InstallEffect`. `NotApplied` is valid only when the backend can guarantee protection state was
+unchanged; uncertain or incomplete side effects must be reported as `PossiblyPartial`, optionally
+with an observed policy snapshot. If a backend reports an installed policy with a different
+region or context, or with widened rights, the error preserves that observed policy as
+`Applied(effective)`.

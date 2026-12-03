@@ -1,6 +1,6 @@
 use hal::protection::{
-    install, BackendOutcome, Capabilities, CapabilityError, InstallError, PolicyRequest,
-    ProtectionBackend, Region, Rights,
+    install, BackendFailure, BackendOutcome, BackendRejection, Capabilities, CapabilityError,
+    InstallEffect, InstallError, InstallFailure, PolicyRequest, ProtectionBackend, Region, Rights,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,9 +23,9 @@ enum Next {
         context: Mode,
     },
     NoOp,
-    Unsupported,
-    Unrepresentable,
-    Fail,
+    Unsupported(InstallEffect<Mode>),
+    Unrepresentable(InstallEffect<Mode>),
+    Fail(InstallEffect<Mode>),
 }
 
 const RIGHTS: [Rights; 8] = [
@@ -138,7 +138,7 @@ impl ProtectionBackend for Recorder {
     fn install(
         &mut self,
         requested: PolicyRequest<Self::Context>,
-    ) -> Result<BackendOutcome<Self::Context>, Self::Error> {
+    ) -> Result<BackendOutcome<Self::Context>, BackendFailure<Self::Context, Self::Error>> {
         self.recorded = Some(requested);
         match self.next {
             Next::Install(rights) => Ok(BackendOutcome::Installed(PolicyRequest {
@@ -154,10 +154,22 @@ impl ProtectionBackend for Recorder {
                 rights,
                 context,
             })),
-            Next::NoOp => Ok(BackendOutcome::NoOp),
-            Next::Unsupported => Ok(BackendOutcome::Unsupported),
-            Next::Unrepresentable => Ok(BackendOutcome::Unrepresentable),
-            Next::Fail => Err(Failure::Device),
+            Next::NoOp => Ok(BackendOutcome::Rejected {
+                reason: BackendRejection::NoOp,
+                effect: InstallEffect::NotApplied,
+            }),
+            Next::Unsupported(effect) => Ok(BackendOutcome::Rejected {
+                reason: BackendRejection::Unsupported,
+                effect,
+            }),
+            Next::Unrepresentable(effect) => Ok(BackendOutcome::Rejected {
+                reason: BackendRejection::Unrepresentable,
+                effect,
+            }),
+            Next::Fail(effect) => Err(BackendFailure {
+                error: Failure::Device,
+                effect,
+            }),
         }
     }
 }
@@ -167,7 +179,7 @@ fn caller(
     region: Region,
     context: Mode,
     rights: Rights,
-) -> Result<hal::protection::PolicyResult<Mode>, InstallError<Failure>> {
+) -> Result<hal::protection::PolicyResult<Mode>, InstallError<Mode, Failure>> {
     install(
         backend,
         PolicyRequest {
@@ -176,6 +188,11 @@ fn caller(
             context,
         },
     )
+}
+
+fn assert_not_applied(error: InstallError<Mode, Failure>, reason: InstallFailure<Failure>) {
+    assert_eq!(error.reason, reason);
+    assert_eq!(error.effect, InstallEffect::NotApplied);
 }
 
 #[test]
@@ -212,7 +229,7 @@ fn unsupported_context_is_rejected_before_backend_installation() {
         Rights::new(true, false, false),
     );
 
-    assert_eq!(result, Err(InstallError::UnsupportedContext));
+    assert_not_applied(result.unwrap_err(), InstallFailure::UnsupportedContext);
     assert_eq!(backend.recorded, None);
 }
 
@@ -227,7 +244,7 @@ fn address_outside_backend_width_is_unrepresentable() {
         Rights::new(true, false, false),
     );
 
-    assert_eq!(result, Err(InstallError::UnrepresentableRange));
+    assert_not_applied(result.unwrap_err(), InstallFailure::UnrepresentableRange);
     assert_eq!(backend.recorded, None);
 }
 
@@ -242,7 +259,7 @@ fn region_not_aligned_to_backend_granularity_is_unrepresentable() {
         Rights::new(true, false, false),
     );
 
-    assert_eq!(result, Err(InstallError::UnrepresentableRange));
+    assert_not_applied(result.unwrap_err(), InstallFailure::UnrepresentableRange);
     assert_eq!(backend.recorded, None);
 }
 
@@ -257,7 +274,7 @@ fn rights_not_advertised_by_backend_are_unrepresentable() {
         Rights::new(true, true, false),
     );
 
-    assert_eq!(result, Err(InstallError::UnrepresentableRights));
+    assert_not_applied(result.unwrap_err(), InstallFailure::UnrepresentableRights);
     assert_eq!(backend.recorded, None);
 }
 
@@ -274,11 +291,22 @@ fn backend_cannot_silently_widen_requested_rights() {
         requested,
     );
 
+    let error = result.unwrap_err();
+    assert_eq!(error.reason, InstallFailure::WidenedRights);
     assert_eq!(
-        result,
-        Err(InstallError::WidenedRights {
-            requested,
-            effective,
+        error.requested,
+        PolicyRequest {
+            region: Region::new(0x1000, 0x1000).unwrap(),
+            rights: requested,
+            context: Mode::User,
+        }
+    );
+    assert_eq!(
+        error.effect,
+        InstallEffect::Applied(PolicyRequest {
+            region: Region::new(0x1000, 0x1000).unwrap(),
+            rights: effective,
+            context: Mode::User,
         })
     );
 }
@@ -289,9 +317,9 @@ fn no_op_is_an_error_and_backend_failures_are_preserved() {
     let rights = Rights::new(true, false, false);
     let mut no_op = Recorder::new(Next::NoOp);
 
-    assert_eq!(
-        caller(&mut no_op, region, Mode::User, rights),
-        Err(InstallError::NoOp)
+    assert_not_applied(
+        caller(&mut no_op, region, Mode::User, rights).unwrap_err(),
+        InstallFailure::NoOp,
     );
     assert_eq!(
         no_op.recorded,
@@ -302,11 +330,10 @@ fn no_op_is_an_error_and_backend_failures_are_preserved() {
         })
     );
 
-    let mut failing = Recorder::new(Next::Fail);
-    assert_eq!(
-        caller(&mut failing, region, Mode::User, rights),
-        Err(InstallError::Backend(Failure::Device))
-    );
+    let mut failing = Recorder::new(Next::Fail(InstallEffect::NotApplied));
+    let failure = caller(&mut failing, region, Mode::User, rights).unwrap_err();
+    assert_eq!(failure.reason, InstallFailure::Backend(Failure::Device));
+    assert_eq!(failure.effect, InstallEffect::NotApplied);
     assert_eq!(
         failing.recorded,
         Some(PolicyRequest {
@@ -315,6 +342,18 @@ fn no_op_is_an_error_and_backend_failures_are_preserved() {
             context: Mode::User,
         })
     );
+
+    let partial = InstallEffect::PossiblyPartial {
+        observed: Some(PolicyRequest {
+            region,
+            rights,
+            context: Mode::User,
+        }),
+    };
+    let mut uncertain = Recorder::new(Next::Fail(partial));
+    let failure = caller(&mut uncertain, region, Mode::User, rights).unwrap_err();
+    assert_eq!(failure.reason, InstallFailure::Backend(Failure::Device));
+    assert_eq!(failure.effect, partial);
 }
 
 #[test]
@@ -323,24 +362,48 @@ fn backend_effective_scope_must_match_the_request() {
     let region = Region::new(0x1000, 0x1000).unwrap();
     let other_region = Region::new(0x2000, 0x1000).unwrap();
 
+    let requested_policy = PolicyRequest {
+        region,
+        rights: requested,
+        context: Mode::User,
+    };
+    let effective_policy = PolicyRequest {
+        region,
+        rights: requested,
+        context: Mode::Machine,
+    };
     let mut wrong_context = Recorder::new(Next::InstallAt {
         region,
         rights: requested,
         context: Mode::Machine,
     });
+    let context_error = caller(&mut wrong_context, region, Mode::User, requested).unwrap_err();
     assert_eq!(
-        caller(&mut wrong_context, region, Mode::User, requested),
-        Err(InstallError::EffectivePolicyMismatch)
+        context_error.reason,
+        InstallFailure::EffectivePolicyMismatch
+    );
+    assert_eq!(context_error.requested, requested_policy);
+    assert_eq!(
+        context_error.effect,
+        InstallEffect::Applied(effective_policy)
     );
 
+    let effective_policy = PolicyRequest {
+        region: other_region,
+        rights: requested,
+        context: Mode::User,
+    };
     let mut wrong_region = Recorder::new(Next::InstallAt {
         region: other_region,
         rights: requested,
         context: Mode::User,
     });
+    let region_error = caller(&mut wrong_region, region, Mode::User, requested).unwrap_err();
+    assert_eq!(region_error.reason, InstallFailure::EffectivePolicyMismatch);
+    assert_eq!(region_error.requested, requested_policy);
     assert_eq!(
-        caller(&mut wrong_region, region, Mode::User, requested),
-        Err(InstallError::EffectivePolicyMismatch)
+        region_error.effect,
+        InstallEffect::Applied(effective_policy)
     );
 }
 
@@ -361,16 +424,16 @@ fn region_range_checks_cover_the_last_64_bit_address() {
 fn backend_reports_unsupported_and_unrepresentable_outcomes_explicitly() {
     let region = Region::new(0x1000, 0x1000).unwrap();
     let rights = Rights::new(true, false, false);
-    let mut unsupported = Recorder::new(Next::Unsupported);
-    assert_eq!(
-        caller(&mut unsupported, region, Mode::User, rights),
-        Err(InstallError::UnsupportedOperation)
-    );
+    let partial = InstallEffect::PossiblyPartial { observed: None };
+    let mut unsupported = Recorder::new(Next::Unsupported(partial));
+    let error = caller(&mut unsupported, region, Mode::User, rights).unwrap_err();
+    assert_eq!(error.reason, InstallFailure::UnsupportedOperation);
+    assert_eq!(error.effect, partial);
 
-    let mut unrepresentable = Recorder::new(Next::Unrepresentable);
-    assert_eq!(
-        caller(&mut unrepresentable, region, Mode::User, rights),
-        Err(InstallError::UnrepresentablePolicy)
+    let mut unrepresentable = Recorder::new(Next::Unrepresentable(InstallEffect::NotApplied));
+    assert_not_applied(
+        caller(&mut unrepresentable, region, Mode::User, rights).unwrap_err(),
+        InstallFailure::UnrepresentablePolicy,
     );
 }
 
@@ -385,7 +448,7 @@ fn malformed_backend_capabilities_fail_before_installation() {
         Rights::new(true, false, false),
     );
 
-    assert_eq!(result, Err(InstallError::InvalidCapabilities));
+    assert_not_applied(result.unwrap_err(), InstallFailure::InvalidCapabilities);
     assert_eq!(backend.recorded, None);
 }
 
@@ -400,6 +463,6 @@ fn representability_can_differ_by_execution_context() {
         Rights::new(true, true, false),
     );
 
-    assert_eq!(result, Err(InstallError::UnrepresentableRights));
+    assert_not_applied(result.unwrap_err(), InstallFailure::UnrepresentableRights);
     assert_eq!(backend.recorded, None);
 }
