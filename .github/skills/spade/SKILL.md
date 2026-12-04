@@ -54,6 +54,59 @@ A state machine is a `struct` of state + one pure `fn step(c) -> C` + one `reg(c
   `uint<5>` amount.
 - **Generic entities** use turbofish with `$`: `inst dp_bram::<13, uint<32>, 4096>$(clk, clk)`.
 
+## Pipelines — the construct the core is not built from
+
+`pipeline(N)` is a unit with `N` stages, each bare `reg;` a boundary, and the depth is part of the
+type when it is instantiated:
+
+```spade
+pipeline(3) pl(clk: clock, a: int<16>) -> int<18> {
+    let x = a << a;
+    reg;
+    let y = x + a;
+    reg;
+    let res = y + y;
+    reg;
+    res
+}
+
+entity top(clk: clock) -> int<18> {
+    inst(3) pl(clk, 0)      // a wrong depth is a compile error, not a surprise in the fitter
+}
+```
+
+The changelog also ships ready/valid signalling in pipelines ("dynamic pipelines"), which is the
+shape of a bus handshake.
+
+`riscv/src/core.spade` predates all of it: one `reg state`, one combinational `next_state`, and
+every other stage boundary a plain `reg` the synthesiser may move. That is why the timing report
+and the source disagree about where the stages are.
+
+## Quartus, measured
+
+- **`make bitstream` used to fit a stale netlist.** `soc bitstream` runs `board/quartus.sh` alone,
+  which compiles whatever `generated/spade.sv` is lying there. Two experiments came back
+  byte-identical, to three decimals, before anyone checked. `quartus.sh` now runs `board/build.sh`
+  first — a fit is only about the source if the source was built.
+- **A `reg` in the source is not a stage boundary in the silicon.** Retiming ON measured better
+  than OFF (−6.6 vs −10.4 ns), but it re-forms the cone the source split. `PRESERVE_REGISTER` pins
+  one boundary; it does nothing if the critical path does not cross that register — check where the
+  path starts before pinning anything.
+- **A pipeline register has to carry the operands, not just the value.** `act` registered the
+  address and left the access kind and size coming from the decoder, so the protection file's
+  comparison cone still started at the instruction register and ran to the write enable.
+  Registering all three: worst slack −6.8 → −3.3 ns, 15 → 11 logic levels.
+- **`.qsf` cannot name a path outside the project directory.** Quartus stops reading its file list
+  at that assignment and reports `Top-level design entity "ap_core" is undefined`.
+- **M10K inference needs a registered read, and that register must not have a reset.**
+- Probing a fit: `quartus_sta -t script.tcl`, then `get_registers` / `get_node_info` /
+  `get_timing_paths`. Tcl substitutes `[...]` and splits on `|` — brace every node name or it
+  quietly queries something else.
+- The arrival table names nodes two ways in one table: `core_top:ic|…|core:sp_core_0|…` gives the
+  entity, `ic|spade_machine_inst|sp_core_0|…` does not.
+- The generated Verilog carries `(* src = "src/core.spade:202,14" *)` above every declaration, and
+  the fitter keeps it — that is `soc map path`'s `source` column, and what *Locate in RTL* reads.
+
 ## In the testbench, not the language
 
 - **`array[i][3:0]` on an unpacked array of parameters is silently zero in iverilog.** A bench that

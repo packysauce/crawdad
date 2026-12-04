@@ -6,6 +6,12 @@
 # Expect ~5-15 min under emulation for this small design.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# The Verilog this is about to fit comes from Spade, so build it first. Without this `make
+# bitstream` fits whatever `generated/spade.sv` happens to be lying there — a stale netlist that
+# reports the timing of a design nobody is editing. It cost a session of experiments that came
+# back byte-identical before anyone noticed.
+./board/build.sh
 IMG="${QUARTUS_IMAGE:-didiermalenfant/quartus:22.1-apple-silicon}"
 
 # Native where Quartus exists (Linux), a container everywhere else (macOS). `docker` and

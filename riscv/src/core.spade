@@ -390,11 +390,22 @@ pub entity core(
     };
     let access_size: uint<3> = if width == 1 { 1 } else if width == 3 { 2 } else { 4 };
     let access_kind: uint<2> = if is_load { 0 } else { 1 };
+
+    // The address is not the whole question. `check` also asks *what kind* of access and *how
+    // wide*, and both were still coming from the decoder — so the protection file's comparison
+    // chain started at the instruction register and ran to the write enable. The operands cross
+    // the stage boundary with the address they describe.
+    reg(clk) request_access: uint<2> reset(rst: 0) = if at_act { access_kind } else {
+        request_access
+    };
+    reg(clk) request_size: uint<3> reset(rst: 0) = if at_act { access_size } else {
+        request_size
+    };
     let checking_fetch: bool = at_fetch;
     let checking_data: bool = at_check;
     let pmp_address: uint<32> = if checking_fetch { pc.0 } else { request_addr };
-    let pmp_size: uint<3> = if checking_fetch { 4 } else { access_size };
-    let pmp_access: uint<2> = if checking_fetch { 2 } else { access_kind };
+    let pmp_size: uint<3> = if checking_fetch { 4 } else { request_size };
+    let pmp_access: uint<2> = if checking_fetch { 2 } else { request_access };
     // The bounds are a function of the PMP CSRs and nothing else, so they are held in a register
     // and the check — one add and sixteen comparisons — is the only thing the address pays for.
     // The stage this costs is the stage the matcher used to cost, so the pipeline is no deeper.
