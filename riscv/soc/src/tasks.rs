@@ -158,7 +158,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
                 }
             }
         }
-        "fit" | "memory" | "timing" | "path" | "die" => {
+        "fit" | "memory" | "timing" | "path" | "die" | "occupancy" => {
             let wanted = which.unwrap_or("fit");
             let directory = args
                 .iter()
@@ -175,6 +175,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
                 "memory" => soc::fit::memory(&root.join(directory)),
                 "timing" => soc::timing::clocks(&root.join(directory)),
                 "die" => soc::paths::die(&root.join(directory)),
+                "occupancy" => soc::paths::occupancy(&root.join(directory)),
                 _ => soc::paths::critical(&root.join(directory)),
             };
             match report {

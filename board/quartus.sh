@@ -52,6 +52,9 @@ q quartus_sh --flow compile ap_core
 # The worst paths through the netlist that was just fitted, for `soc map path`. Seconds, because
 # the netlist already exists — and the only place routing time can be told apart from logic time.
 q quartus_sta -t paths.tcl
+# Where every register landed, for `soc map occupancy`. Two seconds, and it is the only view of
+# the device as a whole that the fitter offers.
+q quartus_sta -t placement.tcl
 q quartus_cpf -c -o bitstream_compression=on \
     output_files/ap_core.sof output_files/ap_core.rbf
 

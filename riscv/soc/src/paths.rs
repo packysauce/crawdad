@@ -201,6 +201,82 @@ pub fn die(directory: &Path) -> Result<String, String> {
     Ok(out)
 }
 
+/// The whole device, one character per LAB, with the worst path picked out.
+///
+/// `die` shows the path and where it wanders; this shows what it wanders *past*. Every register the
+/// fitter placed is a dot here, so the shape of the design — a hot core, a sparse edge, the memory
+/// blocks it has to reach — is visible at once. The path is `*`, so the two views are one.
+pub fn occupancy(directory: &Path) -> Result<String, String> {
+    let placement = std::fs::read_to_string(directory.join("ap_core.placement.rpt"))
+        .map_err(|e| format!("ap_core.placement.rpt: {e} — `board/quartus.sh` writes it"))?;
+
+    let mut cells: std::collections::BTreeMap<(u32, u32), usize> = Default::default();
+    for line in placement.lines().skip(1) {
+        let Some((site, _)) = line.split_once('\t') else { continue };
+        let Some((x, y)) = coordinates_of(site) else { continue };
+        *cells.entry((x, y)).or_default() += 1;
+    }
+    if cells.is_empty() {
+        return Err("no placed registers in the report".to_string());
+    }
+
+    let walk = read(directory)
+        .ok()
+        .and_then(|paths| paths.first().map(|p| p.walk()))
+        .unwrap_or_default();
+
+    let x0 = cells.keys().map(|(x, _)| *x).min().unwrap_or(0).saturating_sub(1);
+    let y0 = cells.keys().map(|(_, y)| *y).min().unwrap_or(0).saturating_sub(1);
+    let x1 = cells.keys().map(|(x, _)| *x).max().unwrap_or(0) + 1;
+    let y1 = cells.keys().map(|(_, y)| *y).max().unwrap_or(0) + 1;
+
+    let mut out = String::from("occupancy\n\n");
+    let _ = writeln!(
+        out,
+        "  {} registers on {} LABs ({:.1} each), in X{x0}..{x1} Y{y0}..{y1}",
+        cells.values().sum::<usize>(),
+        cells.len(),
+        cells.values().sum::<usize>() as f64 / cells.len().max(1) as f64
+    );
+    let _ = writeln!(out, "  1-9 registers in a LAB, `+` for ten or more, `*` the worst path\n");
+    for y in y0..=y1 {
+        let row: String = (x0..=x1)
+            .map(|x| {
+                if walk.contains(&(x, y)) {
+                    '*'
+                } else {
+                    match cells.get(&(x, y)).copied().unwrap_or(0) {
+                        0 => ' ',
+                        1..=9 => char::from_digit(cells[&(x, y)] as u32, 10).unwrap_or('+'),
+                        _ => '+',
+                    }
+                }
+            })
+            .collect();
+        let _ = writeln!(out, "  {y:>2} {row}");
+    }
+    let _ = write!(out, "     ");
+    for x in x0..=x1 {
+        out.push(if x % 10 == 0 {
+            char::from_digit((x / 10) % 10, 10).unwrap_or('#')
+        } else {
+            ' '
+        });
+    }
+    out.push('\n');
+    Ok(out)
+}
+
+/// `FF_X20_Y23_N16` is `(20, 23)`.
+fn coordinates_of(site: &str) -> Option<(u32, u32)> {
+    let at = site.find("_X")?;
+    let rest = &site[at + 2..];
+    let mut parts = rest.split('_');
+    let x = parts.next()?.parse().ok()?;
+    let y = parts.next()?.trim_start_matches('Y').parse().ok()?;
+    Some((x, y))
+}
+
 /// [`critical`] without a directory: the drawing half, so a test can hand it a report.
 pub fn draw(paths: &[Critical], sources: &std::collections::BTreeMap<(String, String), String>) -> String {
     let mut out = String::from("path\n\n");
