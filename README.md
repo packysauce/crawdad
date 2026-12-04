@@ -193,17 +193,23 @@ path #1 — clk_74a → clk_74a, 13 logic levels
     data, logic          9.507 ns    38%  █████████···············
     the clock path       4.172 ns    17%  ████····················
 
-  time    incr    site                   element
-    4.172   0.662 FF_X29_Y33_N47         core_top›pocket›core›instr[12]
-    5.559   0.713 LABCELL_X29_Y32_N30    core›decode›_e_12316[2]~3›combout
-    6.848   0.410 LABCELL_X29_Y32_N54    core›Decoder6~0›combout
-    9.427   1.256 MLABCELL_X28_Y25_N0    core›wrapping_add›Add0~117›cout
-   11.385   1.482 LABCELL_X35_Y23_N0     core›overlaps›LessThan1~22›datab
+  time    incr    site                   element                                      source
+    4.169   0.661 FF_X26_Y15_N31         core_top›core›decode›_e_12396[1]~10_OTERM145 src/soc/decode.spade:110,12
+    5.005   0.836 LABCELL_X26_Y14_N36    core›decode›_e_12396[1]~11_RTM0146›dataf     src/soc/decode.spade:110,12
+    6.316   0.420 LABCELL_X25_Y14_N48    core›decode›_e_12285[1]~16›dataf             src/soc/decode.spade:86,5
+    6.721   0.298 LABCELL_X25_Y14_N54    core›Decoder6~0›datac
+    8.748   1.452 LABCELL_X26_Y22_N30    core›wrapping_add›Add0~93›dataa
   …
 
   8 logic sites, X23–X35, Y23–Y33
   across the fabric: 29,33 → 29,32 → 28,25 → 35,23 → 34,25 → 28,27 → 24,27 → 23,30
 ```
+
+The last column is the Spade line each element came from. The compiler writes
+`(* src = "src/core.spade:202,14" *)` above every declaration and the fitter keeps the attribute —
+it is what *Locate in RTL* reads — so ten of the thirty-four elements name a line to go and read.
+The rest are names the fitter invented: `Add0~93` is a carry chain, `Decoder6~0` a decoder, and
+neither was ever in the source.
 
 $ cargo soc map compare --before riscv/build/before --fit board/pocket/src/fpga/output_files
 compare

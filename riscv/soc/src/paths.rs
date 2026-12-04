@@ -107,11 +107,17 @@ pub fn read(directory: &Path) -> Result<Vec<Critical>, String> {
 
 /// The map: the worst path, its breakdown, and every cell it walks through.
 pub fn critical(directory: &Path) -> Result<String, String> {
-    Ok(draw(&read(directory)?))
+    // The netlist Quartus read is the one next to its output directory, and it carries the source
+    // attribute on every declaration.
+    let verilog = directory
+        .parent()
+        .map(|fpga| fpga.join("generated/spade.sv"))
+        .unwrap_or_default();
+    Ok(draw(&read(directory)?, &sources(&verilog)))
 }
 
 /// [`critical`] without a directory: the drawing half, so a test can hand it a report.
-pub fn draw(paths: &[Critical]) -> String {
+pub fn draw(paths: &[Critical], sources: &std::collections::BTreeMap<(String, String), String>) -> String {
     let mut out = String::from("path\n\n");
     let Some(worst) = paths.first() else {
         return out + "  no paths in the report\n";
@@ -178,20 +184,35 @@ pub fn draw(paths: &[Critical]) -> String {
         }
     }
 
-    let _ = writeln!(out, "\n  {:<7} {:<7} {:<22} element", "time", "incr", "site");
+    let _ = writeln!(
+        out,
+        "\n  {:<7} {:<7} {:<22} {:<44} source",
+        "time", "incr", "site", "element"
+    );
     let shown: Vec<&Element> = worst
         .elements
         .iter()
         .filter(|element| !element.kind.is_empty())
         .collect();
     for element in shown.iter().take(34) {
+        // Where the signal came from, when the netlist said: the fitter's node names are not the
+        // source's, and this is the join that turns a name into a line to go and read.
+        let at = candidates(&element.name)
+            .and_then(|(signal, modules)| {
+                modules
+                    .iter()
+                    .find_map(|module| sources.get(&(module.clone(), signal.clone())))
+            })
+            .map(|at| at.as_str())
+            .unwrap_or("");
         let _ = writeln!(
             out,
-            "  {:>7.3} {:>7.3} {:<22} {}",
+            "  {:>7.3} {:>7.3} {:<22} {:<44} {}",
             element.total,
             element.incr,
             element.site,
-            shorten(&element.name, 46)
+            shorten(&element.name, 44),
+            at
         );
     }
     if shown.len() > 34 {
@@ -217,6 +238,113 @@ pub fn draw(paths: &[Critical]) -> String {
         let _ = writeln!(out, "  across the fabric: {}", faces.join(" → "));
     }
     out
+}
+
+/// Where each signal in the generated Verilog came from.
+///
+/// Spade writes `(* src = "src/core.spade:202,14" *)` above every declaration, and Quartus keeps
+/// the attribute on the net — that is what its *Locate in RTL* does. So the path report's nodes
+/// and the source are already joined; the join is a lookup, and this is the table.
+pub fn sources(verilog: &Path) -> std::collections::BTreeMap<(String, String), String> {
+    let Ok(text) = std::fs::read_to_string(verilog) else {
+        return Default::default();
+    };
+    let mut map = std::collections::BTreeMap::new();
+    let mut module = String::new();
+    let mut pending: Option<String> = None;
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("module ") {
+            module = rest
+                .trim()
+                .trim_start_matches('\\')
+                .split(['(', ' '])
+                .next()
+                .unwrap_or("")
+                .to_string();
+            continue;
+        }
+        if line == "endmodule" {
+            module.clear();
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("(* src = \"") {
+            // `file:line,col`, kept whole: one source line can hold three expressions, and the
+            // column is what tells them apart.
+            pending = rest
+                .split('"')
+                .next()
+                .and_then(|at| at.split(':').nth(1))
+                .map(|line| format!("{}:{}", rest.split(':').next().unwrap_or(""), line));
+            continue;
+        }
+        let declares = line.starts_with("reg")
+            || line.starts_with("logic")
+            || line.starts_with("wire")
+            || line.starts_with("input")
+            || line.starts_with("output");
+        if declares {
+            if let (Some(at), Some(name)) = (pending.as_ref(), signal(line)) {
+                map.entry((module.clone(), name)).or_insert_with(|| at.clone());
+            }
+        }
+        pending = None;
+    }
+    map
+}
+
+/// The first name a declaration introduces: `reg[31:0] \instr ;` is `instr`.
+fn signal(line: &str) -> Option<String> {
+    let rest = line.split_once(' ')?;
+    let rest = rest.1.trim_start();
+    let rest = match rest.strip_prefix('[') {
+        Some(after) => after.split_once(']')?.1.trim_start(),
+        None => rest,
+    };
+    let name = rest.trim_start_matches('\\').split(|c: char| c.is_whitespace() || c == ';' || c == ',' || c == '[').next()?;
+    if name.is_empty() {
+        None
+    } else {
+        Some(name.to_string())
+    }
+}
+
+/// The signal a netlist element names, and the modules it could be declared in.
+///
+/// Quartus writes a node two ways in the same table: `core_top:ic|pocket:…|core:sp_core_0|…` names
+/// the entity, and `ic|spade_machine_inst|sp_core_0|…` does not. The last segment is the port
+/// inside the net and the one before it is the signal; the modules are the ancestors, nearest
+/// first, each read through the `sp_<name>_<n>` instance convention when no entity is given.
+fn candidates(name: &str) -> Option<(String, Vec<String>)> {
+    const PORTS: &[&str] = &[
+        "clk", "q", "i", "o", "cin", "cout", "combout", "sumout", "dataa", "datab", "datac",
+        "datad", "datae", "dataf", "inclk", "outclk",
+    ];
+    let parts: Vec<&str> = name.split('|').filter(|part| !part.is_empty()).collect();
+    let mut at = parts.len().checked_sub(1)?;
+    if PORTS.contains(&parts[at].split(['[', '~']).next().unwrap_or("")) {
+        at = at.checked_sub(1)?;
+    }
+    let signal = parts[at].split(['[', '~']).next()?.trim().to_string();
+    if signal.is_empty() {
+        return None;
+    }
+    let modules = parts[..at]
+        .iter()
+        .rev()
+        .map(|part| match part.split_once(':') {
+            Some((entity, _)) => entity.to_string(),
+            None => part
+                .strip_prefix("sp_")
+                .unwrap_or(part)
+                .rsplit_once('_')
+                .filter(|(_, digits)| digits.chars().all(|c| c.is_ascii_digit()))
+                .map(|(name, _)| name.to_string())
+                .unwrap_or_else(|| part.to_string()),
+        })
+        .filter(|module| !module.is_empty())
+        .collect();
+    Some((signal, modules))
 }
 
 /// A fraction as a bar.
@@ -483,8 +611,46 @@ Path #1: Setup slack is -10.193 (VIOLATED)
         assert_eq!(path.walk(), vec![(28, 17), (25, 21)]);
     }
 
+    /// The two naming forms the report uses for the same table, and the signal each one is about.
+    #[test]
+    fn an_element_names_its_signal_and_the_modules_to_look_in() {
+        let (signal, modules) = candidates("core_top:ic|pocket:spade_machine_inst|core:sp_core_0|sp_instr[12]")
+            .expect("an element");
+        assert_eq!(signal, "sp_instr");
+        assert_eq!(modules[0], "core", "the entity, when the report names one");
+
+        // The abbreviated form: no entity, so the `sp_<name>_<n>` convention is the way back.
+        let (signal, modules) =
+            candidates("ic|spade_machine_inst|sp_core_0|sp_decode_0|_e_12396[1]~11_RTM0146|dataf")
+                .expect("an element");
+        assert_eq!(signal, "_e_12396", "the bit index and the fitter's suffix are not the name");
+        assert_eq!(modules[0], "decode");
+        assert!(modules.contains(&"core".to_string()), "the ancestors are still candidates");
+    }
+
+    /// Spade writes the attribute above the declaration; the netlist keeps it, which is the whole
+    /// reason a fitter's node can name a source line at all.
+    #[test]
+    fn a_declarations_attribute_is_its_source() {
+        let dir = std::env::temp_dir().join("crawdad-sources-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("spade.sv");
+        std::fs::write(
+            &file,
+            "module core (\n    (* src = \"src/core.spade:202,14\" *)\n    reg[31:0] \\instr ;\nendmodule\n",
+        )
+        .unwrap();
+        let map = sources(&file);
+        assert_eq!(
+            map.get(&("core".to_string(), "instr".to_string())),
+            Some(&"src/core.spade:202,14".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_report_with_no_paths_is_not_a_path_map() {
         assert!(parse("nothing here\n").is_empty());
     }
 }
+
