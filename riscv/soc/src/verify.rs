@@ -97,6 +97,10 @@ pub const STEPS: &[Step] = &[
                 "--no-fail-fast",
                 "--features",
                 "clock-trace,trace",
+                // The scheduler harness `soc spans` runs is an example, and an example is only
+                // built when something names it: `--all-targets` is that name. Without it the
+                // harness was compiled only by `make spans`, and it rotted there unnoticed.
+                "--all-targets",
                 "--manifest-path",
                 HAL,
             ],

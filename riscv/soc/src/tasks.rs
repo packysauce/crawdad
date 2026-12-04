@@ -700,25 +700,32 @@ fn record(
     cpu: bool,
     extra: &[&str],
 ) -> std::result::Result<(), String> {
-    // `isa`'s `trace` feature is a default, so the CPU harness records without being asked.
-    let (manifest, target, example) = if cpu {
-        ("riscv/isa/Cargo.toml", "riscv/build/isa", "run")
+    // The row also says what has to be asked for: `isa`'s `trace` is a default, so the CPU
+    // harness records without a flag, while `hal`'s is not — the kernel links `hal` and must not
+    // pay for `tracing`, so the scheduler harness is the one that asks.
+    let (manifest, target, example, features) = if cpu {
+        ("riscv/isa/Cargo.toml", "riscv/build/isa", "run", &[][..])
     } else {
-        ("os/hal/Cargo.toml", "os/target", "trace")
+        ("os/hal/Cargo.toml", "os/target", "trace", &["trace"][..])
     };
+    let mut args = vec![
+        "run",
+        "--quiet",
+        "--manifest-path",
+        manifest,
+        "--example",
+        example,
+    ];
+    if !features.is_empty() {
+        args.push("--features");
+        args.extend_from_slice(features);
+    }
+    args.push("--");
+    args.push(trace_path);
     let status = std::process::Command::new("cargo")
         .current_dir(root)
         .env("CARGO_TARGET_DIR", root.join(target))
-        .args([
-            "run",
-            "--quiet",
-            "--manifest-path",
-            manifest,
-            "--example",
-            example,
-            "--",
-            trace_path,
-        ])
+        .args(args)
         .args(extra)
         .status()
         .map_err(|e| format!("could not run the harness: {e}"))?;
