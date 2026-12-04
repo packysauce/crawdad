@@ -37,6 +37,24 @@
   `jj squash --from @ --into <rev> <paths>`; it keeps the current slice about one idea.
 - A red build is fine during a slice, but a committed slice should end green.
 
+## The gate is necessary, not sufficient
+
+- `make verify` covers the host build, the RTL benches and the Spade parse. It does **not** cover
+  the target matrix or the docs build, which is exactly what CI adds:
+  - `cargo build --no-default-features --target riscv32imac-unknown-none-elf` for `isa`, `hal`,
+    `soc` and the kernel — anything that drags `tracing` in fails there, because `tracing-core`
+    reaches `once_cell`, which has no `race` module without std.
+  - `make spans`, which builds `hal`'s `trace` example and needs its feature named.
+- So: after a push, `gh run list --limit 2` before starting the next slice. Five pushes went out
+  red in one session because the local gate was green every time and nobody looked.
+
+## A fit is only about the source if the source was built
+
+- `soc bitstream` runs `board/quartus.sh`, which compiles whatever `generated/spade.sv` is lying
+  there. `make bitstream` used to never rebuild the Spade, so two experiments came back identical
+  to three decimals against a netlist nobody was editing. `quartus.sh` builds first now — do not
+  remove that step, and do not trust a fit that came back *exactly* unchanged.
+
 ## Branches and the roadmap
 
 - `main` is real work, and work lands as commits on it. There is no plan branch: the roadmap

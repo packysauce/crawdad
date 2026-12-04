@@ -112,6 +112,9 @@ and the source disagree about where the stages are.
   than OFF (−6.6 vs −10.4 ns), but it re-forms the cone the source split. `PRESERVE_REGISTER` pins
   one boundary; it does nothing if the critical path does not cross that register — check where the
   path starts before pinning anything.
+- **The critical path names itself if you read the start node.** Two attempts to pin a stage
+  measured exactly nothing because the path never crossed the register being pinned: the report's
+  *from* was the decoder, not the pipeline register. Read `from` before constraining anything.
 - **A pipeline register has to carry the operands, not just the value.** `act` registered the
   address and left the access kind and size coming from the decoder, so the protection file's
   comparison cone still started at the instruction register and ran to the write enable.
