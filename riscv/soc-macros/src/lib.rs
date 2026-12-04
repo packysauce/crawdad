@@ -287,122 +287,116 @@ fn snake(name: &str) -> String {
     out
 }
 
-/// `#[machine]`: a module of owned-value transitions that also knows its own graph.
+/// `#[machine]`: a state machine that knows its own graph.
 ///
-/// The states are types and a transition consumes one and returns its successor, so the only
-/// edge you can write is one the compiler already allows:
+/// The state is a value — it *is* the register — and the transition is one exhaustive `match`, so
+/// a state added to the enum is a compile error in every arm:
 ///
 /// ```ignore
 /// #[machine]
-/// mod core {
-///     impl Fetch {
-///         fn advance(self, c: &Ctx) -> After<Fetch, Fetched> { … }
+/// pub fn next(state: State, c: &Ctx) -> State {
+///     match state {
+///         State::Fetch => if c.fetch_fault { State::Fetch }
+///                         else if c.ready { State::Act }
+///                         else { State::Fetched },
+///         …
 ///     }
 /// }
 /// ```
 ///
-/// Rust erases types at monomorphisation, so an emitter has nothing to walk. This reads the
-/// signatures and emits `EDGES` beside the module: `(from, to, method)`, one row per successor a
-/// transition can return. The table is *derived*, never authored — which is the difference
-/// between a graph that cannot be wrong and a graph that is merely correct today.
+/// The attribute reads the arms and writes `EDGES` beside the function: one row per state an arm
+/// can return. The table is *derived*, so it cannot drift from the match — which is the whole
+/// point, because the emitter reads the table and the hardware runs the match.
 ///
-/// What it does not recover is the *guard*: which condition chose that successor is a runtime
-/// expression inside the body, and Rust has no way to hand it back. A guard that has to become a
-/// Spade `if` has to be written in a vocabulary that can be both.
+/// An enum rather than an owned-value typestate on purpose: typestate erases the state at
+/// monomorphisation, and a state you cannot read is one you cannot emit, simulate, trace or draw.
 #[proc_macro_attribute]
-pub fn machine(attr: TokenStream, item: TokenStream) -> TokenStream {
-    let module = parse_macro_input!(item as syn::ItemMod);
-    let trace = attr.to_string().trim() == "trace";
-    match machine_expand(&module, trace) {
+pub fn machine(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let function = parse_macro_input!(item as syn::ItemFn);
+    match machine_expand(&function) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }
 }
 
-fn machine_expand(module: &syn::ItemMod, trace: bool) -> syn::Result<TokenStream2> {
-    let mut edges: Vec<(String, String, String)> = Vec::new();
-    // `#[machine(trace)]` spends one attribute per transition, so nobody has to remember to put
-    // one on the eighth. `skip_all` because a state is owned and has no `Debug` worth printing;
-    // the span's *name* is the transition, which is what a timeline wants.
-    let mut reemitted = module.clone();
-    if let Some((_, items)) = &mut reemitted.content {
-        for item in items {
-            let syn::Item::Impl(block) = item else { continue };
-            let syn::Type::Path(owner) = &*block.self_ty else { continue };
-            let from = owner.path.segments.last().unwrap().ident.to_string();
-            for member in &mut block.items {
-                let syn::ImplItem::Fn(function) = member else { continue };
-                if trace {
-                    let name = function.sig.ident.to_string();
-                    function.attrs.push(syn::parse_quote!(
-                        #[tracing::instrument(name = #name, skip_all)]
-                    ));
-                }
-                let syn::ReturnType::Type(_, ty) = &function.sig.output else { continue };
-                for to in successors(ty) {
-                    edges.push((from.clone(), to, function.sig.ident.to_string()));
+fn machine_expand(function: &syn::ItemFn) -> syn::Result<TokenStream2> {
+    let mut edges: Vec<(String, String)> = Vec::new();
+    for statement in &function.block.stmts {
+        if let syn::Stmt::Expr(syn::Expr::Match(matched), _) = statement {
+            for arm in &matched.arms {
+                let Some(from) = pattern_state(&arm.pat) else { continue };
+                // The body only: the pattern names where the arm *starts*, and scanning it too
+                // would add a self-edge to every state.
+                let body = &arm.body;
+                for to in states_in(&quote!(#body)) {
+                    if !edges.contains(&(from.clone(), to.clone())) {
+                        edges.push((from.clone(), to));
+                    }
                 }
             }
         }
     }
+    if edges.is_empty() {
+        return Err(syn::Error::new(
+            function.sig.ident.span(),
+            "#[machine] needs a `match` over the state enum",
+        ));
+    }
+    let ident = function.sig.ident.to_string();
+    let rows = edges
+        .iter()
+        .map(|(from, to)| {
+            let from = syn::Ident::new(from, function.sig.ident.span());
+            let to = syn::Ident::new(to, function.sig.ident.span());
+            quote!((State::#from, State::#to, #ident))
+        })
+        .collect::<Vec<_>>();
+    Ok(quote! {
+        #function
 
-    let ident = &module.ident;
-    // The states are types for the transitions; the graph needs values. The enum is a projection
-    // of the impl targets and their successors, so it cannot list a state the machine does not
-    // have — and it is not written down anywhere.
-    let mut names: Vec<String> = Vec::new();
-    for (from, to, _) in &edges {
-        for name in [from, to] {
-            if !names.contains(name) {
-                names.push(name.clone());
-            }
-        }
-    }
-    let variants = names.iter().map(|name| syn::Ident::new(name, ident.span()));
-    // A one-successor `After<A>` reports `A` twice; the graph is a set of edges.
-    edges.dedup();
-    let rows = edges.iter().map(|(from, to, method)| {
-        let from = syn::Ident::new(from, ident.span());
-        let to = syn::Ident::new(to, ident.span());
-        quote!((State::#from, State::#to, #method))
-    });
-    // The rows go *inside* the module, beside the impls they were read from.
-    let states: syn::Item = syn::parse_quote! {
-        /// Every state the transitions mention, in the order they first appear.
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub enum State { #(#variants),* }
-    };
-    let graph: syn::Item = syn::parse_quote! {
-        /// The graph, read off the transition signatures. Derived, so it cannot name an edge the
-        /// type checker would refuse.
+        /// Every state the transition can return, read out of the `match` it was derived from.
         pub const EDGES: &'static [(State, State, &'static str)] = &[#(#rows),*];
-    };
-    if let Some((_, items)) = &mut reemitted.content {
-        items.push(states);
-        items.push(graph);
-    } else {
-        return Err(syn::Error::new(ident.span(), "#[machine] needs a module with a body"));
-    }
-    Ok(quote!(#reemitted))
+    })
 }
 
-/// `After<A, B>` is `A` or `B`; `After<A>` is `A` alone. Anything else is not a transition.
-fn successors(ty: &syn::Type) -> Vec<String> {
-    let syn::Type::Path(path) = ty else { return Vec::new() };
-    let segment = path.path.segments.last().expect("a return type");
-    if segment.ident != "After" {
-        return Vec::new();
+/// The state an arm's pattern names: `State::Fetch`.
+fn pattern_state(pattern: &syn::Pat) -> Option<String> {
+    match pattern {
+        syn::Pat::Path(path) => Some(path.path.segments.last()?.ident.to_string()),
+        syn::Pat::Or(or) => or.cases.iter().find_map(pattern_state),
+        _ => None,
     }
-    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
-        return Vec::new();
-    };
-    args.args
-        .iter()
-        .filter_map(|arg| match arg {
-            syn::GenericArgument::Type(syn::Type::Path(path)) => {
-                Some(path.path.segments.last()?.ident.to_string())
+}
+
+/// Every `State::X` in a token stream, at any depth.
+fn states_in(tokens: &proc_macro2::TokenStream) -> Vec<String> {
+    let trees: Vec<proc_macro2::TokenTree> = tokens.clone().into_iter().collect();
+    let mut out = Vec::new();
+    for window in trees.windows(4) {
+        let [
+            proc_macro2::TokenTree::Ident(state),
+            proc_macro2::TokenTree::Punct(colon),
+            proc_macro2::TokenTree::Punct(colon2),
+            proc_macro2::TokenTree::Ident(name),
+        ] = window
+        else {
+            continue;
+        };
+        if *state == "State" && colon.as_char() == ':' && colon2.as_char() == ':' {
+            let name = name.to_string();
+            if !out.contains(&name) {
+                out.push(name);
             }
-            _ => None,
-        })
-        .collect()
+        }
+    }
+    for tree in trees {
+        if let proc_macro2::TokenTree::Group(group) = tree {
+            for name in states_in(&group.stream()) {
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
 }

@@ -1,92 +1,81 @@
-//! `#[machine]` derives the graph; the type checker decides what the graph may contain.
+//! `#[machine]` derives the graph from the `match`, so the table cannot drift from the hardware.
 //!
-//! A proc-macro crate cannot use its own attribute, so the proof lives here: a real module, real
-//! transitions, and the `EDGES` the attribute writes beside them.
+//! The state is an enum on purpose: it *is* the register, and everything downstream — the Spade
+//! emitter, the cycle-accurate simulator, the trace, the diagram — reads it as a value.
 
 use soc_macros::machine;
 
-pub struct Fetch { pub pc: u32 }
-pub struct Fetched { pub word: u32 }
-pub struct Act { pub instr: u32 }
-
-/// Two successors, or one. A successor is a *type*, so a transition to a state that should not
-/// follow does not compile.
-pub enum After<Stay, Next = Stay> {
-    Stay(Stay),
-    Next(Next),
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum State {
+    Fetch,
+    Fetched,
+    Act,
+    Check,
+    Issue,
+    Waited,
+    Drain,
 }
 
 pub struct Ctx {
     pub fetch_fault: bool,
     pub ready: bool,
-    pub rdata: u32,
+    pub faulting: bool,
+    pub memory: bool,
+    pub access_denied: bool,
 }
 
-#[machine(trace)]
-pub mod core {
-    use super::*;
-
-    impl Fetch {
-        pub fn advance(self, c: &Ctx) -> After<Fetch, Fetched> {
+#[machine]
+pub fn next(state: State, c: &Ctx) -> State {
+    match state {
+        State::Fetch => {
             if c.fetch_fault {
-                After::Stay(self)
+                State::Fetch
             } else if c.ready {
-                After::Next(Fetched { word: c.rdata })
+                State::Act
             } else {
-                After::Stay(self)
+                State::Fetched
             }
         }
-    }
-
-    impl Fetched {
-        pub fn advance(self, c: &Ctx) -> After<Act> {
-            let _ = c;
-            After::Next(Act { instr: self.word })
+        State::Fetched => if c.ready { State::Act } else { State::Fetched },
+        State::Act => {
+            if c.faulting {
+                State::Fetch
+            } else if c.memory {
+                State::Check
+            } else {
+                State::Fetch
+            }
         }
+        State::Check => if c.access_denied { State::Fetch } else { State::Issue },
+        State::Issue => State::Waited,
+        State::Waited => if c.ready { State::Drain } else { State::Waited },
+        State::Drain => State::Fetch,
     }
+}
 
-    impl Act {
-        pub fn advance(self, c: &Ctx) -> After<Act, Fetch> {
-            let _ = c;
-            After::Next(Fetch { pc: self.instr })
-        }
+#[test]
+fn the_graph_is_every_state_each_arm_can_return() {
+    let rows: Vec<(State, State)> = EDGES.iter().map(|(a, b, _)| (*a, *b)).collect();
+    assert!(rows.contains(&(State::Fetch, State::Fetch)), "{rows:?}");
+    assert!(rows.contains(&(State::Fetch, State::Fetched)), "{rows:?}");
+    assert!(rows.contains(&(State::Fetch, State::Act)), "{rows:?}");
+    assert!(rows.contains(&(State::Check, State::Issue)), "{rows:?}");
+    assert!(rows.contains(&(State::Drain, State::Fetch)), "{rows:?}");
+    // Seven arms, and no row the match does not contain.
+    // Fetch 3, Fetched 2, Act 2, Check 2, Issue 1, Waited 2, Drain 1.
+    assert_eq!(EDGES.len(), 13, "{rows:?}");
+    assert!(EDGES.iter().all(|(_, _, m)| *m == "next"));
+}
+
+/// The property the enum gives and a table does not: the arms are exhaustive, so a state added to
+/// the enum does not compile until every arm says where it goes.
+#[test]
+fn every_state_has_an_arm() {
+    let sources: Vec<State> = EDGES.iter().map(|(from, _, _)| *from).collect();
+    for state in [
+        State::Fetch, State::Fetched, State::Act, State::Check,
+        State::Issue, State::Waited, State::Drain,
+    ] {
+        assert!(sources.contains(&state), "{state:?} has no arm");
     }
-
-}
-
-/// The transitions are spans, because the attribute put them there — not because seven people
-/// remembered. Same recorder the CPU harness writes, same file `soc spans` reads.
-#[test]
-fn a_transition_is_a_span_without_anyone_writing_one() {
-    let recorder = tracing_host::Trace::start_named("core");
-    let c = Ctx {
-        fetch_fault: false,
-        ready: true,
-        rdata: 0x13,
-    };
-    let _ = Fetch { pc: 0 }.advance(&c);
-    let _ = Fetched { word: 0x13 }.advance(&c);
-
-    let path = std::env::temp_dir().join("crawdad-machine-trace.json");
-    recorder.write(path.to_str().unwrap()).expect("the trace");
-    let text = std::fs::read_to_string(&path).expect("the file");
-    assert!(text.contains("\"name\":\"advance\""), "a transition span: {text}");
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn the_graph_is_every_successor_a_transition_can_return() {
-    let edges = core::EDGES;
-    assert_eq!(edges.len(), 5, "{edges:?}");
-    assert!(edges.iter().all(|(_, _, m)| *m == "advance"));
-}
-
-#[test]
-fn fetch_may_hold_or_move_on_and_both_are_rows() {
-    let edges = core::EDGES;
-    let rows = edges
-        .iter()
-        .filter(|(from, _, _)| *from == core::State::Fetch)
-        .count();
-    assert_eq!(rows, 2, "a two-arm `After` on one state is two rows: {edges:?}");
 }
