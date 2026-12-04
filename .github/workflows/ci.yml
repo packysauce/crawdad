@@ -67,9 +67,14 @@ jobs:
       - name: spec
         run: riscv/isa/spec/fetch.sh
 
-      # The two crates every machine links, on every target.
+      # The two crates every machine links, on every target, with the features a kernel asks
+      # for. `isa`'s defaults are the host's set — `std` and `trace`, and `tracing` brings
+      # `once_cell`, which has no `race` module without an std environment — so a target build
+      # says `--no-default-features`, exactly as the kernel and the HAL link it.
       - name: isa
-        run: cargo build --quiet --target ${{ matrix.target }} --manifest-path riscv/isa/Cargo.toml
+        run: >
+          cargo build --quiet --no-default-features --target ${{ matrix.target }}
+          --manifest-path riscv/isa/Cargo.toml
 
       - name: hal
         run: cargo build --quiet --target ${{ matrix.target }} --manifest-path os/hal/Cargo.toml
