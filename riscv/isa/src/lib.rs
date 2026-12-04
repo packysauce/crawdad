@@ -1653,7 +1653,8 @@ impl Cpu {
             return Err(Trap::InstructionMisaligned(pc));
         }
         // A compressed instruction is a halfword, a full one is a word; the fetch reads the
-        // halfword first and asks again for the word, so it checks each at its own size.
+        // halfword first and asks again for the word. It checks once when the two widths cover
+        // the same granules and twice when they do not.
         core.check_fetch(pc, pmp::Size::Half)?;
         let half = core.raw_read16(pc) as u16;
         if half & 0b11 != 0b11 {
@@ -1663,7 +1664,14 @@ impl Cpu {
                 None => Err(Trap::Illegal(half as Word)),
             };
         }
-        core.check_fetch(pc, pmp::Size::Word)?;
+        // The second question is the first one whenever the two widths cover the same granules,
+        // which is exactly when the address starts one. A window is a whole number of granules,
+        // so a granule the halfword is allowed inside is a granule the word is allowed inside:
+        // nothing a program can write makes the answers differ at a boundary. It is the straddle
+        // — a compressed instruction's halfword at `pc + 2` — that needs asking again.
+        if !pmp::Size::Half.same_shape(pmp::Size::Word, pc.get()) {
+            core.check_fetch(pc, pmp::Size::Word)?;
+        }
         let word = core.raw_read32(pc);
         core.fetched(word);
         decode_in(table, word).map_err(|_| unexplained(word)).map(|instr| (instr, 4))

@@ -43,6 +43,17 @@ impl Size {
         self.bytes() - 1
     }
 
+    /// Whether two widths at this address touch exactly the same granules.
+    ///
+    /// This is the rule the fetch uses to ask once instead of twice. A window is a whole number of
+    /// granules, so an access is allowed exactly when every granule it touches is inside one — and
+    /// two accesses that touch the same granules get the same answer. At an address that starts a
+    /// granule a halfword and a word touch the same one; two bytes further in, the word crosses
+    /// into the next and the answers can differ, which is the case the second check exists for.
+    pub const fn same_shape(self, other: Size, at: u64) -> bool {
+        self.granules(at) == other.granules(at)
+    }
+
     /// How many granules an access of this width at this address touches.
     ///
     /// This is where "permits two, forbids four" lives. A window is a whole number of granules, so
@@ -79,6 +90,10 @@ const _: () = {
     assert!(Size::Word.granules(2) == 2);
     assert!(Size::Word.granules(0) == 1);
     assert!(Size::Byte.granules(3) == 1);
+    // Which is the same statement as: the second question is redundant at a granule boundary.
+    assert!(Size::Half.same_shape(Size::Word, 0));
+    assert!(Size::Half.same_shape(Size::Word, 4));
+    assert!(!Size::Half.same_shape(Size::Word, 2));
 };
 pub const ADDRESS_MASK: u32 = (1 << (PHYSICAL_ADDRESS_BITS - 2)) - 1;
 pub const CONFIG_BASE: u32 = 0x3a0;
