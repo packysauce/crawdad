@@ -48,6 +48,45 @@ module tb_random;
     integer retirements;
     reg [8*256-1:0] program_path, want_path;
 
+    // The same file `soc spans` reads, written by the hardware: one complete event per
+    // retirement, stamped with the cycle it landed on. The Rust side writes the spans inside an
+    // instruction; this writes the instruction itself, so one renderer can draw both.
+    integer rvfi_trace;
+    reg [8*256-1:0] rvfi_trace_path;
+    integer last_retire;
+    reg rvfi_first;
+
+    task rvfi_open;
+        begin
+            rvfi_trace = 0;
+            last_retire = 0;
+            rvfi_first = 1;
+            if ($value$plusargs("RVFI_TRACE=%s", rvfi_trace_path)) begin
+                rvfi_trace = $fopen(rvfi_trace_path, "w");
+                if (rvfi_trace) begin
+                    $fdisplay(rvfi_trace, "[");
+                    $fdisplay(rvfi_trace, "{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":0,\"args\":{\"name\":\"core\"}}");
+                    // Chrome's format has no unit, so say it in a metadata event `soc spans` reads.
+                    $fdisplay(rvfi_trace, ",{\"name\":\"clock\",\"ph\":\"M\",\"pid\":1,\"tid\":0,\"args\":{\"unit\":\"cycles\"}}");
+                    rvfi_first = 0;
+                end
+            end
+        end
+    endtask
+
+    task rvfi_event(input [31:0] at, input [31:0] insn, input [31:0] rd);
+        begin
+            if (rvfi_trace) begin
+                if (!rvfi_first) $fdisplay(rvfi_trace, ",");
+                rvfi_first = 0;
+                $fdisplay(rvfi_trace,
+                    "{\"name\":\"retire\",\"ph\":\"X\",\"ts\":%0d,\"dur\":%0d,\"pid\":1,\"tid\":0,\"args\":{\"detail\":\"%08x %08x rd=%0d\"}}",
+                    last_retire, cycles - last_retire, at, insn, rd);
+            end
+            last_retire = cycles;
+        end
+    endtask
+
     // Every reported instruction is one retirement, and the count is what the simulator promises.
     // Count only what is inside the program: the bench may clock a little past the end, where
     // the filler `jal x0, 0` retires harmlessly, and the simulator stops before it.
@@ -60,6 +99,9 @@ module tb_random;
                        out[CORE_RVFI_INSN_MSB:CORE_RVFI_INSN_LSB],
                        mem[out[CORE_RVFI_PC_RDATA_MSB:CORE_RVFI_PC_RDATA_LSB] >> 2]);
             retirements <= retirements + 1;
+            rvfi_event(out[CORE_RVFI_PC_RDATA_MSB:CORE_RVFI_PC_RDATA_LSB],
+                       out[CORE_RVFI_INSN_MSB:CORE_RVFI_INSN_LSB],
+                       out[CORE_RVFI_RD_ADDR_MSB:CORE_RVFI_RD_ADDR_LSB]);
             if ($test$plusargs("RVFI_LIST"))
                 $display("  rvfi %08x %08x rd=%0d=%08x",
                          out[CORE_RVFI_PC_RDATA_MSB:CORE_RVFI_PC_RDATA_LSB],
@@ -80,6 +122,7 @@ module tb_random;
 
     initial begin
         trace_begin("random");
+        rvfi_open;
         if (!$value$plusargs("PROGRAM=%s", program_path)) begin
             $display("FAIL: +PROGRAM=<file> is required");
             $fatal(1);
@@ -126,6 +169,10 @@ module tb_random;
         trace_case("retired", 0, 0, retirements, want[48]);
 
         trace_end("a random program ends where the simulator says");
+        if (rvfi_trace) begin
+            $fdisplay(rvfi_trace, "]");
+            $fclose(rvfi_trace);
+        end
         $finish;
     end
 endmodule

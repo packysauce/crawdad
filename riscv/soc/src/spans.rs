@@ -29,12 +29,26 @@ pub struct Event {
     pub lane: u64,
 }
 
-/// A trace: what happened, and what the lanes are called.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// A trace: what happened, what the lanes are called, and what the numbers are in.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Trace {
     pub events: Vec<Event>,
     /// Lane names, from the trace's own `thread_name` metadata.
     pub lanes: BTreeMap<u64, String>,
+    /// What the timestamps are in. A host run counts wall clock; the hardware counts cycles, and
+    /// says so with a `clock` metadata event because Chrome's format has no unit of its own.
+    pub unit: String,
+}
+
+impl Default for Trace {
+    fn default() -> Self {
+        Trace {
+            events: Vec::new(),
+            lanes: BTreeMap::new(),
+            // A trace that says nothing about its unit came from a host run, which counts µs.
+            unit: "µs".to_string(),
+        }
+    }
 }
 
 impl Trace {
@@ -85,13 +99,21 @@ pub fn parse(text: &str) -> Trace {
             .unwrap_or(0);
         match phase.as_str() {
             // `M` names a track; `thread_name` is the standard one every viewer reads.
-            "M" => {
-                if field(&object, "name").as_deref() == Some("thread_name") {
+            "M" => match field(&object, "name").as_deref() {
+                Some("thread_name") => {
                     if let Some(name) = field(&object, "args").and_then(|args| arg(&args, "name")) {
                         trace.lanes.insert(lane, name);
                     }
                 }
-            }
+                // Ours, because the format has no unit: a host run writes nothing and keeps the
+                // default, and the hardware says `cycles`.
+                Some("clock") => {
+                    if let Some(unit) = field(&object, "args").and_then(|args| arg(&args, "unit")) {
+                        trace.unit = unit;
+                    }
+                }
+                _ => {}
+            },
             _ => trace.events.push(Event {
                 name: field(&object, "name").unwrap_or_default(),
                 detail: field(&object, "args")
@@ -169,14 +191,15 @@ pub fn figure(trace: &Trace) -> Figure {
     Figure {
         title: "A run, on the host".to_string(),
         caption: format!(
-            "{} spans over {} lanes, in µs, from a Chrome trace — the same file Perfetto opens. \
+            "{} spans over {} lanes, in {}, from a Chrome trace — the same file Perfetto opens. \
              A bar inside a bar is a span inside a span: the wait is the poll.",
             trace.events.len(),
-            trace.lanes().len()
+            trace.lanes().len(),
+            trace.unit
         ),
         plot: Plot::Timeline(Timeline {
             duration: trace.duration(),
-            unit: "µs".to_string(),
+            unit: trace.unit.clone(),
             lanes,
         }),
     }
@@ -283,10 +306,11 @@ pub fn summary(trace: &Trace) -> String {
         .map(|(name, count)| format!("{count}×{name}"))
         .collect();
     format!(
-        "{} spans over {} lanes, {:.0} µs: {}",
+        "{} spans over {} lanes, {:.0} {}: {}",
         trace.events.len(),
         trace.lanes().len(),
         trace.duration(),
+        trace.unit,
         census.join(", ")
     )
 }
@@ -344,7 +368,7 @@ pub fn bus_wave(trace: &Trace) -> Figure {
             .to_string(),
         plot: Plot::Wave(Wave {
             until: trace.duration(),
-            unit: "µs".to_string(),
+            unit: trace.unit.clone(),
             rows: vec![valid, reads, writes],
         }),
     }
@@ -529,6 +553,7 @@ mod fold_tests {
                 span("addi", 20.0, 2.0),
             ],
             lanes: BTreeMap::new(),
+            unit: "µs".to_string(),
         };
         let folded = fold(&trace, false);
         assert!(folded.contains(&"lw;read;bus.read32 1".to_string()), "{folded:?}");
@@ -558,6 +583,7 @@ mod fold_tests {
                 span("read", 21.0, 5.0),
             ],
             lanes: BTreeMap::new(),
+            unit: "µs".to_string(),
         };
         let folded = fold(&trace, false);
         assert!(folded.contains(&"lw;read 2".to_string()), "{folded:?}");
