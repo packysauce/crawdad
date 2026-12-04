@@ -139,7 +139,7 @@ fn info_txt(p: &Carrier) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+
     use soc::{Machine, Pocket};
 
     fn spade() -> String {

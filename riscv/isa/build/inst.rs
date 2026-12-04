@@ -551,6 +551,16 @@ fn build(out: &mut String, insts: &[Inst]) {
 }
 
 /// The `Instr` constructor for one instruction, with each field read from `word`.
+/// One initialiser: `rd: rd` is the shorthand `rd`, and 224 of them across the generated decoder
+/// is a hundred warnings nobody reads.
+fn field_arg(name: &str, value: &str) -> String {
+    if name == value {
+        name.to_string()
+    } else {
+        format!("{name}: {value}")
+    }
+}
+
 fn construct(inst: &Inst) -> Option<String> {
     let wrapped = |body: String| format!("Instr::{}({body})", inst.variant);
     if let Some((generic, _, _)) = generic(inst) {
@@ -571,7 +581,7 @@ fn construct(inst: &Inst) -> Option<String> {
         )));
     }
     if inst.fields.is_empty() {
-        return Some(wrapped(format!("{}", inst.variant)));
+        return Some(wrapped(inst.variant.to_string()));
     }
     let mut args = Vec::new();
     for field in &inst.fields {
@@ -596,7 +606,7 @@ fn construct(inst: &Inst) -> Option<String> {
             },
             (other, _) => panic!("{}: field {other}", inst.mnemonic),
         };
-        args.push(format!("{}: {value}", field.name));
+        args.push(field_arg(field.name, &value));
     }
     Some(wrapped(format!(
         "{} {{ {} }}",
@@ -701,7 +711,7 @@ fn of(out: &mut String, insts: &[Inst]) {
                 ("target", _) => "Offset(imm)",
                 (other, _) => panic!("{}: field {other}", inst.mnemonic),
             };
-            args.push(format!("{}: {value}", field.name));
+            args.push(field_arg(field.name, value));
         }
         let body = if args.is_empty() {
             format!("Instr::{}({})", inst.variant, inst.variant)

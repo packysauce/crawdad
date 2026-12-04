@@ -140,7 +140,7 @@ impl Bus for HostBus {
             return Self::edge_cost(addr);
         }
         let i = Self::ram_index(addr);
-        self.ram[i..i + 4].copy_from_slice(&(value as u32).to_le_bytes());
+        self.ram[i..i + 4].copy_from_slice(&value.to_le_bytes());
         Self::edge_cost(addr)
     }
 }
@@ -179,7 +179,7 @@ fn main() {
     let mut cpu = Cpu::new();
     for (index, word) in program().iter().enumerate() {
         let at = index * 4;
-        let bytes = (*word as u32).to_le_bytes();
+        let bytes = (*word).to_le_bytes();
         bus.ram[at..at + 4].copy_from_slice(&bytes);
     }
 

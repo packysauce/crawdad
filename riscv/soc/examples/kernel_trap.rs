@@ -345,7 +345,7 @@ fn main() {
         machine.compare_writes.len(),
         3 * (machine.interrupts_taken + 1)
     );
-    for writes in machine.compare_writes.chunks_exact(3) {
+    for writes in machine.compare_writes.as_chunks::<3>().0 {
         assert_eq!(writes[0], (TIMER0_MTIMECMP + 4, u32::MAX));
         assert_eq!(writes[1].0, TIMER0_MTIMECMP);
         assert_eq!(writes[2].0, TIMER0_MTIMECMP + 4);

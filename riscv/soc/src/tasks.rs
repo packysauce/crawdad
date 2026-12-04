@@ -9,7 +9,7 @@
 //! reimplemented. A docker invocation or a `tsc` pipeline is shell's job; what was wrong was that
 //! you had to know they existed.
 
-use std::io::{Error, ErrorKind, Result};
+use std::io::{Error, Result};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -204,8 +204,8 @@ fn roadmap(args: &[String]) -> ExitCode {
         .max()
         .unwrap_or(0);
     println!(
-        "{:<width$}  {:>7}  {:>8}  {}",
-        "extension", "defined", "executed", "missing"
+        "{:<width$}  {:>7}  {:>8}  missing",
+        "extension", "defined", "executed"
     );
     for (name, defined, done) in isa::EXTENSIONS {
         let missing = defined - done;
@@ -290,8 +290,7 @@ pub fn kernel(root: &Path) -> Result<String> {
         .arg(&image)
         .output()?;
     if !copied.status.success() {
-        return Err(Error::new(
-            ErrorKind::Other,
+        return Err(Error::other(
             format!(
                 "{}: {}",
                 objcopy.display(),
@@ -331,8 +330,7 @@ fn build_kernel(root: &Path, target: &str) -> Result<()> {
         ])
         .output()?;
     if !built.status.success() {
-        return Err(Error::new(
-            ErrorKind::Other,
+        return Err(Error::other(
             String::from_utf8_lossy(&built.stderr).into_owned(),
         ));
     }
@@ -366,8 +364,7 @@ pub fn kernel_target(root: &Path) -> Result<String> {
         ])
         .output()?;
     if !built.status.success() {
-        return Err(Error::new(
-            ErrorKind::Other,
+        return Err(Error::other(
             String::from_utf8_lossy(&built.stderr).into_owned(),
         ));
     }
@@ -391,8 +388,7 @@ pub fn pmp_target(root: &Path) -> Result<String> {
         ])
         .output()?;
     if !built.status.success() {
-        return Err(Error::new(
-            ErrorKind::Other,
+        return Err(Error::other(
             String::from_utf8_lossy(&built.stderr).into_owned(),
         ));
     }

@@ -1158,9 +1158,7 @@ fn timeline_native(timeline: &Timeline, figure: &Figure, out: &mut String) {
     ));
     out.push_str("</Columns>\n");
 
-    out.push_str(&format!(
-        "<BarChart title=\"spans per lane\" unit=\"spans\">\n"
-    ));
+    out.push_str("<BarChart title=\"spans per lane\" unit=\"spans\">\n");
     for lane in timeline.lanes.iter().take(24) {
         out.push_str(&format!(
             "  <Bar label=\"{}\" value=\"{}\" />\n",

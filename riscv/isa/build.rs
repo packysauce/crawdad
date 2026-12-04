@@ -835,7 +835,7 @@ fn operands(assembly: &str) -> Vec<String> {
     // `xd, imm(xs1)` is three operands; `""` (the environment calls) is none.
     for token in assembly
         .trim_matches('"')
-        .split(|c: char| c == ',' || c == '(' || c == ')' || c == ' ')
+        .split([',', '(', ')', ' '])
     {
         let token = token.trim();
         let named = match token {

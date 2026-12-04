@@ -153,15 +153,15 @@ pub fn run(root: &Path, args: &[String]) -> ExitCode {
     let mut bad = false;
 
     println!(
-        "{:<8} {:<30} {:>9}  {:<8} {:<8} {:<9} {}",
-        "machine", "target", "installed", "features", "atomics", "panic", "verdict"
+        "{:<8} {:<30} {:>9}  {:<8} {:<8} {:<9} verdict",
+        "machine", "target", "installed", "features", "atomics", "panic"
     );
 
     for (name, isa, target) in rows {
         let Some(target) = target else {
             println!(
-                "{name:<8} {:<30} {:>9}  {:<8} {:<8} {:<9} {}",
-                "—", "—", "—", "—", "—", "no rust target (not a RISC-V core)"
+                "{name:<8} {:<30} {:>9}  {:<8} {:<8} {:<9} no rust target (not a RISC-V core)",
+                "—", "—", "—", "—", "—"
             );
             continue;
         };

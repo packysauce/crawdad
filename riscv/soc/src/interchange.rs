@@ -763,8 +763,8 @@ mod serde_free {
     pub fn parse(text: &str) -> Value {
         let chars: Vec<char> = text.chars().collect();
         let mut at = 0;
-        let value = skip(&chars, &mut at);
-        value
+
+        skip(&chars, &mut at)
     }
 
     fn skip(chars: &[char], at: &mut usize) -> Value {

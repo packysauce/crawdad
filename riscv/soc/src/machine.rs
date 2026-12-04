@@ -936,7 +936,7 @@ impl Repr {
 
     /// How the field is spelled in Spade. A word is whatever the machine's word is, asked for
     /// rather than assumed.
-    pub fn spade<'a>(self, word: &'a str) -> &'a str {
+    pub fn spade(self, word: &str) -> &str {
         match self {
             Repr::Bool => "bool",
             Repr::Word => word,

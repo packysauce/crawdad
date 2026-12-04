@@ -1659,7 +1659,7 @@ impl Cpu {
         // Asking for the big one is only safe *because* the protection file is consulted first.
         // A refused word is not a read that happened and was thrown away — the read never
         // happens, and the fetch drops to the halfword the way a smaller window intends.
-        let word: Word = if core.check_fetch(pc, pmp::Size::Word).is_ok() {
+        let word: Word = if let Ok(()) = core.check_fetch(pc, pmp::Size::Word) {
             core.raw_read32(pc)
         } else {
             let half = {
@@ -2504,7 +2504,7 @@ mod tests {
             let Some(assembly) = assembly_of(op.name()) else {
                 continue; // a wide-word instruction the database files differently
             };
-            for token in assembly.split(|c: char| c == ',' || c == '(' || c == ')' || c == ' ') {
+            for token in assembly.split([',', '(', ')', ' ']) {
                 let Some(mut kind) = operand(token.trim()) else {
                     continue;
                 };
@@ -2723,7 +2723,7 @@ mod compile_time {
     #[test]
     fn a_stalling_bus_costs_the_instruction_edges() {
         // `addi x1, x0, 1` — one fetch, no operands, so every edge is the fetch's.
-        let word = (1 << 20) | (0 << 15) | (0 << 12) | (1 << 7) | 0b0010011;
+        let word = (1 << 20) | (1 << 7) | 0b0010011;
         let edges = |latency| {
             let mut bus = Slow::new(word, latency);
             let mut cpu = Cpu::new();

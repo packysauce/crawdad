@@ -222,7 +222,7 @@ impl<const BITS: u32> Val<BITS> {
                 (x, -1) if x == min => min,
                 (x, y) => x / y,
             }),
-            MulDiv::Divu => Val(if ub == 0 { Self::mask() } else { ua / ub }),
+            MulDiv::Divu => Val(if ub == 0 { Self::mask() } else { ua.checked_div(ub).unwrap_or(Self::mask()) }),
             MulDiv::Rem => a.from_signed(match (sa, sb) {
                 (x, 0) => x,
                 (x, -1) if x == min => 0,
@@ -240,7 +240,7 @@ impl<const BITS: u32> Val<BITS> {
                 };
                 widen(q as u32 as u64)
             }
-            MulDiv::Divuw => widen(if wb == 0 { u32::MAX } else { wa / wb } as u64),
+            MulDiv::Divuw => widen(wa.checked_div(wb).unwrap_or(u32::MAX) as u64),
             MulDiv::Remw => {
                 let (x, y) = (wa as i32 as i64, wb as i32 as i64);
                 let r = match (x, y) {
@@ -257,6 +257,9 @@ impl<const BITS: u32> Val<BITS> {
 
 macro_rules! masked_binop {
     ($trait:ident, $method:ident, $wrapping:ident, $op:tt) => {
+        // The `&` is the width mask, not arithmetic on a borrowed operand: a narrower addition
+        // wraps at its own width and the storage is wider than the width.
+        #[allow(clippy::suspicious_arithmetic_impl)]
         impl<const BITS: u32> $trait for Val<BITS> {
             type Output = Self;
             fn $method(self, o: Self) -> Self {
@@ -274,6 +277,9 @@ masked_binop!(Sub, sub, wrapping_sub, -);
 // The bitwise operators cannot overflow, so they have nothing to wrap: the mask is the whole job.
 macro_rules! bitwise_binop {
     ($trait:ident, $method:ident, $op:tt) => {
+        // The `&` is the width mask, not arithmetic on a borrowed operand: a narrower addition
+        // wraps at its own width and the storage is wider than the width.
+        #[allow(clippy::suspicious_arithmetic_impl)]
         impl<const BITS: u32> $trait for Val<BITS> {
             type Output = Self;
             fn $method(self, o: Self) -> Self {

@@ -53,13 +53,13 @@ impl Size {
     /// time, and no type can know those.
     pub const fn granules(self, at: u64) -> u64 {
         let within = at % GRANULE;
-        (within + self.bytes() + GRANULE - 1) / GRANULE
+        (within + self.bytes()).div_ceil(GRANULE)
     }
 }
 
 /// A configuration register packs four entries, so an entry count that does not divide by four
 /// leaves the last ones with no home in a `pmpcfg`.
-const _: () = assert!(ENTRIES % 4 == 0, "pmpcfg packs four entries per CSR");
+const _: () = assert!(ENTRIES.is_multiple_of(4), "pmpcfg packs four entries per CSR");
 /// The two CSR banks are contiguous and ordered: `pmpcfg` first, then `pmpaddr`.
 const _: () = assert!(
     CONFIG_BASE + CONFIG_CSRS as u32 <= ADDRESS_BASE,
@@ -632,17 +632,17 @@ mod tests {
                     case.size,
                 )
                 .unwrap_or_else(|error| panic!("{}: invalid fixture: {error:?}", case.id));
-                let matches = match (got, case.expected) {
+                let matches = matches!(
+                    (got, case.expected),
                     (Decision::Allow, "allow")
-                    | (Decision::Deny(Denial::NoMatch), "deny_no_match")
-                    | (Decision::Deny(Denial::PartialMatch), "deny_partial")
-                    | (Decision::Deny(Denial::Permission), "deny_rights")
-                    | (Decision::Unspecified(Unspecified::ReservedReadWrite), "unknown_reserved") => {
-                        true
-                    }
-
-                    _ => false,
-                };
+                        | (Decision::Deny(Denial::NoMatch), "deny_no_match")
+                        | (Decision::Deny(Denial::PartialMatch), "deny_partial")
+                        | (Decision::Deny(Denial::Permission), "deny_rights")
+                        | (
+                            Decision::Unspecified(Unspecified::ReservedReadWrite),
+                            "unknown_reserved"
+                        )
+                );
                 assert!(
                     matches,
                     "{}: got {got:?}, expected {}",

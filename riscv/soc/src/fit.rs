@@ -332,9 +332,7 @@ fn truncate(text: &str, width: usize) -> String {
     // The hierarchy is `|module:instance|` at each level; the module is the thing with a budget.
     let leaf = text
         .split('|')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .next_back()
+        .map(str::trim).rfind(|part| !part.is_empty())
         .unwrap_or(text);
     let leaf = leaf.split(':').next().unwrap_or(leaf);
     // Spade mangles its module names; the prefix is ours, not the design's.
@@ -486,7 +484,7 @@ fn memory_name(path: &str, width: usize) -> String {
         // `altsyncram*` is the megafunction Quartus wrapped the array in, not a name in the
         // design: the interesting leaf is the entity that declared the memory.
         .filter(|part| !part.to_ascii_lowercase().starts_with("altsyncram"))
-        .filter(|part| part.to_ascii_lowercase() != "auto_generated")
+        .filter(|part| !part.eq_ignore_ascii_case("auto_generated"))
         .collect();
     let name = parts[parts.len().saturating_sub(2)..].join("|");
     if name.chars().count() <= width {

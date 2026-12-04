@@ -154,7 +154,7 @@ impl<const N: usize> Body<N> {
     /// is never meant to reach, and trapping is a better way to find that out than falling through.
     pub const fn align(mut self, align: u32) -> Body<N> {
         assert!(align.is_power_of_two(), "an alignment is a power of two");
-        while self.here() % align != 0 {
+        while !self.here().is_multiple_of(align) {
             assert!(self.len < N, "the body is full: give it the room the program needs");
             self.words[self.len] = 0;
             self.len += 1;

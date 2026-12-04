@@ -119,7 +119,7 @@ fn region<M: Board>() -> String {
 
     // The registers live in the first page, so that is what is drawn: a 4 KiB region scaled to
     // 640 px makes every one of them a hairline.
-    let span = r.size.min(64).max(1);
+    let span = r.size.clamp(1, 64);
 
     let mut out = String::new();
     let _ = writeln!(
@@ -227,7 +227,7 @@ fn register<M: Board>() -> String {
             title: format!("{}.{}", r.name(), reg.name),
             caption: order.to_string(),
             plot: Plot::Bitfield(Bitfield {
-                width: reg.width as u16,
+                width: reg.width,
                 fields: (0..words)
                     .rev()
                     .map(|word: u32| Field {
