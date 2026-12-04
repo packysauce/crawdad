@@ -116,6 +116,91 @@ pub fn critical(directory: &Path) -> Result<String, String> {
     Ok(draw(&read(directory)?, &sources(&verilog)))
 }
 
+/// The fabric, with the worst path drawn on it.
+///
+/// The timing report's numbers say *what* is slow; this says *where*, which is the difference
+/// between "routing is 11 ns" and "the path walks from X19 to X35". Coordinates come from the
+/// sites the fitter placed the cells on; a cycle is one LAB, and the grid is the device's own.
+pub fn die(directory: &Path) -> Result<String, String> {
+    let paths = read(directory)?;
+    let Some(worst) = paths.first() else {
+        return Ok("die\n\n  no paths in the report\n".to_string());
+    };
+    let walk = worst.walk();
+    let Some(&(fx, fy)) = walk.first() else {
+        return Ok("die\n\n  the path never leaves the clock network\n".to_string());
+    };
+    let (lx, ly) = *walk.last().unwrap_or(&(fx, fy));
+
+    // Cropped to the path, because the device is a sea of empty LABs and the shape of the walk is
+    // the thing worth seeing.
+    const MARGIN: u32 = 2;
+    let x0 = walk.iter().map(|(x, _)| *x).min().unwrap_or(fx).saturating_sub(MARGIN);
+    let y0 = walk.iter().map(|(_, y)| *y).min().unwrap_or(fy).saturating_sub(MARGIN);
+    let x1 = walk.iter().map(|(x, _)| *x).max().unwrap_or(lx) + MARGIN;
+    let y1 = walk.iter().map(|(_, y)| *y).max().unwrap_or(ly) + MARGIN;
+    let (width, height) = (x1 - x0 + 1, y1 - y0 + 1);
+
+    let mut grid = vec![vec!['·'; width as usize]; height as usize];
+    for (step, (x, y)) in walk.iter().enumerate() {
+        let mark = if step == 0 {
+            'S'
+        } else if step + 1 == walk.len() {
+            'E'
+        } else {
+            char::from_digit((step % 10) as u32, 10).unwrap_or('#')
+        };
+        grid[(*y - y0) as usize][(*x - x0) as usize] = mark;
+    }
+
+    let mut out = String::from("die\n\n");
+    let _ = writeln!(
+        out,
+        "  X{x0}..{x1} Y{y0}..{y1} — {} hops, {:.3} ns arrival, {:.3} of it routing",
+        walk.len(),
+        worst.arrival,
+        worst.leg("Data", "IC")
+    );
+    let _ = writeln!(out, "  S launch, E latch, digits the order the signal visits them\n");
+    for (y, row) in grid.iter().enumerate() {
+        let _ = writeln!(out, "  {:>2} {}", y0 + y as u32, row.iter().collect::<String>());
+    }
+    let _ = write!(out, "     ");
+    for x in 0..width {
+        out.push(if (x0 + x) % 10 == 0 {
+            char::from_digit(((x0 + x) / 10) % 10, 10).unwrap_or('#')
+        } else {
+            ' '
+        });
+    }
+    out.push_str("\n\n  the hops, with what each one cost\n");
+    let mut last: Option<(u32, u32)> = None;
+    for element in &worst.elements {
+        if element.kind != "CELL" {
+            continue;
+        }
+        let Some(at) = element.coordinates() else { continue };
+        // The clock arrives by IBUF and global network; it is on the path but not a hop of it.
+        if element.site.starts_with("IOIBUF") || element.site.starts_with("CLKCTRL") {
+            continue;
+        }
+        if last == Some(at) {
+            continue;
+        }
+        last = Some(at);
+        let _ = writeln!(
+            out,
+            "  ({:>2},{:>2})  {:>7.3} ns  {:+6.3}  {}",
+            at.0,
+            at.1,
+            element.total,
+            element.incr,
+            element.site
+        );
+    }
+    Ok(out)
+}
+
 /// [`critical`] without a directory: the drawing half, so a test can hand it a report.
 pub fn draw(paths: &[Critical], sources: &std::collections::BTreeMap<(String, String), String>) -> String {
     let mut out = String::from("path\n\n");

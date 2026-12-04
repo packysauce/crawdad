@@ -29,7 +29,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("roadmap", "what the instruction database defines and this machine does not"),
     ("spade", "the Spade revision: does the parser pin match swim.lock? (--pull moves both)"),
-    ("map", "text maps: address space, opcode space, instruction coverage, cell area"),
+    ("map", "text maps: address space, opcode space, instruction coverage, cell area, the die"),
     ("spans", "run a host harness traced — the scheduler, or --cpu; draw it (--ui in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("schematic", "the core as a block schematic, read out of core.spade"),
@@ -158,7 +158,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
                 }
             }
         }
-        "fit" | "memory" | "timing" | "path" => {
+        "fit" | "memory" | "timing" | "path" | "die" => {
             let wanted = which.unwrap_or("fit");
             let directory = args
                 .iter()
@@ -174,6 +174,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
                 "fit" => soc::fit::occupancy(&root.join(directory)),
                 "memory" => soc::fit::memory(&root.join(directory)),
                 "timing" => soc::timing::clocks(&root.join(directory)),
+                "die" => soc::paths::die(&root.join(directory)),
                 _ => soc::paths::critical(&root.join(directory)),
             };
             match report {
