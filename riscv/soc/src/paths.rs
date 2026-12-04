@@ -267,6 +267,49 @@ pub fn occupancy(directory: &Path) -> Result<String, String> {
     Ok(out)
 }
 
+/// What a net reaches: the count of endpoints of each kind within the walk's depth.
+///
+/// This is the question a timing report cannot answer and a fit answers only by surprise. The
+/// state register reaches **seventeen write enables** in six hops — so masking `valid` with a phase
+/// bit was never going to isolate it, and a change that moved the matcher off the bus path put it
+/// on one of those seventeen instead.
+pub fn cone(directory: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(directory.join("ap_core.cone.rpt"))
+        .map_err(|e| format!("ap_core.cone.rpt: {e} — `board/quartus.sh` writes it"))?;
+    let rows: Vec<(&str, &str, u32)> = text
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut parts = line.split('\t');
+            let node = parts.next()?;
+            let kind = parts.next()?;
+            let count = parts.next()?.parse().ok()?;
+            Some((node, kind, count))
+        })
+        .collect();
+    if rows.is_empty() {
+        return Ok("cone\n\n  nothing walked — the report is empty\n".to_string());
+    }
+
+    let mut out = String::from("cone\n\n");
+    let _ = writeln!(out, "  {:<20} {:<14} {:>6}", "net", "endpoint", "count");
+    let mut node: Option<&str> = None;
+    for (at, kind, count) in &rows {
+        if node != Some(at) {
+            node = Some(at);
+            let _ = writeln!(out);
+        }
+        let mark = if *kind == "write-enable" { " ←" } else { "" };
+        let _ = writeln!(out, "  {at:<20} {kind:<14} {count:>6}{mark}");
+    }
+    out.push_str(
+        "\n  A net that reaches a write enable is a net whose timing cannot be hidden behind a\n  \
+         phase bit: the enable is live whenever that register is.
+",
+    );
+    Ok(out)
+}
+
 /// `FF_X20_Y23_N16` is `(20, 23)`.
 fn coordinates_of(site: &str) -> Option<(u32, u32)> {
     let at = site.find("_X")?;

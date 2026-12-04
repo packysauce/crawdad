@@ -55,6 +55,9 @@ q quartus_sta -t paths.tcl
 # Where every register landed, for `soc map occupancy`. Two seconds, and it is the only view of
 # the device as a whole that the fitter offers.
 q quartus_sta -t placement.tcl
+# Where those nets fan out, for `soc map cone` — the file that says whether a change moved the
+# path or only moved the problem. Three seconds.
+q quartus_sta -t cone.tcl
 q quartus_cpf -c -o bitstream_compression=on \
     output_files/ap_core.sof output_files/ap_core.rbf
 
