@@ -1,5 +1,9 @@
 riscv/build/
 riscv/soc/target/
+# `soc-macros` is a workspace of its own — a proc-macro cannot be a member of the crate that
+# uses it — so its target directory needs its own line, and the day it did not have one a
+# `git add -A` swept 4,000 build files into the tree.
+riscv/soc-macros/target/
 os/hal/target/
 pkg/
 *.zip
