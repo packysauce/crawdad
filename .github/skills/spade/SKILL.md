@@ -104,6 +104,9 @@ and the source disagree about where the stages are.
 
 ## Quartus, measured
 
+*Fitting, timing and the Tcl that answers "why is this slow" are in the `quartus` skill. The
+entries here are the ones that change how Spade is written.*
+
 - **`make bitstream` used to fit a stale netlist.** `soc bitstream` runs `board/quartus.sh` alone,
   which compiles whatever `generated/spade.sv` is lying there. Two experiments came back
   byte-identical, to three decimals, before anyone checked. `quartus.sh` now runs `board/build.sh`

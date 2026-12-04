@@ -1,0 +1,95 @@
+---
+name: quartus
+description: Fitting the crawdad core with Quartus 22.1 in a container — the fit-versus-source traps, the Tcl that actually answers "why is this slow", the constraint syntax that silently does nothing, and which .qsf options are worth touching. Use for any fit, timing, placement or bitstream question.
+---
+
+# Quartus
+
+Quartus has no macOS build, so `board/quartus.sh` runs it in an amd64 Linux container. On Apple
+Silicon, Docker Desktop needs "Use Virtualization framework" and "Use Rosetta" — with both on,
+this design fits in 5–15 minutes.
+
+## The trap that cost a session
+
+**`soc bitstream` runs `board/quartus.sh`, which compiles whatever `generated/spade.sv` is lying
+there.** It does not rebuild the Spade. Two experiments came back byte-identical, to three
+decimals, before anyone checked. `quartus.sh` now runs `board/build.sh` first — never remove that
+step, and treat *exactly unchanged* results as a stale netlist until proven otherwise.
+
+## What the three maps answer
+
+| command | answers | cost |
+|---|---|---|
+| `soc map path --fit output_files` | which cells the worst path crosses, and the Spade line each came from | 0 s |
+| `soc map die` | where that path goes on the fabric | 0 s |
+| `soc map occupancy` | where the whole design sits, every register | 2 s |
+| `soc map cone` | what a net *reaches* — the question a fit answers by surprise | 3 s |
+
+`soc map cone` exists because of a wrong guess: a change took the matcher off the bus's write
+enable and put it on the region bank's. The state register reaches **seventeen write enables** in
+six hops, so masking a signal with a phase bit cannot isolate anything — the phase bit is live
+whenever the register is.
+
+## Tcl, in `quartus_sta -t script.tcl`
+
+- **Node locations:** `get_node_info -location <node object>`. Not `-name`, and `get_object_info`
+  has no `-location` at all. `-name` and `-location` are mutually exclusive; the argument is a
+  *node object*, so `[get_nodes -nowarn <name>]` first. 33 ms per hundred.
+- **Fanout:** `get_node_info -fanout_edges <one node>` → edge ids → `get_edge_info -dst <edge>`.
+  `get_fanouts` exists but its filter form is not obvious; three attempts returned zero.
+- **`string match *D[0-9]*` is a Tcl command substitution** — `invalid command name "0-9"`. Brace
+  every pattern: `string match {*D[0-9]*} $name`.
+- Node names contain `[`/`]` and `|`, so quote or brace them everywhere they are not a bare word.
+- `puts` inside a script does not reach the log; write the report to a file.
+- A failed `read_sdc` leaves the fitter to run without constraints and then report
+  `Can't fit design in device` — the SDC error is the real one, scroll up.
+
+## Constraints that do nothing
+
+- **`set_clock_uncertainty` takes the value last**, one clock per call:
+  `set_clock_uncertainty -setup -to $clock 0.150`. Any other order is
+  `More than 1 positional argument specified`.
+- **Do not invent the value.** 150 ps looks modelled and is a number somebody liked — strictly
+  worse than an absent term. `derive_clock_uncertainty` asks Quartus what its own clock model
+  implies; measured on this design it changes slack by **0.000 ns**, because nothing tells the tool
+  what the cartridge oscillator does. That zero is the honest state: mechanism present, input
+  missing.
+- **`set_false_path -from A -to B` only helps if the worst path crosses that pair.** Two attempts
+  measured exactly 0.000 because the reported `from` was not what I assumed — read `map path`'s
+  *from* node before constraining anything.
+- **`-through [get_cells *decide*]` matched nothing** and the fit came back byte-identical. If a
+  constraint changes nothing at all, it did not apply; remove it rather than ship decoration.
+- The false path that *did* work is a claim about the FSM: `writing = at_issue && is_store` and the
+  protected address is `pc` only when `at_fetch`, so the two ends are never live together. When
+  writing such a line, also write what would invalidate it.
+
+## Memory inference
+
+M10K needs a **registered read whose register has no reset**. A preloaded BRAM gives Quartus
+`(276007) RAM ... uninferred due to asynchronous read logic` and 65k flops per window instead.
+Check with `soc map memory`; `Info (276014)`/`Info (276007)` in the fit log name the reason.
+
+## Settings worth touching, and which are not
+
+- `FITTER_EFFORT "AUTO FIT"` vs `"STANDARD FIT"`: the reference manual says Auto Fit minimises
+  compile time *while still achieving timing*, and **for difficult designs both use maximum
+  effort**. A failing design gains nothing from switching.
+- `FITTER_AUTO_EFFORT_DESIRED_SLACK_MARGIN` asks Auto Fit for extra margin — again only meaningful
+  when Auto Fit is choosing to stop early, which it is not for a failing design.
+- `PHYSICAL_SYNTHESIS_REGISTER_RETIMING ON` measured **better than OFF** here (−6.6 vs −10.4 ns).
+  Retiming is not the enemy; it re-forms a cone the source had split, which is a source problem.
+  `set_instance_assignment -name PRESERVE_REGISTER ON -to <register>` pins one boundary — and does
+  nothing if the critical path does not cross that register.
+- `MAX_CORE_JUNCTION_TEMP 85` with `TIMING_ANALYZER_MULTICORNER_ANALYSIS ON` means slow and fast
+  models are both checked. Hold was +0.443 ns when setup was −2.926: setup fails first, hold is
+  thin.
+
+## Reading the result
+
+- `soc map timing` prints slack and fmax per clock. **fmax is the honest number**: this design's is
+  61.00 MHz, so it is correct at any clock up to that and fails only because the board supplies
+  74.25.
+- Setup slack must be **≥ 0**; there is no error band. Negative means the tool cannot guarantee the
+  register captures its data at the corners analysed.
+- If the design is 18% short, the fix is not a nudge: it is four of ten logic levels, or the
+  placement (`map die` shows how much is routing), or fewer comparators.
