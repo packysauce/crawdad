@@ -16,8 +16,9 @@
 /// A value the machine computes. Small on purpose: if a register's next-value cannot be said
 /// here, the missing piece is an operator in `exec`, not a new variant.
 ///
-/// Children are borrowed so the tables can be `const` — a `Box` cannot be built in one, and a
-/// table read by a generator has no business allocating.
+/// Children are owned. This is model code — it runs in a host generator and never in the kernel,
+/// and nothing here is `const`-evaluated — so the borrowed-child dance that a `const` table forces
+/// buys nothing and costs a `static` per sub-expression.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Expr {
     /// A signal in scope, as Spade names it.
@@ -26,10 +27,10 @@ pub enum Expr {
     Bit(&'static str, u32),
     /// A literal or a local parameter: `0xFFFF_FFFC`, `CSR_MEPC`.
     Lit(&'static str),
-    And(&'static Expr, &'static Expr),
-    Eq(&'static Expr, &'static Expr),
+    And(Box<Expr>, Box<Expr>),
+    Eq(Box<Expr>, Box<Expr>),
     /// `a & mask`.
-    Mask(&'static Expr, &'static str),
+    Mask(Box<Expr>, &'static str),
 }
 
 impl Expr {
@@ -56,14 +57,14 @@ pub struct Held {
     pub reset: &'static str,
     /// The signal that holds the current value: `mepc`.
     pub hold: &'static str,
-    pub when: &'static [(&'static str, Expr)],
+    pub when: Vec<(&'static str, Expr)>,
 }
 
 impl Held {
     /// The next-value binding, in the shape the file already uses.
     pub fn binding(&self) -> String {
         let mut out = format!("    let {}: {} = ", self.next, self.ty);
-        for (guard, value) in self.when {
+        for (guard, value) in &self.when {
             out.push_str(&format!("if {guard} {{\n        {}\n    }} else ", value.render()));
         }
         out.push_str(&format!("{{\n        {}\n    }};", self.hold));
@@ -79,26 +80,27 @@ impl Held {
     }
 }
 
-static CSR_NEW: Expr = Expr::Name("csr_new");
-static PC0: Expr = Expr::Bit("pc", 0);
-static INSTR_PC: Expr = Expr::Name("instr_pc");
-
 /// `mepc` — the trapped instruction, or what a program wrote.
-pub const MEPC: Held = Held {
+///
+/// A function rather than a `const`: the children are owned, a `Box` cannot be built in a
+/// constant, and this is model code that runs once in a generator.
+pub fn mepc() -> Held {
+    Held {
     name: "mepc_q",
     next: "mepc_next",
     ty: "uint<32>",
     reset: "0",
     hold: "mepc",
-    when: &[
+    when: vec![
         ("fetch_fault", Expr::Bit("pc", 0)),
         ("trapping", Expr::Name("instr_pc")),
         (
             "set_csr && csr_addr == CSR_MEPC",
-            Expr::Mask(&CSR_NEW, "0xFFFF_FFFC"),
+            Expr::Mask(Box::new(Expr::Name("csr_new")), "0xFFFF_FFFC"),
         ),
     ],
-};
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -114,15 +116,16 @@ mod tests {
     #[test]
     fn the_emitter_reproduces_the_hand_written_register() {
         let source = core_spade();
+        let mepc = mepc();
         assert!(
-            source.contains(&MEPC.binding()),
+            source.contains(&mepc.binding()),
             "the emitted binding is not in core.spade:\n{}",
-            MEPC.binding()
+            mepc.binding()
         );
         assert!(
-            source.contains(&MEPC.register()),
+            source.contains(&mepc.register()),
             "the emitted register is not in core.spade:\n{}",
-            MEPC.register()
+            mepc.register()
         );
     }
 
@@ -130,13 +133,17 @@ mod tests {
     #[test]
     fn an_expression_renders_the_way_spade_spells_it() {
         assert_eq!(Expr::Bit("pc", 0).render(), "pc.0");
-        static SET_CSR: Expr = Expr::Name("set_csr");
-        static CSR_ADDR: Expr = Expr::Name("csr_addr");
-        static CSR_MEPC: Expr = Expr::Lit("CSR_MEPC");
-        static CSR_IS_MEPC: Expr = Expr::Eq(&CSR_ADDR, &CSR_MEPC);
-        let guard = Expr::And(&SET_CSR, &CSR_IS_MEPC);
+        let guard = Expr::And(
+            Box::new(Expr::Name("set_csr")),
+            Box::new(Expr::Eq(
+                Box::new(Expr::Name("csr_addr")),
+                Box::new(Expr::Lit("CSR_MEPC")),
+            )),
+        );
         assert_eq!(guard.render(), "set_csr && csr_addr == CSR_MEPC");
-        static X: Expr = Expr::Lit("x");
-        assert_eq!(Expr::Mask(&X, "0xff").render(), "x & 0xff");
+        assert_eq!(
+            Expr::Mask(Box::new(Expr::Lit("x")), "0xff").render(),
+            "x & 0xff"
+        );
     }
 }
