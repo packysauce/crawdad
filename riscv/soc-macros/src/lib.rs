@@ -286,3 +286,113 @@ fn snake(name: &str) -> String {
     }
     out
 }
+
+/// `#[machine]`: a module of owned-value transitions that also knows its own graph.
+///
+/// The states are types and a transition consumes one and returns its successor, so the only
+/// edge you can write is one the compiler already allows:
+///
+/// ```ignore
+/// #[machine]
+/// mod core {
+///     impl Fetch {
+///         fn advance(self, c: &Ctx) -> After<Fetch, Fetched> { … }
+///     }
+/// }
+/// ```
+///
+/// Rust erases types at monomorphisation, so an emitter has nothing to walk. This reads the
+/// signatures and emits `EDGES` beside the module: `(from, to, method)`, one row per successor a
+/// transition can return. The table is *derived*, never authored — which is the difference
+/// between a graph that cannot be wrong and a graph that is merely correct today.
+///
+/// What it does not recover is the *guard*: which condition chose that successor is a runtime
+/// expression inside the body, and Rust has no way to hand it back. A guard that has to become a
+/// Spade `if` has to be written in a vocabulary that can be both.
+#[proc_macro_attribute]
+pub fn machine(_attr: TokenStream, item: TokenStream) -> TokenStream {
+    let module = parse_macro_input!(item as syn::ItemMod);
+    match machine_expand(&module) {
+        Ok(tokens) => tokens.into(),
+        Err(err) => err.to_compile_error().into(),
+    }
+}
+
+fn machine_expand(module: &syn::ItemMod) -> syn::Result<TokenStream2> {
+    let mut edges: Vec<(String, String, String)> = Vec::new();
+    if let Some((_, items)) = &module.content {
+        for item in items {
+            let syn::Item::Impl(block) = item else { continue };
+            let syn::Type::Path(owner) = &*block.self_ty else { continue };
+            let from = owner.path.segments.last().unwrap().ident.to_string();
+            for member in &block.items {
+                let syn::ImplItem::Fn(function) = member else { continue };
+                let syn::ReturnType::Type(_, ty) = &function.sig.output else { continue };
+                for to in successors(ty) {
+                    edges.push((from.clone(), to, function.sig.ident.to_string()));
+                }
+            }
+        }
+    }
+
+    let ident = &module.ident;
+    // The states are types for the transitions; the graph needs values. The enum is a projection
+    // of the impl targets and their successors, so it cannot list a state the machine does not
+    // have — and it is not written down anywhere.
+    let mut names: Vec<String> = Vec::new();
+    for (from, to, _) in &edges {
+        for name in [from, to] {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+    }
+    let variants = names.iter().map(|name| syn::Ident::new(name, ident.span()));
+    // A one-successor `After<A>` reports `A` twice; the graph is a set of edges.
+    edges.dedup();
+    let rows = edges.iter().map(|(from, to, method)| {
+        let from = syn::Ident::new(from, ident.span());
+        let to = syn::Ident::new(to, ident.span());
+        quote!((State::#from, State::#to, #method))
+    });
+    // The rows go *inside* the module, beside the impls they were read from.
+    let mut reemitted = module.clone();
+    let states: syn::Item = syn::parse_quote! {
+        /// Every state the transitions mention, in the order they first appear.
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        pub enum State { #(#variants),* }
+    };
+    let graph: syn::Item = syn::parse_quote! {
+        /// The graph, read off the transition signatures. Derived, so it cannot name an edge the
+        /// type checker would refuse.
+        pub const EDGES: &'static [(State, State, &'static str)] = &[#(#rows),*];
+    };
+    if let Some((_, items)) = &mut reemitted.content {
+        items.push(states);
+        items.push(graph);
+    } else {
+        return Err(syn::Error::new(ident.span(), "#[machine] needs a module with a body"));
+    }
+    Ok(quote!(#reemitted))
+}
+
+/// `After<A, B>` is `A` or `B`; `After<A>` is `A` alone. Anything else is not a transition.
+fn successors(ty: &syn::Type) -> Vec<String> {
+    let syn::Type::Path(path) = ty else { return Vec::new() };
+    let segment = path.path.segments.last().expect("a return type");
+    if segment.ident != "After" {
+        return Vec::new();
+    }
+    let syn::PathArguments::AngleBracketed(args) = &segment.arguments else {
+        return Vec::new();
+    };
+    args.args
+        .iter()
+        .filter_map(|arg| match arg {
+            syn::GenericArgument::Type(syn::Type::Path(path)) => {
+                Some(path.path.segments.last()?.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect()
+}
