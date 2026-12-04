@@ -310,6 +310,105 @@ pub fn cone(directory: &Path) -> Result<String, String> {
     Ok(out)
 }
 
+/// Where the nanoseconds go, element by element — and summed by the module they belong to.
+///
+/// The summary says "logic 6.9 ns, routing 10.2 ns", which is true and useless: it does not say
+/// which logic. The report names every element, so this ranks them, and then groups them by the
+/// function the netlist kept in the name — `overlaps` is sixteen comparators, `decide` is the
+/// priority chain — which is the shape of the answer.
+pub fn waterfall(directory: &Path) -> Result<String, String> {
+    let paths = read(directory)?;
+    let Some(worst) = paths.first() else {
+        return Ok("waterfall\n\n  no paths in the report\n".to_string());
+    };
+
+    let mut out = String::from("waterfall\n\n");
+    let _ = writeln!(
+        out,
+        "  path #1, {:.3} ns arrival in {} levels\n",
+        worst.arrival, worst.levels
+    );
+
+    // Grouped: a module's total is what a change to that module would give back.
+    let mut by_group: std::collections::BTreeMap<String, (f64, usize)> = Default::default();
+    for element in &worst.elements {
+        // The report interleaves its own phase rows (clock path, data path, latch edge) with the
+        // cells; only the cells are something a change could remove.
+        if element.kind != "CELL" {
+            continue;
+        }
+        let group = group_of(&element.name);
+        let entry = by_group.entry(group).or_default();
+        entry.0 += element.incr;
+        entry.1 += 1;
+    }
+    let mut ranked: Vec<_> = by_group.into_iter().collect();
+    ranked.sort_by(|a, b| b.1 .0.total_cmp(&a.1 .0));
+
+    let _ = writeln!(out, "  {:<28} {:>5} {:>8}  share", "module", "cells", "ns");
+    for (group, (ns, cells)) in ranked.iter().take(12) {
+        let bar = "█".repeat((ns / worst.arrival * 60.0).round() as usize);
+        let _ = writeln!(
+            out,
+            "  {group:<28} {cells:>5} {ns:>8.3}  {bar}",
+            group = shorten(group, 28)
+        );
+    }
+
+    let _ = writeln!(out, "\n  and in order, with the running total\n");
+    for element in worst.elements.iter().take(40) {
+        let bar = "▏".repeat((element.incr * 40.0).round() as usize);
+        let _ = writeln!(
+            out,
+            "  {:>7.3}  {:+6.3}  {:<26} {}",
+            element.total,
+            element.incr,
+            shorten(&element.name, 26),
+            bar
+        );
+    }
+    out.push_str(
+        "\n  `incr` is what this element added; a group's total is what removing the work would give\n  \
+         back, ignoring what the router would do with the space.
+",
+    );
+    Ok(out)
+}
+
+/// The instance a netlist element belongs to: `core›overlaps›LessThan0~0›datae` is `overlaps`.
+///
+/// The report writes hierarchy as `›` in the element column and the leaf last, so the second
+/// segment is the function the fitter kept — which is the unit a change would be made in.
+fn group_of(name: &str) -> String {
+    // Spade's `fn` is inlined, so the fitter has no `overlaps` or `decide` instance to name — the
+    // cells it made keep the *operation* instead (`LessThan17~11`, `Equal65~14`). Grouping by that
+    // is what answers "how much of this path is the comparators".
+    let parts: Vec<&str> = name.split('|').filter(|part| !part.is_empty()).collect();
+    let leaf = match parts.len() {
+        0 => return "top".to_string(),
+        1 => parts[0],
+        // The last segment is the pin (`datae`, `clk`); the cell is the one before it.
+        _ => parts[parts.len() - 2],
+    };
+    let family = leaf.split(['~', '[']).next().unwrap_or(leaf);
+    let family = if family.starts_with("LessThan") {
+        "compare (LessThan)"
+    } else if family.starts_with("Equal") {
+        "compare (Equal)"
+    } else if family.starts_with("Add") {
+        "carry chain (Add)"
+    } else if family.starts_with("_e_") {
+        "glue (_e_N)"
+    } else if family.starts_with("clk_") {
+        "clock input"
+    } else if family.is_empty() {
+        "other"
+    } else {
+        family
+    };
+    family.to_string()
+}
+
 /// `FF_X20_Y23_N16` is `(20, 23)`.
 fn coordinates_of(site: &str) -> Option<(u32, u32)> {
     let at = site.find("_X")?;
