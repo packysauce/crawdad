@@ -80,6 +80,10 @@ Check with `soc map memory`; `Info (276014)`/`Info (276007)` in the fit log name
   Retiming is not the enemy; it re-forms a cone the source had split, which is a source problem.
   `set_instance_assignment -name PRESERVE_REGISTER ON -to <register>` pins one boundary — and does
   nothing if the critical path does not cross that register.
+- `SEED` was swept, not assumed: seeds 1–4 gave **−2.926 / −3.195 / −3.241 / −3.089 ns**. The
+  default (seed 1) was the best of the four, and the whole spread is 0.32 ns against a 2.9 ns
+  deficit — an order of magnitude short. A seed sweep is worth running when a design misses by a
+  few hundred picoseconds; it is not a lever for 18%. `board/sweep.sh` does it in N fits.
 - `MAX_CORE_JUNCTION_TEMP 85` with `TIMING_ANALYZER_MULTICORNER_ANALYSIS ON` means slow and fast
   models are both checked. Hold was +0.443 ns when setup was −2.926: setup fails first, hold is
   thin.
