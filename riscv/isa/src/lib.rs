@@ -1652,27 +1652,36 @@ impl Cpu {
         if pc.get() & 1 != 0 {
             return Err(Trap::InstructionMisaligned(pc));
         }
-        // A compressed instruction is a halfword, a full one is a word; the fetch reads the
-        // halfword first and asks again for the word. It checks once when the two widths cover
-        // the same granules and twice when they do not.
-        core.check_fetch(pc, pmp::Size::Half)?;
-        let half = core.raw_read16(pc) as u16;
-        if half & 0b11 != 0b11 {
+        // Almost every instruction is four bytes, so the fetch asks for the word. A window that
+        // permits four bytes then costs one transaction rather than two, and the compressed case
+        // is no worse off: the halfword it wants is the low half of the word it already has.
+        //
+        // Asking for the big one is only safe *because* the protection file is consulted first.
+        // A refused word is not a read that happened and was thrown away — the read never
+        // happens, and the fetch drops to the halfword the way a smaller window intends.
+        let word: Word = if core.check_fetch(pc, pmp::Size::Word).is_ok() {
+            core.raw_read32(pc)
+        } else {
+            let half = {
+                core.check_fetch(pc, pmp::Size::Half)?;
+                core.raw_read16(pc)
+            };
+            if half & 0b11 == 0b11 {
+                // A four-byte instruction in a window that refuses four bytes: there is nowhere
+                // left to read it from.
+                return Err(Trap::InstructionAccessFault(pc));
+            }
+            half
+        };
+        // A halfword instruction is the low half of whatever arrived, so the two paths meet here.
+        if word & 0b11 != 0b11 {
+            let half = (word & 0xffff) as u16;
             core.fetched(half as Word);
             return match expand(half) {
                 Some(instr) => Ok((instr, 2)),
                 None => Err(Trap::Illegal(half as Word)),
             };
         }
-        // The second question is the first one whenever the two widths cover the same granules,
-        // which is exactly when the address starts one. A window is a whole number of granules,
-        // so a granule the halfword is allowed inside is a granule the word is allowed inside:
-        // nothing a program can write makes the answers differ at a boundary. It is the straddle
-        // — a compressed instruction's halfword at `pc + 2` — that needs asking again.
-        if !pmp::Size::Half.same_shape(pmp::Size::Word, pc.get()) {
-            core.check_fetch(pc, pmp::Size::Word)?;
-        }
-        let word = core.raw_read32(pc);
         core.fetched(word);
         decode_in(table, word).map_err(|_| unexplained(word)).map(|instr| (instr, 4))
     }
@@ -2069,6 +2078,43 @@ mod tests {
 
     /// The fetch asks twice — a halfword, then the word — and each asks at its own size, so a
     /// window that allows two bytes and forbids four is a real state and must be a real trap.
+    /// A fetch asks for the word first, because that is what almost every instruction is: a
+    /// window that permits four bytes costs one transaction instead of two.
+    #[test]
+    fn a_fetch_in_an_open_window_reads_the_word_once() {
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[addi(1, 0, 7)]);
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(bus.calls, [('r', Addr(0), 4)]);
+        assert_eq!(cpu.regs[1], 7);
+    }
+
+    /// The compressed case pays nothing for that: the word it read contains the halfword it
+    /// wanted, and the fetch takes the low 16 bits.
+    #[test]
+    fn a_compressed_fetch_reads_once_and_uses_the_half() {
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[]);
+        bus.ram.bytes[0..2].copy_from_slice(&0x0001u16.to_le_bytes()); // c.nop
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(bus.calls, [('r', Addr(0), 4)]);
+        assert_eq!(cpu.pc, Addr(2), "a compressed instruction is two bytes long");
+    }
+
+    /// And a fetch that starts mid-granule still gets one transaction when the window permits
+    /// the whole word it straddles.
+    #[test]
+    fn a_fetch_across_a_granule_reads_the_word_once_when_it_is_permitted() {
+        let mut cpu = Cpu::new();
+        let mut bus = observed(&[]);
+        bus.ram.bytes[0x102..0x106].copy_from_slice(&addi(1, 0, 7).to_le_bytes());
+        cpu.pc = Addr(0x102);
+        set_pmp(&mut cpu, 0x41, 0x9c); // NAPOT, sixteen bytes at 0x100, execute-only
+        cpu.step(&mut bus).unwrap();
+        assert_eq!(bus.calls, [('r', Addr(0x102), 4)]);
+        assert_eq!(cpu.regs[1], 7);
+    }
+
     #[test]
     fn fetch_checks_each_actual_physical_operation() {
         let mut cpu = Cpu::new();
@@ -2143,7 +2189,7 @@ mod tests {
             cpu.reservation = Some(Addr(0x100));
             set_pmp(&mut cpu, 0x40, cfg);
             assert_eq!(cpu.step(&mut bus), Err(expected));
-            assert_eq!(bus.calls, [('r', Addr(0), 2), ('r', Addr(0), 4)]);
+            assert_eq!(bus.calls, [('r', Addr(0), 4)]);
             assert_eq!(cpu.regs[3], 42);
             assert_eq!(cpu.reservation, Some(Addr(0x100)));
             assert_eq!(cpu.retired, 0);
@@ -2214,7 +2260,7 @@ mod tests {
                         Err(Trap::LoadAccessFault(Addr(0x100))),
                         "{instr} with cfg {cfg:#x}"
                     );
-                    assert_eq!(bus.calls.len(), 2, "the fetch and nothing else");
+                    assert_eq!(bus.calls.len(), 1, "the fetch and nothing else");
                     assert_eq!(cpu.regs[3], 99);
                 }
             }
@@ -2263,7 +2309,7 @@ mod tests {
                         Err(Trap::StoreAccessFault(Addr(0x100))),
                         "{instr} with cfg {cfg:#x}"
                     );
-                    assert_eq!(bus.calls.len(), 2, "the fetch and nothing else");
+                    assert_eq!(bus.calls.len(), 1, "the fetch and nothing else");
                     assert_eq!(&bus.ram.bytes[0x100..0x104], &[0; 4]);
                 }
             }
@@ -2305,7 +2351,7 @@ mod tests {
             cpu.regs[2] = 0x101;
             set_pmp(&mut cpu, 0x40, 0x90);
             assert_eq!(cpu.step(&mut bus), Err(expected));
-            assert_eq!(bus.calls.len(), 2, "the fetch and nothing else");
+            assert_eq!(bus.calls.len(), 1, "the fetch and nothing else");
         }
     }
 
@@ -2357,7 +2403,7 @@ mod tests {
             assert_eq!((cpu.pc.word(), cpu.retired, cpu.regs[3]), (0x200, 5, 0x1234));
             // The fetch of the refused instruction and nothing after it: no data transaction
             // was even attempted.
-            assert_eq!(bus.calls, [('r', Addr(20), 2), ('r', Addr(20), 4)]);
+            assert_eq!(bus.calls, [('r', Addr(20), 4)]);
             assert_eq!(&bus.ram.bytes[0x100..0x104], &[0; 4]);
             cpu.csrs
                 .write(Csr::from_address(pmp::CONFIG_BASE).unwrap(), 0);
@@ -2687,8 +2733,8 @@ mod compile_time {
         };
         let (quick, slow) = (edges(1), edges(4));
         assert!(slow > quick, "a slower bus must cost more edges: {slow} vs {quick}");
-        // The fetch reads a halfword and then the word, so a latency of four is eight edges.
-        assert_eq!(slow - quick, 6, "two fetches, three extra edges each");
+        // The fetch reads the word once, so a latency of four over a latency of one is three.
+        assert_eq!(slow - quick, 3, "one fetch, three extra edges");
     }
 
     #[test]
