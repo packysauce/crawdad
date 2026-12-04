@@ -9,6 +9,12 @@ license-file = "../../LICENSE"
 [lib]
 proc-macro = true
 
+[dev-dependencies]
+# The proof that a generated transition is a span, using the same recorder the CPU harness
+# writes and `soc spans` reads.
+tracing = "0.1"
+tracing-host = { path = "../../os/tracing-host" }
+
 [dependencies]
 proc-macro2 = "1.0"
 quote = "1.0"

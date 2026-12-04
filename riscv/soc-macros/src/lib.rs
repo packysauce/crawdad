@@ -310,23 +310,34 @@ fn snake(name: &str) -> String {
 /// expression inside the body, and Rust has no way to hand it back. A guard that has to become a
 /// Spade `if` has to be written in a vocabulary that can be both.
 #[proc_macro_attribute]
-pub fn machine(_attr: TokenStream, item: TokenStream) -> TokenStream {
+pub fn machine(attr: TokenStream, item: TokenStream) -> TokenStream {
     let module = parse_macro_input!(item as syn::ItemMod);
-    match machine_expand(&module) {
+    let trace = attr.to_string().trim() == "trace";
+    match machine_expand(&module, trace) {
         Ok(tokens) => tokens.into(),
         Err(err) => err.to_compile_error().into(),
     }
 }
 
-fn machine_expand(module: &syn::ItemMod) -> syn::Result<TokenStream2> {
+fn machine_expand(module: &syn::ItemMod, trace: bool) -> syn::Result<TokenStream2> {
     let mut edges: Vec<(String, String, String)> = Vec::new();
-    if let Some((_, items)) = &module.content {
+    // `#[machine(trace)]` spends one attribute per transition, so nobody has to remember to put
+    // one on the eighth. `skip_all` because a state is owned and has no `Debug` worth printing;
+    // the span's *name* is the transition, which is what a timeline wants.
+    let mut reemitted = module.clone();
+    if let Some((_, items)) = &mut reemitted.content {
         for item in items {
             let syn::Item::Impl(block) = item else { continue };
             let syn::Type::Path(owner) = &*block.self_ty else { continue };
             let from = owner.path.segments.last().unwrap().ident.to_string();
-            for member in &block.items {
+            for member in &mut block.items {
                 let syn::ImplItem::Fn(function) = member else { continue };
+                if trace {
+                    let name = function.sig.ident.to_string();
+                    function.attrs.push(syn::parse_quote!(
+                        #[tracing::instrument(name = #name, skip_all)]
+                    ));
+                }
                 let syn::ReturnType::Type(_, ty) = &function.sig.output else { continue };
                 for to in successors(ty) {
                     edges.push((from.clone(), to, function.sig.ident.to_string()));
@@ -356,7 +367,6 @@ fn machine_expand(module: &syn::ItemMod) -> syn::Result<TokenStream2> {
         quote!((State::#from, State::#to, #method))
     });
     // The rows go *inside* the module, beside the impls they were read from.
-    let mut reemitted = module.clone();
     let states: syn::Item = syn::parse_quote! {
         /// Every state the transitions mention, in the order they first appear.
         #[derive(Clone, Copy, PartialEq, Eq, Debug)]

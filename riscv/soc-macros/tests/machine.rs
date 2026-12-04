@@ -22,7 +22,7 @@ pub struct Ctx {
     pub rdata: u32,
 }
 
-#[machine]
+#[machine(trace)]
 pub mod core {
     use super::*;
 
@@ -52,6 +52,26 @@ pub mod core {
         }
     }
 
+}
+
+/// The transitions are spans, because the attribute put them there — not because seven people
+/// remembered. Same recorder the CPU harness writes, same file `soc spans` reads.
+#[test]
+fn a_transition_is_a_span_without_anyone_writing_one() {
+    let recorder = tracing_host::Trace::start_named("core");
+    let c = Ctx {
+        fetch_fault: false,
+        ready: true,
+        rdata: 0x13,
+    };
+    let _ = Fetch { pc: 0 }.advance(&c);
+    let _ = Fetched { word: 0x13 }.advance(&c);
+
+    let path = std::env::temp_dir().join("crawdad-machine-trace.json");
+    recorder.write(path.to_str().unwrap()).expect("the trace");
+    let text = std::fs::read_to_string(&path).expect("the file");
+    assert!(text.contains("\"name\":\"advance\""), "a transition span: {text}");
+    let _ = std::fs::remove_file(&path);
 }
 
 #[test]
