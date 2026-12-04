@@ -75,8 +75,28 @@ entity top(clk: clock) -> int<18> {
 }
 ```
 
-The changelog also ships ready/valid signalling in pipelines ("dynamic pipelines"), which is the
-shape of a bus handshake.
+What that *emits* is the useful part. A value in scope at a `reg;` is copied into a register named
+`s<stage>_<value>`, one `always @(posedge clk)` block each, carrying the `reg;` line in its `src`:
+
+```verilog
+reg[31:0] \s1_address ;   reg[31:0] \s1_end ;
+reg[31:0] \s2_address ;   reg \s2_inside ;
+assign \inside = \s1_address < 4096;    // stage 1 reads only s1_*
+```
+
+Three consequences:
+
+- **The boundaries are named.** `s1_*` → `s2_*` is a crossing you can ask the fitter about:
+  `set_max_delay -from [get_registers *s1_*] -to [get_registers *s2_*]`. A hand-rolled `reg state`
+  machine has no such names, which is why per-stage slack budgets were impossible to write here.
+- **Everything in scope is copied at every boundary**, used or not — a port that is read in one
+  stage still gets an `s3_` register. The synthesiser drops the dead ones, but the netlist carries
+  them until it does.
+- **A wrong depth is a compile error**, not a surprise in the fit: `inst(3)` on a `pipeline(2)`.
+
+Shorthand and cross-stage references: `reg*4;` for four boundaries, `stage(-1).a` and
+`stage(+1).x` to read another stage, and `stage.valid` / `stage.ready` for ready/valid signalling
+("dynamic pipelines" in the changelog) — which is the shape of a bus handshake.
 
 `riscv/src/core.spade` predates all of it: one `reg state`, one combinational `next_state`, and
 every other stage boundary a plain `reg` the synthesiser may move. That is why the timing report
