@@ -28,6 +28,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("tools", "what this box can build, and with which tool"),
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("roadmap", "what the instruction database defines and this machine does not"),
+    ("spade", "the Spade revision: does the parser pin match swim.lock? (--pull moves both)"),
     ("map", "text maps: address space, opcode space, instruction coverage, cell area"),
     ("spans", "run a host harness traced — the scheduler, or --cpu; draw it (--ui in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
@@ -82,6 +83,7 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         }
         "targets" => crate::targets::run(root, args),
         "roadmap" => roadmap(args),
+        "spade" => spade(args, root),
         "map" => maps(args, root),
         "spans" => spans(args, root),
         "figures" => figures(args),
@@ -734,6 +736,97 @@ fn record(
     } else {
         Err(format!("the harness exited with {status}"))
     }
+}
+
+/// `soc spade [--pull]` — the Spade revision, in the two places it is written.
+///
+/// `riscv/swim.lock` is the compiler the bitstream is built with; `riscv/soc/Cargo.toml` pins
+/// `spade-parser` to the same commit so the parser the gate uses is the grammar that build
+/// compiles. Two files, one fact — so one command moves them together.
+///
+/// `--pull` asks `swim update-spade` for whatever upstream is now, then rewrites the pin to
+/// match. Spade moves; that is expected, and this is the seam that makes moving cheap.
+fn spade(args: &[String], root: &Path) -> ExitCode {
+    let lock = root.join("riscv/swim.lock");
+    let manifest = root.join("riscv/soc/Cargo.toml");
+    let before = spade_revision(&lock);
+    let pinned = manifest_revision(&manifest);
+
+    if !args.iter().any(|arg| arg == "--pull") {
+        match (&before, &pinned) {
+            (Some(lock), Some(pinned)) if lock == pinned => {
+                println!("spade {lock}: swim.lock and the parser pin agree");
+                return ExitCode::SUCCESS;
+            }
+            (lock, pinned) => {
+                eprintln!(
+                    "spade: swim.lock says {lock:?}, the parser pin says {pinned:?} — `soc spade --pull`"
+                );
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
+    let pulled = std::process::Command::new("swim")
+        .current_dir(root.join("riscv"))
+        .arg("update-spade")
+        .status();
+    match pulled {
+        Ok(status) if status.success() => {}
+        Ok(status) => {
+            eprintln!("spade: swim update-spade exited with {status}");
+            return ExitCode::FAILURE;
+        }
+        Err(e) => {
+            eprintln!("spade: could not run swim: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+
+    let Some(after) = spade_revision(&lock) else {
+        eprintln!("spade: swim.lock has no commit after the update");
+        return ExitCode::FAILURE;
+    };
+    let text = std::fs::read_to_string(&manifest).expect("riscv/soc/Cargo.toml");
+    let moved = match &pinned {
+        Some(pinned) => text.replace(pinned, &after),
+        None => text.clone(),
+    };
+    if moved == text && pinned.as_deref() != Some(&after) {
+        eprintln!("spade: could not find the parser's rev in Cargo.toml");
+        return ExitCode::FAILURE;
+    }
+    if let Err(e) = std::fs::write(&manifest, moved) {
+        eprintln!("spade: {e}");
+        return ExitCode::FAILURE;
+    }
+    // The lock file records the source, so it has to be re-resolved after the rev moves.
+    let _ = std::process::Command::new("cargo")
+        .current_dir(root.join("riscv/soc"))
+        .args(["update", "-p", "spade-parser"])
+        .status();
+
+    println!("spade {} -> {after}", before.as_deref().unwrap_or("?"));
+    println!("  riscv/swim.lock and riscv/soc/Cargo.toml moved together; run `make verify`");
+    ExitCode::SUCCESS
+}
+
+fn spade_revision(lock: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(lock).ok()?;
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("commit"))
+        .map(|rest| rest.trim_start_matches([' ', '=']).trim_matches('"').to_string())
+}
+
+fn manifest_revision(manifest: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let at = text.find("spade-parser")?;
+    text[at..]
+        .find("rev = \"")
+        .map(|offset| {
+            let rest = &text[at + offset + 7..];
+            rest.split('"').next().unwrap_or_default().to_string()
+        })
 }
 
 /// `soc figures [--mermaid|--ui]` — the machine page's pictures, for a surface that draws them.
