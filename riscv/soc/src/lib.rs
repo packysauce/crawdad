@@ -53,6 +53,8 @@ pub mod paths;
 #[cfg(feature = "std")]
 pub mod closure;
 #[cfg(feature = "std")]
+pub mod fsm;
+#[cfg(feature = "std")]
 pub mod map;
 #[cfg(feature = "std")]
 pub mod schematic;
