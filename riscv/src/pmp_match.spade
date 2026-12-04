@@ -122,6 +122,92 @@ pub fn check(
 ///
 /// This is the version the core calls: `regions` arrive from `hold_regions`, so the only thing
 /// between the address register and the answer is one add and sixteen comparisons.
+/// The sixteen comparisons, one bit each: does the access overlap this region?
+///
+/// This is the half of the check that costs area — sixteen 33-bit range tests, all independent —
+/// and the half whose answer can be a register. `decide` below is the other half.
+pub fn hits(
+    regions: [Region; 16],
+    start: uint<33>,
+    end: uint<33>,
+    count: uint<5>,
+) -> [bool; 16] {
+    [
+        count > 0 && overlaps(regions[0], start, end),
+        count > 1 && overlaps(regions[1], start, end),
+        count > 2 && overlaps(regions[2], start, end),
+        count > 3 && overlaps(regions[3], start, end),
+        count > 4 && overlaps(regions[4], start, end),
+        count > 5 && overlaps(regions[5], start, end),
+        count > 6 && overlaps(regions[6], start, end),
+        count > 7 && overlaps(regions[7], start, end),
+        count > 8 && overlaps(regions[8], start, end),
+        count > 9 && overlaps(regions[9], start, end),
+        count > 10 && overlaps(regions[10], start, end),
+        count > 11 && overlaps(regions[11], start, end),
+        count > 12 && overlaps(regions[12], start, end),
+        count > 13 && overlaps(regions[13], start, end),
+        count > 14 && overlaps(regions[14], start, end),
+        count > 15 && overlaps(regions[15], start, end),
+    ]
+}
+
+/// The priority, the permission and the range check, from answers already computed.
+pub fn decide(
+    hits: [bool; 16],
+    regions: [Region; 16],
+    configs: [uint<8>; 16],
+    count: uint<5>,
+    start: uint<33>,
+    end: uint<33>,
+    size: uint<3>,
+    machine: bool,
+    access: uint<2>,
+) -> uint<3> {
+    let limit: uint<33> = 0x1_0000_0000u33;
+    let valid_range = size != 0 && end <= limit;
+    if !valid_range {
+        2
+    } else if hits[0] {
+        decision(configs[0], start >= regions[0].start && end <= regions[0].end, machine, access)
+    } else if hits[1] {
+        decision(configs[1], start >= regions[1].start && end <= regions[1].end, machine, access)
+    } else if hits[2] {
+        decision(configs[2], start >= regions[2].start && end <= regions[2].end, machine, access)
+    } else if hits[3] {
+        decision(configs[3], start >= regions[3].start && end <= regions[3].end, machine, access)
+    } else if hits[4] {
+        decision(configs[4], start >= regions[4].start && end <= regions[4].end, machine, access)
+    } else if hits[5] {
+        decision(configs[5], start >= regions[5].start && end <= regions[5].end, machine, access)
+    } else if hits[6] {
+        decision(configs[6], start >= regions[6].start && end <= regions[6].end, machine, access)
+    } else if hits[7] {
+        decision(configs[7], start >= regions[7].start && end <= regions[7].end, machine, access)
+    } else if hits[8] {
+        decision(configs[8], start >= regions[8].start && end <= regions[8].end, machine, access)
+    } else if hits[9] {
+        decision(configs[9], start >= regions[9].start && end <= regions[9].end, machine, access)
+    } else if hits[10] {
+        decision(configs[10], start >= regions[10].start && end <= regions[10].end, machine, access)
+    } else if hits[11] {
+        decision(configs[11], start >= regions[11].start && end <= regions[11].end, machine, access)
+    } else if hits[12] {
+        decision(configs[12], start >= regions[12].start && end <= regions[12].end, machine, access)
+    } else if hits[13] {
+        decision(configs[13], start >= regions[13].start && end <= regions[13].end, machine, access)
+    } else if hits[14] {
+        decision(configs[14], start >= regions[14].start && end <= regions[14].end, machine, access)
+    } else if hits[15] {
+        decision(configs[15], start >= regions[15].start && end <= regions[15].end, machine, access)
+    } else {
+        // No entry covers it: machine mode is not protected, user mode is denied.
+        if count == 0 || machine { 0 } else { 1 }
+    }
+}
+
+/// The whole check, one go: `decide` over `hits`. Kept so the shared spec fixtures and the core's
+/// single-cycle callers have one entry point.
 pub fn check_regions(
     regions: [Region; 16],
     configs: [uint<8>; 16],
@@ -132,82 +218,10 @@ pub fn check_regions(
     size: uint<3>,
 ) -> uint<3> {
     let start: uint<33> = zext(address);
-    let size_ext: uint<33> = zext(size);
-    let end: uint<33> = start +. size_ext;
-    let limit: uint<33> = 0x1_0000_0000u33;
-
-    let r0 = regions[0];
-    let r1 = regions[1];
-    let r2 = regions[2];
-    let r3 = regions[3];
-    let r4 = regions[4];
-    let r5 = regions[5];
-    let r6 = regions[6];
-    let r7 = regions[7];
-    let r8 = regions[8];
-    let r9 = regions[9];
-    let r10 = regions[10];
-    let r11 = regions[11];
-    let r12 = regions[12];
-    let r13 = regions[13];
-    let r14 = regions[14];
-    let r15 = regions[15];
-
-    let hit0 = count > 0 && overlaps(r0, start, end);
-    let hit1 = count > 1 && overlaps(r1, start, end);
-    let hit2 = count > 2 && overlaps(r2, start, end);
-    let hit3 = count > 3 && overlaps(r3, start, end);
-    let hit4 = count > 4 && overlaps(r4, start, end);
-    let hit5 = count > 5 && overlaps(r5, start, end);
-    let hit6 = count > 6 && overlaps(r6, start, end);
-    let hit7 = count > 7 && overlaps(r7, start, end);
-    let hit8 = count > 8 && overlaps(r8, start, end);
-    let hit9 = count > 9 && overlaps(r9, start, end);
-    let hit10 = count > 10 && overlaps(r10, start, end);
-    let hit11 = count > 11 && overlaps(r11, start, end);
-    let hit12 = count > 12 && overlaps(r12, start, end);
-    let hit13 = count > 13 && overlaps(r13, start, end);
-    let hit14 = count > 14 && overlaps(r14, start, end);
-    let hit15 = count > 15 && overlaps(r15, start, end);
-
-    let valid_range = size != 0 && end <= limit;
-    if !valid_range {
-        2
-    } else if hit0 {
-        decision(configs[0], start >= r0.start && end <= r0.end, machine, access)
-    } else if hit1 {
-        decision(configs[1], start >= r1.start && end <= r1.end, machine, access)
-    } else if hit2 {
-        decision(configs[2], start >= r2.start && end <= r2.end, machine, access)
-    } else if hit3 {
-        decision(configs[3], start >= r3.start && end <= r3.end, machine, access)
-    } else if hit4 {
-        decision(configs[4], start >= r4.start && end <= r4.end, machine, access)
-    } else if hit5 {
-        decision(configs[5], start >= r5.start && end <= r5.end, machine, access)
-    } else if hit6 {
-        decision(configs[6], start >= r6.start && end <= r6.end, machine, access)
-    } else if hit7 {
-        decision(configs[7], start >= r7.start && end <= r7.end, machine, access)
-    } else if hit8 {
-        decision(configs[8], start >= r8.start && end <= r8.end, machine, access)
-    } else if hit9 {
-        decision(configs[9], start >= r9.start && end <= r9.end, machine, access)
-    } else if hit10 {
-        decision(configs[10], start >= r10.start && end <= r10.end, machine, access)
-    } else if hit11 {
-        decision(configs[11], start >= r11.start && end <= r11.end, machine, access)
-    } else if hit12 {
-        decision(configs[12], start >= r12.start && end <= r12.end, machine, access)
-    } else if hit13 {
-        decision(configs[13], start >= r13.start && end <= r13.end, machine, access)
-    } else if hit14 {
-        decision(configs[14], start >= r14.start && end <= r14.end, machine, access)
-    } else if hit15 {
-        decision(configs[15], start >= r15.start && end <= r15.end, machine, access)
-    } else {
-        if count == 0 || machine { 0 } else { 1 }
-    }
+    let end: uint<33> = start +. zext(size);
+    decide(
+        hits(regions, start, end, count), regions, configs, count, start, end, size, machine, access,
+    )
 }
 
 #[no_mangle]
