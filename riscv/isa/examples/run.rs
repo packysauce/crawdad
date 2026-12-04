@@ -6,10 +6,11 @@
 //! steps, and a `Bus` implementation whose transactions are spans — and the run is a timeline of
 //! one instruction's fetch, its bus transactions, and the edges each one cost.
 //!
-//! A kernel build has none of this: `trace` is a host feature, and `tracing` is not in its graph.
+//! `trace` is a default feature, so this needs no flag. A kernel build still has none of it: it
+//! links the crate with `default-features = false`, and `tracing` is not in its graph.
 //!
 //! ```sh
-//! cargo run --example run --features trace -- riscv/build/trace/cpu.json
+//! cargo run --example run -- riscv/build/trace/cpu.json
 //! ```
 
 use isa::asm::Body;

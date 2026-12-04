@@ -700,6 +700,7 @@ fn record(
     cpu: bool,
     extra: &[&str],
 ) -> std::result::Result<(), String> {
+    // `isa`'s `trace` feature is a default, so the CPU harness records without being asked.
     let (manifest, target, example) = if cpu {
         ("riscv/isa/Cargo.toml", "riscv/build/isa", "run")
     } else {
@@ -711,8 +712,6 @@ fn record(
         .args([
             "run",
             "--quiet",
-            "--features",
-            "trace",
             "--manifest-path",
             manifest,
             "--example",

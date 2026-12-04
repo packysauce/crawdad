@@ -65,17 +65,14 @@ pub const STEPS: &[Step] = &[
         name: "isa — the table, the decoder and the simulator",
         cmd: Cmd::Cargo {
             target: "riscv/build/isa",
-            // `trace` is on so the `cfg_attr` instrumentation is compiled by the gate, and
-            // `--all-targets` so the example that runs under the recorder is too: an attribute
-            // that only exists behind a feature, in a target that only builds with it, is two
-            // ways for a span to rot unnoticed. Both happened.
+            // `trace` is a default feature, so the `cfg_attr` instrumentation is compiled here
+            // without being asked for; `--all-targets` covers the example that runs under the
+            // recorder, which is where the spans were last seen rotting.
             args: &[
                 "test",
                 "--quiet",
                 "--no-fail-fast",
                 "--all-targets",
-                "--features",
-                "trace",
                 "--manifest-path",
                 ISAT,
             ],

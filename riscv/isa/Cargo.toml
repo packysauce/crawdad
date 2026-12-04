@@ -11,10 +11,15 @@ license-file = "../../LICENSE"
 # The text path (`disassemble`) needs an allocator. It is off for a kernel, which links this
 # crate for the types and the tables and has no heap.
 std = []
-default = ["std"]
-# Host-side only: spans on the CPU and the bus, so a run is a timeline. A kernel build has no
-# attribute, no `tracing`, and nothing to pay for.
+# Host-side only: spans on the CPU, the bus and the protection file, so a run is a timeline.
+#
+# On by default, because a span nobody compiled is a span nobody can see: `make spans`,
+# `soc spans --cpu` and the gate all want it, and a flag every caller has to remember is a flag
+# one of them will forget — the widget drifted for exactly that reason. The kernel links this
+# crate with `default-features = false`, so it still has no attribute, no `tracing`, and nothing
+# to pay for.
 trace = ["std", "dep:tracing"]
+default = ["std", "trace"]
 
 [dependencies]
 tracing = { version = "0.1", optional = true }
