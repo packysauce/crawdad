@@ -144,6 +144,29 @@ Box is lower-left to upper-right inclusive. It works, and it is verifiable: afte
 apply. Ours moved the PMP bank X25 -> X32 and bought nothing, because the twelve worst paths all
 started somewhere else. **Constrain the path's actual endpoints, not the thing you were looking at.**
 
+## Measure how far a module sprawls before blaming its logic
+
+`placement.rpt` answers a question no timing report does: how big a box the fitter put a module in.
+
+    awk -F'\t' '/sp_check_regions_1/{print $1}' ap_core.placement.rpt \
+      | grep -oE "X[0-9]+_Y[0-9]+" | sed 's/X//;s/_Y/ /' \
+      | awk '{if($1<mnx||NR==1)mnx=$1; if($1>mxx)mxx=$1; if($2<mny||NR==1)mny=$2; if($2>mxy)mxy=$2; n++}
+             END{print "cells",n," X",mnx,"..",mxx," Y",mny,"..",mxy}'
+
+The PMP matcher: **484 cells over X2..X41, Y10..Y36** — most of the die, at 42% utilisation. Ten logic
+levels, ~1.5 ns each, and routing is the whole cost. A path-level waterfall says "compare 2.1 ns";
+this says *why*, and it is not the comparator.
+
+## `-to` must match, and a silent miss looks exactly like a stubborn design
+
+`PLACE_REGION` (and every `-to`) is a **pattern match**: an unmatched one is accepted, stored, and
+does nothing. Four fits came back byte-identical before that was obvious. Wrong forms tried, all
+no-ops: `*sp_check_regions_0*`, `...|sp_check_regions_1`, `...|check_regions:sp_check_regions_1`.
+
+**Verify before spending a fit.** Do not infer from a placement change: the fitter moves things on
+its own, so a moved cell is not proof the assignment applied. If two fits are identical to the
+digit, the assignment did not match — that is settled, stop rephrasing it.
+
 ## Placement: check where things already are
 
 Before constraining, look at `ap_core.placement.rpt`: on this design the check's chain already ends
