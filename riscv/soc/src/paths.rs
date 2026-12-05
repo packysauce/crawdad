@@ -798,6 +798,14 @@ fn section(lines: &[&str]) -> Critical {
                 in_summary = false;
                 continue;
             }
+            // The required path is the clock's half of the analysis. It is not part of the
+            // journey the data takes, and a shape that counted it would draw the latch's clock
+            // tree as another stage.
+            "Data Required Path" => {
+                in_arrival = false;
+                in_summary = false;
+                continue;
+            }
             _ => {}
         }
 
@@ -959,6 +967,25 @@ Path #1: Setup slack is -10.193 (VIOLATED)
     #[test]
     fn a_report_with_no_paths_is_not_a_path_map() {
         assert!(parse("nothing here\n").is_empty());
+    }
+
+    /// The required path's clock tree is not the data path. A shape fingerprint that counted it
+    /// would put the latch's clock cells after the last data cell, which is a stage that is not
+    /// there.
+    #[test]
+    fn the_required_path_is_not_an_arrival_element() {
+        const BOTH: &str = "\
+Path #1: Setup slack is -1.000 (VIOLATED)
+; Data Arrival Path
+; Total    ; Incr    ; RF ; Type ; Fanout ; Location             ; Element              ;
+; 1.000    ; 1.000   ; RR ; CELL ; 1      ; LABCELL_X1_Y1_N1     ; launch|cell           ;
+; Data Required Path
+; Total    ; Incr    ; RF ; Type ; Fanout ; Location             ; Element              ;
+; 2.000    ; 1.000   ; RR ; CELL ; 1      ; LABCELL_X2_Y2_N2     ; latch|cell            ;
+";
+        let path = &parse(BOTH)[0];
+        assert_eq!(path.elements.len(), 1);
+        assert!(path.elements[0].name.contains("launch"));
     }
 }
 

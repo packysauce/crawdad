@@ -344,6 +344,7 @@ fn write_html(node: &Node, out: &mut String) {
 pub enum Json {
     Text(String),
     Number(u64),
+    Float(f64),
     Bool(bool),
     Null,
     Array(Vec<Json>),
@@ -371,6 +372,9 @@ impl Json {
         match self {
             Json::Text(text) => json_string(text, out),
             Json::Number(value) => {
+                let _ = write!(out, "{value}");
+            }
+            Json::Float(value) => {
                 let _ = write!(out, "{value}");
             }
             Json::Bool(value) => out.push_str(if *value { "true" } else { "false" }),

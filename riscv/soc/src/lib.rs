@@ -51,6 +51,12 @@ pub mod timing;
 #[cfg(feature = "std")]
 pub mod paths;
 #[cfg(feature = "std")]
+pub mod shapes;
+#[cfg(feature = "std")]
+pub mod flow;
+#[cfg(feature = "std")]
+pub mod typestate;
+#[cfg(feature = "std")]
 pub mod closure;
 #[cfg(feature = "std")]
 pub mod fsm;
