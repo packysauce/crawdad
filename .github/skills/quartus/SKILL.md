@@ -9,6 +9,53 @@ Quartus has no macOS build, so `board/quartus.sh` runs it in an amd64 Linux cont
 Silicon, Docker Desktop needs "Use Virtualization framework" and "Use Rosetta" — with both on,
 this design fits in 5–15 minutes.
 
+## Regenerating the numbers
+
+`make numbers` is the dashboard — slack, fmax, ALMs, registers, worst element, hottest net, CPI,
+MIPS — and it is **instant**, because it only reads reports. That is the point: it never starts a
+fit, so it can be run after every edit without thinking about it.
+
+What it reads, and how each one is made:
+
+| number | written by | takes | lands in |
+|---|---|---|---|
+| slack, fmax, levels, worst element | `./board/quartus.sh` (fit + STA) | 5–15 min | `output_files/ap_core.sta.rpt`, `.paths.rpt` |
+| ALMs, registers, M10K, PLLs | the same fit | — | `output_files/ap_core.fit.rpt` |
+| placement boxes | `paths.tcl`, `placement.tcl`, `cone.tcl` in that script | seconds | `output_files/ap_core.*.rpt` |
+| CPI | `make verify` → `run_random.sh`, which prints `cpi N.NN cycles=… retired=…` | ~1 min | `riscv/build/random/<seed>.log` |
+| CPU cell counts | `map area core` (yosys on `riscv/build/spade.sv`) | seconds | stdout |
+
+    make numbers                     # read what is on disk
+    ./board/quartus.sh               # regenerate the fit reports (~10 min)
+    make verify                      # regenerate the CPI logs (~1 min, 22 steps)
+
+    # A one-off subcommand. `soc` is how the help and the Makefile name this crate; there is no
+    # `soc` binary on PATH, so spell it out:
+    cargo run --quiet --manifest-path riscv/soc/Cargo.toml -- map area core
+    cargo run --quiet --manifest-path riscv/soc/Cargo.toml -- measure --fit <dir>
+
+**`measure` flags its own staleness.** Every input's age prints, and an input older than the
+netlist is called out, because the failure mode this repository already had was quoting a fit
+from before the source changed. If the report says the fit is 28 minutes old and you edited Spade
+since, the numbers are about a design that no longer exists.
+
+`board/quartus.sh` runs `board/build.sh` first — it did not used to, and two experiments came back
+identical against a netlist nobody was editing. Do not run `quartus_fit` directly to save time;
+you will fit whatever `generated/spade.sv` is lying there.
+
+For a one-off Tcl probe, the script needs `create_timing_netlist` between `project_open` and any
+`get_nodes`:
+
+    project_open ap_core
+    create_timing_netlist
+    foreach_in_collection n [get_nodes -nowarn *pattern*] { puts [get_object_info $n -name] }
+    project_close
+
+    docker run --rm --platform linux/amd64 -e HOME=/tmp -v "$PWD:/work" -w /work \
+      didiermalenfant/quartus:22.1-apple-silicon quartus_sta -t probe.tcl
+
+Without it the only error is "Timing netlist does not exist", which reads like a broken project.
+
 ## The trap that cost a session
 
 **`soc bitstream` runs `board/quartus.sh`, which compiles whatever `generated/spade.sv` is lying

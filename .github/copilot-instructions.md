@@ -55,6 +55,16 @@
   to three decimals against a netlist nobody was editing. `quartus.sh` builds first now — do not
   remove that step, and do not trust a fit that came back *exactly* unchanged.
 
+## Numbers come from `make numbers`
+
+- `make numbers` prints slack, fmax, area, the worst element, the hottest net, CPI and MIPS on one
+  screen. It only reads reports, so it is instant and worth running before and after every change.
+- It prints the age of every input and calls out anything older than the netlist. **Quote it, do
+  not remember it** — CPI and slack were both being argued from memory for hours.
+- `./board/quartus.sh` makes the fit reports (~10 min); `make verify` makes the CPI logs (~1 min).
+  `make numbers` never starts either.
+- `.github/skills/quartus/SKILL.md` has the table of which command regenerates which number.
+
 ## Branches and the roadmap
 
 - `main` is real work, and work lands as commits on it. There is no plan branch: the roadmap
