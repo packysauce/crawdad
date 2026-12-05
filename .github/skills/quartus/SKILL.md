@@ -121,6 +121,29 @@ The rule: when one consumer has many inputs and two producers feed it, pay for t
 narrow output rather than one consumer with a muxed wide input. The area is real, the fanout is
 worse.
 
+## What the fitter cannot be told
+
+Three settings that look like levers and are not, each settled by a fit rather than an argument:
+
+- **`PLACEMENT_EFFORT_MULTIPLIER 4.0`** — the fit came back *byte-identical*. The docs say why:
+  the value "cannot be directly increased to a value greater than 1.0". Use `OPTIMIZATION_MODE`.
+  A byte-identical fit is never a stubborn design; it is a knob that never moved.
+- **`FITTER_EFFORT "AUTO FIT"`** — the log says Auto Fit "may decrease Fitter effort to reduce
+  compilation time". Pinning `STANDARD FIT` is worth 0.009 ns here: nothing, but it removes a
+  variance source for free.
+- **Register duplication** — `PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION` and
+  `ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION` were already ON. Check before blaming them.
+
+The LogicLock syntax in this file is **`PLACE_REGION`**, one line, not the `LL_ORIGIN` /
+`LL_ENABLED` / `LL_MEMBER_OF` family:
+
+    set_instance_assignment -name PLACE_REGION -to "<inst path>" "X40 Y16 X50 Y30"
+
+Box is lower-left to upper-right inclusive. It works, and it is verifiable: after the fit, grep
+`ap_core.placement.rpt` for where the instance landed. If it did not move, the assignment did not
+apply. Ours moved the PMP bank X25 -> X32 and bought nothing, because the twelve worst paths all
+started somewhere else. **Constrain the path's actual endpoints, not the thing you were looking at.**
+
 ## Placement: check where things already are
 
 Before constraining, look at `ap_core.placement.rpt`: on this design the check's chain already ends
