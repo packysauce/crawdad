@@ -105,6 +105,22 @@ is not the cost" (correlation −0.52), while the per-element rows said the two 
 high-fanout wire and a final hop. **Read the per-element report before drawing a conclusion from any
 summary**, including one you computed yourself.
 
+## One consumer, two producers: do not mux the operand
+
+The access check served both a fetch and a data access by muxing the 32-bit address before the
+sixteen-region compare tree. That mux's output then had to reach every comparator: **sixty-seven
+loads on one net**, costed at 1.8-2.3 ns for a single interconnect hop. Duplication was already
+enabled at every level; the fitter simply will not split a net that wide.
+
+Running the whole check twice and muxing the *answer* instead took the net off the critical path
+entirely:
+
+    slack  -2.926 -> -2.662 ns      fmax 61.0 -> 62.0 MHz      ALMs 7,156 -> 7,734
+
+The rule: when one consumer has many inputs and two producers feed it, pay for two consumers of
+narrow output rather than one consumer with a muxed wide input. The area is real, the fanout is
+worse.
+
 ## Placement: check where things already are
 
 Before constraining, look at `ap_core.placement.rpt`: on this design the check's chain already ends
