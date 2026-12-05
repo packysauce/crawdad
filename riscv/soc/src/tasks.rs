@@ -30,6 +30,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("roadmap", "what the instruction database defines and this machine does not"),
     ("spade", "the Spade revision: does the parser pin match swim.lock? (--pull moves both)"),
     ("map", "text maps: address space, opcode space, instruction coverage, cell area, the die"),
+    ("measure", "every number that decides a fit, on one screen: slack, fmax, area, CPI"),
     ("spans", "run a host harness traced — the scheduler, or --cpu; draw it (--ui in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("schematic", "the core as a block schematic, read out of core.spade"),

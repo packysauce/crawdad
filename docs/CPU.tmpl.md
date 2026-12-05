@@ -171,6 +171,36 @@ S-mode, MMU, caches, a floating-point unit.
   mux that always grows.
 - Area is not the constraint: 18,480 ALMs, we use ~500, a two-stage RV32I+M is well under 3,000.
 
+That table was written before there was a core to measure. What got built is the first row: a
+multi-cycle machine, seven phases, CPI 4.37. `make numbers` prints it; so does the random harness.
+
+### How that compares (gathered 2025-12, sources in the links)
+
+| core | CPI | fmax | area | notes |
+|---|---|---|---|---|
+| **this one** | 4.37 (3.12–4.54 over 24 programs) | 62.03 MHz | 7,725 ALMs whole SoC | Cyclone V E A4 (`5CEBA4F23C8`), slowest grade |
+| picorv32 | ~4 (5.23 without the look-ahead interface) | — | 761–2,019 LUTs | the core this replaced |
+| VexRiscv small, RV32I | ~1 | 174 MHz | 352 ALMs | Cyclone V, no bypass, no interrupt |
+| VexiiRiscv | ~1 | 99–131 MHz | 2,477–2,612 ALMs | Cyclone V |
+| Ibex | — | — | 16.85–32.48 kGE | CoreMark/MHz 0.904 (2-stage) to 3.13 (3-stage) |
+
+Two things fall out of that table, and they are not the same thing:
+
+- 🎯 **The CPI is not the surprise.** picorv32 — the core this replaced — averages about four
+  cycles per instruction, and ours is 4.37. The machine performs like what it succeeded, which is
+  what replacing a black box is supposed to cost. Nothing here is off-plan.
+- 🧨 **The clock is.** VexRiscv in 352 ALMs reaches 174 MHz on the same Cyclone V family. 62 MHz is
+  not what the fabric does; it is what a 48-wide compare cone inside one cycle does, spread over
+  most of the die. Even the much larger VexiiRiscv holds 99–131 MHz.
+
+Caveats worth keeping attached: those cores are bare, with no PMP, no bus bridge and no
+framebuffer sharing the fit; their benchmark device and speed grade are not stated; and a
+different memory interface moves the numbers. The comparison is a direction, not a score.
+
+The lesson for this design is narrow and useful: **the fabric has the room, the microarchitecture
+does not.** Either the protection check gets its own cycle, or the region count comes down, or the
+cone gets confined — and `make numbers` is how you find out which one worked.
+
 ## Interfaces
 
 - **Bus master.** The `valid/write/addr/wdata/strb → ready/rdata` handshake we already generate for.
