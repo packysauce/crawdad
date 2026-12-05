@@ -12,13 +12,13 @@
 //! path, with no split to defend. The cell counts are path memberships, not nanoseconds: a cell
 //! on twenty paths is shared by twenty failures, not twenty times slower.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
+use crate::graph::{self, Graph};
 use crate::html::Json;
-use crate::paths::{self, Critical};
-use crate::shapes;
+use crate::paths::Critical;
 
 /// One cell, and how many of the failing paths carry it.
 #[derive(Clone, Debug)]
@@ -34,39 +34,33 @@ pub struct Cell {
     pub family: &'static str,
 }
 
+/// One link the demand moves along, named by its endpoints.
+#[derive(Clone, Debug)]
+pub struct Link {
+    pub from: String,
+    pub to: String,
+    pub paths: usize,
+}
+
 /// Count every cell over every failing path.
 pub fn of(paths: &[Critical]) -> Vec<Cell> {
-    let mut cells: BTreeMap<String, Cell> = BTreeMap::new();
-    for path in paths {
-        let mut seen: BTreeSet<String> = BTreeSet::new();
-        for element in &path.elements {
-            if element.kind != "CELL" {
-                continue;
-            }
-            if shapes::stage(element).is_none() {
-                continue;
-            }
-            // A cell appears once per pin on a path (`clk`, `q`, `datad`); the pin is not another
-            // tube. Key by the cell name, so the two sightings merge — but both pins' delay is
-            // the cell's, and both fanouts are sightings of the same cell.
-            let short = shapes::short(&element.name);
-            let first = seen.insert(short.clone());
-            let entry = cells.entry(short.clone()).or_insert_with(|| Cell {
-                name: element.name.clone(),
-                short,
-                paths: 0,
-                fanout: 0,
-                ns: 0.0,
-                family: family(&element.name),
-            });
-            entry.fanout = entry.fanout.max(element.fanout);
-            entry.ns += element.incr;
-            if first {
-                entry.paths += 1;
-            }
-        }
-    }
-    let mut cells: Vec<Cell> = cells.into_values().collect();
+    of_graph(&Graph::of(paths))
+}
+
+/// The cells a graph's walks carry, busiest first.
+pub fn of_graph(graph: &Graph) -> Vec<Cell> {
+    let mut cells: Vec<Cell> = graph
+        .nodes
+        .iter()
+        .map(|node| Cell {
+            name: node.cell.clone(),
+            short: node.cell.clone(),
+            paths: node.paths,
+            fanout: node.fanout,
+            ns: node.ns,
+            family: family(&node.cell),
+        })
+        .collect();
     cells.sort_by(|a, b| {
         b.paths
             .cmp(&a.paths)
@@ -76,15 +70,33 @@ pub fn of(paths: &[Critical]) -> Vec<Cell> {
     cells
 }
 
-/// The map: the shared tubes first, then the families they belong to.
-pub fn draw(cells: &[Cell], paths: usize) -> String {
+/// The links the demand actually moves along, busiest first.
+pub fn links(graph: &Graph) -> Vec<Link> {
+    let mut links: Vec<Link> = graph
+        .links()
+        .into_iter()
+        .map(|(edge, from, to)| Link {
+            from: from.cell.clone(),
+            to: to.cell.clone(),
+            paths: edge.paths,
+        })
+        .collect();
+    links.sort_by(|a, b| b.paths.cmp(&a.paths));
+    links
+}
+
+/// The map: the shared tubes first, then the links they move along, then the families.
+pub fn draw(cells: &[Cell], links: &[Link], paths: usize) -> String {
+    let shared: Vec<&Link> = links.iter().filter(|link| link.paths > 1).collect();
     let mut out = String::from("congestion\n\n");
     let _ = writeln!(
         out,
-        "  {paths} violated path{}, {} distinct cell{}\n",
+        "  {paths} violated path{}, {} distinct cell{}, {} shared link{}\n",
         plural(paths),
         cells.len(),
         plural(cells.len()),
+        shared.len(),
+        plural(shared.len()),
     );
     let _ = writeln!(
         out,
@@ -121,6 +133,17 @@ pub fn draw(cells: &[Cell], paths: usize) -> String {
         );
     }
 
+    if !shared.is_empty() {
+        let _ = writeln!(out, "\n  the shared links — where the demand moves");
+        let _ = writeln!(out, "  {:>5}  {}", "paths", "link");
+        for link in shared.iter().take(12) {
+            let _ = writeln!(out, "  {:>5}  {} → {}", link.paths, link.from, link.to);
+        }
+        if shared.len() > 12 {
+            let _ = writeln!(out, "  … {} more", shared.len() - 12);
+        }
+    }
+
     let mut families: BTreeMap<&'static str, (usize, usize)> = BTreeMap::new();
     for cell in cells {
         let entry = families.entry(cell.family).or_default();
@@ -141,7 +164,7 @@ pub fn draw(cells: &[Cell], paths: usize) -> String {
 }
 
 /// The map as JSON.
-pub fn json(cells: &[Cell], paths: usize) -> String {
+pub fn json(cells: &[Cell], links: &[Link], paths: usize) -> String {
     let cells = cells
         .iter()
         .map(|cell| {
@@ -155,21 +178,33 @@ pub fn json(cells: &[Cell], paths: usize) -> String {
             ])
         })
         .collect();
+    let links = links
+        .iter()
+        .map(|link| {
+            Json::Object(vec![
+                ("from", Json::text(link.from.clone())),
+                ("to", Json::text(link.to.clone())),
+                ("paths", Json::Number(link.paths as u64)),
+            ])
+        })
+        .collect();
     Json::Object(vec![
         ("paths", Json::Number(paths as u64)),
         ("cells", Json::Array(cells)),
+        ("links", Json::Array(links)),
     ])
     .render()
 }
 
-/// Read the report, count the demand, and render it.
+/// Read the report as a graph, count the demand, and render it.
 pub fn map(directory: &Path, json: bool) -> Result<String, String> {
-    let paths = paths::read(directory)?;
-    let cells = of(&paths);
+    let graph = graph::read(directory)?;
+    let cells = of_graph(&graph);
+    let shared = links(&graph);
     Ok(if json {
-        self::json(&cells, paths.len())
+        self::json(&cells, &shared, graph.walks.len())
     } else {
-        draw(&cells, paths.len())
+        draw(&cells, &shared, graph.walks.len())
     })
 }
 
@@ -292,5 +327,23 @@ mod tests {
         assert_eq!(cells[0].paths, 1);
         assert_eq!(cells[0].short, "sp_pc_q[19]~DUPLICATE");
         assert!((cells[0].ns - 0.655).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_link_between_two_shared_cells_carries_both_paths() {
+        let a = path(vec![
+            cell(SHARED, 0.5, 3, "LABCELL_X24_Y20_N18"),
+            cell(EQUAL, 0.4, 47, "LABCELL_X25_Y20_N54"),
+        ]);
+        let b = path(vec![
+            cell(SHARED, 0.6, 3, "LABCELL_X24_Y20_N18"),
+            cell(EQUAL, 0.4, 47, "LABCELL_X25_Y20_N54"),
+        ]);
+        let graph = Graph::of(&[a, b]);
+        let links = links(&graph);
+        assert_eq!(links.len(), 1);
+        assert_eq!(links[0].paths, 2);
+        assert_eq!(links[0].from, "_e_2418[0]~0");
+        assert_eq!(links[0].to, "Equal65~43_Duplicate");
     }
 }

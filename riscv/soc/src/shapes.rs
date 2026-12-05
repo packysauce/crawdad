@@ -15,65 +15,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
+use crate::graph::{self, Graph, Walk};
 use crate::html::Json;
-use crate::paths::{self, Critical, Element};
+use crate::paths::Critical;
+
+/// The cell vocabulary moved to the graph, where the nodes are made; these are re-exported so a
+/// reader of the maps has one spelling.
+pub use crate::graph::{short, stage};
 
 /// The stages a path walks, in order, with consecutive repeats collapsed.
 pub type Stages = Vec<&'static str>;
-
-/// The stage a cell belongs to, or `None` for the clock path and the hierarchy rows.
-///
-/// The tokens are the vocabulary the table prints: `pc` and `raddr` name where the signal starts,
-/// `compare`/`priority`/`decision` are the PMP matcher's three pieces, `pmp` is the bank it reads,
-/// and `mux`/`add`/`lut`/`ff` are everything else. The order of the checks matters: a cell inside
-/// `sp_entry_7` is `pmp` even if its leaf is a generic LUT.
-pub fn stage(element: &Element) -> Option<&'static str> {
-    // The clock arrives by IBUF and the global network; it is on the path but not part of the
-    // journey across the fabric.
-    if element.site.starts_with("IOIBUF") || element.site.starts_with("CLKCTRL") {
-        return None;
-    }
-    let name = element.name.as_str();
-    // A bare module row (`core:sp_core_0`) is the hierarchy, not something a change could touch.
-    // A signal inside the hierarchy has a `|` and is a cell or a register.
-    if name.contains(':') && !name.contains('|') && !name.contains('~') {
-        return None;
-    }
-    if name.contains("sp_covers") || name.contains("LessThan") {
-        return Some("compare");
-    }
-    if name.contains("sp_decide") {
-        return Some("priority");
-    }
-    if name.contains("Equal") {
-        return Some("decision");
-    }
-    if name.contains("sp_bank") || name.contains("sp_entry") {
-        return Some("pmp");
-    }
-    if name.contains("pc_q") {
-        return Some("pc");
-    }
-    if name.contains("request_addr") {
-        return Some("raddr");
-    }
-    if name.contains("state_q") {
-        return Some("state");
-    }
-    if name.contains("mtvec") {
-        return Some("mtvec");
-    }
-    if name.contains("_e_") {
-        return Some("mux");
-    }
-    if name.contains("Add") {
-        return Some("add");
-    }
-    if element.site.starts_with("FF") {
-        return Some("ff");
-    }
-    Some("lut")
-}
 
 /// One shape: the fingerprint, every path that has it, and what those paths cost.
 #[derive(Clone, Debug)]
@@ -96,16 +47,22 @@ pub struct Group {
     pub span: Option<(u32, u32, u32, u32)>,
 }
 
-/// The fingerprint of one path: its cell stages, in order, with runs collapsed.
+/// The fingerprint of one path, by building its one-walk graph.
 pub fn fingerprint(path: &Critical) -> Stages {
+    let graph = Graph::of(std::slice::from_ref(path));
+    graph
+        .walks
+        .first()
+        .map(|walk| stages_of(&graph, walk))
+        .unwrap_or_default()
+}
+
+/// The stages of one walk: the node kinds, in order, with runs collapsed. This is the traversal
+/// the shapes are grouped by.
+fn stages_of(graph: &Graph, walk: &Walk) -> Stages {
     let mut stages = Stages::new();
-    for element in &path.elements {
-        if element.kind != "CELL" {
-            continue;
-        }
-        let Some(stage) = stage(element) else {
-            continue;
-        };
+    for &node in &walk.nodes {
+        let stage = graph.nodes[node].stage;
         if stages.last() != Some(&stage) {
             stages.push(stage);
         }
@@ -115,10 +72,15 @@ pub fn fingerprint(path: &Critical) -> Stages {
 
 /// Group every path by its fingerprint, worst slack first.
 pub fn of(paths: &[Critical]) -> Vec<Group> {
+    of_graph(&Graph::of(paths))
+}
+
+/// Group a graph's walks by the stages they traverse.
+pub fn of_graph(graph: &Graph) -> Vec<Group> {
     let mut groups: BTreeMap<Stages, Group> = BTreeMap::new();
     let mut sums: BTreeMap<Stages, f64> = BTreeMap::new();
-    for (index, path) in paths.iter().enumerate() {
-        let stages = fingerprint(path);
+    for (index, walk) in graph.walks.iter().enumerate() {
+        let stages = stages_of(graph, walk);
         let group = groups.entry(stages.clone()).or_insert_with(|| Group {
             stages: stages.clone(),
             paths: Vec::new(),
@@ -132,23 +94,18 @@ pub fn of(paths: &[Critical]) -> Vec<Group> {
             span: None,
         });
         group.paths.push(index + 1);
-        if path.slack < group.worst {
-            group.worst = path.slack;
-            group.example = format!("{} → {}", short(&path.from), short(&path.to));
-            group.routing = path.leg("Data", "IC");
-            group.logic = path.leg("Data", "Cell");
-            group.span = span(path);
+        if walk.slack < group.worst {
+            group.worst = walk.slack;
+            group.example = format!("{} → {}", walk.from, walk.to);
+            group.routing = walk.routing;
+            group.logic = walk.logic;
+            group.span = walk.span;
         }
-        group.levels.insert(path.levels);
-        for element in &path.elements {
-            if element.kind != "CELL" {
-                continue;
-            }
-            if let Some(stage) = stage(element) {
-                *group.ns.entry(stage).or_default() += element.incr;
-            }
+        group.levels.insert(walk.levels);
+        for (stage, ns) in &walk.stages_ns {
+            *group.ns.entry(*stage).or_default() += *ns;
         }
-        *sums.entry(stages).or_default() += path.slack;
+        *sums.entry(stages).or_default() += walk.slack;
     }
     for group in groups.values_mut() {
         if let Some(sum) = sums.get(&group.stages) {
@@ -295,62 +252,15 @@ pub fn json(groups: &[Group]) -> String {
     Json::Object(vec![("shapes", Json::Array(shapes))]).render()
 }
 
-/// Read the report, group it, and render it.
+/// Read the report as a graph, group its walks, and render them.
 pub fn map(directory: &Path, json: bool) -> Result<String, String> {
-    let paths = paths::read(directory)?;
-    let groups = of(&paths);
+    let graph = graph::read(directory)?;
+    let groups = of_graph(&graph);
     Ok(if json {
         self::json(&groups)
     } else {
-        draw(&groups, paths.len())
+        draw(&groups, graph.walks.len())
     })
-}
-
-fn span(path: &Critical) -> Option<(u32, u32, u32, u32)> {
-    let walk = path.walk();
-    let &(first_x, first_y) = walk.first()?;
-    let (mut x0, mut y0, mut x1, mut y1) = (first_x, first_y, first_x, first_y);
-    for (x, y) in walk {
-        x0 = x0.min(x);
-        y0 = y0.min(y);
-        x1 = x1.max(x);
-        y1 = y1.max(y);
-    }
-    Some((x0, y0, x1, y1))
-}
-
-/// The part of a netlist name a reader would use: the signal, or the cell before its pin.
-pub(crate) fn short(name: &str) -> String {
-    let parts: Vec<&str> = name.split('|').filter(|part| !part.is_empty()).collect();
-    match parts.len() {
-        0 => name.to_string(),
-        1 => parts[0].to_string(),
-        _ => {
-            let last = parts[parts.len() - 1];
-            // A cell's last segment is the pin; the one before it is the cell. A register's last
-            // segment is the signal; the one before it is the module.
-            if matches!(
-                last,
-                "datad"
-                    | "datae"
-                    | "dataf"
-                    | "datac"
-                    | "dataa"
-                    | "datab"
-                    | "combout"
-                    | "sumout"
-                    | "cout"
-                    | "cin"
-                    | "q"
-                    | "d"
-                    | "clk"
-            ) {
-                parts[parts.len() - 2].to_string()
-            } else {
-                last.to_string()
-            }
-        }
-    }
 }
 
 fn join(stages: &[&'static str]) -> String {
@@ -387,6 +297,7 @@ fn plural(count: usize) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paths::Element;
 
     fn cell(name: &str, incr: f64, site: &str) -> Element {
         Element {

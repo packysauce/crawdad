@@ -29,7 +29,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("roadmap", "what the instruction database defines and this machine does not"),
     ("spade", "the Spade revision: does the parser pin match swim.lock? (--pull moves both)"),
-    ("map", "text maps: address space, opcode space, ISA coverage, the fit, paths as shapes, congestion, typestate"),
+    ("map", "text maps: address space, opcode space, ISA coverage, the fit, the path graph, shapes, congestion, typestate"),
     ("measure", "every number that decides a fit, on one screen: slack, fmax, area, CPI"),
     ("spans", "run a host harness traced — the scheduler, or --cpu; draw it (--ui in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
@@ -124,15 +124,16 @@ fn measure(args: &[String], root: &Path) -> ExitCode {
     }
 }
 
-/// `soc map [address|opcodes|isa|area|fit|memory|timing|path|shapes|congestion|typestate]` — the
-/// shapes a table cannot show, in a character cell.
+/// `soc map [address|opcodes|isa|area|fit|memory|timing|path|graph|shapes|congestion|typestate]`
+/// — the shapes a table cannot show, in a character cell.
 ///
 /// Each of the first four is derived from something that already exists: the address map from the
 /// machine's regions, the opcode map from the generated decoder, the coverage map from the
 /// roadmap, the cell count from yosys. The rest read Quartus reports, which is a source this tree
 /// does not carry and cannot invent: `fit`, `memory` and `timing` say what the fit cost; `path`,
-/// `die`, `occupancy`, `cone` and `waterfall` read one path; `shapes` and `congestion` read all of
-/// them; `typestate` joins them to the phase graph. `--json` is the machine-readable rendering.
+/// `die`, `occupancy`, `cone` and `waterfall` read one path; `graph` is the union of every path as
+/// nodes and links; `shapes` and `congestion` traverse it; `typestate` joins it to the phase graph.
+/// `--json` is the machine-readable rendering.
 fn maps(args: &[String], root: &Path) -> ExitCode {
     let which = args.iter().find(|a| !a.starts_with("--")).map(String::as_str);
     match which.unwrap_or("address") {
@@ -200,7 +201,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
             }
         }
         "fit" | "memory" | "timing" | "path" | "die" | "occupancy" | "cone" | "waterfall"
-        | "shapes" | "congestion" => {
+        | "graph" | "shapes" | "congestion" => {
             let wanted = which.unwrap_or("fit");
             let directory = args
                 .iter()
@@ -221,6 +222,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
                 "occupancy" => soc::paths::occupancy(&root.join(directory)),
                 "cone" => soc::paths::cone(&root.join(directory)),
                 "waterfall" => soc::paths::waterfall(&root.join(directory)),
+                "graph" => soc::graph::map(&root.join(directory), json),
                 "shapes" => soc::shapes::map(&root.join(directory), json),
                 "congestion" => soc::flow::map(&root.join(directory), json),
                 _ => soc::paths::critical(&root.join(directory)),
@@ -234,7 +236,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
             }
         }
         other => {
-            eprintln!("map: unknown map `{other}` (address, opcodes, isa, area, fit, memory, timing, path, die, occupancy, cone, waterfall, shapes, congestion, typestate, compare)");
+            eprintln!("map: unknown map `{other}` (address, opcodes, isa, area, fit, memory, timing, path, die, occupancy, cone, waterfall, graph, shapes, congestion, typestate, compare)");
             return ExitCode::FAILURE;
         }
     }

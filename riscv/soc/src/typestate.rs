@@ -21,7 +21,6 @@ use std::path::Path;
 use soc_macros::machine;
 
 use crate::html::Json;
-use crate::paths;
 
 /// A phase of the machine. The variant *is* the state encoding: `uint<3>` was a number whose
 /// ordering meant nothing to the compiler, and a `match` over an enum has to name every
@@ -256,8 +255,8 @@ pub fn mermaid(directory: Option<&Path>) -> Result<String, String> {
 
 /// The failing paths, attributed to the guard whose cone they compute.
 pub fn join(directory: &Path) -> Result<String, String> {
-    let paths = paths::read(directory)?;
-    let groups = crate::shapes::of(&paths);
+    let graph = crate::graph::read(directory)?;
+    let groups = crate::shapes::of_graph(&graph);
     let mut carries: BTreeMap<&'static str, (Vec<usize>, f64)> = BTreeMap::new();
     let mut unmatched = 0usize;
     for group in &groups {
@@ -273,7 +272,7 @@ pub fn join(directory: &Path) -> Result<String, String> {
         }
     }
 
-    let mut out = graph();
+    let mut out = self::graph();
     let _ = writeln!(
         out,
         "\n  the failing paths, by the guard whose cone they compute\n"
@@ -391,8 +390,8 @@ pub fn map(directory: Option<&Path>, mermaid: bool, json: bool) -> Result<String
 fn weights(
     directory: &Path,
 ) -> Result<BTreeMap<(&'static str, &'static str), (usize, f64)>, String> {
-    let paths = paths::read(directory)?;
-    let groups = crate::shapes::of(&paths);
+    let graph = crate::graph::read(directory)?;
+    let groups = crate::shapes::of_graph(&graph);
     let mut edges: BTreeMap<(&'static str, &'static str), (usize, f64)> = BTreeMap::new();
     for group in &groups {
         let Some(guard) = guard_for(&group.stages) else {
