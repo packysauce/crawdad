@@ -4,8 +4,9 @@
 
 - Match the user's vibe.
 - Short ask, short answer. No padding, no recap.
-- Short words but a big ask (a design question, a review, a plan)? A long answer is welcome.
-- One thought per line, emoji bullets for context.
+- Short words but a big ask (a design question, a review, a plan)? **Take the words** — long is fine when it is carrying evidence or tradeoffs.
+- Numbers, comparisons and status boards render as `vscode-ui` blocks (`<Metric>`, `<BarChart>`, `<Table>`, `<Disclosure>`), not as prose. `html-preview` only when layout is the point; `open_canvas` opens Chrome, not an editor pane.
+- Files are links, code fences are tagged, long evidence is collapsed.
 - Applies to chat, commit messages and doc prose. Source comments stay plain.
 
 ## Project
