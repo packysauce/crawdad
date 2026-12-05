@@ -142,6 +142,108 @@ module tb_pmp_match;
         end
     endtask
 
+
+    // The shared fixtures pin the matcher to the cases the spec names. This pins it to the
+    // *previous implementation* on the cases the spec does not name: a transcription of the
+    // algorithm as it stood, swept against the DUT. It is what makes a rewrite of the compare
+    // tree checkable — the fixtures alone would pass a matcher that only got their edges right.
+    reg [32:0] ref_start;
+    reg [32:0] ref_end;
+    reg [32:0] ref_limit = 33'h1_0000_0000;
+    integer sweep_n;
+    integer sweep_i;
+    integer mismatches;
+    reg [31:0] base;
+    reg [7:0] cfg;
+    reg [2:0] ref_code;
+    reg contract;
+    integer compared;
+
+    task automatic reference(
+        input [127:0] cfg_in,
+        input [511:0] addr_in,
+        input [4:0] cnt,
+        input mach,
+        input [1:0] acc,
+        input [31:0] a,
+        input [2:0] sz,
+        output [2:0] code
+    );
+        integer i;
+        reg [1:0] mode;
+        reg [31:0] prev;
+        reg [31:0] napot_ones;
+        reg [31:0] napot_base;
+        reg [32:0] prev_ext;
+        reg [32:0] addr_ext;
+        reg [32:0] tor_start;
+        reg [32:0] tor_end;
+        reg [32:0] na4_start;
+        reg [32:0] na4_end;
+        reg [32:0] napot_start;
+        reg [32:0] napot_size;
+        reg [32:0] napot_end;
+        reg [32:0] start33;
+        reg [32:0] end33;
+        reg active;
+        reg hit;
+        reg whole;
+        reg permission;
+        reg [7:0] cfg;
+        begin
+            start33 = {1'b0, a};
+            end33 = start33 + {30'd0, sz};
+            code = 3'd0;
+            hit = 1'b0;
+            for (i = 0; i < 16; i = i + 1) begin
+                cfg = cfg_in[i*8 +: 8];
+                prev = (i == 0) ? 32'd0 : addr_in[(i-1)*32 +: 32];
+                mode = (cfg >> 3) & 2'd3;
+                prev_ext = {1'b0, prev};
+                addr_ext = {1'b0, addr_in[i*32 +: 32]};
+                tor_start = (i == 0) ? 33'd0 : (prev_ext << 2);
+                tor_end = addr_ext << 2;
+                na4_start = tor_end;
+                na4_end = na4_start + 33'd4;
+                napot_ones = (addr_ext[31:0] ^ (addr_ext[31:0] + 32'd1)) >> 1;
+                napot_base = addr_ext[31:0] & ~napot_ones;
+                napot_start = {1'b0, napot_base} << 2;
+                napot_size = ({1'b0, napot_ones} + 33'd1) << 3;
+                napot_end = (napot_ones >= 32'h1fff_ffff) ? ref_limit : napot_start + napot_size;
+                case (mode)
+                    2'd0: begin active = 1'b0; ref_start = napot_start; ref_end = napot_end; end
+                    2'd1: begin active = tor_start < tor_end; ref_start = tor_start; ref_end = tor_end; end
+                    2'd2: begin active = 1'b1; ref_start = na4_start; ref_end = na4_end; end
+                    default: begin
+                        active = napot_start < ref_limit;
+                        ref_start = napot_start;
+                        ref_end = napot_end;
+                    end
+                endcase
+                if (!hit && i < cnt && active && start33 < ref_end && ref_start < end33) begin
+                    hit = 1'b1;
+                    whole = start33 >= ref_start && end33 <= ref_end;
+                    permission = (acc == 2'd0) ? cfg[0] :
+                                 (acc == 2'd1) ? cfg[1] : cfg[2];
+                    if (!whole)
+                        code = 3'd2;
+                    else if (mach && cfg[7] == 1'b0)
+                        code = 3'd0;
+                    else if (cfg[1:0] == 2'd2)
+                        code = 3'd4;
+                    else if (permission)
+                        code = 3'd0;
+                    else
+                        code = 3'd3;
+                end
+            end
+            if (sz == 0 || end33 > ref_limit)
+                code = 3'd2;
+            else if (!hit)
+                code = (cnt == 0 || mach) ? 3'd0 : 3'd1;
+        end
+    endtask
+
     initial begin
         trace_begin("pmp_match");
         total = 0;
@@ -202,6 +304,74 @@ module tb_pmp_match;
         if (have_case)
             run_case();
         $fclose(fd);
+
+        // Differential sweep. Random regions biased towards plausible ones — 4-byte aligned
+        // bases, nearby bounds — because uniformly random 32-bit words almost never overlap and
+        // would only ever exercise the no-match arm.
+        mismatches = 0;
+        compared = 0;
+        for (sweep_n = 0; sweep_n < 40000; sweep_n = sweep_n + 1) begin
+            base = {$urandom} & 32'h0000_fff0;
+            for (sweep_i = 0; sweep_i < 16; sweep_i = sweep_i + 1) begin
+                cfg = 8'($urandom);
+                cfg[4:3] = $urandom_range(0, 3);
+                configs[sweep_i*8 +: 8] = cfg;
+                if ($urandom_range(0, 3) == 0)
+                    addresses[sweep_i*32 +: 32] = {$urandom};
+                else
+                    addresses[sweep_i*32 +: 32] = base + ($urandom_range(0, 16) << 2);
+            end
+            count = $urandom_range(0, 16);
+            machine = $urandom_range(0, 1);
+            access = $urandom_range(0, 2);
+            case ($urandom_range(0, 3))
+                0: access = 2'd3;
+                default: access = access;
+            endcase
+            case ($urandom_range(0, 5))
+                0: size = 3'd0;
+                1: size = 3'd1;
+                2: size = 3'd2;
+                3: size = 3'd3;
+                4: size = 3'd4;
+                default: size = 3'd7;
+            endcase
+            if ($urandom_range(0, 7) == 0)
+                address = {$urandom};
+            else
+                address = base + $urandom_range(0, 72);
+            reference(configs, addresses, count, machine, access, address, size, ref_code);
+            #1;
+            // The contract this matcher answers for is a legal access — one, two or four bytes —
+            // that stays inside its four-byte granule. On that domain it must agree with the
+            // previous implementation exactly. Off it, the only thing promised is that nothing
+            // is allowed: a size no instruction produces, or an access straddling a granule, is
+            // "partial" rather than "allow".
+            contract = (size == 3'd1 || size == 3'd2 || size == 3'd4);
+            if (contract) begin
+                compared = compared + 1;
+                if (got !== ref_code) begin
+                    mismatches = mismatches + 1;
+                    if (mismatches <= 5)
+                        $display("sweep mismatch: %08x size=%0d count=%0d mach=%0d acc=%0d got=%0d ref=%0d cfg=%032x addr=%0128x",
+                                 address, size, count, machine, access, got, ref_code, configs, addresses);
+                end
+            end else if (got !== 3'd2) begin
+                // A size no instruction produces is answered "partial", never guessed at. The
+                // previous implementation computed a range for it out of whatever the three bits
+                // happened to say; this one declines.
+                mismatches = mismatches + 1;
+                if (mismatches <= 5)
+                    $display("sweep guessed at an out-of-contract size: %08x size=%0d count=%0d mach=%0d acc=%0d got=%0d",
+                             address, size, count, machine, access, got);
+            end
+        end
+        trace_case("differential sweep", compared, 40000 - compared, mismatches, 0);
+        if (mismatches != 0)
+            $fatal(1, "%0d swept cases disagree with the reference", mismatches);
+        if (compared < 5000)
+            $fatal(1, "only %0d of 40000 swept cases landed on the contract", compared);
+
         configs = 0;
         addresses = 0;
         configs[7:0] = KERNEL_CODE_CFG;

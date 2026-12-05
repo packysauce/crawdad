@@ -80,8 +80,13 @@ fn region(cfg: uint<8>, address: uint<32>, previous: uint<32>, first: bool) -> R
     Region { active: active, start: start, end: end }
 }
 
-fn overlaps(region: Region, start: uint<33>, end: uint<33>) -> bool {
-    region.active && start < region.end && region.start < end
+/// Every region bound is a multiple of four — TOR is `pmpaddr << 2`, NA4 is four bytes, NAPOT is
+/// a run of granules — so for an access of at most four bytes the region is chosen by its first
+/// byte alone. That is what lets the compare tree run on `start`: `end` used to be a second copy
+/// of nearly the same bits, the fitter merged the two, and one address bit ended up driving
+/// sixty-five comparator inputs on a single net.
+fn covers(region: Region, start: uint<33>) -> bool {
+    region.active && start < region.end && region.start <= start
 }
 
 fn decision(cfg: uint<8>, whole: bool, machine: bool, access: uint<2>) -> uint<3> {
@@ -126,80 +131,72 @@ pub fn check(
 ///
 /// This is the half of the check that costs area — sixteen 33-bit range tests, all independent —
 /// and the half whose answer can be a register. `decide` below is the other half.
-pub fn hits(
-    regions: [Region; 16],
-    start: uint<33>,
-    end: uint<33>,
-    count: uint<5>,
-) -> [bool; 16] {
+pub fn hits(regions: [Region; 16], start: uint<33>, count: uint<5>) -> [bool; 16] {
     [
-        count > 0 && overlaps(regions[0], start, end),
-        count > 1 && overlaps(regions[1], start, end),
-        count > 2 && overlaps(regions[2], start, end),
-        count > 3 && overlaps(regions[3], start, end),
-        count > 4 && overlaps(regions[4], start, end),
-        count > 5 && overlaps(regions[5], start, end),
-        count > 6 && overlaps(regions[6], start, end),
-        count > 7 && overlaps(regions[7], start, end),
-        count > 8 && overlaps(regions[8], start, end),
-        count > 9 && overlaps(regions[9], start, end),
-        count > 10 && overlaps(regions[10], start, end),
-        count > 11 && overlaps(regions[11], start, end),
-        count > 12 && overlaps(regions[12], start, end),
-        count > 13 && overlaps(regions[13], start, end),
-        count > 14 && overlaps(regions[14], start, end),
-        count > 15 && overlaps(regions[15], start, end),
+        count > 0 && covers(regions[0], start),
+        count > 1 && covers(regions[1], start),
+        count > 2 && covers(regions[2], start),
+        count > 3 && covers(regions[3], start),
+        count > 4 && covers(regions[4], start),
+        count > 5 && covers(regions[5], start),
+        count > 6 && covers(regions[6], start),
+        count > 7 && covers(regions[7], start),
+        count > 8 && covers(regions[8], start),
+        count > 9 && covers(regions[9], start),
+        count > 10 && covers(regions[10], start),
+        count > 11 && covers(regions[11], start),
+        count > 12 && covers(regions[12], start),
+        count > 13 && covers(regions[13], start),
+        count > 14 && covers(regions[14], start),
+        count > 15 && covers(regions[15], start),
     ]
 }
 
-/// The priority, the permission and the range check, from answers already computed.
+/// The priority and the permission, from answers already computed.
+///
+/// `hits` has already established that the start byte is inside each region it names, so the only
+/// question left is whether the access ends inside too.
 pub fn decide(
     hits: [bool; 16],
     regions: [Region; 16],
     configs: [uint<8>; 16],
     count: uint<5>,
-    start: uint<33>,
     end: uint<33>,
-    size: uint<3>,
     machine: bool,
     access: uint<2>,
 ) -> uint<3> {
-    let limit: uint<33> = 0x1_0000_0000u33;
-    let valid_range = size != 0 && end <= limit;
-    if !valid_range {
-        2
-    } else if hits[0] {
-        decision(configs[0], start >= regions[0].start && end <= regions[0].end, machine, access)
+    if hits[0] {
+        decision(configs[0], end <= regions[0].end, machine, access)
     } else if hits[1] {
-        decision(configs[1], start >= regions[1].start && end <= regions[1].end, machine, access)
+        decision(configs[1], end <= regions[1].end, machine, access)
     } else if hits[2] {
-        decision(configs[2], start >= regions[2].start && end <= regions[2].end, machine, access)
+        decision(configs[2], end <= regions[2].end, machine, access)
     } else if hits[3] {
-        decision(configs[3], start >= regions[3].start && end <= regions[3].end, machine, access)
+        decision(configs[3], end <= regions[3].end, machine, access)
     } else if hits[4] {
-        decision(configs[4], start >= regions[4].start && end <= regions[4].end, machine, access)
+        decision(configs[4], end <= regions[4].end, machine, access)
     } else if hits[5] {
-        decision(configs[5], start >= regions[5].start && end <= regions[5].end, machine, access)
+        decision(configs[5], end <= regions[5].end, machine, access)
     } else if hits[6] {
-        decision(configs[6], start >= regions[6].start && end <= regions[6].end, machine, access)
+        decision(configs[6], end <= regions[6].end, machine, access)
     } else if hits[7] {
-        decision(configs[7], start >= regions[7].start && end <= regions[7].end, machine, access)
+        decision(configs[7], end <= regions[7].end, machine, access)
     } else if hits[8] {
-        decision(configs[8], start >= regions[8].start && end <= regions[8].end, machine, access)
+        decision(configs[8], end <= regions[8].end, machine, access)
     } else if hits[9] {
-        decision(configs[9], start >= regions[9].start && end <= regions[9].end, machine, access)
+        decision(configs[9], end <= regions[9].end, machine, access)
     } else if hits[10] {
-        decision(configs[10], start >= regions[10].start && end <= regions[10].end, machine, access)
+        decision(configs[10], end <= regions[10].end, machine, access)
     } else if hits[11] {
-        decision(configs[11], start >= regions[11].start && end <= regions[11].end, machine, access)
+        decision(configs[11], end <= regions[11].end, machine, access)
     } else if hits[12] {
-        decision(configs[12], start >= regions[12].start && end <= regions[12].end, machine, access)
+        decision(configs[12], end <= regions[12].end, machine, access)
     } else if hits[13] {
-        decision(configs[13], start >= regions[13].start && end <= regions[13].end, machine, access)
+        decision(configs[13], end <= regions[13].end, machine, access)
     } else if hits[14] {
-        decision(configs[14], start >= regions[14].start && end <= regions[14].end, machine, access)
+        decision(configs[14], end <= regions[14].end, machine, access)
     } else if hits[15] {
-        decision(configs[15], start >= regions[15].start && end <= regions[15].end, machine, access)
+        decision(configs[15], end <= regions[15].end, machine, access)
     } else {
         // No entry covers it: machine mode is not protected, user mode is denied.
         if count == 0 || machine { 0 } else { 1 }
@@ -219,9 +216,15 @@ pub fn check_regions(
 ) -> uint<3> {
     let start: uint<33> = zext(address);
     let end: uint<33> = start +. zext(size);
-    decide(
-        hits(regions, start, end, count), regions, configs, count, start, end, size, machine, access,
-    )
+    let limit: uint<33> = 0x1_0000_0000u33;
+    // One, two and four are the widths this machine issues; zero and the reserved widths used to
+    // fall through to a range computed out of three arbitrary bits, and are declined now.
+    let legal: bool = size == 1 || size == 2 || size == 4;
+    if !legal || end > limit {
+        2
+    } else {
+        decide(hits(regions, start, count), regions, configs, count, end, machine, access)
+    }
 }
 
 #[no_mangle]

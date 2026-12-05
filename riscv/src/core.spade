@@ -403,16 +403,20 @@ pub entity core(
     };
     let checking_fetch: bool = at_fetch;
     let checking_data: bool = at_check;
-    let pmp_address: uint<32> = if checking_fetch { pc.0 } else { request_addr };
-    let pmp_size: uint<3> = if checking_fetch { 4 } else { request_size };
-    let pmp_access: uint<2> = if checking_fetch { 2 } else { request_access };
-    // The bounds are a function of the PMP CSRs and nothing else, so they are held in a register
-    // and the check — one add and sixteen comparisons — is the only thing the address pays for.
-    // The stage this costs is the stage the matcher used to cost, so the pipeline is no deeper.
+    // The check runs twice — once for the fetch and once for the access — and the 3-bit answers
+    // are selected, rather than selecting the 32-bit address and checking once.
+    //
+    // One shared matcher meant the address arrived through a mux whose output drove every
+    // comparator in the tree: sixty-seven loads on a single net, which the fitter could not split
+    // and which paid 1.8 ns on one interconnect hop. Two matchers are twice the comparators and
+    // half the fanout each, and the fits prefer that. The bounds are a function of the PMP CSRs
+    // and nothing else, so they stay in a register and are shared by both.
     let pmp_regions = inst hold_regions(clk, pmp.configs, pmp.addresses);
-    let pmp_decision: uint<3> = check_regions(
-        pmp_regions, pmp.configs, 16, true, pmp_access, pmp_address, pmp_size,
+    let fetch_decision: uint<3> = check_regions(pmp_regions, pmp.configs, 16, true, 2, pc.0, 4);
+    let data_decision: uint<3> = check_regions(
+        pmp_regions, pmp.configs, 16, true, request_access, request_addr, request_size,
     );
+    let pmp_decision: uint<3> = if checking_fetch { fetch_decision } else { data_decision };
     let pmp_allowed: bool = pmp_decision == 0;
     // The access check is its own phase now, so a denial is decided on a registered address and
     // carries no decode to the trap.
