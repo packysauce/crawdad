@@ -45,6 +45,7 @@ module tb_random;
     reg [31:0] mem  [0:1023];
     reg [31:0] want [0:48];   // 32 registers, the memory window, then the retire count
     integer i, b, words, cycles;
+    integer cpi100;
     integer retirements;
     reg [8*256-1:0] program_path, want_path;
 
@@ -167,6 +168,12 @@ module tb_random;
         // RVFI: as many retirements as the simulator, and every one names the word it fetched.
         // This is what makes the port a claim rather than a decoration.
         trace_case("retired", 0, 0, retirements, want[48]);
+        // Cycles per retired instruction, in hundredths. Nothing was reporting this, so every
+        // judgement about what a pipeline stage costs was being made from memory. The bound is
+        // deliberately loose — it is a tripwire for a structural regression, not a target. The
+        // exact figure prints under `+VERBOSE` and lands in the trace file.
+        cpi100 = (retirements == 0) ? 0 : (cycles * 100) / retirements;
+        trace_case("cpi x100 under 800", cpi100, retirements, (cpi100 < 800) ? 1 : 0, 1);
 
         trace_end("a random program ends where the simulator says");
         if (rvfi_trace) begin
