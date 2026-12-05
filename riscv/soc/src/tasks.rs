@@ -85,6 +85,7 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
         "roadmap" => roadmap(args),
         "spade" => spade(args, root),
         "map" => maps(args, root),
+        "measure" => measure(args, root),
         "spans" => spans(args, root),
         "figures" => figures(args),
         "schematic" => schematic(args, root),
@@ -108,6 +109,27 @@ pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
 /// machine's regions, the opcode map from the generated decoder, the coverage map from the
 /// roadmap, the cell count from yosys. The last three read Quartus reports instead, which is a
 /// source this tree does not carry and cannot invent.
+/// Every number that decides a fit, on one screen. `--fit <dir>` points at a Quartus output
+/// directory other than the default; the CPI comes from whatever `make verify` last wrote.
+fn measure(args: &[String], root: &Path) -> ExitCode {
+    let directory = args
+        .iter()
+        .position(|a| a == "--fit")
+        .and_then(|at| args.get(at + 1))
+        .map(|d| root.join(d))
+        .unwrap_or_else(|| root.join("board/pocket/src/fpga/output_files"));
+    match soc::measure::report(&directory, &root.join("riscv/build/random")) {
+        Ok(text) => {
+            print!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("measure: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn maps(args: &[String], root: &Path) -> ExitCode {
     let which = args.iter().find(|a| !a.starts_with("--")).map(String::as_str);
     match which.unwrap_or("address") {

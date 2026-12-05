@@ -174,6 +174,9 @@ module tb_random;
         // exact figure prints under `+VERBOSE` and lands in the trace file.
         cpi100 = (retirements == 0) ? 0 : (cycles * 100) / retirements;
         trace_case("cpi x100 under 800", cpi100, retirements, (cpi100 < 800) ? 1 : 0, 1);
+        // Also on stdout, so the harness's own logs carry it and `soc measure` can read a number
+        // instead of re-running a simulation to ask for one.
+        $display("cpi %0d.%02d cycles=%0d retired=%0d", cpi100 / 100, cpi100 % 100, cycles, retirements);
 
         trace_end("a random program ends where the simulator says");
         if (rvfi_trace) begin

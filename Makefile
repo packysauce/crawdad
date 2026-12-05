@@ -15,7 +15,7 @@ FETCH := riscv/isa/spec/fetch.sh >/dev/null
 SOC := $(FETCH) && cargo run --quiet --manifest-path riscv/soc/Cargo.toml --
 
 
-.PHONY: help spec machine report check json board verify bench lint random tools targets roadmap map spans spade spans1 kernel isa \
+.PHONY: help spec machine report check json board verify bench lint random tools targets roadmap map numbers spans spade spans1 kernel isa \
 	build sim vsim ui vscode bitstream quartus-image pkg clean
 
 # The instruction definitions the ISA is generated from, downloaded once (pinned commit).
@@ -35,6 +35,7 @@ tools:         ; @$(SOC) tools
 targets:       ; @$(SOC) targets
 roadmap:       ; @$(SOC) roadmap
 map:           ; @$(SOC) map
+numbers:       ; @$(SOC) measure
 spans:         ; @$(SOC) spans
 spade:         ; @$(SOC) spade --pull
 spans1:        ; @$(SOC) spans --one

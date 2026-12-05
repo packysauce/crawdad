@@ -57,6 +57,8 @@ pub mod fsm;
 #[cfg(feature = "std")]
 pub mod map;
 #[cfg(feature = "std")]
+pub mod measure;
+#[cfg(feature = "std")]
 pub mod schematic;
 #[cfg(feature = "std")]
 pub mod interchange;

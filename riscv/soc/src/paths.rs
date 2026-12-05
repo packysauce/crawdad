@@ -660,6 +660,11 @@ fn bar(fraction: f64, width: usize) -> String {
 
 /// A net name, cut to the modules that mean something: `ic|spade_machine_inst|sp_core_0|…` is
 /// `core|…`.
+/// The same shortening the reports use, for callers that build their own lines.
+pub fn short(name: &str, width: usize) -> String {
+    shorten(name, width)
+}
+
 fn shorten(name: &str, width: usize) -> String {
     let parts: Vec<&str> = name
         .split('|')
