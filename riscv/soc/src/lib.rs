@@ -53,6 +53,8 @@ pub mod paths;
 #[cfg(feature = "std")]
 pub mod graph;
 #[cfg(feature = "std")]
+pub mod graph_page;
+#[cfg(feature = "std")]
 pub mod shapes;
 #[cfg(feature = "std")]
 pub mod flow;

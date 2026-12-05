@@ -133,7 +133,7 @@ fn measure(args: &[String], root: &Path) -> ExitCode {
 /// does not carry and cannot invent: `fit`, `memory` and `timing` say what the fit cost; `path`,
 /// `die`, `occupancy`, `cone` and `waterfall` read one path; `graph` is the union of every path as
 /// nodes and links; `shapes` and `congestion` traverse it; `typestate` joins it to the phase graph.
-/// `--json` is the machine-readable rendering.
+/// `--json` is the machine-readable rendering; `map graph --html <path>` writes the animated page.
 fn maps(args: &[String], root: &Path) -> ExitCode {
     let which = args.iter().find(|a| !a.starts_with("--")).map(String::as_str);
     match which.unwrap_or("address") {
@@ -214,6 +214,31 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
                 return ExitCode::FAILURE;
             };
             let json = args.iter().any(|a| a == "--json");
+            if wanted == "graph" {
+                if let Some(path) = args
+                    .iter()
+                    .position(|a| a == "--html")
+                    .and_then(|at| args.get(at + 1))
+                {
+                    let page = soc::graph::read(&root.join(directory))
+                        .map(|graph| soc::graph_page::render(&graph));
+                    match page.and_then(|page| {
+                        let path = root.join(path);
+                        std::fs::write(&path, page)
+                            .map(|()| format!("{}\n", path.display()))
+                            .map_err(|e| format!("{}: {e}", path.display()))
+                    }) {
+                        Ok(at) => {
+                            print!("{at}");
+                            return ExitCode::SUCCESS;
+                        }
+                        Err(e) => {
+                            eprintln!("map graph: {e}");
+                            return ExitCode::FAILURE;
+                        }
+                    }
+                }
+            }
             let report = match wanted {
                 "fit" => soc::fit::occupancy(&root.join(directory)),
                 "memory" => soc::fit::memory(&root.join(directory)),
