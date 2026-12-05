@@ -88,6 +88,30 @@ Check with `soc map memory`; `Info (276014)`/`Info (276007)` in the fit log name
   models are both checked. Hold was +0.443 ns when setup was −2.926: setup fails first, hold is
   thin.
 
+## The fanout column is the diagnosis
+
+The paths report's sixth column is the fanout of every cell the signal crosses. Two rows from this
+design's worst path explain more than any aggregate:
+
+    5.966  0.625  LABCELL  pmp_address[5]~17        ← 65 fans
+    8.253  2.287  IC       LessThan17~11|datae       ← the wire to reach all of them
+
+A 65-fanout net pays ~2.3 ns on one interconnect hop before it does any logic. **Duplicating the
+source signal** (`let a = x; let b = x;` per group of comparators) is what the fitter will not do at
+that fanout and the source can.
+
+That also invalidated a tempting aggregate: a scatter of hop-distance against delay said "distance
+is not the cost" (correlation −0.52), while the per-element rows said the two biggest items are a
+high-fanout wire and a final hop. **Read the per-element report before drawing a conclusion from any
+summary**, including one you computed yourself.
+
+## Placement: check where things already are
+
+Before constraining, look at `ap_core.placement.rpt`: on this design the check's chain already ends
+at (29,15) and `bram` is at (30,14) — adjacent. The 1.518 ns into the RAM is the block's own setup,
+not a hop that a region constraint could shorten. A logic block next to its memory is LogicLock's
+textbook case and it was already true.
+
 ## Reading the result
 
 - `soc map timing` prints slack and fmax per clock. **fmax is the honest number**: this design's is
