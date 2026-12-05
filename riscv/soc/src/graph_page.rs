@@ -14,7 +14,7 @@ use crate::graph::Graph;
 use crate::html::Json;
 
 /// The stage's column, left to right. A cell is a kind of work, and the kinds read in this order.
-fn rank(stage: &str) -> usize {
+pub(crate) fn rank(stage: &str) -> usize {
     match stage {
         "pc" | "raddr" | "state" => 0,
         "add" => 1,
@@ -34,8 +34,8 @@ pub fn render(graph: &Graph) -> String {
     TEMPLATE.replace("/*DATA*/", &data.render())
 }
 
-/// One position per node: `(x, y, radius)`, in the 1500 x 900 view box.
-fn layout(graph: &Graph) -> Vec<(f64, f64, f64)> {
+/// One position per node: `(x, y, radius)`, in the 1100 x 720 view box.
+pub(crate) fn layout(graph: &Graph) -> Vec<(f64, f64, f64)> {
     const WIDTH: f64 = 1100.0;
     const HEIGHT: f64 = 720.0;
     const MARGIN: f64 = 60.0;
@@ -86,7 +86,7 @@ fn layout(graph: &Graph) -> Vec<(f64, f64, f64)> {
     positions
 }
 
-fn data(graph: &Graph, positions: &[(f64, f64, f64)]) -> Json {
+pub(crate) fn data(graph: &Graph, positions: &[(f64, f64, f64)]) -> Json {
     let nodes = graph
         .nodes
         .iter()
