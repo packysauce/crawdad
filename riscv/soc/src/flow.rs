@@ -196,6 +196,76 @@ pub fn json(cells: &[Cell], links: &[Link], paths: usize) -> String {
     .render()
 }
 
+/// The congestion graph as a **demand plan**: the shape `carry flow --graph` reads.
+///
+/// The goal is where the worst walk ends -- the capture side, the cell whose slack was missed. Its
+/// `needs` are the cells that feed it, so the ask walks *back* down the dataflow and stops where
+/// the report stops: at a launch endpoint, which nothing feeds and which therefore absorbs. What a
+/// row leaves behind is the share of that violated path's demand the cell has to carry, which is
+/// the question "where is the timing going" asked as arithmetic instead of by eye.
+///
+/// A file rather than a pipe because the two ends are separate checkouts:
+///
+/// ```text
+/// soc map plan --fit board/pocket/src/fpga/output_files > /tmp/timing.json
+/// carry flow --graph /tmp/timing.json            # in the proofcarry checkout
+/// ```
+pub fn plan(directory: &Path) -> Result<String, String> {
+    let graph = graph::read(directory)?;
+    Ok(plan_of(&graph))
+}
+
+/// The plan for a graph already read, so a test needs no Quartus output.
+pub fn plan_of(graph: &Graph) -> String {
+    let worst = graph
+        .walks
+        .iter()
+        .min_by(|a, b| a.slack.total_cmp(&b.slack));
+    let goal = worst.and_then(|walk| walk.nodes.last().copied());
+
+    // Edge direction is the dataflow, so what feeds a cell is the set of edges pointing at it.
+    // A cell may be reported twice (`Graph` collapses pins, not repeats), so the duplicates go.
+    let mut feeds: Vec<Vec<usize>> = vec![Vec::new(); graph.nodes.len()];
+    for edge in &graph.edges {
+        if !feeds[edge.to].contains(&edge.from) {
+            feeds[edge.to].push(edge.from);
+        }
+    }
+    let nodes: Vec<Json> = graph
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(at, node)| {
+            Json::Object(vec![
+                ("name", Json::text(node.cell.clone())),
+                // A cell nothing feeds is where the walk began: a launch endpoint, not a place to
+                // spend effort, so the demand stops there instead of passing on.
+                ("built", Json::Bool(feeds[at].is_empty())),
+                (
+                    "needs",
+                    Json::Array(
+                        feeds[at]
+                            .iter()
+                            .map(|from| Json::Number(*from as u64))
+                            .collect(),
+                    ),
+                ),
+            ])
+        })
+        .collect();
+    Json::Object(vec![
+        (
+            "goal",
+            match goal {
+                Some(at) => Json::Number(at as u64),
+                None => Json::Null,
+            },
+        ),
+        ("nodes", Json::Array(nodes)),
+    ])
+    .render()
+}
+
 /// Read the report as a graph, count the demand, and render it.
 pub fn map(directory: &Path, json: bool) -> Result<String, String> {
     let graph = graph::read(directory)?;
@@ -304,6 +374,40 @@ mod tests {
         ])]);
         assert_eq!(cells.len(), 1);
         assert_eq!(cells[0].paths, 1);
+    }
+
+    /// The plan is the shape `carry flow --graph` reads: an index goal, `needs` pointing back down
+    /// the dataflow, and `built` on the cell nothing feeds, which is where the ask stops.
+    ///
+    /// The bytes are printed so the cross-check with the other repository can use the emitter's
+    /// real output rather than a hand-written sample:
+    ///
+    /// ```text
+    /// cargo test -p soc a_plan_walks -- --nocapture
+    /// ```
+    #[test]
+    fn a_plan_walks_the_worst_path_back_to_its_source() {
+        let graph = Graph::of(&[path(vec![
+            cell(
+                "ic|spade_machine_inst|sp_core_0|sp_pc_q[3]~DUPLICATE|q",
+                0.1,
+                2,
+                "FF_X1_Y1_N0",
+            ),
+            cell(SHARED, 0.5, 3, "LABCELL_X24_Y20_N18"),
+            cell(EQUAL, 0.4, 47, "LABCELL_X25_Y20_N54"),
+        ])]);
+        let plan = plan_of(&graph);
+        println!("{plan}");
+        assert!(plan.contains("\"goal\":2"), "{plan}");
+        assert_eq!(
+            plan.matches("\"built\":true").count(),
+            1,
+            "only the launch endpoint absorbs: {plan}"
+        );
+        assert!(plan.contains("\"needs\":[0]"), "{plan}");
+        assert!(plan.contains("\"needs\":[1]"), "{plan}");
+        assert!(plan.contains("\"needs\":[]"), "{plan}");
     }
 
     /// A register is on a path through more than one pin; the pins are one tube.
