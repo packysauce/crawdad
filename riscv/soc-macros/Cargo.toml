@@ -1,0 +1,17 @@
+[package]
+name = "soc-macros"
+version = "0.1.0"
+edition = "2021"
+description = "The #[purpose] attribute: one line declares a device kind and its durable key."
+publish = false
+# PolyForm Noncommercial 1.0.0; there is no SPDX identifier for it, so the file is the licence.
+license-file = "../../LICENSE"
+
+[lib]
+proc-macro = true
+
+[dependencies]
+darling = "0.24.1"
+proc-macro2 = "1.0"
+quote = "1.0"
+syn = { version = "3.0", features = ["full"] }

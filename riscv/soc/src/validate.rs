@@ -40,7 +40,15 @@ impl Invalid {
     }
 }
 
-pub const fn check(regions: &[Region], irqs: &[Irq], clocks: &[Clock]) -> Result<(), Invalid> {
+/// `buildable` adds the rule that only applies to a machine this repository turns into RTL:
+/// every `mmio` region must name the entity that answers for it. A sketch machine may describe
+/// hardware we have no Spade for, so it is checked structurally only.
+pub const fn check(
+    regions: &[Region],
+    irqs: &[Irq],
+    clocks: &[Clock],
+    buildable: bool,
+) -> Result<(), Invalid> {
     if regions.is_empty() {
         return Err(Invalid::whole("no regions"));
     }
@@ -63,7 +71,7 @@ pub const fn check(regions: &[Region], irqs: &[Irq], clocks: &[Clock]) -> Result
         if !is_ident(r.name) {
             return Err(Invalid::at_region("name is not a lowercase identifier", i));
         }
-        if matches!(r.kind, Kind::Mmio) && r.device.is_none() {
+        if buildable && matches!(r.kind, Kind::Mmio) && r.device.is_none() {
             return Err(Invalid::at_region("an mmio region has no device", i));
         }
         if let Some(path) = r.device {
@@ -294,12 +302,22 @@ mod tests {
     }
 
     fn why(regions: &[Region], irqs: &[Irq]) -> String {
-        describe(check(regions, irqs, CLOCKS).unwrap_err(), regions, irqs)
+        describe(
+            check(regions, irqs, CLOCKS, true).unwrap_err(),
+            regions,
+            irqs,
+        )
     }
 
     #[test]
     fn the_real_machine_is_valid() {
-        check(Crawdad::REGIONS, Crawdad::IRQS, Crawdad::CLOCKS).unwrap_or_else(|bad| {
+        check(
+            Crawdad::REGIONS,
+            Crawdad::IRQS,
+            Crawdad::CLOCKS,
+            Crawdad::BUILDABLE,
+        )
+        .unwrap_or_else(|bad| {
             panic!(
                 "the shipped machine is invalid: {}",
                 describe(bad, Crawdad::REGIONS, Crawdad::IRQS)
@@ -334,7 +352,7 @@ mod tests {
             region("a").at(0x0000_0000).size(0x1000),
             region("b").at(0x0000_1000).size(0x1000),
         ];
-        assert!(check(&regions, &[], CLOCKS).is_ok());
+        assert!(check(&regions, &[], CLOCKS, false).is_ok());
     }
 
     #[test]
@@ -354,7 +372,7 @@ mod tests {
         // base + size == 2^32: the last byte of the address space is inside the region.
         let regions = [region("a").at(0xe000_0000).size(0x2000_0000)];
         assert!(
-            check(&regions, &[], CLOCKS).is_ok(),
+            check(&regions, &[], CLOCKS, false).is_ok(),
             "{}",
             why(&regions, &[])
         );
@@ -396,7 +414,7 @@ mod tests {
         ];
         let regions = [region("a").at(0x0000_0000).size(0x1000).registers(REGS)];
         assert!(
-            check(&regions, &[], CLOCKS).is_ok(),
+            check(&regions, &[], CLOCKS, false).is_ok(),
             "{}",
             why(&regions, &[])
         );
@@ -434,7 +452,7 @@ mod tests {
             .kind(Kind::Mmio)
             .device("console")];
         assert!(
-            check(&regions, &[], CLOCKS).is_ok(),
+            check(&regions, &[], CLOCKS, false).is_ok(),
             "a bare name is a path of one"
         );
 
@@ -455,7 +473,7 @@ mod tests {
     #[test]
     fn accepts_a_region_on_a_declared_clock() {
         let regions = [region("a").at(0x0000_0000).size(0x1000).clock("core")];
-        assert!(check(&regions, &[], CLOCKS).is_ok());
+        assert!(check(&regions, &[], CLOCKS, false).is_ok());
     }
 
     #[test]
@@ -473,7 +491,7 @@ mod tests {
             ),
         ];
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
-        assert!(check(&regions, &[], &clocks)
+        assert!(check(&regions, &[], &clocks, false)
             .unwrap_err()
             .what
             .contains("PLL"));

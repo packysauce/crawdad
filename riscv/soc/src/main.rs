@@ -17,7 +17,7 @@ mod views;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use soc::{Crawdad, Invalid, Irq, Layout, Region};
+use soc::{Crawdad, Hifive, Invalid, Irq, Layout, Region};
 
 use soc::facts::Facts;
 
@@ -133,20 +133,91 @@ fn main() -> ExitCode {
     // `--report` writes only the page that reads the world (the jj log, the tree).
     let report_only = args.iter().any(|a| a == "--report");
 
-    if let Err(invalid) = soc::check(Crawdad::REGIONS, Crawdad::IRQS, Crawdad::CLOCKS) {
-        eprintln!(
-            "machine: {}",
-            describe(invalid, Crawdad::REGIONS, Crawdad::IRQS)
-        );
+    let which = match machine_arg(&args) {
+        Ok(which) => which,
+        Err(e) => {
+            eprintln!("machine: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let root = repo_root();
+    match which {
+        Which::Crawdad => run::<Crawdad>(&root, check, json, report_only),
+        Which::Hifive => run::<Hifive>(&root, check, json, report_only),
+    }
+}
+
+/// `--machine <name>` or `--machine=<name>`; the machine this repository builds when absent.
+fn machine_arg(args: &[String]) -> Result<Which, String> {
+    let mut name = None;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = &args[i];
+        if let Some(value) = arg.strip_prefix("--machine=") {
+            name = Some(value.to_string());
+        } else if arg == "--machine" {
+            i += 1;
+            match args.get(i) {
+                Some(value) => name = Some(value.clone()),
+                None => return Err("--machine needs a name".to_string()),
+            }
+        }
+        i += 1;
+    }
+    match name {
+        None => Ok(Which::Crawdad),
+        Some(name) => Which::from_name(&name).ok_or_else(|| {
+            format!(
+                "unknown machine `{name}` (known: {})",
+                Which::names().join(", ")
+            )
+        }),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Which {
+    Crawdad,
+    Hifive,
+}
+
+impl Which {
+    fn from_name(name: &str) -> Option<Which> {
+        if name == Crawdad::NAME {
+            Some(Which::Crawdad)
+        } else if name == Hifive::NAME {
+            Some(Which::Hifive)
+        } else {
+            None
+        }
+    }
+
+    fn names() -> [&'static str; 2] {
+        [Crawdad::NAME, Hifive::NAME]
+    }
+}
+
+/// Render or check one machine's views.
+fn run<M: Layout>(root: &Path, check: bool, json: bool, report_only: bool) -> ExitCode {
+    if let Err(invalid) = soc::check(M::REGIONS, M::IRQS, M::CLOCKS, M::BUILDABLE) {
+        eprintln!("machine: {}", describe(invalid, M::REGIONS, M::IRQS));
         return ExitCode::FAILURE;
     }
 
-    let root = repo_root();
-    let views = views::all::<Crawdad>();
+    // The built machine owns the canonical paths. A sketch machine renders into a scratch
+    // tree, so describing another platform cannot overwrite the views the repository uses.
+    let out_root = if M::NAME == Crawdad::NAME {
+        root.to_path_buf()
+    } else {
+        root.join("riscv/build/machines").join(M::NAME)
+    };
+
+    let views = views::all::<M>();
 
     if json {
-        let facts = Facts::collect(&root);
-        print!("{}", views::json::render::<Crawdad>(&facts));
+        let facts = Facts::collect(root);
+        print!("{}", views::json::render::<M>(&facts));
         return ExitCode::SUCCESS;
     }
 
@@ -154,7 +225,7 @@ fn main() -> ExitCode {
     let facts = if check && views.iter().all(|v| v.stable) {
         Facts::empty()
     } else {
-        Facts::collect(&root)
+        Facts::collect(root)
     };
 
     let mut stale = Vec::new();
@@ -164,13 +235,13 @@ fn main() -> ExitCode {
             continue;
         }
         let rendered = (view.render)(&facts);
-        let path = root.join(view.path);
+        let path = out_root.join(view.path);
 
         if check {
             if view.stable
                 && std::fs::read_to_string(&path).ok().as_deref() != Some(rendered.as_str())
             {
-                stale.push(view.path);
+                stale.push(path);
             }
             continue;
         }
@@ -185,7 +256,8 @@ fn main() -> ExitCode {
             eprintln!("machine: cannot write {}: {e}", path.display());
             return ExitCode::FAILURE;
         }
-        println!("ok: {}", view.path);
+        let shown = path.strip_prefix(root).unwrap_or(&path);
+        println!("ok: {}", shown.display());
     }
 
     if !check {
@@ -194,11 +266,11 @@ fn main() -> ExitCode {
 
     if stale.is_empty() {
         let stable = views.iter().filter(|v| v.stable).count();
-        println!("machine: {stable} stable views up to date");
+        println!("machine: {stable} stable views up to date for {}", M::NAME);
         return ExitCode::SUCCESS;
     }
     for path in &stale {
-        eprintln!("stale: {path}");
+        eprintln!("stale: {}", path.display());
     }
     eprintln!("run `make machine` to regenerate");
     ExitCode::FAILURE
@@ -225,4 +297,45 @@ fn repo_root() -> PathBuf {
         .nth(2)
         .expect("the crate lives two levels below the root")
         .to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_machines_are_named_by_their_layouts() {
+        assert!(matches!(
+            Which::from_name(Crawdad::NAME),
+            Some(Which::Crawdad)
+        ));
+        assert!(matches!(
+            Which::from_name(Hifive::NAME),
+            Some(Which::Hifive)
+        ));
+        assert!(Which::from_name("nonesuch").is_none());
+    }
+
+    #[test]
+    fn the_machine_flag_accepts_both_spellings_and_defaults_to_crawdad() {
+        assert!(matches!(machine_arg(&[]), Ok(Which::Crawdad)));
+        let split = ["--machine".to_string(), Hifive::NAME.to_string()];
+        assert!(matches!(machine_arg(&split), Ok(Which::Hifive)));
+        let joined = [format!("--machine={}", Hifive::NAME)];
+        assert!(matches!(machine_arg(&joined), Ok(Which::Hifive)));
+        assert!(machine_arg(&["--machine".to_string()]).is_err());
+    }
+
+    #[test]
+    fn the_sketch_machine_is_valid_without_devices() {
+        assert!(!Hifive::BUILDABLE);
+        assert!(soc::check(
+            Hifive::REGIONS,
+            Hifive::IRQS,
+            Hifive::CLOCKS,
+            Hifive::BUILDABLE
+        )
+        .is_ok());
+        assert!(Crawdad::BUILDABLE);
+    }
 }

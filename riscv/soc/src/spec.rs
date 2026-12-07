@@ -10,6 +10,8 @@
 //! fails if they are stale. What the compiler can do is refuse to build a machine that
 //! cannot exist — see the assertion at the bottom of this file.
 
+use crate::cap::{Console, PurposeInfo, Timer, Uart};
+
 #[allow(non_upper_case_globals)]
 pub const KiB: u32 = 1024;
 #[allow(non_upper_case_globals)]
@@ -32,6 +34,10 @@ pub trait Layout {
     /// Every clock the machine runs on. A region names one; nothing runs on a clock that is
     /// not here.
     const CLOCKS: &'static [Clock];
+    /// Whether this machine is built into a bitstream here: every `mmio` region then names the
+    /// Spade entity that answers for it. A sketch machine (`false`) may describe hardware this
+    /// repository has no RTL for, and is rendered rather than built.
+    const BUILDABLE: bool = false;
 }
 
 /// A clock domain: where the edge comes from and how fast it is.
@@ -88,6 +94,9 @@ pub struct Region {
     pub device: Option<&'static str>,
     /// Which clock this region is synchronous to. `None` means the machine's first clock.
     pub clock: Option<&'static str>,
+    /// What kind of device this region is, so a capability can be a predicate over the table
+    /// instead of a string match. `None` means the region is not a device the kernel asks for.
+    pub purpose: Option<PurposeInfo>,
 }
 
 impl Region {
@@ -100,6 +109,7 @@ impl Region {
         registers: &[],
         device: None,
         clock: None,
+        purpose: None,
     };
 
     pub const fn at(mut self, base: u32) -> Self {
@@ -136,6 +146,13 @@ impl Region {
     /// Put this region in a clock domain other than the machine's first.
     pub const fn clock(mut self, clock: &'static str) -> Self {
         self.clock = Some(clock);
+        self
+    }
+
+    /// Say what kind of device this region is, so [`crate::cap`] can prove a capability over
+    /// the table.
+    pub const fn purpose(mut self, purpose: PurposeInfo) -> Self {
+        self.purpose = Some(purpose);
         self
     }
 
@@ -274,6 +291,9 @@ pub struct Crawdad;
 impl Layout for Crawdad {
     const NAME: &'static str = "crawdad";
 
+    /// The one machine this repository has RTL for.
+    const BUILDABLE: bool = true;
+
     const DOC: &'static str =
         "A 32-bit RISC-V machine on a Cyclone V. One address space, a handful of devices, \
          no memory management: the kernel is trusted and so is everything it runs.";
@@ -289,6 +309,7 @@ impl Layout for Crawdad {
             .at(0x8000_0000)
             .size(4 * KiB)
             .kind(Kind::Mmio)
+            .purpose(PurposeInfo::of::<Console>())
             .doc(
                 "Write a byte, the testbench prints it. The only output device until the \
                  framebuffer console exists.",
@@ -299,6 +320,7 @@ impl Layout for Crawdad {
             .size(4 * KiB)
             .kind(Kind::Mmio)
             .doc("CLINT-shaped 64-bit counter and compare register.")
+            .purpose(PurposeInfo::of::<Timer>())
             .registers(&[
                 register("mtime")
                     .at(0x0)
@@ -355,7 +377,13 @@ impl Layout for Crawdad {
 // switched off and names the offending region instead.
 #[cfg(not(test))]
 const _: () = assert!(
-    crate::validate::check(Crawdad::REGIONS, Crawdad::IRQS, Crawdad::CLOCKS).is_ok(),
+    crate::validate::check(
+        Crawdad::REGIONS,
+        Crawdad::IRQS,
+        Crawdad::CLOCKS,
+        Crawdad::BUILDABLE
+    )
+    .is_ok(),
     "riscv/soc/src/spec.rs: the machine table is invalid (cargo test --lib says why)"
 );
 
@@ -455,6 +483,7 @@ impl Layout for Hifive {
             .at(0x0200_0000)
             .size(64 * KiB)
             .kind(Kind::Mmio)
+            .purpose(PurposeInfo::of::<Timer>())
             .doc("Core local interrupts: mtime and mtimecmp per hart.")
             .registers(&[
                 register("mtimecmp0")
@@ -472,6 +501,7 @@ impl Layout for Hifive {
             .at(0x1001_0000)
             .size(4 * KiB)
             .kind(Kind::Mmio)
+            .purpose(PurposeInfo::of::<Uart>())
             .doc("The first console: an NS16550A, one byte at offset 0.")
             .registers(&[
                 register("thr")

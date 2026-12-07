@@ -9,6 +9,11 @@
 //! Text cannot be produced in a const context, so the views are a runtime step in the `machine`
 //! binary: `make machine` writes them, `make verify` fails if they are stale.
 
+// `#[purpose]` expands to `::soc::cap::Purpose`, and the core markers below use it in this
+// crate; this alias is what makes that path resolve here as it does in a driver.
+extern crate self as soc;
+
+pub mod cap;
 pub mod consts;
 #[cfg(feature = "std")]
 pub mod facts;
@@ -22,6 +27,16 @@ pub mod validate;
 
 mod wire;
 
+pub use soc_macros::purpose;
+
+/// What generated code reaches for. Nothing here is API: a driver writes `#[purpose(..)]`
+/// and never this module by hand.
+#[doc(hidden)]
+pub mod __private {
+    #[cfg(feature = "std")]
+    pub use inventory;
+}
+
 pub use consts::*;
 #[cfg(feature = "std")]
 pub use report::{ClockRow, FieldRow, IrqRow, PlanRow, RegionRow, Report};
@@ -31,8 +46,8 @@ pub use roles::{Category, Role};
 pub use rom::PROGRAM;
 pub use rom::WORDS;
 pub use spec::{
-    bus_bits, irq, region, register, Access, Crawdad, Field, Irq, KiB, Kind, Layout, MiB, Region,
-    Register, Repr, ADDR_SPACE, DEVICE_OUT,
+    bus_bits, irq, region, register, Access, Crawdad, Field, Hifive, Irq, KiB, Kind, Layout, MiB,
+    Region, Register, Repr, ADDR_SPACE, DEVICE_OUT,
 };
 pub use validate::{check, Invalid};
 pub use wire::READY;

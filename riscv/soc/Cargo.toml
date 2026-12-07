@@ -16,13 +16,16 @@ name = "soc"
 path = "src/main.rs"
 
 [features]
-# Host-side: the report's data and the facts it is read from. The kernel needs neither.
-std = []
+# Host-side: the report's data and the facts it is read from. The kernel needs neither. It also
+# turns on the purpose catalogue, which is a link section and therefore a host concern.
+std = ["dep:inventory"]
 default = ["std"]
 
 [dependencies]
 hal = { path = "../../os/hal" }
 isa = { path = "../isa" }
+soc-macros = { path = "../soc-macros" }
+inventory = { version = "0.3", optional = true }
 
 # The Spade parser, at the revision `riscv/swim.lock` builds the hardware with — so the generated
 # Spade is checked by the same grammar the compiler uses. Dev-only: nothing a kernel links against
