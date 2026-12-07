@@ -31,8 +31,11 @@ const TOP: f64 = 16.0;
 pub fn core(sources: &Sources<'_>) -> Result<Figure, String> {
     let ports = ports(sources.core);
     let fields = fields(sources.core, "CoreOut")?;
-    let states = states(sources.core);
-    let csrs = csrs(sources.core);
+    // The phases are `typestate::STATES` — the table the RTL enum is rendered from.
+    let states = phase_names();
+    // The CSR list is `isa`'s table, not a parse of the file: the core reads the addresses the
+    // crate declares, so a picture drawn from the text would be a revision behind.
+    let csrs = csr_names();
     let words = memory_words(sources.core);
     // The family is generated now, so the count is the enum's own variant list rather than a
     // parse of a source file: the picture cannot be a revision behind the crate.
@@ -40,12 +43,6 @@ pub fn core(sources: &Sources<'_>) -> Result<Figure, String> {
 
     if ports.is_empty() {
         return Err("core.spade: no `pub entity core(` ports".to_string());
-    }
-    if states.is_empty() {
-        return Err("core.spade: no `let <phase>: uint<3>` bindings".to_string());
-    }
-    if csrs.is_empty() {
-        return Err("core.spade: no `let CSR_<name>: uint<12>` bindings".to_string());
     }
     let words = words.ok_or("core.spade: no `Memory<uint<32>, N>` register file")?;
     if ops == 0 {
@@ -464,42 +461,24 @@ fn field_count(core: &str, name: &str) -> usize {
 }
 
 /// The `uint<3>` phase constants, which are the machine's states.
-fn states(core: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for line in core.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("let ") else {
-            continue;
-        };
-        let Some((name, value)) = rest.split_once(": uint<3> = ") else {
-            continue;
-        };
-        // A phase is a *constant*: `next_state` is also a `uint<3>`, and it is not a state.
-        let value = value.trim_end_matches(';').trim();
-        if name.starts_with("CSR_") || !value.chars().all(|c| c.is_ascii_digit()) {
-            continue;
-        }
-        out.push((name.trim().to_string(), value.to_string()));
-    }
-    out
+/// The phases, as the number each one encodes: `typestate::STATES` order, which is the enum's
+/// declared order and therefore its encoding.
+fn phase_names() -> Vec<(String, String)> {
+    crate::typestate::STATES
+        .iter()
+        .enumerate()
+        .map(|(at, state)| (format!("{state:?}").to_ascii_lowercase(), at.to_string()))
+        .collect()
 }
 
 /// The CSR addresses the core implements, as their symbolic names without the prefix.
-fn csrs(core: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for line in core.lines() {
-        let line = line.trim();
-        let Some(rest) = line.strip_prefix("let CSR_") else {
-            continue;
-        };
-        if !rest.contains(": uint<12>") {
-            continue;
-        }
-        if let Some((name, _)) = rest.split_once(':') {
-            out.push(name.trim().to_string());
-        }
-    }
-    out
+/// The CSRs this machine has, as the picture spells them: the crate's table, uppercased the way
+/// the Spade named them before the addresses were rendered.
+fn csr_names() -> Vec<String> {
+    isa::CSRS
+        .iter()
+        .map(|csr| format!("{csr:?}").to_ascii_uppercase())
+        .collect()
 }
 
 /// The register file's depth, from its `Memory<word, N>` declaration.
@@ -533,8 +512,6 @@ pub entity core(
 ) -> CoreOut {
     let fetch: uint<3> = 0;
     let act: uint<3> = 2;
-    let CSR_MSTATUS: uint<12> = 0x300;
-    let CSR_MEPC: uint<12> = 0x341;
     let regs: Memory<uint<32>, 32> = inst clocked_memory_init(clk, [], []);
     let e = exec(instr, pc, rs1v, rs2v);
     let x = decode(instr);
@@ -553,8 +530,8 @@ pub entity core(
     #[test]
     fn every_count_is_read_out_of_the_file() {
         assert_eq!(ports(CORE).len(), 4);
-        assert_eq!(states(CORE).len(), 2, "two `uint<3>` bindings");
-        assert_eq!(csrs(CORE), vec!["MSTATUS", "MEPC"]);
+        assert_eq!(phase_names().len(), 7, "the seven states");
+        assert_eq!(csr_names()[..2], ["MSTATUS", "MIE"]);
         assert_eq!(memory_words(CORE), Some(32));
         assert_eq!(field_count(CORE, "CoreOut"), 6);
     }

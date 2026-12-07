@@ -13,6 +13,8 @@ use soc::page;
 pub mod alu;
 pub mod bench;
 pub mod core;
+pub mod core_csr;
+pub mod core_phase;
 pub mod core_top;
 pub mod docs;
 pub mod exec;
@@ -54,7 +56,7 @@ pub struct View {
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
 pub const PROGRESS: &str = "docs/generated/11-progress.html";
 
-pub fn all<M: Board>() -> [View; 25] {
+pub fn all<M: Board>() -> [View; 27] {
     [
         // The carrier's Verilog half: what `core_top.v` includes. A build input to Quartus, not
         // a committed file — it is generated from the table like the Spade it instantiates.
@@ -62,6 +64,22 @@ pub fn all<M: Board>() -> [View; 25] {
             path: "board/pocket/src/fpga/generated/machine.vh",
             committed: false,
             render: |_| core_top::render::<M>(),
+            stable: true,
+        },
+        // The core's phase alphabet, which `core.spade` reads instead of declaring. Rendered
+        // because it is `typestate::STATES` — the same list `next`'s arms are checked against
+        // and `map typestate` draws.
+        // The CSR addresses, which `isa::Csr::address` already owns.
+        View {
+            path: "riscv/build/generated/soc/core_csr.spade",
+            committed: true,
+            render: |_| core_csr::render::<M>(),
+            stable: true,
+        },
+        View {
+            path: "riscv/build/generated/soc/core_phase.spade",
+            committed: true,
+            render: |_| core_phase::render::<M>(),
             stable: true,
         },
         View {

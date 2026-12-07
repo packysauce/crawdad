@@ -5,7 +5,7 @@
 //! ```spade
 //! let mepc_next = if fetch_fault { pc.0 }
 //!                 else if trapping { instr_pc }
-//!                 else if set_csr && csr_addr == CSR_MEPC { csr_new & 0xFFFF_FFFC }
+//!                 else if set_csr && csr_addr == csr.mepc { csr_new & 0xFFFF_FFFC }
 //!                 else { mepc };
 //! ```
 //!
@@ -25,7 +25,7 @@ pub enum Expr {
     Name(&'static str),
     /// One bit of a signal: `pc.0`.
     Bit(&'static str, u32),
-    /// A literal or a local parameter: `0xFFFF_FFFC`, `CSR_MEPC`.
+    /// A literal or a local: `0xFFFF_FFFC`, `csr.mepc`.
     Lit(&'static str),
     And(Box<Expr>, Box<Expr>),
     Eq(Box<Expr>, Box<Expr>),
@@ -95,7 +95,7 @@ pub fn mepc() -> Held {
         ("fetch_fault", Expr::Bit("pc", 0)),
         ("trapping", Expr::Name("instr_pc")),
         (
-            "set_csr && csr_addr == CSR_MEPC",
+            "set_csr && csr_addr == csr.mepc",
             Expr::Mask(Box::new(Expr::Name("csr_new")), "0xFFFF_FFFC"),
         ),
     ],
@@ -137,10 +137,10 @@ mod tests {
             Box::new(Expr::Name("set_csr")),
             Box::new(Expr::Eq(
                 Box::new(Expr::Name("csr_addr")),
-                Box::new(Expr::Lit("CSR_MEPC")),
+                Box::new(Expr::Lit("csr.mepc")),
             )),
         );
-        assert_eq!(guard.render(), "set_csr && csr_addr == CSR_MEPC");
+        assert_eq!(guard.render(), "set_csr && csr_addr == csr.mepc");
         assert_eq!(
             Expr::Mask(Box::new(Expr::Lit("x")), "0xff").render(),
             "x & 0xff"

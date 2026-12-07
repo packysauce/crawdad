@@ -16,6 +16,9 @@
 use std::mem::clocked_memory_init;
 use std::mem::read_memory;
 
+use super::soc::core_csr::csr_addresses;
+use super::soc::core_phase::Phase;
+use super::soc::core_phase::phases;
 use super::soc::decode::decode;
 use super::soc::decode::immediate;
 use super::soc::decode::Op;
@@ -110,18 +113,8 @@ pub struct CoreOut {
     rvfi: Rvfi,
 }
 
-/// A phase of the machine. The variant *is* the state encoding now: `uint<3>` was a number whose
-/// ordering meant nothing to the compiler, and a `next_state` written as an if-chain could reach
-/// any state from any other without a word. A `match` over this has to name every transition.
-enum Phase {
-    Fetch,
-    Fetched,
-    Act,
-    Check,
-    Issue,
-    Waited,
-    Drain,
-}
+// `Phase` is rendered: `soc/core_phase.spade` from `typestate::STATES`. A phase cannot exist in
+// the transition table and be missing here, and the predicates below are that same list.
 
 #[no_mangle]
 pub entity core(
@@ -152,14 +145,9 @@ pub entity core(
     let IMPLEMENTED: uint<32> = 0x1888;
     let MIE: uint<32> = 0x8;
 
-    // CSR addresses, spelled once rather than at every read.
-    let CSR_MSTATUS: uint<12> = 0x300;
-    let CSR_MIE: uint<12> = 0x304;
-    let CSR_MTVEC: uint<12> = 0x305;
-    let CSR_MSCRATCH: uint<12> = 0x340;
-    let CSR_MEPC: uint<12> = 0x341;
-    let CSR_MCAUSE: uint<12> = 0x342;
-    let CSR_MTVAL: uint<12> = 0x343;
+    // The CSR addresses are `isa::Csr::address`'s, rendered into `soc/core_csr.spade`: one
+    // table, and no number written twice.
+    let csr = csr_addresses();
 
     // `mcause` values; the interrupt bit is the top one, as the ISA says.
     let CAUSE_MISALIGNED_FETCH: uint<32> = 0;
@@ -175,30 +163,14 @@ pub entity core(
 
 
     let state = port();
-    let at_fetch: bool = match state.0 {
-        Phase::Fetch => true,
-        _ => false,
-    };
-    let at_fetched: bool = match state.0 {
-        Phase::Fetched => true,
-        _ => false,
-    };
-    let at_act: bool = match state.0 {
-        Phase::Act => true,
-        _ => false,
-    };
-    let at_check: bool = match state.0 {
-        Phase::Check => true,
-        _ => false,
-    };
-    let at_issue: bool = match state.0 {
-        Phase::Issue => true,
-        _ => false,
-    };
-    let at_waited: bool = match state.0 {
-        Phase::Waited => true,
-        _ => false,
-    };
+    // One call, one bit per phase, every bit named by `typestate::STATES`.
+    let ph = phases(state.0);
+    let at_fetch: bool = ph.at_fetch;
+    let at_fetched: bool = ph.at_fetched;
+    let at_act: bool = ph.at_act;
+    let at_check: bool = ph.at_check;
+    let at_issue: bool = ph.at_issue;
+    let at_waited: bool = ph.at_waited;
 
     let asking: bool = at_fetch || at_fetched;
 
@@ -279,21 +251,21 @@ pub entity core(
     };
     // The immediate forms take the register field as a five-bit unsigned value.
     let csr_src: uint<32> = if csr_imm { zext(rs1) } else { rs1v };
-    let csr_old: uint<32> = if csr_addr == CSR_MSTATUS {
+    let csr_old: uint<32> = if csr_addr == csr.mstatus {
         mstatus
-    } else if csr_addr == CSR_MIE {
+    } else if csr_addr == csr.mie {
         mie
-    } else if csr_addr == CSR_MTVEC {
+    } else if csr_addr == csr.mtvec {
         mtvec
-    } else if csr_addr == CSR_MSCRATCH {
+    } else if csr_addr == csr.mscratch {
         mscratch
-    } else if csr_addr == CSR_MEPC {
+    } else if csr_addr == csr.mepc {
         mepc
-    } else if csr_addr == CSR_MCAUSE {
+    } else if csr_addr == csr.mcause {
         mcause
-    } else if csr_addr == CSR_MTVAL {
+    } else if csr_addr == csr.mtval {
         mtval
-    } else if csr_addr == 0x344 {
+    } else if csr_addr == csr.mip {
         mip
     } else if pmp.known {
         pmp.value
@@ -318,14 +290,14 @@ pub entity core(
         Op::Csrrwi => rd != 0,
         _ => true,
     };
-    let known_csr: bool = csr_addr == CSR_MSTATUS
-        || csr_addr == CSR_MIE
-        || csr_addr == CSR_MTVEC
-        || csr_addr == CSR_MSCRATCH
-        || csr_addr == CSR_MEPC
-        || csr_addr == CSR_MCAUSE
-        || csr_addr == CSR_MTVAL
-        || csr_addr == 0x344
+    let known_csr: bool = csr_addr == csr.mstatus
+        || csr_addr == csr.mie
+        || csr_addr == csr.mtvec
+        || csr_addr == csr.mscratch
+        || csr_addr == csr.mepc
+        || csr_addr == csr.mcause
+        || csr_addr == csr.mtval
+        || csr_addr == csr.mip
         || pmp.known;
 
     // --- memory --------------------------------------------------------------------------
@@ -626,21 +598,21 @@ pub entity core(
         mstatus_across_trap(mstatus, true)
     } else if returning {
         mstatus_across_trap(mstatus, false)
-    } else if set_csr && csr_addr == CSR_MSTATUS {
+    } else if set_csr && csr_addr == csr.mstatus {
         csr_new & IMPLEMENTED
     } else {
         mstatus
     };
-    let mie_next: uint<32> = if set_csr && csr_addr == CSR_MIE { csr_new } else { mie };
+    let mie_next: uint<32> = if set_csr && csr_addr == csr.mie { csr_new } else { mie };
     // `mtvec` stores what was written, mode bits and all; the base is masked where the jump is
     // made. Masking on the way in is a different machine: it loses the mode field, and a program
     // that reads the register back sees a value it did not write.
-    let mtvec_next: uint<32> = if set_csr && csr_addr == CSR_MTVEC {
+    let mtvec_next: uint<32> = if set_csr && csr_addr == csr.mtvec {
         csr_new
     } else {
         mtvec
     };
-    let mscratch_next: uint<32> = if set_csr && csr_addr == CSR_MSCRATCH {
+    let mscratch_next: uint<32> = if set_csr && csr_addr == csr.mscratch {
         csr_new
     } else {
         mscratch
@@ -649,7 +621,7 @@ pub entity core(
         pc.0
     } else if trapping {
         instr_pc
-    } else if set_csr && csr_addr == CSR_MEPC {
+    } else if set_csr && csr_addr == csr.mepc {
         csr_new & 0xFFFF_FFFC
     } else {
         mepc

@@ -20,9 +20,9 @@ the wayfinding.
 
 | I want | go to |
 |---|---|
-| **the CPU** — five phases, the register file, CSRs, trap entry | [`riscv/src/core.spade`](riscv/src/core.spade) |
+| **the CPU** — five phases, the register file, CSRs, trap entry | [`riscv/src/core.spade`](riscv/src/core.spade); its phase alphabet is rendered from [`typestate.rs`](riscv/soc/src/typestate.rs) by [`views/core_phase.rs`](riscv/soc/src/views/core_phase.rs), and its CSR addresses from [`isa::Csr`](riscv/isa/src/lib.rs) by [`views/core_csr.rs`](riscv/soc/src/views/core_csr.rs) |
 | **the machine** — the core wired to the bus | [`riscv/src/machine.spade`](riscv/src/machine.spade) |
-| **the devices** | hand-written: `console`, `timer`, `exit`, `mailbox`, `sdram` in [`riscv/src/soc/`](riscv/src/soc); rendered: `decode`, `exec`, `alu`, the bus and the memories arrive there as **symlinks** from [`riscv/build/generated/`](riscv/build/generated) |
+| **the devices** | hand-written: `console`, `timer`, `exit`, `mailbox`, `sdram` in [`riscv/src/soc/`](riscv/src/soc); rendered: `decode`, `exec`, `alu`, `core_phase`, `core_csr`, the bus and the memories arrive there as **symlinks** from [`riscv/build/generated/`](riscv/build/generated) |
 | **the video generator** | [`riscv/src/main.spade`](riscv/src/main.spade) |
 | **the PMP** — the matcher and its register bank | [`riscv/src/pmp_match.spade`](riscv/src/pmp_match.spade), [`riscv/src/pmp_bank.spade`](riscv/src/pmp_bank.spade) |
 | **the generated decoder and execution slice** | [`riscv/soc/src/views/isa.rs`](riscv/soc/src/views/isa.rs) and [`riscv/soc/src/views/exec.rs`](riscv/soc/src/views/exec.rs) render them |

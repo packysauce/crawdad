@@ -49,8 +49,11 @@ pub fn render<M: Board>() -> String {
         let _ = writeln!(out, "mod {module};");
     }
     // The datapath is `pub` so the core, which is a sibling of this module, can read it: the
-    // bus and the core are two users of the same generated decode and arithmetic.
+    // bus and the core are two users of the same generated decode and arithmetic. `core_phase`
+    // is the core's alphabet — rendered from `typestate::STATES`, read by `core.spade`.
     let _ = writeln!(out, "pub mod alu;");
+    let _ = writeln!(out, "pub mod core_csr;");
+    let _ = writeln!(out, "pub mod core_phase;");
     let _ = writeln!(out, "pub mod decode;");
     let _ = writeln!(out, "pub mod exec;");
     out.push('\n');
