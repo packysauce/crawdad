@@ -165,6 +165,29 @@ ended on it. Dropping the term is not an approximation; in `act` the tree's answ
 The lesson generalises: a `&&` between signals that are never both high is free logic to a
 simulator and a real route to the fitter. When a phase gates a term, gate it at the source.
 
+**Why the fitter cannot see it.** Spade lowers `match state { Phase::Act => true, _ => false }` to
+
+```verilog
+assign _e_33566 = __n2[2:0] == 3'd2;          // state == Act
+always_comb begin
+    priority casez ({_e_33566, _e_33567})
+        2'b1?: \at_act = 1'd1;
+        2'b01: \at_act = 1'd0;
+        2'b?:  \at_act = 1'dx;                // don't-care default
+    endcase
+end
+```
+
+— a `priority casez` whose default is `x`. Quartus widens each predicate's don't-cares
+*independently*, so the exclusivity the enum encodes is gone before the minimiser sees it. This is
+not a fitter deficiency to work around; it is a fact about the lowering.
+
+So the rule is enforced in the source, by a test: [`fsm.rs`](../../../riscv/soc/src/fsm.rs)
+`no_conjunction_names_two_phases` walks every `let`'s cone (stopping at registers, because a flop
+is a boundary) and fails if a clause gated by one phase reaches another. It catches the
+three-hop form — `csr_writing → faulting → access_denied → checking_data` — at `make verify` time,
+for free, instead of after a fit.
+
 ## Split a wide check where the address is made
 
 `request_addr → add → sixteen 33-bit tests → sixteen-deep priority → mux → pc_q` was 10 levels and
@@ -176,11 +199,15 @@ and `access_size` are made, and `check` is left with `pmp_match::settle` — the
     ALMs    7,725 -> 7,832            registers 4,320 -> 4,442
 
 It costs 32 flops and no cycle, because a cycle that issues a load is never a cycle that writes a
-PMP CSR — `hold_regions` cannot move between `act` and `check`. **That argument does not hold for the
-fetch check**: `pc` is not made in `act`, it *is* the address, so registering its predicates means
-sampling `target_pc` a cycle earlier — and `hold_regions` already lags the bank by one cycle, which
-would widen the window in which a `pmpcfg` write is not yet visible to a fetch. That is the next
-lever and it needs the bank to expose its next configs, not a wider window on a security check.
+PMP CSR — `hold_regions` cannot move between `act` and `check`.
+
+**That argument does not hold for the fetch check, and the obvious fix does not rescue it.** `pc`
+is not made in `act`, it *is* the address, so registering its predicates means sampling
+`target_pc` in the cycle the fetch is *issued from* — which is the same cycle a `pmpcfg` write
+lands. Making `hold_regions` zero-lag does not help either: the write lands at the edge *after*
+the predicates were sampled, so any registered copy misses it by construction. The fetch check can
+be made cheaper, not earlier. One cycle of extra visibility lag on a security check is not a trade
+to make quietly for 1.5 ns.
 
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
