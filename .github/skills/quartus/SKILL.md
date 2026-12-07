@@ -212,6 +212,27 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## Every fitter lever measured on this design, and what each did
+
+Baseline for all of them: `-1.394 ns`, 67.29 MHz, 7,176 ALMs, 8 levels.
+
+| lever | result | note |
+| --- | --- | --- |
+| `MAX_FANOUT 64 -to "*sp_pc_q*"` | −2.070 ns, 9 levels | applied (fanout 1100 → 852) and worse: a duplicate register is still an LE |
+| `PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF` | −2.138 ns | retiming is doing good here |
+| `PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION OFF` + `ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION OFF` | −1.903 ns, 10 levels | duplication is doing good here |
+| `PLACE_REGION` | *removed* | not in this edition |
+| LogicLock (`LL_*`) | *removed* | no subscription licence — see above |
+
+So the settings are at a local optimum: every switch that looked like a lever made it worse, which
+is itself the measurement. What is left is RTL.
+
+The worst path, level by level, is 15.36 ns of data over eight levels — and **4.0 ns of it is pure
+distance**: `pc` at X24–X28, a comparator at **X44**, and the result back to X25. Every `pc`
+register copy is in X24–X28, so nothing local serves that comparator; the fitter spread the
+matcher's ~960 comparator LEs across twenty columns. Without placement control that is the
+fitter's call, and it has already duplicated `pc` about four times to cope.
+
 ## A narrower mux is not a shorter path
 
 The PMP check answers in three bits (allow / no match / partial / permission) and the core only
@@ -310,6 +331,28 @@ started somewhere else. **Constrain the path's actual endpoints, not the thing y
 The PMP matcher: **484 cells over X2..X41, Y10..Y36** — most of the die, at 42% utilisation. Ten logic
 levels, ~1.5 ns each, and routing is the whole cost. A path-level waterfall says "compare 2.1 ns";
 this says *why*, and it is not the comparator.
+
+## Placement is not available in this container
+
+Both placement spellings were tried against the worst path, and **neither can work here**:
+
+| syntax | what Quartus says |
+| --- | --- |
+| `set_instance_assignment -name PLACE_REGION …` | `Assignment "PLACE_REGION" is not supported in this edition of the Quartus Prime software -- removing assignment` |
+| `LL_ENABLED`/`LL_WIDTH`/`LL_HEIGHT`/`LL_ORIGIN` + `LL_MEMBER_OF` | accepted when written, then `Critical Warning (140003): Current license file does not support LogicLock regions. The Quartus Prime software removes all the LogicLock regions in your design automatically` |
+
+The second one is the dangerous kind: `set_*_assignment` succeeds, the QSF keeps the lines, and the
+fit comes back **byte-identical** because the region was deleted after being read. That is the same
+symptom the section below attributes to an unmatched `-to` pattern — so read the log for `140003`
+and `292013` before concluding that a pattern missed. This container has no subscription licence.
+
+**What this means for every placement experiment recorded in this file:** the ones that "moved the
+PMP bank X25 -> X32" cannot have been LogicLock, because LogicLock does nothing here — the movement
+was the fitter's own, and the region was a no-op. Treat any placement claim in a pre-`140003` note
+as unproven.
+
+Without placement control, the fitter decides geometry and the only lever left is **RTL**: fewer
+levels, fewer comparators, fewer wires. Budget a fit for each and measure.
 
 ## `-to` must match, and a silent miss looks exactly like a stubborn design
 
