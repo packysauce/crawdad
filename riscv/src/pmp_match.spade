@@ -152,55 +152,107 @@ pub fn hits(regions: [Region; 16], start: uint<33>, count: uint<5>) -> [bool; 16
     ]
 }
 
+/// Does the access's *last* byte land inside each region?
+///
+/// `covers` asks that of the first byte; this is the other end. It is a separate function because
+/// the two ends are available at different times: `end` is one add of two values the check already
+/// needs, so this predicate — one comparison per region — can be built in the cycle that *makes*
+/// the address rather than the cycle that has to reach the pc.
+pub fn whole(regions: [Region; 16], end: uint<33>) -> [bool; 16] {
+    [
+        end <= regions[0].end,
+        end <= regions[1].end,
+        end <= regions[2].end,
+        end <= regions[3].end,
+        end <= regions[4].end,
+        end <= regions[5].end,
+        end <= regions[6].end,
+        end <= regions[7].end,
+        end <= regions[8].end,
+        end <= regions[9].end,
+        end <= regions[10].end,
+        end <= regions[11].end,
+        end <= regions[12].end,
+        end <= regions[13].end,
+        end <= regions[14].end,
+        end <= regions[15].end,
+    ]
+}
+
 /// The priority and the permission, from answers already computed.
 ///
-/// `hits` has already established that the start byte is inside each region it names, so the only
-/// question left is whether the access ends inside too.
-pub fn decide(
+/// `hits` has established that the start byte is inside each region it names and `whole` that the
+/// last byte is too, so what is left here is the select: the lowest-numbered matching region
+/// decides, and nothing in this body is wider than a `uint<8>`. That is the point of the split —
+/// a fit measured the thirty-two 33-bit compares and the sixteen-deep chain at about two
+/// nanoseconds each, and they sat end to end in one path from the address register to the pc.
+pub fn settle(
     hits: [bool; 16],
-    regions: [Region; 16],
+    whole: [bool; 16],
     configs: [uint<8>; 16],
     count: uint<5>,
-    end: uint<33>,
     machine: bool,
     access: uint<2>,
 ) -> uint<3> {
     if hits[0] {
-        decision(configs[0], end <= regions[0].end, machine, access)
+        decision(configs[0], whole[0], machine, access)
     } else if hits[1] {
-        decision(configs[1], end <= regions[1].end, machine, access)
+        decision(configs[1], whole[1], machine, access)
     } else if hits[2] {
-        decision(configs[2], end <= regions[2].end, machine, access)
+        decision(configs[2], whole[2], machine, access)
     } else if hits[3] {
-        decision(configs[3], end <= regions[3].end, machine, access)
+        decision(configs[3], whole[3], machine, access)
     } else if hits[4] {
-        decision(configs[4], end <= regions[4].end, machine, access)
+        decision(configs[4], whole[4], machine, access)
     } else if hits[5] {
-        decision(configs[5], end <= regions[5].end, machine, access)
+        decision(configs[5], whole[5], machine, access)
     } else if hits[6] {
-        decision(configs[6], end <= regions[6].end, machine, access)
+        decision(configs[6], whole[6], machine, access)
     } else if hits[7] {
-        decision(configs[7], end <= regions[7].end, machine, access)
+        decision(configs[7], whole[7], machine, access)
     } else if hits[8] {
-        decision(configs[8], end <= regions[8].end, machine, access)
+        decision(configs[8], whole[8], machine, access)
     } else if hits[9] {
-        decision(configs[9], end <= regions[9].end, machine, access)
+        decision(configs[9], whole[9], machine, access)
     } else if hits[10] {
-        decision(configs[10], end <= regions[10].end, machine, access)
+        decision(configs[10], whole[10], machine, access)
     } else if hits[11] {
-        decision(configs[11], end <= regions[11].end, machine, access)
+        decision(configs[11], whole[11], machine, access)
     } else if hits[12] {
-        decision(configs[12], end <= regions[12].end, machine, access)
+        decision(configs[12], whole[12], machine, access)
     } else if hits[13] {
-        decision(configs[13], end <= regions[13].end, machine, access)
+        decision(configs[13], whole[13], machine, access)
     } else if hits[14] {
-        decision(configs[14], end <= regions[14].end, machine, access)
+        decision(configs[14], whole[14], machine, access)
     } else if hits[15] {
-        decision(configs[15], end <= regions[15].end, machine, access)
+        decision(configs[15], whole[15], machine, access)
     } else {
         // No entry covers it: machine mode is not protected, user mode is denied.
         if count == 0 || machine { 0 } else { 1 }
     }
+}
+
+/// The whole check, one go: `settle` over the two vectors, from the address itself.
+///
+/// Kept for the callers that have to do all of it in one cycle — the fetch check, and the shared
+/// spec fixtures — so there is a single entry point whose signature is the spec's.
+pub fn decide(
+    regions: [Region; 16],
+    configs: [uint<8>; 16],
+    count: uint<5>,
+    machine: bool,
+    access: uint<2>,
+    start: uint<33>,
+    end: uint<33>,
+) -> uint<3> {
+    settle(
+        hits(regions, start, count),
+        whole(regions, end),
+        configs,
+        count,
+        machine,
+        access,
+    )
 }
 
 /// The whole check, one go: `decide` over `hits`. Kept so the shared spec fixtures and the core's
@@ -223,7 +275,7 @@ pub fn check_regions(
     if !legal || end > limit {
         2
     } else {
-        decide(hits(regions, start, count), regions, configs, count, end, machine, access)
+        decide(regions, configs, count, machine, access, start, end)
     }
 }
 

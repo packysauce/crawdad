@@ -22,7 +22,10 @@ use super::soc::decode::Op;
 use super::soc::exec::exec;
 use super::pmp_bank::bank;
 use super::pmp_match::check_regions;
+use super::pmp_match::hits;
 use super::pmp_match::hold_regions;
+use super::pmp_match::settle;
+use super::pmp_match::whole;
 
 /// Sign-extend the low bits of a value from the bit named by `sign`.
 ///
@@ -412,17 +415,29 @@ pub entity core(
     // half the fanout each, and the fits prefer that. The bounds are a function of the PMP CSRs
     // and nothing else, so they stay in a register and are shared by both.
     let pmp_regions = inst hold_regions(clk, pmp.configs, pmp.addresses);
+    // The data-side check is split across the two cycles it already has. `act` is where the
+    // address is made, so it can build the two predicate vectors — sixteen range tests on the
+    // first byte and sixteen on the last — and `check` is left with the priority select alone.
+    // A fit put the compare and the chain at about two nanoseconds each, end to end, in one path
+    // from `request_addr` to the pc. The split costs 32 flops and no cycle: a cycle that issues a
+    // load is never a cycle that writes a PMP CSR, so the region set cannot move between the two.
+    let check_start: uint<33> = zext(target);
+    let check_end: uint<33> = check_start +. zext(access_size);
+    reg(clk) checked_hits: [bool; 16] =
+        if at_act { hits(pmp_regions, check_start, 16) } else { checked_hits };
+    reg(clk) checked_whole: [bool; 16] =
+        if at_act { whole(pmp_regions, check_end) } else { checked_whole };
+    // The fetch check is one cycle wide and has to stay whole: `pc` is not *made* in `act`, it is
+    // the address, so there is no earlier cycle to build its predicates in.
     let fetch_decision: uint<3> = check_regions(pmp_regions, pmp.configs, 16, true, 2, pc.0, 4);
-    let data_decision: uint<3> = check_regions(
-        pmp_regions, pmp.configs, 16, true, request_access, request_addr, request_size,
-    );
-    let pmp_decision: uint<3> = if checking_fetch { fetch_decision } else { data_decision };
-    let pmp_allowed: bool = pmp_decision == 0;
+    let data_decision: uint<3> =
+        settle(checked_hits, checked_whole, pmp.configs, 16, true, request_access);
     // The access check is its own phase now, so a denial is decided on a registered address and
     // carries no decode to the trap.
-    let access_denied: bool = checking_data && !straddles && !pmp_allowed;
-    let fetch_denied: bool = checking_fetch && !pmp_allowed;
-    let fetch_fault: bool = checking_fetch && fetch_denied;
+    let access_denied: bool = checking_data && !straddles && data_decision != 0;
+    // `checking_fetch` is already in `checking_fetch && ...`; the second gate bought nothing and
+    // doubled the comparator's fanout.
+    let fetch_fault: bool = checking_fetch && fetch_decision != 0;
 
     // --- control flow --------------------------------------------------------------------
     let jump: bool = match op {
@@ -505,9 +520,17 @@ pub entity core(
     let bad_access: bool = (is_load || is_store) && straddles;
     let bad_fetch: bool = ((next & 3) != 0) && !returning && !pending;
     let exception: bool = illegal || ecall || ebreak || bad_csr || bad_access || bad_fetch;
-    // `faulting` is "do not let this instruction's effects land". The access check happens two
-    // phases after `act`, so it joins here rather than in `exception`, which is the `act` cone.
-    let faulting: bool = exception || pending || access_denied;
+    // `faulting` is "do not let this instruction's effects land", and it is the `act` cone: what
+    // this instruction decides about itself. The access check happens two phases later and is a
+    // separate term of `trapping`.
+    //
+    // It used to include `access_denied` "for uniformity", and that single term was the whole of
+    // the failing fit: `at_act && at_check` is never true, but the fitter has no way to know two
+    // phase bits are exclusive, so it kept the sixteen-region compare tree in the cone of every
+    // enable in the core — `csr_writing` alone drove 47 sinks (all sixteen PMP entries, the
+    // data RAM, the framebuffer and the bram) and fourteen of the twenty violated paths ended on
+    // it. Dropping the term is not an approximation: in `act` the tree's answer is always false.
+    let faulting: bool = exception || pending;
     let cause: uint<32> = if pending {
         CAUSE_TIMER
     } else if fetch_fault {

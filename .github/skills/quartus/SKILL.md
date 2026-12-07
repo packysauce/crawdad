@@ -152,6 +152,39 @@ is not the cost" (correlation −0.52), while the per-element rows said the two 
 high-fanout wire and a final hop. **Read the per-element report before drawing a conclusion from any
 summary**, including one you computed yourself.
 
+## A dead term is still a wire
+
+`at_act && at_check` is never true. The fitter cannot know two phase bits are exclusive, so it keeps
+the cone. `faulting = exception || pending || access_denied` therefore put the sixteen-region PMP
+compare tree into every enable in the core — `csr_writing` alone drove **47 sinks**: all sixteen PMP
+entry write enables, the dataram, the framebuffer and the bram. Fourteen of twenty violated paths
+ended on it. Dropping the term is not an approximation; in `act` the tree's answer is always false.
+
+    slack  -2.653 -> -2.549 ns        registers 4,320 -> 3,706
+
+The lesson generalises: a `&&` between signals that are never both high is free logic to a
+simulator and a real route to the fitter. When a phase gates a term, gate it at the source.
+
+## Split a wide check where the address is made
+
+`request_addr → add → sixteen 33-bit tests → sixteen-deep priority → mux → pc_q` was 10 levels and
+1.085 ns short; the compare and the chain were ~2 ns each, end to end in the cycle that had to reach
+the pc. `core.spade` now builds `hits` and `whole` as **registered vectors in `act`**, where `target`
+and `access_size` are made, and `check` is left with `pmp_match::settle` — the priority select alone.
+
+    slack  -2.549 -> -1.568 ns        fmax 62.03 -> 66.51 MHz        CPI 4.37 unchanged
+    ALMs    7,725 -> 7,832            registers 4,320 -> 4,442
+
+It costs 32 flops and no cycle, because a cycle that issues a load is never a cycle that writes a
+PMP CSR — `hold_regions` cannot move between `act` and `check`. **That argument does not hold for the
+fetch check**: `pc` is not made in `act`, it *is* the address, so registering its predicates means
+sampling `target_pc` a cycle earlier — and `hold_regions` already lags the bank by one cycle, which
+would widen the window in which a `pmpcfg` write is not yet visible to a fetch. That is the next
+lever and it needs the bank to expose its next configs, not a wider window on a security check.
+
+After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
+`fetch_fault` — which is the map saying there is exactly one cone left.
+
 ## One consumer, two producers: do not mux the operand
 
 The access check served both a fetch and a data access by muxing the 32-bit address before the

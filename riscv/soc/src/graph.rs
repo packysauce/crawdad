@@ -47,7 +47,7 @@ pub fn stage(element: &Element) -> Option<&'static str> {
     if name.contains("sp_covers") || name.contains("LessThan") {
         return Some("compare");
     }
-    if name.contains("sp_decide") {
+    if name.contains("sp_decide") || name.contains("sp_settle") {
         return Some("priority");
     }
     if name.contains("Equal") {
