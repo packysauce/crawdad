@@ -16,6 +16,7 @@ pub mod core;
 pub mod core_cause;
 pub mod core_csr;
 pub mod core_phase;
+pub mod core_pmp;
 pub mod core_top;
 pub mod docs;
 pub mod exec;
@@ -57,7 +58,7 @@ pub struct View {
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
 pub const PROGRESS: &str = "docs/generated/11-progress.html";
 
-pub fn all<M: Board>() -> [View; 28] {
+pub fn all<M: Board>() -> [View; 29] {
     [
         // The carrier's Verilog half: what `core_top.v` includes. A build input to Quartus, not
         // a committed file — it is generated from the table like the Spade it instantiates.
@@ -75,6 +76,13 @@ pub fn all<M: Board>() -> [View; 28] {
             path: "riscv/build/generated/soc/core_cause.spade",
             committed: true,
             render: |_| core_cause::render::<M>(),
+            stable: true,
+        },
+        // The PMP decision's vocabulary, which `isa::pmp::{code, permission_bit}` already own.
+        View {
+            path: "riscv/build/generated/soc/core_pmp.spade",
+            committed: true,
+            render: |_| core_pmp::render::<M>(),
             stable: true,
         },
         // The CSR addresses, which `isa::Csr::address` already owns.

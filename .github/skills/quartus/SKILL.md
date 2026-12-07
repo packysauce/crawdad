@@ -212,6 +212,25 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## A narrower mux is not a shorter path
+
+The PMP check answers in three bits (allow / no match / partial / permission) and the core only
+ever reads `!= 0`, so splitting it into a one-bit gate plus a three-bit cause looked free. It is
+not:
+
+| shape | slack | fmax | ALMs |
+| --- | --- | --- | --- |
+| one 3-bit select, inline decision | **−1.394 ns** | 67.29 MHz | 7,176 |
+| 1-bit gate + 3-bit cause, both present | −1.759 ns | 65.67 MHz | 7,329 |
+| 1-bit gate only (the cause was dead logic) | −1.759 ns | 65.67 MHz | 7,329 |
+
+Two things the second and third rows say. Removing the cause changed **nothing**, which means the
+synthesiser had already deleted it — the core never read it, so it was never a cone. And the
+one-bit select on its own was still slower: hoisting `permits_for` in front of the taps costs more
+than the two mux bits it saves, because the extra AND per entry lands on the same cone.
+
+The 3-bit answer is kept and the core derives the bit from it. Recorded rather than re-argued.
+
 ## Measure the cost of distance before moving anything
 
 `soc map rate --fit output_files` regresses every wire on a path's `IC` row against the span

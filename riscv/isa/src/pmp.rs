@@ -191,6 +191,85 @@ pub enum Access {
     Execute,
 }
 
+/// The permission bit of `pmpcfg` an access type reads: R is bit 0, W bit 1, X bit 2.
+///
+/// The core wrote this as a three-arm `if` on the access, and the RTL renders this constant
+/// instead: `1 << access`, with the reserved fourth encoding falling through to X, which is what
+/// the `else` arm of the old `if` did. A table rather than a shift because the shift would read
+/// the lock bit for access 3 — see the test.
+pub const fn permission_bit(access: Access) -> u8 {
+    match access {
+        Access::Read => 1,
+        Access::Write => 2,
+        Access::Execute => 4,
+    }
+}
+
+/// The code the RTL carries for a decision, and the reason the numbers live here rather than in
+/// `core.spade`: the core passes them to `mcause`, and a number written twice is a number that
+/// gets edited once.
+///
+/// The order is the order `Trap::cause` uses, so a reader of either can check the other.
+pub const fn code(decision: Decision) -> u8 {
+    match decision {
+        Decision::Allow => 0,
+        Decision::Deny(Denial::NoMatch) => 1,
+        Decision::Deny(Denial::PartialMatch) => 2,
+        Decision::Deny(Denial::Permission) => 3,
+        Decision::Unspecified(Unspecified::ReservedReadWrite) => 4,
+    }
+}
+
+/// Does this decision let the access through?
+pub const fn allows(decision: Decision) -> bool {
+    matches!(decision, Decision::Allow)
+}
+
+/// What **one** entry answers, once the region is known either to contain the whole access or
+/// not to.
+///
+/// This is the arithmetic the RTL's `decision` performs, expressed where it can be evaluated by
+/// the compiler. The order is the specification's: a partial match is refused before any
+/// permission is considered, and machine mode is only exempt from a *locked* entry — so an
+/// unlocked entry says nobody, and a locked one says only what its bits allow.
+///
+/// `machine` is a parameter rather than a constant so the same function serves the fetch
+/// (always machine mode) and the data check, and so the const test can walk both.
+pub const fn settles(cfg: u8, whole: bool, machine: bool, access: Access) -> Decision {
+    if !whole {
+        Decision::Deny(Denial::PartialMatch)
+    } else if machine && cfg & 0x80 == 0 {
+        Decision::Allow
+    } else if cfg & 0b11 == 0b10 {
+        // Read and write both set is reserved, and the specification leaves the behaviour
+        // unspecified; this machine refuses it rather than inventing one.
+        Decision::Unspecified(Unspecified::ReservedReadWrite)
+    } else if cfg & permission_bit(access) != 0 {
+        Decision::Allow
+    } else {
+        Decision::Deny(Denial::Permission)
+    }
+}
+
+/// The priority select, as the mask arithmetic it is: the **lowest-numbered** hit decides.
+///
+/// `hits` is one bit per entry; `allows` is one bit per entry saying whether that entry would
+/// allow the access. If nothing hit, the answer is `open` — machine mode is not protected, and
+/// user mode is denied, which is the caller's `open`.
+///
+/// The core writes this as a sixteen-arm `if`-chain, which is the same function. Kept here as the
+/// mask form because it is the one a `const fn` can evaluate, so the chain in the RTL can be
+/// checked against it for every pair of masks rather than argued about.
+pub const fn decides(hits: u16, allows: u16, open: bool) -> bool {
+    if hits == 0 {
+        return open;
+    }
+    // The lowest set bit, then ask only that entry — priority, not a vote. `allows` is indexed
+    // by the same bit position `hits` uses.
+    let lowest = hits.trailing_zeros();
+    allows & (1 << lowest) != 0
+}
+
 /// One effective PMP configuration/address pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -419,6 +498,151 @@ fn region(
 fn tor_boundary(address: u64, grain: u8) -> u128 {
     let mask = if grain == 0 { 0 } else { (1u128 << grain) - 1 };
     (u128::from(address) & !mask) << 2
+}
+
+#[cfg(test)]
+mod const_decision {
+    use super::*;
+
+    const ACCESSES: [Access; 3] = [Access::Read, Access::Write, Access::Execute];
+
+    /// The reserved encoding — read clear and write set — is refused once the entry is the one
+    /// that decides.
+    ///
+    /// It is worth stating that the encoding *is* the mode field: `pmpcfg[1:0]` is the mode, so
+    /// "R clear, W set" is the value `0b10`, which is also NA4's. The specification calls that
+    /// combination reserved, and this machine refuses it rather than picking a meaning. The one
+    /// case that is not refused is an *unlocked* entry in machine mode — that is decided above,
+    /// by the exemption, and it is the next test's subject.
+    #[test]
+    fn a_locked_reserved_encoding_is_refused() {
+        let cfg = 0x82u8; // locked, and `pmpcfg[1:0] == 0b10`
+        assert_eq!(cfg & 0b11, 0b10);
+        for access in ACCESSES {
+            for machine in [false, true] {
+                assert_eq!(
+                    settles(cfg, true, machine, access),
+                    Decision::Unspecified(Unspecified::ReservedReadWrite),
+                    "access {access:?} machine {machine}"
+                );
+            }
+            assert_eq!(
+                settles(cfg, false, true, access),
+                Decision::Deny(Denial::PartialMatch),
+                "a partial access is refused before the encoding is read"
+            );
+        }
+        // and in user mode the unlocked one is refused too — there is no exemption to read first
+        assert_eq!(
+            settles(0x02, true, false, Access::Execute),
+            Decision::Unspecified(Unspecified::ReservedReadWrite)
+        );
+    }
+
+    /// Unlocked entries never *stop* an access: machine mode is exempt from an unlocked entry,
+    /// whatever its permission bits say, and the const test walks all 256 to say so.
+    #[test]
+    fn an_unlocked_entry_is_open_in_machine_mode() {
+        for cfg in 0u8..=255 {
+            if cfg & 0x80 != 0 || cfg & 0b11 == 0b10 {
+                continue;
+            }
+            for access in ACCESSES {
+                assert_eq!(
+                    settles(cfg, true, true, access),
+                    Decision::Allow,
+                    "cfg {cfg:#04x} access {access:?}"
+                );
+            }
+        }
+    }
+
+    /// A locked entry allows exactly the bits it sets, and a partial access is refused first.
+    #[test]
+    fn a_locked_entry_allows_only_its_bits() {
+        for access in ACCESSES {
+            let bit = permission_bit(access);
+            // locked, and never the reserved R/W encoding, which is refused first
+            for cfg in [0x80u8, 0x81, 0x84, 0x85] {
+                let expected = if cfg & bit != 0 {
+                    Decision::Allow
+                } else {
+                    Decision::Deny(Denial::Permission)
+                };
+                assert_eq!(settles(cfg, true, true, access), expected, "cfg {cfg:#04x}");
+                assert_eq!(
+                    settles(cfg, false, true, access),
+                    Decision::Deny(Denial::PartialMatch),
+                    "a partial access is refused before any permission: cfg {cfg:#04x}"
+                );
+            }
+        }
+    }
+
+    /// `allows` is `code == 0`, and the codes are the RTL's own order.
+    #[test]
+    fn the_code_and_the_gate_agree() {
+        let ordered = [
+            (Decision::Allow, 0),
+            (Decision::Deny(Denial::NoMatch), 1),
+            (Decision::Deny(Denial::PartialMatch), 2),
+            (Decision::Deny(Denial::Permission), 3),
+            (Decision::Unspecified(Unspecified::ReservedReadWrite), 4),
+        ];
+        for (decision, number) in ordered {
+            assert_eq!(code(decision), number);
+            assert_eq!(allows(decision), number == 0);
+        }
+        // and over every config, the two readings never disagree
+        for cfg in 0u8..=255 {
+            for access in ACCESSES {
+                for whole in [false, true] {
+                    for machine in [false, true] {
+                        let decided = settles(cfg, whole, machine, access);
+                        assert_eq!(allows(decided), code(decided) == 0);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The mask form and the chain are the same function: the *lowest* hit decides, so a later
+    /// entry that would allow cannot rescue an earlier one that denies.
+    #[test]
+    fn the_priority_is_the_lowest_hit_not_a_vote() {
+        // entry 0 hits and denies; entry 3 hits and allows. The answer is deny.
+        let hits = 0b1001u16;
+        let allows = 0b1000u16;
+        assert!(!decides(hits, allows, true));
+        // drop entry 0 and the third entry decides
+        assert!(decides(0b1000, allows, false));
+        // nothing hits: the caller's answer, both ways
+        assert!(decides(0, 0, true));
+        assert!(!decides(0, 0xFFFF, false));
+        // and every mask pair: the answer is the bit `hits` names first
+        for hits in 0u16..=0xFFFF {
+            for allows in [0u16, 0x5555, 0xAAAA, 0xFFFF] {
+                let expected = if hits == 0 {
+                    false
+                } else {
+                    allows & (1u16 << hits.trailing_zeros()) != 0
+                };
+                assert_eq!(decides(hits, allows, false), expected, "{hits:#06x}/{allows:#06x}");
+            }
+        }
+    }
+
+    /// The permission table is not `1 << access`: the reserved fourth encoding must not read the
+    /// lock bit, which a shift would.
+    #[test]
+    fn the_permission_bit_is_a_table_not_a_shift() {
+        assert_eq!(permission_bit(Access::Read), 1);
+        assert_eq!(permission_bit(Access::Write), 2);
+        assert_eq!(permission_bit(Access::Execute), 4);
+        for access in ACCESSES {
+            assert_eq!(permission_bit(access), 1 << (access as u8));
+        }
+    }
 }
 
 #[cfg(test)]

@@ -26,10 +26,10 @@ use super::soc::decode::immediate;
 use super::soc::decode::Op;
 use super::soc::exec::exec;
 use super::pmp_bank::bank;
+use super::pmp_match::settle;
 use super::pmp_match::fetch;
 use super::pmp_match::hits;
 use super::pmp_match::hold_regions;
-use super::pmp_match::settle;
 use super::pmp_match::whole;
 
 /// Sign-extend the low bits of a value from the bit named by `sign`.
@@ -400,12 +400,18 @@ pub entity core(
     let fetch_decision: uint<3> = fetch(pmp_regions, pmp.configs, 16, zext(pc.0));
     let data_decision: uint<3> =
         settle(checked_hits, checked_whole, pmp.configs, 16, true, request_access);
+    // The codes are `isa::pmp`'s, rendered into `soc/core_pmp.spade`; this machine only ever asks
+    // "did it pass", which is `!= 0`. A one-bit spelling of the same select was measured and was
+    // slower — three bits through one chain beat one bit through a wider one — so the three-bit
+    // answer stays and the core reads the bit out of it.
+    let fetch_allowed: bool = fetch_decision == 0;
+    let data_allowed: bool = data_decision == 0;
     // The access check is its own phase now, so a denial is decided on a registered address and
     // carries no decode to the trap.
-    let access_denied: bool = checking_data && !straddles && data_decision != 0;
+    let access_denied: bool = checking_data && !straddles && !data_allowed;
     // `checking_fetch` is already in `checking_fetch && ...`; the second gate bought nothing and
     // doubled the comparator's fanout.
-    let fetch_fault: bool = checking_fetch && fetch_decision != 0;
+    let fetch_fault: bool = checking_fetch && !fetch_allowed;
 
     // --- control flow --------------------------------------------------------------------
     let jump: bool = match op {
