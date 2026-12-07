@@ -105,6 +105,149 @@ pub fn read(directory: &Path) -> Result<Vec<Critical>, String> {
     Ok(paths)
 }
 
+/// The cost of distance, measured: `map rate --fit <dir>`.
+///
+/// Every element a path reports carries its `incr` and, for logic, the device site it landed on.
+/// Consecutive logic elements therefore give a *hop*: a Manhattan distance in columns and rows,
+/// and the nanoseconds it cost. Regress one on the other and the fabric has a price per column.
+///
+/// This is the number that turns "the comparator is nineteen columns from `pc`" into a decision:
+/// `2.411 ns / 19 = 0.127 ns per column`, so moving it ten columns closer is worth ~1.3 ns, and
+/// duplicating a driver — which adds endpoints without shortening a wire — is worth nothing.
+/// Without it every placement experiment is a guess with a ten-minute oracle, which is exactly
+/// how two of them were spent.
+///
+/// It also states the **budget**: the travel a path can afford and still meet timing. That is
+/// the constraint a placement has to satisfy, and it is arithmetic rather than taste.
+pub fn rate(directory: &Path) -> Result<String, String> {
+    let paths = read(directory)?;
+    // A wire is an `IC` row: its `incr` is the interconnect's contribution and its site is the
+    // cell it lands on, so the span is from the last logic cell to there. The `CELL` row that
+    // follows is the destination's own logic, which is not distance and must not be in the fit —
+    // regressing on it gave 0.017 ns per column and an r² *below* zero, which is the model
+    // saying "distance explains nothing", when the truth was that the sample was the wrong rows.
+    let mut hops: Vec<(u32, f64)> = Vec::new();
+    let mut travel: Vec<(u32, f64, f64)> = Vec::new();
+    for path in &paths {
+        let mut last: Option<(u32, u32)> = None;
+        let mut columns = 0u32;
+        for element in &path.elements {
+            let logic = element.site.starts_with("LABCELL_")
+                || element.site.starts_with("MLABCELL_")
+                || element.site.starts_with("FF_");
+            let Some(here) = element.coordinates() else { continue };
+            match element.kind.as_str() {
+                "IC" if logic => {
+                    if let Some(there) = last {
+                        let d = there.0.abs_diff(here.0) + there.1.abs_diff(here.1);
+                        if d > 0 {
+                            hops.push((d, element.incr));
+                            columns += d;
+                        }
+                    }
+                }
+                "CELL" if logic => last = Some(here),
+                _ => {}
+            }
+        }
+        travel.push((columns, path.leg("Data", "IC"), path.slack));
+    }
+    if hops.is_empty() {
+        return Err("no wire on any path joins two logic sites".into());
+    }
+
+    let (intercept, slope, r2) = line(&hops);
+
+    let mut out = String::from("rate\n\n");
+    let _ = writeln!(
+        out,
+        "  {} wires over {} paths, measured from one logic site to the next",
+        hops.len(),
+        paths.len()
+    );
+    let _ = writeln!(
+        out,
+        "  a wire costs      {intercept:.3} ns + {slope:.4} ns per column+row   (r² {r2:.2})"
+    );
+    let _ = writeln!(
+        out,
+        "  median wire       {} columns, {:.3} ns",
+        median_distance(&hops),
+        median_cost(&hops)
+    );
+    let _ = writeln!(
+        out,
+        "  a move of ten columns buys {:.3} ns",
+        slope * 10.0
+    );
+
+    if let Some((columns, routing, slack)) = travel
+        .iter()
+        .copied()
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+    {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "  the worst path, -{:.3} ns", -slack);
+        let _ = writeln!(
+            out,
+            "    travels {columns} columns; its wires cost {routing:.3} ns of the arrival"
+        );
+        if slope > 0.0 {
+            // Every nanosecond of the deficit has to come out of something; if it all came out of
+            // wire, this is how much wire the path may keep.
+            let keep = ((routing + slack) / slope).max(0.0);
+            let _ = writeln!(
+                out,
+                "    it can afford {keep:.0} columns and uses {columns} — shorten the walk by {:.0}, or buy {:.3} ns of logic",
+                (columns as f64 - keep).max(0.0),
+                -slack
+            );
+        }
+    }
+    Ok(out)
+}
+
+/// Least squares of nanoseconds against distance in columns: `(intercept, slope, r²)`.
+///
+/// Split out so the arithmetic can be tested without a Quartus report. The intercept is not
+/// noise — it is the LAB's own input route, and on this design it is **0.836 ns**, fourteen
+/// times the per-column term. That single number says placement is a weak lever: a wire pays
+/// most of its cost before it goes anywhere.
+fn line(hops: &[(u32, f64)]) -> (f64, f64, f64) {
+    let n = hops.len() as f64;
+    if n == 0.0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let mean_d: f64 = hops.iter().map(|(d, _)| *d as f64).sum::<f64>() / n;
+    let mean_ns: f64 = hops.iter().map(|(_, ns)| *ns).sum::<f64>() / n;
+    let cov: f64 = hops
+        .iter()
+        .map(|(d, ns)| (*d as f64 - mean_d) * (ns - mean_ns))
+        .sum();
+    let var: f64 = hops.iter().map(|(d, _)| (*d as f64 - mean_d).powi(2)).sum();
+    let slope = if var > 0.0 { cov / var } else { 0.0 };
+    let intercept = mean_ns - slope * mean_d;
+    let ss_tot: f64 = hops.iter().map(|(_, ns)| (ns - mean_ns).powi(2)).sum();
+    let ss_res: f64 = hops
+        .iter()
+        .map(|(d, ns)| (ns - (intercept + slope * *d as f64)).powi(2))
+        .sum();
+    let r2 = if ss_tot > 0.0 { 1.0 - ss_res / ss_tot } else { 0.0 };
+    (intercept, slope, r2)
+}
+
+fn median_distance(hops: &[(u32, f64)]) -> u32 {
+    let mut d: Vec<u32> = hops.iter().map(|(d, _)| *d).collect();
+    d.sort_unstable();
+    d.get(d.len() / 2).copied().unwrap_or(0)
+}
+
+fn median_cost(hops: &[(u32, f64)]) -> f64 {
+    let mut ns: Vec<f64> = hops.iter().map(|(_, ns)| *ns).collect();
+    ns.sort_by(f64::total_cmp);
+    ns.get(ns.len() / 2).copied().unwrap_or(0.0)
+}
+
 /// The map: the worst path, its breakdown, and every cell it walks through.
 pub fn critical(directory: &Path) -> Result<String, String> {
     // The netlist Quartus read is the one next to its output directory, and it carries the source
@@ -857,6 +1000,28 @@ fn section(lines: &[&str]) -> Critical {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fit is a least squares, and the intercept is the part that decides whether placement
+    /// is worth trying: a wire that costs 0.8 ns before moving and 0.06 ns per column is a
+    /// *count* problem, not a *distance* problem.
+    #[test]
+    fn the_line_is_the_one_least_squares_gives() {
+        // exactly collinear: ns = 0.75 + 0.125 * columns
+        let hops = [(2, 1.0), (10, 2.0), (18, 3.0)];
+        let (intercept, slope, r2) = line(&hops);
+        assert!((intercept - 0.75).abs() < 1e-9, "{intercept}");
+        assert!((slope - 0.125).abs() < 1e-9, "{slope}");
+        assert!((r2 - 1.0).abs() < 1e-9, "{r2}");
+
+        // A constant is a slope of zero rather than a division by zero, and `r²` is reported as
+        // zero because there is no variance for it to explain — the degenerate case, said out
+        // loud instead of floating-point NaN.
+        let flat = [(3, 2.0), (9, 2.0)];
+        let (intercept, slope, r2) = line(&flat);
+        assert!((intercept - 2.0).abs() < 1e-9);
+        assert!(slope.abs() < 1e-9);
+        assert!(r2.abs() < 1e-9);
+    }
 
     const REPORT: &str = "\
 Path #1: Setup slack is -10.193 (VIOLATED)

@@ -212,6 +212,34 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## Measure the cost of distance before moving anything
+
+`soc map rate --fit output_files` regresses every wire on a path's `IC` row against the span
+between the logic sites at its ends:
+
+| | measured | meaning |
+| --- | --- | --- |
+| fixed cost per wire | **0.81–0.84 ns** | the LAB's own input route, paid before the wire goes anywhere |
+| per column + row | **0.043–0.061 ns** | r² 0.70–0.78 over 124–130 wires |
+| median wire | 3–7 columns | 1.0–1.4 ns |
+
+The intercept is fourteen times the slope, which changes what a fix should be. The worst path
+travels 45–56 columns and its wires cost 8.5–10.3 ns: **most of that is the count of wires, not
+their length.** To buy 1.4 ns a placement move must remove ~25 columns — half the entire walk —
+so placement is a weak lever here, and one *fewer logic level* is worth 1.2–1.4 ns.
+
+Two experiments that followed from the old, wrong assumption, both measured and both reverted:
+
+| lever | what happened |
+| --- | --- |
+| `MAX_FANOUT 64 -to "*sp_pc_q*"` on a 1,100-load `pc` | **applied** (fanout 1100 → 852, net renamed) and made it **worse**: −1.394 → −2.070 ns, fmax 67.29 → 64.36, +105 ALMs. Duplication multiplies endpoints; it does not shorten a wire |
+| `PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF` | worse: −1.394 → −2.138 ns, fmax 67.29 → 64.08, −60 ALMs. It was measured better at a different design state; it is not better here |
+
+What the first attempt got wrong is worth keeping: regressing the **arriving cell's** `incr` on
+distance gave 0.017 ns per column and an **r² below zero** — a model worse than the mean. The
+wire is the `IC` row; the `CELL` row that follows it is the destination's own logic. When a fit
+comes back explaining nothing, suspect the sample before the fabric.
+
 ## One consumer, two producers: do not mux the operand
 
 The access check served both a fetch and a data access by muxing the 32-bit address before the

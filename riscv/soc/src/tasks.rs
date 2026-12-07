@@ -29,7 +29,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("targets", "each machine's rustc target, against the ISA it declares"),
     ("roadmap", "what the instruction database defines and this machine does not"),
     ("spade", "the Spade revision: does the parser pin match swim.lock? (--pull moves both)"),
-    ("map", "text maps: address space, opcode space, ISA coverage, the fit, the path graph, shapes, congestion, a flow plan, typestate"),
+    ("map", "text maps: address space, opcode space, ISA coverage, the fit, the path graph, shapes, congestion, the cost of distance, a flow plan, typestate"),
     ("measure", "every number that decides a fit, on one screen: slack, fmax, area, CPI"),
     ("spans", "run a host harness traced — the scheduler, or --cpu; draw it (--ui in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
@@ -202,7 +202,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
             }
         }
         "fit" | "memory" | "timing" | "path" | "die" | "occupancy" | "cone" | "waterfall"
-        | "graph" | "shapes" | "congestion" | "plan" => {
+        | "rate" | "graph" | "shapes" | "congestion" | "plan" => {
             let wanted = which.unwrap_or("fit");
             let directory = args
                 .iter()
@@ -253,6 +253,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
                 "occupancy" => soc::paths::occupancy(&root.join(directory)),
                 "cone" => soc::paths::cone(&root.join(directory)),
                 "waterfall" => soc::paths::waterfall(&root.join(directory)),
+                "rate" => soc::paths::rate(&root.join(directory)),
                 "graph" => soc::graph::map(&root.join(directory), json),
                 "shapes" => soc::shapes::map(&root.join(directory), json),
                 "congestion" => soc::flow::map(&root.join(directory), json),
@@ -270,7 +271,7 @@ fn maps(args: &[String], root: &Path) -> ExitCode {
             }
         }
         other => {
-            eprintln!("map: unknown map `{other}` (address, opcodes, isa, area, fit, memory, timing, path, die, occupancy, cone, waterfall, graph, shapes, congestion, plan, typestate, compare)");
+            eprintln!("map: unknown map `{other}` (address, opcodes, isa, area, fit, memory, timing, path, die, occupancy, cone, waterfall, rate, graph, shapes, congestion, plan, typestate, compare)");
             return ExitCode::FAILURE;
         }
     }
