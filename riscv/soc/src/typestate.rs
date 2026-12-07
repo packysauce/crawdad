@@ -260,13 +260,23 @@ pub fn name(state: State) -> &'static str {
 /// after the matcher is the trap/next-PC half of the same `fetch_fault` cone. Everything else is
 /// the state decode (`next_state`) or not attributable from the report.
 pub fn guard_for(stages: &[&str]) -> Option<&'static str> {
-    let source = stages.first().copied()?;
     let matcher = stages
         .iter()
         .any(|stage| matches!(*stage, "compare" | "priority" | "decision"));
-    match source {
-        "pc" if matcher || stages.last() == Some(&"pc") => Some("fetch_fault"),
-        "raddr" if matcher => Some("access_denied"),
+    // What the walk *carries* answers the question when the report launches from a register the
+    // fitter merged: the worst fetch path now starts at `mtval_q` and reaches `pc` two hops in,
+    // so asking only about `stages.first()` said "no guard's family" about a path that is the
+    // fetch check.
+    if matcher {
+        if stages.contains(&"pc") {
+            return Some("fetch_fault");
+        }
+        if stages.contains(&"raddr") {
+            return Some("access_denied");
+        }
+    }
+    match stages.first().copied()? {
+        "pc" if stages.last() == Some(&"pc") => Some("fetch_fault"),
         "state" => Some("next_state"),
         _ => None,
     }

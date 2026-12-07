@@ -232,6 +232,50 @@ pub fn settle(
     }
 }
 
+/// The fetch check, which needs only half of the question.
+///
+/// Every region bound is a multiple of four — TOR is `pmpaddr << 2`, NA4 is `start + 4`, NAPOT is
+/// a base plus a run of granules — so for a four-byte access at a four-aligned start,
+/// `start < end` already implies `start + 4 <= end`. `covers` asks the first; `whole` would ask
+/// the second and always get the same answer, at the cost of sixteen 33-bit comparators and the
+/// add that makes their input.
+///
+/// A fetch is exactly that case, and `pc` is four-aligned by construction: it is only ever
+/// written from `mtvec & ~3`, from `mepc` (masked on write and on trap entry), or from `next` —
+/// and an instruction whose `next` is not four-aligned is `bad_fetch`, so it traps to `mtvec`
+/// instead of landing there. What would invalidate this: a third writer of `pc` that is not
+/// masked (a debugger that sets it, a branch predictor's target), or a fetch wider than four
+/// bytes. Either one needs `whole` back.
+pub fn fetch(
+    regions: [Region; 16],
+    configs: [uint<8>; 16],
+    count: uint<5>,
+    start: uint<33>,
+) -> uint<3> {
+    settle(hits(regions, start, count), whole_of_nothing(), configs, count, true, 2)
+}
+
+/// The fetch check for a caller that has the CSRs and not the bounds: `regions_of` and then
+/// `fetch`. This is what the bench drives, so `fetch`'s claim — that it agrees with the full
+/// check on every four-aligned word — is tested against the whole fixture set rather than argued.
+#[no_mangle]
+pub entity fetch_matcher(
+    configs: [uint<8>; 16],
+    addresses: [uint<32>; 16],
+    count: uint<5>,
+    start: uint<33>,
+) -> uint<3> {
+    fetch(regions_of(configs, addresses), configs, count, start)
+}
+
+/// No bound can fail for a four-aligned word, so this is the same vector `whole` would build.
+fn whole_of_nothing() -> [bool; 16] {
+    [
+        true, true, true, true, true, true, true, true,
+        true, true, true, true, true, true, true, true,
+    ]
+}
+
 /// The whole check, one go: `settle` over the two vectors, from the address itself.
 ///
 /// Kept for the callers that have to do all of it in one cycle — the fetch check, and the shared

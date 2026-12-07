@@ -13,6 +13,7 @@ module tb_pmp_match;
     reg [31:0] address = 0;
     reg [2:0] size = 0;
     wire [2:0] got;
+    wire [2:0] fetch_got;
 
     matcher dut (
         .configs_i(configs),
@@ -24,6 +25,23 @@ module tb_pmp_match;
         .size_i(size),
         .output__(got)
     );
+
+    // The core's fetch check: `hits` alone, because a four-aligned word cannot straddle a
+    // four-aligned region end. It must give the same answer as the full check for every
+    // four-byte, four-aligned access — which is exactly the case a fetch is.
+    wire [32:0] fetch_start = {1'b0, address};
+    fetch_matcher fetch_dut (
+        .configs_i(configs),
+        .addresses_i(addresses),
+        .count_i(count),
+        .start_i(fetch_start),
+        .output__(fetch_got)
+    );
+
+    integer fetch_checked = 0;
+    integer fetch_disagreed = 0;
+    integer fetch_n;
+    integer fetch_i;
 
     string line;
     string case_id;
@@ -310,6 +328,8 @@ module tb_pmp_match;
         // would only ever exercise the no-match arm.
         mismatches = 0;
         compared = 0;
+        fetch_checked = 0;
+        fetch_disagreed = 0;
         for (sweep_n = 0; sweep_n < 40000; sweep_n = sweep_n + 1) begin
             base = {$urandom} & 32'h0000_fff0;
             for (sweep_i = 0; sweep_i < 16; sweep_i = sweep_i + 1) begin
@@ -367,6 +387,45 @@ module tb_pmp_match;
             end
         end
         trace_case("differential sweep", compared, 40000 - compared, mismatches, 0);
+
+        // The core's fetch check is `hits` alone, and that is the whole answer only because a
+        // four-byte access at a four-aligned start cannot straddle a four-aligned region end.
+        // So: every such access, against every entry the randomiser can build, in the mode the
+        // core is in (machine, execute) must answer exactly what the full check answers.
+        // The first version of this compared against the sweep's random machine and access bits
+        // and found 719 "disagreements" — all of them the sweep asking a question a fetch never
+        // asks.
+        fetch_checked = 0;
+        fetch_disagreed = 0;
+        for (fetch_n = 0; fetch_n < 5000; fetch_n = fetch_n + 1) begin
+            base = {$urandom} & 32'h0000_fff0;
+            for (fetch_i = 0; fetch_i < 16; fetch_i = fetch_i + 1) begin
+                cfg = 8'($urandom);
+                cfg[4:3] = $urandom_range(0, 3);
+                configs[fetch_i*8 +: 8] = cfg;
+                if ($urandom_range(0, 3) == 0)
+                    addresses[fetch_i*32 +: 32] = {$urandom};
+                else
+                    addresses[fetch_i*32 +: 32] = base + ($urandom_range(0, 16) << 2);
+            end
+            count = $urandom_range(0, 16);
+            machine = 1;
+            access = 2;
+            size = 3'd4;
+            address = base + ($urandom_range(0, 17) << 2);
+            #1;
+            fetch_checked = fetch_checked + 1;
+            if (fetch_got !== got) begin
+                fetch_disagreed = fetch_disagreed + 1;
+                if (fetch_disagreed <= 5)
+                    $display("fetch check disagrees: %08x count=%0d fetch=%0d check=%0d cfg=%032x addr=%0128x",
+                             address, count, fetch_got, got, configs, addresses);
+            end
+        end
+        trace_case("fetch vs full check", fetch_checked, 5000 - fetch_checked, fetch_disagreed, 0);
+        if (fetch_disagreed != 0)
+            $fatal(1, "%0d four-aligned words answered differently by the fetch check", fetch_disagreed);
+
         if (mismatches != 0)
             $fatal(1, "%0d swept cases disagree with the reference", mismatches);
         if (compared < 5000)
