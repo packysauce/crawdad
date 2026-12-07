@@ -91,3 +91,6 @@
 - The docs lane may only render what the table or `facts.rs` knows — never a hand-typed number.
 - `make machine` writes the table's views; `make report` writes only the page that counts
   files on disk, so core work does not drag that churn into every commit.
+- `core.spade` no longer declares its data: the phase alphabet and the transition come from
+  `typestate::RULES`, the CSR addresses from `isa::Csr`, the `mcause` codes from `isa::CAUSES`,
+  each rendered and symlinked into `riscv/src/soc/`. What is left in the file is the datapath.

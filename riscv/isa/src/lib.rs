@@ -901,6 +901,27 @@ pub enum Trap {
     InstructionMisaligned(Addr),
 }
 
+/// The `mcause` values this machine can raise, as a list a view can render.
+///
+/// [`Trap::cause`] computes the same numbers one variant at a time. This is the set as data, for
+/// the RTL — the Spade wrote ten `let CAUSE_*: uint<32> = N;` by hand while this arithmetic
+/// already existed — and `tests::every_cause_is_the_one_the_trap_computes` joins the two, so a
+/// code cannot be changed in one place and left in the other.
+///
+/// The interrupt bit is the top one, as the ISA says; `timer` is `0x8000_0007`.
+pub const CAUSES: &[(&str, Word)] = &[
+    ("misaligned_fetch", 0),
+    ("fetch_access", 1),
+    ("illegal", 2),
+    ("breakpoint", 3),
+    ("load_misaligned", 4),
+    ("load_access", 5),
+    ("store_misaligned", 6),
+    ("store_access", 7),
+    ("ecall", 11),
+    ("timer", 1 << 31 | 7),
+];
+
 impl Trap {
     /// What `mcause` says.
     pub const fn cause(self) -> Word {
@@ -1757,6 +1778,35 @@ impl Cpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The cause table is the same set `Trap::cause` computes, one row each, in order.
+    ///
+    /// The RTL reads the table; the simulator and the kernel read `Trap::cause`. Two readers of
+    /// one number is the shape this repository keeps paying for, so here is the join.
+    #[test]
+    fn every_cause_is_the_one_the_trap_computes() {
+        let traps: [Trap; 10] = [
+            Trap::InstructionMisaligned(Addr::ZERO),
+            Trap::InstructionAccessFault(Addr::ZERO),
+            Trap::Illegal(0),
+            Trap::Ebreak,
+            Trap::LoadMisaligned(Addr::ZERO),
+            Trap::LoadAccessFault(Addr::ZERO),
+            Trap::StoreMisaligned(Addr::ZERO),
+            Trap::StoreAccessFault(Addr::ZERO),
+            Trap::Ecall,
+            Trap::Interrupt(Interrupt::MachineTimer),
+        ];
+        assert_eq!(CAUSES.len(), traps.len());
+        for (at, trap) in traps.iter().enumerate() {
+            assert_eq!(
+                CAUSES[at].1,
+                trap.cause(),
+                "CAUSES[{at}] ({}) is not what {trap:?} reports",
+                CAUSES[at].0
+            );
+        }
+    }
 
     /// A flat memory: enough for a program, and an oracle for what was written.
     /// A word for a row, built from the row's own discriminators.

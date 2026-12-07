@@ -1,10 +1,11 @@
 //! The core's phase machine as the graph it already is.
 //!
-//! `#[machine]` reads an exhaustive `match` over the state and writes `EDGES`: one row per state an
-//! arm can return. `core.spade` has the same seven variants and the same transitions, so the table
-//! cannot drift from the hardware — a state added to the enum is a build error in every arm. This
-//! module is the host-side model: the graph, the guards that label it, and the join from a Quartus
-//! path to the transition whose guard it computes.
+//! [`RULES`] is the machine: one row per state, its arms in the order they are tested, and what
+//! holds when none does. `next` evaluates it, [`edges`] reads the graph off it, and
+//! `views::core_phase` renders the RTL from it — so the hardware, the simulator's model and the
+//! picture `map typestate` draws are three views of one table, and a guard added to the table is
+//! a branch in all three. This module is the host-side model: the graph, the guards that label
+//! it, and the join from a Quartus path to the transition whose guard it computes.
 //!
 //! The shapes arrive from [`crate::shapes`]: a path that starts at `pc` and walks the matcher is
 //! the `fetch_fault` cone, and one that starts at `request_addr` is `access_denied`. The attribution
@@ -17,8 +18,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
-
-use soc_macros::machine;
 
 use crate::html::Json;
 
@@ -46,53 +45,113 @@ pub struct Ctx {
     pub access_denied: bool,
 }
 
+impl Ctx {
+    /// Every signal, in declaration order — the argument list the rendered `next_state` takes,
+    /// and the names [`RULES`] spells as guards.
+    pub const FIELDS: [&'static str; 5] = [
+        "fetch_fault",
+        "ready",
+        "faulting",
+        "memory",
+        "access_denied",
+    ];
+
+    /// One signal by the name the table uses. A name the machine does not have is a panic, not a
+    /// default: the table and the struct are checked against each other by
+    /// [`tests::every_guard_names_a_signal`].
+    pub fn get(&self, name: &str) -> bool {
+        match name {
+            "fetch_fault" => self.fetch_fault,
+            "ready" => self.ready,
+            "faulting" => self.faulting,
+            "memory" => self.memory,
+            "access_denied" => self.access_denied,
+            other => panic!("`{other}` is not a signal of the machine"),
+        }
+    }
+}
+
+/// One arm of the transition: a guard, and where the machine goes when it holds.
+pub struct Arm {
+    pub guard: &'static str,
+    pub to: State,
+}
+
+/// One state's row: the arms in the order they are tested, then what holds when none does.
+///
+/// This is the machine. `next` evaluates it, [`edges`] reads the graph off it, and
+/// `views::core_phase` renders the RTL from it, so the three cannot disagree: a guard added here
+/// is a guard in the hardware, an edge in `map typestate`, and a live branch in the simulator.
+pub struct Rule {
+    pub from: State,
+    pub arms: &'static [Arm],
+    pub otherwise: State,
+}
+
+pub const RULES: &[Rule] = &[
+    Rule {
+        from: State::Fetch,
+        arms: &[
+            Arm { guard: "fetch_fault", to: State::Fetch },
+            Arm { guard: "ready", to: State::Act },
+        ],
+        otherwise: State::Fetched,
+    },
+    Rule {
+        from: State::Fetched,
+        arms: &[Arm { guard: "ready", to: State::Act }],
+        otherwise: State::Fetched,
+    },
+    Rule {
+        from: State::Act,
+        arms: &[
+            Arm { guard: "faulting", to: State::Fetch },
+            Arm { guard: "memory", to: State::Check },
+        ],
+        otherwise: State::Fetch,
+    },
+    Rule {
+        from: State::Check,
+        arms: &[Arm { guard: "access_denied", to: State::Fetch }],
+        otherwise: State::Issue,
+    },
+    Rule {
+        from: State::Issue,
+        arms: &[],
+        otherwise: State::Waited,
+    },
+    Rule {
+        from: State::Waited,
+        arms: &[Arm { guard: "ready", to: State::Drain }],
+        otherwise: State::Waited,
+    },
+    Rule {
+        from: State::Drain,
+        arms: &[],
+        otherwise: State::Fetch,
+    },
+];
+
+/// The row for a state. Every state has one — [`tests::every_state_has_a_row`] is the check that
+/// stands in for the exhaustiveness a `match` used to give.
+pub fn rule(state: State) -> &'static Rule {
+    RULES
+        .iter()
+        .find(|rule| rule.from == state)
+        .unwrap_or_else(|| panic!("{state:?} has no rule"))
+}
+
 /// Every phase, every successor. No `_` arm: a phase added above is a build error here until it
 /// says where it goes, which is the check a `uint<3>` could never give.
-#[machine]
+/// The transition: the first arm whose guard holds, else the rule's own answer.
 pub fn next(state: State, c: &Ctx) -> State {
-    match state {
-        State::Fetch => {
-            if c.fetch_fault {
-                State::Fetch
-            } else if c.ready {
-                State::Act
-            } else {
-                State::Fetched
-            }
+    let rule = rule(state);
+    for arm in rule.arms {
+        if c.get(arm.guard) {
+            return arm.to;
         }
-        State::Fetched => {
-            if c.ready {
-                State::Act
-            } else {
-                State::Fetched
-            }
-        }
-        State::Act => {
-            if c.faulting {
-                State::Fetch
-            } else if c.memory {
-                State::Check
-            } else {
-                State::Fetch
-            }
-        }
-        State::Check => {
-            if c.access_denied {
-                State::Fetch
-            } else {
-                State::Issue
-            }
-        }
-        State::Issue => State::Waited,
-        State::Waited => {
-            if c.ready {
-                State::Drain
-            } else {
-                State::Waited
-            }
-        }
-        State::Drain => State::Fetch,
     }
+    rule.otherwise
 }
 
 /// Every state, in the order `core.spade` declares them. The macro cannot see the enum, so this
@@ -154,14 +213,31 @@ pub const GUARDS: &[Guard] = &[
     },
 ];
 
+/// Every transition the table can take: one row per successor of one row of [`RULES`], in the
+/// order a reader of the table meets them, deduplicated.
+///
+/// This replaces `#[machine]`'s `EDGES`. The macro read an exhaustive `match`; the table is that
+/// match in data form, so the graph is derived from the same thing the RTL and `next` are.
+pub fn edges() -> Vec<(State, State, &'static str)> {
+    let mut out: Vec<(State, State, &'static str)> = Vec::new();
+    for rule in RULES {
+        for to in rule.arms.iter().map(|arm| arm.to).chain([rule.otherwise]) {
+            if !out.contains(&(rule.from, to, "next")) {
+                out.push((rule.from, to, "next"));
+            }
+        }
+    }
+    out
+}
+
 /// The number of independent loops: `E - V + 1`, the count `maph`'s graph module uses for the
 /// round trips a connected graph owes.
-pub const fn loops() -> usize {
+pub fn loops() -> usize {
     assert!(
-        EDGES.len() + 1 >= STATES.len(),
+        edges().len() + 1 >= STATES.len(),
         "a connected graph needs at least one fewer edge than nodes"
     );
-    EDGES.len() + 1 - STATES.len()
+    edges().len() + 1 - STATES.len()
 }
 
 /// The name `core.spade` gives a state.
@@ -201,13 +277,13 @@ pub fn graph() -> String {
     let mut out = String::from("typestate\n\n");
     let _ = writeln!(
         out,
-        "  {} states, {} edges, {} loops — the table `EDGES` derives\n",
+        "  {} states, {} edges, {} loops — the table `RULES` derives\n",
         STATES.len(),
-        EDGES.len(),
+        edges().len(),
         loops(),
     );
     for state in STATES {
-        let targets: Vec<&str> = EDGES
+        let targets: Vec<&str> = edges()
             .iter()
             .filter(|(from, _, _)| *from == state)
             .map(|(_, to, _)| name(*to))
@@ -234,8 +310,8 @@ pub fn mermaid(directory: Option<&Path>) -> Result<String, String> {
         None => BTreeMap::new(),
     };
     let mut out = String::from("stateDiagram-v2\n");
-    for (from, to, _) in EDGES {
-        let (from, to) = (name(*from), name(*to));
+    for (from, to, _) in edges() {
+        let (from, to) = (name(from), name(to));
         let mut labels: Vec<String> = GUARDS
             .iter()
             .filter(|guard| guard.edges.contains(&(from, to)))
@@ -336,7 +412,7 @@ pub fn json(directory: Option<&Path>) -> Result<String, String> {
         .iter()
         .map(|state| Json::text(name(*state)))
         .collect();
-    let edges = EDGES
+    let edges = edges()
         .iter()
         .map(|(from, to, _)| {
             let (from, to) = (name(*from), name(*to));
@@ -427,12 +503,132 @@ mod tests {
             .expect("the core's Spade")
     }
 
+    /// Every state has exactly one row, and no row is for a state that is not in `STATES`.
+    ///
+    /// This is the check the `match` used to give for free: an arm missing from a `match` over an
+    /// enum is a compile error, and a table is not.
+    #[test]
+    fn every_state_has_a_row() {
+        assert_eq!(RULES.len(), STATES.len());
+        for state in STATES {
+            let rows = RULES.iter().filter(|rule| rule.from == state).count();
+            assert_eq!(rows, 1, "{state:?} has {rows} rows");
+        }
+        for rule in RULES {
+            assert!(STATES.contains(&rule.from), "{:?} is not a state", rule.from);
+        }
+    }
+
+    /// Every guard is a signal the machine has, and reads the value it names.
+    #[test]
+    fn every_guard_names_a_signal() {
+        for rule in RULES {
+            for arm in rule.arms {
+                assert!(
+                    Ctx::FIELDS.contains(&arm.guard),
+                    "{:?} tests `{}`, which is not a signal",
+                    rule.from,
+                    arm.guard
+                );
+            }
+        }
+        // and the lookup is the field, not a default
+        for field in Ctx::FIELDS {
+            let only_one = Ctx {
+                fetch_fault: field == "fetch_fault",
+                ready: field == "ready",
+                faulting: field == "faulting",
+                memory: field == "memory",
+                access_denied: field == "access_denied",
+            };
+            for other in Ctx::FIELDS {
+                assert_eq!(
+                    only_one.get(other),
+                    other == field,
+                    "`{other}` read as {} when only `{field}` is set",
+                    only_one.get(other)
+                );
+            }
+        }
+    }
+
+    /// The transition as it was written by hand, kept as the specification.
+    ///
+    /// The table replaced this `match`; the values it returns are the machine's behaviour, so the
+    /// two are compared over every input rather than trusted. A reordered arm in `RULES` passes
+    /// the ordering test in `views::core_phase` (which is derived from `RULES`) and fails here.
+    fn written(state: State, c: &Ctx) -> State {
+        match state {
+            State::Fetch => {
+                if c.fetch_fault {
+                    State::Fetch
+                } else if c.ready {
+                    State::Act
+                } else {
+                    State::Fetched
+                }
+            }
+            State::Fetched => {
+                if c.ready {
+                    State::Act
+                } else {
+                    State::Fetched
+                }
+            }
+            State::Act => {
+                if c.faulting {
+                    State::Fetch
+                } else if c.memory {
+                    State::Check
+                } else {
+                    State::Fetch
+                }
+            }
+            State::Check => {
+                if c.access_denied {
+                    State::Fetch
+                } else {
+                    State::Issue
+                }
+            }
+            State::Issue => State::Waited,
+            State::Waited => {
+                if c.ready {
+                    State::Drain
+                } else {
+                    State::Waited
+                }
+            }
+            State::Drain => State::Fetch,
+        }
+    }
+
+    #[test]
+    fn the_table_moves_the_way_the_written_machine_did() {
+        for bits in 0..32u32 {
+            let c = Ctx {
+                fetch_fault: bits & 1 != 0,
+                ready: bits & 2 != 0,
+                faulting: bits & 4 != 0,
+                memory: bits & 8 != 0,
+                access_denied: bits & 16 != 0,
+            };
+            for state in STATES {
+                assert_eq!(
+                    next(state, &c),
+                    written(state, &c),
+                    "{state:?} with signals {bits:05b}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn the_model_is_the_seven_state_graph() {
         assert_eq!(STATES.len(), 7);
-        assert_eq!(EDGES.len(), 13);
+        assert_eq!(edges().len(), 13);
         assert_eq!(loops(), 7);
-        let sources: BTreeSet<&str> = EDGES.iter().map(|(from, _, _)| name(*from)).collect();
+        let sources: BTreeSet<&str> = edges().iter().map(|(from, _, _)| name(*from)).collect();
         assert_eq!(sources.len(), STATES.len());
         for state in STATES {
             assert!(sources.contains(name(state)), "{state:?} has no arm");
@@ -441,7 +637,7 @@ mod tests {
 
     #[test]
     fn every_guard_edge_is_an_edge_the_match_has() {
-        let edges: BTreeSet<(&str, &str)> = EDGES
+        let edge_set: BTreeSet<(&str, &str)> = edges()
             .iter()
             .map(|(from, to, _)| (name(*from), name(*to)))
             .collect();
@@ -449,28 +645,31 @@ mod tests {
             assert!(!guard.edges.is_empty(), "{} has no edges", guard.name);
             for (from, to) in guard.edges {
                 assert!(
-                    edges.contains(&(*from, *to)),
-                    "{} names {from}→{to}, which EDGES does not have",
+                    edge_set.contains(&(*from, *to)),
+                    "{} names {from}→{to}, which the table does not have",
                     guard.name
                 );
             }
         }
     }
 
+    /// Every guard the table names is a signal `core.spade` computes, and the core passes it to
+    /// the rendered transition. The states themselves are no longer named in `core.spade` — they
+    /// are rendered into `soc/core_phase.spade`, and `views::core_phase` checks that text against
+    /// this table — so what is left to join here is the guard half.
     #[test]
-    fn every_guard_and_state_still_occurs_in_the_spade() {
+    fn every_guard_is_a_signal_the_core_computes_and_passes() {
         let source = spade();
+        assert!(
+            source.contains("next_state("),
+            "core.spade does not call the rendered transition"
+        );
         for guard in GUARDS {
+            // A guard is either an input (`ready: bool` in the port list) or a `let`.
             assert!(
-                source.contains(guard.name),
-                "{} is not in core.spade",
+                source.contains(&format!("{}: bool", guard.name)),
+                "{} is not a signal in core.spade",
                 guard.name
-            );
-        }
-        for state in STATES {
-            assert!(
-                source.contains(&format!("Phase::{state:?}")),
-                "{state:?} is not a Phase in core.spade"
             );
         }
     }
@@ -479,9 +678,9 @@ mod tests {
     fn the_mermaid_is_the_same_graph() {
         let text = mermaid(None).expect("the graph without a report");
         assert!(text.starts_with("stateDiagram-v2"));
-        for (from, to, _) in EDGES {
+        for (from, to, _) in edges() {
             assert!(
-                text.contains(&format!("{} --> {}", name(*from), name(*to))),
+                text.contains(&format!("{} --> {}", name(from), name(to))),
                 "{from:?}→{to:?} is missing"
             );
         }

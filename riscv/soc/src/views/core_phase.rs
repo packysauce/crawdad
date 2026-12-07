@@ -7,17 +7,16 @@
 //! rendering of that one list, so a phase cannot exist in the model and be missing from the
 //! hardware, or the other way round.
 //!
-//! What is *not* rendered is `next_state`. `#[machine]` derives `EDGES` from the arms of `next`,
-//! and an edge set is unordered by construction — the guard priority that makes a chain of
-//! `if`s correct is not in it. The transition stays hand-written until the table keeps the order;
-//! emitting a reordered machine from an unordered table would be a different machine that
-//! happens to have the same edges.
+//! `next_state` is rendered too, from [`RULES`](crate::typestate::RULES) — the same table `next`
+//! evaluates and [`edges`](crate::typestate::edges) reads the graph off. The arms keep the table's
+//! order, which is what makes the chain of `if`s the same machine rather than one with the same
+//! edges: `faulting` is tested before `memory` in the table and must be here.
 
 use std::fmt::Write as _;
 
 use soc::Board;
 
-use soc::typestate::{State, STATES};
+use soc::typestate::{Ctx, State, RULES, STATES};
 
 use crate::views::banner;
 
@@ -76,8 +75,39 @@ pub fn render<M: Board>() -> String {
     }
     let _ = writeln!(out, "    }}");
     let _ = writeln!(out, "}}");
+    out.push('\n');
+
+    next_state(&mut out);
 
     out
+}
+
+/// The transition, as the chain of `if`s the table describes.
+fn next_state(out: &mut String) {
+    let _ = writeln!(
+        out,
+        "/// Where the machine goes next: the first arm whose guard holds, else the row's answer.\n///"
+    );
+    let _ = writeln!(
+        out,
+        "/// Rendered from `typestate::RULES`, in the table's order — the order is the machine."
+    );
+    let _ = writeln!(out, "pub fn next_state(");
+    let _ = writeln!(out, "    state: Phase,");
+    for field in Ctx::FIELDS {
+        let _ = writeln!(out, "    {field}: bool,");
+    }
+    let _ = writeln!(out, ") -> Phase {{");
+    let _ = writeln!(out, "    match state {{");
+    for rule in RULES {
+        let _ = write!(out, "        Phase::{} => ", name(rule.from));
+        for arm in rule.arms {
+            let _ = write!(out, "if {} {{\n            Phase::{}\n        }} else ", arm.guard, name(arm.to));
+        }
+        let _ = writeln!(out, "{{\n            Phase::{}\n        }},", name(rule.otherwise));
+    }
+    let _ = writeln!(out, "    }}");
+    let _ = writeln!(out, "}}");
 }
 
 /// `Fetch` -> `fetch`, for the predicate's name. The states are single words, so this is the
@@ -115,5 +145,53 @@ mod tests {
     fn nothing_beyond_the_table_is_emitted() {
         let out = rendered();
         assert_eq!(out.matches("at_").count(), STATES.len() * 2, "{out}");
+    }
+
+    /// The transition is the table, arm for arm and in its order.
+    ///
+    /// Order is the claim: `Act` tests `faulting` before `memory`, and a rendering that swapped
+    /// them would be a different machine with the same edges. So the expected text is written
+    /// from `RULES` rather than matched loosely.
+    #[test]
+    fn the_transition_is_the_table_in_order() {
+        let out = rendered();
+        for rule in RULES {
+            let mut expected = format!("        Phase::{} => ", name(rule.from));
+            for arm in rule.arms {
+                expected.push_str(&format!(
+                    "if {} {{\n            Phase::{}\n        }} else ",
+                    arm.guard,
+                    name(arm.to)
+                ));
+            }
+            expected.push_str(&format!(
+                "{{\n            Phase::{}\n        }},\n",
+                name(rule.otherwise)
+            ));
+            assert!(out.contains(&expected), "missing or reordered:\n{expected}\nin:\n{out}");
+        }
+    }
+
+    /// The signature names every signal `RULES` can consult, and nothing else. The block is cut
+    /// out first: `at_fetch: bool,` is also indented four spaces, and counting those would pass
+    /// for the wrong reason.
+    #[test]
+    fn the_arguments_are_the_signals() {
+        let out = rendered();
+        let at = out.find("pub fn next_state(").expect("the transition");
+        let open = at + "pub fn next_state(".len();
+        let close = open + out[open..].find(") -> Phase").expect("the signature ends");
+        let signature = &out[open..close];
+        for field in Ctx::FIELDS {
+            assert!(
+                signature.contains(&format!("    {field}: bool,")),
+                "no argument for {field}:\n{signature}"
+            );
+        }
+        assert_eq!(
+            signature.matches(": bool,").count(),
+            Ctx::FIELDS.len(),
+            "the signature takes more than the table reads:\n{signature}"
+        );
     }
 }

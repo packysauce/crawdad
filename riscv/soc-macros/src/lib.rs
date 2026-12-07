@@ -310,6 +310,12 @@ fn snake(name: &str) -> String {
 ///
 /// An enum rather than an owned-value typestate on purpose: typestate erases the state at
 /// monomorphisation, and a state you cannot read is one you cannot emit, simulate, trace or draw.
+///
+/// `typestate::RULES` no longer uses this. The match gave the graph, but not the *order* of the
+/// arms — and rendering the transition needs the order, because `Act` tests `faulting` before
+/// `memory` and swapping them is a different machine with the same edges. So the table became the
+/// source and `next` evaluates it, which leaves this macro for a machine whose graph is all
+/// anybody wants.
 #[proc_macro_attribute]
 pub fn machine(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let function = parse_macro_input!(item as syn::ItemFn);

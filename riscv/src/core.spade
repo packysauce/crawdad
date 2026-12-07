@@ -17,7 +17,9 @@ use std::mem::clocked_memory_init;
 use std::mem::read_memory;
 
 use super::soc::core_csr::csr_addresses;
+use super::soc::core_cause::causes;
 use super::soc::core_phase::Phase;
+use super::soc::core_phase::next_state;
 use super::soc::core_phase::phases;
 use super::soc::decode::decode;
 use super::soc::decode::immediate;
@@ -150,16 +152,9 @@ pub entity core(
     let csr = csr_addresses();
 
     // `mcause` values; the interrupt bit is the top one, as the ISA says.
-    let CAUSE_MISALIGNED_FETCH: uint<32> = 0;
-    let CAUSE_FETCH_ACCESS: uint<32> = 1;
-    let CAUSE_ILLEGAL: uint<32> = 2;
-    let CAUSE_BREAKPOINT: uint<32> = 3;
-    let CAUSE_LOAD_MISALIGNED: uint<32> = 4;
-    let CAUSE_LOAD_ACCESS: uint<32> = 5;
-    let CAUSE_STORE_MISALIGNED: uint<32> = 6;
-    let CAUSE_STORE_ACCESS: uint<32> = 7;
-    let CAUSE_ECALL: uint<32> = 11;
-    let CAUSE_TIMER: uint<32> = 0x8000_0007;
+    // The `mcause` codes are `isa::CAUSES`', rendered into `soc/core_cause.spade`; `Trap::cause`
+    // computes the same numbers for the simulator, and a test joins the two.
+    let codes = causes();
 
 
     let state = port();
@@ -504,23 +499,23 @@ pub entity core(
     // it. Dropping the term is not an approximation: in `act` the tree's answer is always false.
     let faulting: bool = exception || pending;
     let cause: uint<32> = if pending {
-        CAUSE_TIMER
+        codes.timer
     } else if fetch_fault {
-        CAUSE_FETCH_ACCESS
+        codes.fetch_access
     } else if access_denied {
-        if is_load { CAUSE_LOAD_ACCESS } else { CAUSE_STORE_ACCESS }
+        if is_load { codes.load_access } else { codes.store_access }
     } else if bad_fetch {
-        CAUSE_MISALIGNED_FETCH
+        codes.misaligned_fetch
     } else if bad_access && is_load {
-        CAUSE_LOAD_MISALIGNED
+        codes.load_misaligned
     } else if bad_access {
-        CAUSE_STORE_MISALIGNED
+        codes.store_misaligned
     } else if ecall {
-        CAUSE_ECALL
+        codes.ecall
     } else if ebreak {
-        CAUSE_BREAKPOINT
+        codes.breakpoint
     } else {
-        CAUSE_ILLEGAL
+        codes.illegal
     };
     let tval: uint<32> = if pending {
         0
@@ -548,33 +543,11 @@ pub entity core(
     let writing: bool = at_issue && is_store;
     let answering: bool = at_issue || at_waited;
 
-    // Every phase, every successor. No `_` arm: a phase added above is a build error here until
-    // it says where it goes, which is the check a `uint<3>` could never give.
-    let next_state: Phase = match state.0 {
-        Phase::Fetch => if fetch_fault {
-            Phase::Fetch
-        } else if ready {
-            Phase::Act
-        } else {
-            Phase::Fetched
-        },
-        Phase::Fetched => if ready { Phase::Act } else { Phase::Fetched },
-        Phase::Act => if faulting {
-            Phase::Fetch
-        } else if memory {
-            Phase::Check
-        } else {
-            Phase::Fetch
-        },
-        Phase::Check => if access_denied {
-            Phase::Fetch
-        } else {
-            Phase::Issue
-        },
-        Phase::Issue => Phase::Waited,
-        Phase::Waited => if ready { Phase::Drain } else { Phase::Waited },
-        Phase::Drain => Phase::Fetch,
-    };
+    // Every phase, every successor — rendered from `typestate::RULES`, in its order. The guards
+    // below are the signals the table names, so a transition added there arrives here.
+    let next_state: Phase = next_state(
+        state.0, fetch_fault, ready, faulting, memory, access_denied,
+    );
 
     // What a register write is worth this cycle: the datapath's answer, a load's answer, or a
     // CSR read. Nothing writes when a trap is being taken.
