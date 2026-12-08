@@ -126,8 +126,14 @@ CPI median 4.00. Three cycles for an ALU op, six for a load.
 | --- | --- | --- | --- | --- | --- | --- |
 | today | 69.85 | 4.00 | 17.5 | 5,891 | — | — |
 | **fewer regions** (16 → 8) | ~74 (est.) | 4.00 | ~18.5 | ~4,700 | a day: the sixteens are literal arrays in `pmp_match`, `pmp_bank`, the engine and five benches | a **feature** |
-| **pipeline** (5 stages, fetch FIFO) | ~80+ | ~1.5 | **~53** | similar | a week, red in the middle | nothing — it is the fix |
+| **two-stage** (the plan that already exists) | ~70–80 | ~1.1 | **~30** | similar | a week, red in the middle | nothing — it is the fix |
+| five-stage | ~80+ | ~1.0 | ~35 | +forwarding | a month | nothing, but three hazards to debug |
 | slower core clock (PLL, 61.875 MHz) | 61.875 | 4.00 | 15.5 | 5,891 | an afternoon | the clock goal, at the cost of the clock |
+
+**The two-stage row is not a new proposal — it is what `docs/CPU.tmpl.md` already says**, under
+"Microarchitecture", with the five-stage row rejected in it for the same reason this journal would
+now: forwarding and a hazard unit are a month for ~2× on a machine with no caches. Reading the
+plan first would have saved proposing a five-stage rewrite.
 
 Option three is the one to be suspicious of: it meets "timing" by lowering the target, and it is
 the only row where MIPS goes backwards.

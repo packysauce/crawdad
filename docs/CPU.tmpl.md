@@ -167,12 +167,20 @@ S-mode, MMU, caches, a floating-point unit.
 | **two-stage** (fetch/decode ∥ execute/mem/wb) | 1, loads 2–3 | small hazard set | **the plan** |
 | five-stage | 1 | forwarding, hazard unit, branch penalty | a month of debugging for ~2× on a machine with no caches |
 
-- 74 MHz core clock; timing slack is ~5.9 ns today, so a two-stage core has room for the CSR/trap
-  mux that always grows.
-- Area is not the constraint: 18,480 ALMs, we use ~500, a two-stage RV32I+M is well under 3,000.
+- 74 MHz core clock. (The original note here said "slack is ~5.9 ns today"; it is −0.849 ns now, and
+  `make numbers` is the only number worth quoting.)
+- Area is not the constraint: 18,480 ALMs, and the whole machine with the protection file is 5,891.
 
-That table was written before there was a core to measure. What got built is the first row: a
-multi-cycle machine, seven phases, CPI 4.37. `make numbers` prints it; so does the random harness.
+That table was written before there was a core to measure, and it has been right ever since. What
+got built is the first row: a multi-cycle machine, seven phases, CPI 4.00. `make numbers` prints
+it; so does the random harness.
+
+**Nothing in this section has been built yet.** Fourteen experiments have been measured against
+the sequencer and eleven of them lost ([JOURNAL.md](JOURNAL.md) has every one with its numbers);
+the two-stage split is the next slice, and it is a *removal* — `Fetch`/`Fetched` become one stage
+reading a fetch FIFO, `Act`/`Check`/`Issue`/`Waited`/`Drain` become the execute/memory/writeback
+stage, and the seven-phase FSM shrinks to a stall/flush pair. The hazard set is the price: with
+no forwarding, an instruction whose source the previous instruction writes costs one bubble.
 
 ### How that compares (gathered 2025-12, sources in the links)
 
