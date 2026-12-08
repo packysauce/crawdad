@@ -1,0 +1,104 @@
+# The journal
+
+What was tried, what it measured, what it cost. The point is that a fit takes nine minutes and a
+hypothesis takes none, so the expensive half is worth writing down — including, especially, the
+experiments that lost.
+
+**Read this before starting a slice.** Every row below is a fit that has already been spent.
+
+The metric is **clock × features × footprint**, not clock alone. A change that buys 15% CPI and
+costs 24% fmax is a loss even though both numbers moved the "right" way in isolation.
+
+## The shape of every result so far
+
+| shape of change | outcome | count |
+| --- | --- | --- |
+| remove a whole cone or a whole block | **won every time** | 3 of 3 |
+| shave a level, add a register, add a pipeline stage | **lost every time** | 8 of 8 |
+| fitter setting (fanout, retiming, duplication, region) | **lost or no-op every time** | 5 of 5 |
+
+That is the planning rule. If a proposal removes one cone, a block, or a whole phase, it has a
+chance. If it rearranges one, it does not — this design is placement-bound, and any perturbation
+of area lets the fitter resettle somewhere worse.
+
+## 2026-12-07 — the session that closed 69% of the gap
+
+Baseline at the start: `-2.653 ns`, 61.00 MHz, 7,725 ALMs, 4,320 registers, CPI 4.37.
+
+### Won
+
+| change | slack | fmax | ALMs | why it worked |
+| --- | --- | --- | --- | --- |
+| `faulting` no longer includes `access_denied` | −2.653 → −2.549 | 62.03 | 7,725 | `at_act && at_check` is never true, but Spade's `casez` lowering hides that from the fitter, so the whole 16-region compare tree sat in the cone of every write enable in the core |
+| fetch check is `hits` alone | −2.549 → −1.394 | 67.29 | 7,725 → 7,176 | every bound and every fetch is 4-aligned, so `pc+4 <= end` follows from `pc < end`; `whole` was a question with one answer, duplicated |
+| PMP region table gets one ALU | −1.394 → **−0.849** | **69.85** | 7,176 → **5,891** | `regions_of` is sixteen copies of `region()` rebuilt every cycle into a register bank that only changes on a CSR write; one ALU plus a cursor is the same value for a quarter of the arithmetic |
+
+### Lost, measured, recorded so as not to be tried again
+
+| change | result | what it taught |
+| --- | --- | --- |
+| `MAX_FANOUT 64` on the 1,100-load `pc` | −2.070 | it *applied* (fanout 1100→852) and still lost: a duplicate register is a duplicate LE, and the wire did not get shorter |
+| `PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF` | −2.138 | retiming is doing good on this design at this shape |
+| `REGISTER_DUPLICATION OFF` + `ROUTER_LCELL_INSERTION ON→OFF` | −1.903 | duplication is doing good |
+| `PLACE_REGION` | *removed by Quartus* | not supported in this edition — silent, fits come back identical |
+| LogicLock `LL_*` | *removed at fit time* | `140003:` no subscription licence. **All placement is unavailable in this container.** |
+| decode the arriving word (`op_q`) | −2.453 | correct and level-saving, but hands the clock to the engine's walk, which sharing had made the only copy |
+| … plus two-stage engine walk | −1.555 | 73 more registers cost more placement than the split saved |
+| prefetch on the shared bus (`next`) | −7.927 | the fetch address entered the datapath's cycle through the same decode |
+| prefetch on the shared bus (`pc + 4`) | −7.853 | so the cost was the bus, not the address mux |
+| engine with four ALUs | −1.883 | four ways of select is two levels; the arithmetic was not the wall |
+| four ALUs + decode early | −1.883 | the pair is no better than either |
+
+### Instruments built
+
+| tool | what it answers |
+| --- | --- |
+| `soc map rate --fit <dir>` | a wire costs **0.836 ns + 0.061 ns/column** (r² 0.70). Distance is 40% of routing, so placement is a weak lever and one fewer level is worth 1.2–1.4 ns |
+| `CRAWDAD_WITHOUT=pmp` | renders `enabled() -> false`; the matcher folds away |
+| `soc map typestate` | attributes paths by what a walk *carries*, so a merged launch register does not lose the attribution |
+| `fsm::no_conjunction_names_two_phases` | refuses a `let` gated by one phase that reaches another — it caught a bug written by the person who wrote the guard, in the same session |
+| `views/core_pmp.rs` | the decision's vocabulary as const fns in `isa::pmp`, rendered into the RTL (`permission_bit`, `code`, `settles`, `decides`, all with tests over 256 configs and 65,536 masks) |
+| `views/core_phase.rs`, `core_csr.rs`, `core_cause.rs` | the phase alphabet and transition from `typestate::RULES`, the CSR addresses from `isa::Csr`, the `mcause` codes from `isa::CAUSES` — `core.spade` declares data no more |
+| `make vsim` fixes | the budget was 100k cycles against a 222,751-cycle program, and the image was stale because `run.sh` did not regenerate it |
+
+## 2026-12-08 — the dual-port bus
+
+Built end to end and reverted. The finding that sized it: **Spade's `Memory` is already
+dual-port capable** — `read_memory` twice on one memory, a `reg` on each, and the Verilog is the
+pattern Quartus infers a true dual-port M10K from. No replication, no extern.
+
+| configuration | slack | fmax | CPI | MIPS | ALMs | M10K |
+| --- | --- | --- | --- | --- | --- | --- |
+| one port (main) | **−0.849** | **69.85** | 4.00 | 17.46 | 5,891 | 29 |
+| two ports | −1.630 | 66.23 | 4.00 | 16.56 | 5,815 | 53 |
+| two ports + prefetch | −3.239 | 59.86 | **3.40** | 17.6 | 5,554 | 53 |
+
+Two ports cost 0.78 ns on their own (second decode tree, 231 wider reply bits). The prefetch then
+buys 15% CPI for 1.6 ns more. Within 1% of the starting MIPS for 2.4 ns of slack and double the
+M10Ks — reverted.
+
+Two bugs it caught, both "a level handshake mistaken for an event": `ready_b` re-latched the
+instruction just executed (fixed with a `have_word` register), and `instr_pc` still latched on the
+data port's `ready`, so `mepc` recorded 4 and the trap handler looped.
+
+## Known before this journal started
+
+- **PMP is the dominant cost, and the toggle exists for that reason.** `CRAWDAD_WITHOUT=pmp` on
+  today's design: **+0.015 ns — meets 74.25 MHz**, 2,317 ALMs against 5,891, 1,789 registers
+  against 4,756. PMP is ~61% of the footprint and the only measured change that closes the gap
+  outright. It is a *feature*, not a bug: the design decision on the table is how many regions to
+  implement, not how to make sixteen free.
+- A dual-port memory does **not** make PMP saner. The check reads all sixteen regions in one
+  cycle, which is why the table is 1,072 flops: a dual-port BRAM returns two rows per cycle, and
+  storing the table transposed (sixteen `start` values in one word) exceeds M10K's 40-bit port.
+  Dual port buys two independent readers; the matcher needs sixteen simultaneous ones.
+- Placement is unavailable in this container (both syntaxes), so every geometry result above is
+  the fitter's choice, not a constraint.
+- The core is a **sequencer, not a pipeline**: `asking = at_fetch || at_fetched`, so an ALU op
+  costs three cycles and a load six. CPI median 4.00. A real pipeline is the only change that
+  improves throughput *and* timing at once, and it is stages, not prefetch.
+
+## How to add to this journal
+
+One row per experiment, in the table it belongs to, with the number and one sentence of why. A
+loss is worth more than a win because a win you would try again anyway.

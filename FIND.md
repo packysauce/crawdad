@@ -10,6 +10,7 @@ the wayfinding.
 
 | I want | go to |
 |---|---|
+| **what has already been tried and what it measured** | [`docs/JOURNAL.md`](docs/JOURNAL.md) — every fit this project has spent, with numbers; read it before starting a slice |
 | **what an instruction means** — the body that runs when `addi` executes | [`riscv/isa/src/microcode/`](riscv/isa/src/microcode) — one `impl Instruction` per instruction, ~440 lines in total. `i.rs` is the integer set, `a.rs` the atomics, `zicsr.rs` the CSR ops, `value.rs` the twenty-seven that share one body |
 | **the verbs those bodies speak** — `word`, `put`, `store`, `jump`, `csr_update` | [`riscv/isa/src/execution.rs`](riscv/isa/src/execution.rs) — `Core`, the capability surface an instruction is given, and the rule each verb carries once |
 | **the instruction table itself** — opcodes, masks, mnemonics, docstrings | [`riscv/isa/build.rs`](riscv/isa/build.rs) reads the downloaded database and emits them; [`riscv/isa/build/inst.rs`](riscv/isa/build/inst.rs) is the emission half |
