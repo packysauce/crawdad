@@ -50,7 +50,9 @@ module tb_core;
     reg [31:0] mem [0:1023];
     integer i;
     integer b;
-    integer cycles;  // the strobe lane, in its own loop so it cannot clobber the checks
+    integer cycles;
+    integer past;
+    integer drained;  // the strobe lane, in its own loop so it cannot clobber the checks
 
     // The bus, as a device with a registered answer: asked this cycle, `ready` the next.
     always @(posedge clk) begin
@@ -85,12 +87,21 @@ module tb_core;
         // Sampled on the falling edge so every value is settled: reading `pc` in the same time
         // step as the edge that changed it sees the old one, and one more fetch happens past
         // the end of the program before the loop notices.
+        // The fetch runs ahead of retirement by the pipeline depth, so `pc` passing the end of
+        // the program is not the program having finished — it is the last few instructions still
+        // being in flight. Run on until the pipeline has had time to drain, and keep the guard
+        // that a core which never gets there is a failure.
         cycles = 0;
-        while ((pc < CORE_WORDS * 4) && (cycles < 4000)) begin
-            @(negedge clk);
-            cycles = cycles + 1;
+        past = 0;
+        begin : run
+            forever begin
+                @(negedge clk);
+                cycles = cycles + 1;
+                if (pc >= CORE_WORDS * 4) past = past + 1;
+                if (past > 8 || cycles >= 4000) disable run;
+            end
         end
-        if (cycles >= 4000) $display("FAIL core never reached the end of its program");
+        if (past == 0) $display("FAIL core never reached the end of its program");
 
         for (i = 0; i < 32; i = i + 1) begin
             dbg_sel = i;

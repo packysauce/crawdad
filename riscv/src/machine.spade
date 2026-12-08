@@ -1,10 +1,9 @@
 // The machine: our core, and the bus it talks to.
 //
-// The vendor core this used to hold is gone. The two halves are two entities that depend on each
-// other — the core asks, the bus answers, and the answer is what the next request is made of — so
-// both directions are `port`s, driven by `set` at the bottom. The loop through hardware is broken
-// by the bus, which answers a cycle after it is asked; what is left in the source is a graph the
-// compiler can see.
+// The request direction is a `port` and the reply direction is not. The bus is defined first, so
+// the core can read its answer straight through; only the core's request has to be reachable
+// before the bus exists. That is one register in the round trip rather than two, which matters
+// because the core's handshake is what decides when a memory instruction is done.
 
 use super::core;
 use super::soc;
@@ -24,23 +23,20 @@ pub entity pocket(clk: clock, rst: bool) -> SocOut {
     let wdata = port();
     let strb = port();
 
-    // What the bus answers with.
-    let ready = port();
-    let rdata = port();
-    let irq = port();
 
-    let cpu = inst core::core(clk, rst, ready.0, rdata.0, irq.0, 0u5);
+    // The bus first, then the core: the request direction is a port (the core's outputs are what
+    // the bus consumes, and the bus is defined before it), but the *reply* direction is wired
+    // straight through. The bus answers from registers, so there is no combinational loop — and
+    // registering the reply as well cost a cycle of latency that the core's handshake could not
+    // see, which is what left a store waiting for a `ready` that had already gone by.
     let bus = inst soc::bus(clk, rst, valid.0, write.0, addr.0, wdata.0, strb.0);
+    let cpu = inst core::core(clk, rst, bus.ready, bus.rdata, bus.irq, 0u5);
 
     set valid.1 = cpu.valid;
     set write.1 = cpu.write;
     set addr.1 = cpu.addr;
     set wdata.1 = cpu.wdata;
     set strb.1 = cpu.strb;
-
-    set ready.1 = bus.ready;
-    set rdata.1 = bus.rdata;
-    set irq.1 = bus.irq;
 
     SocOut {
         tx: bus.tx,

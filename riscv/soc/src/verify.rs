@@ -115,8 +115,10 @@ pub const STEPS: &[Step] = &[
                 "test",
                 "--quiet",
                 "--no-fail-fast",
-                "--lib",
-                "--bins",
+                // No target selectors, on purpose: the default set includes the doctests, and
+                // the refusals live there. `lease::Lease` cannot be cloned and cannot be
+                // invented, and `compile_fail` is the only thing that re-proves it — a refusal
+                // nobody runs is a comment.
                 "--manifest-path",
                 SOCC,
             ],

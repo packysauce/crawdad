@@ -19,9 +19,6 @@ use std::mem::read_memory;
 use super::soc::core_csr::csr_addresses;
 use super::soc::core_pmp::enabled;
 use super::soc::core_cause::causes;
-use super::soc::core_phase::Phase;
-use super::soc::core_phase::next_state;
-use super::soc::core_phase::phases;
 use super::soc::decode::decode;
 use super::soc::decode::immediate;
 use super::soc::decode::Op;
@@ -129,60 +126,49 @@ pub entity core(
     irq: bool,
     dbg_sel: uint<5>,
 ) -> CoreOut {
-    // Seven phases, and one pipeline register where it does the most good:
-    //   fetch    ask for the instruction word at the pc
-    //   fetched  hold the request until `ready`; the word lands here
-    //   act      decode, read the registers, execute, compute the address, move the pc
-    //   check    the PMP check, on the *registered* address — this is the cone that used to sit
-    //            between the instruction register and the bus, and it was fifteen nanoseconds
-    //   issue    present the request on the bus, gated by the check's answer
-    //   waited   hold the memory request until `ready`; a load's answer lands here
-    //   drain    one cycle with no request, so the device's answer — which is a cycle behind the
-    //            request — has fallen before the next one is made
+    // Two stages, and no phase machine.
     //
-    // `check` exists because the measured critical path ran `instr` -> decode -> the PMP
-    // overlap comparators -> the data RAM's write port, all in one cycle: 27.4 ns against a
-    // 13.5 ns budget, 56% of it routing. Splitting it costs two cycles per load or store and
-    // changes what the fitter has to place into one cone per cycle.
-    // The three `mstatus` bits this machine implements. `mstatus_across_trap` owns them; this
-    // is the mask a `csrrw` is held to.
+    //   A  issue the fetch for `pc`, capture the word that arrives a cycle later
+    //   B  execute the word it holds, then write back at the edge
+    //
+    // A issues every cycle the bus is free, so a run of instructions that touch no memory retires
+    // one per cycle: stage B never waits, and stage A never stalls. The bus is shared, so a data
+    // access takes the cycle and A waits for it; a load's answer arrives the cycle after, which
+    // is the one bubble the manual's table predicts.
+    //
+    // The hazards are the two the table names: a load that B is waiting on, and a control change
+    // resolved in B, which flushes the word A fetched from the wrong address.
     let IMPLEMENTED: uint<32> = 0x1888;
     let MIE: uint<32> = 0x8;
-
-    // The CSR addresses are `isa::Csr::address`'s, rendered into `soc/core_csr.spade`: one
-    // table, and no number written twice.
     let csr = csr_addresses();
-
-    // `mcause` values; the interrupt bit is the top one, as the ISA says.
-    // The `mcause` codes are `isa::CAUSES`', rendered into `soc/core_cause.spade`; `Trap::cause`
-    // computes the same numbers for the simulator, and a test joins the two.
     let codes = causes();
 
+    // The A/B boundary and A's own registers, as ports: their next values are decided by the
+    // logic below, which reads them.
+    let instr = port();
+    let ipc = port();
+    let ivalid = port();
+    let bwait = port();
+    let pc = port();
+    let out_valid = port();
 
-    let state = port();
-    // One call, one bit per phase, every bit named by `typestate::STATES`.
-    let ph = phases(state.0);
-    let at_fetch: bool = ph.at_fetch;
-    let at_fetched: bool = ph.at_fetched;
-    let at_act: bool = ph.at_act;
-    let at_check: bool = ph.at_check;
-    let at_issue: bool = ph.at_issue;
-    let at_waited: bool = ph.at_waited;
+    // ===== B: decode the word it holds ===================================================
+    let word: uint<32> = instr.0;
+    let rs1: uint<5> = trunc(word >> 15);
+    let rs2: uint<5> = trunc(word >> 20);
+    let rd: uint<5> = trunc(word >> 7);
 
-    let asking: bool = at_fetch || at_fetched;
-
-    reg(clk) instr: uint<32> reset(rst: 0) = if ready && asking { rdata } else { instr };
-
-
-    let rs1: uint<5> = trunc(instr >> 15);
-    let rs2: uint<5> = trunc(instr >> 20);
-    let rd: uint<5> = trunc(instr >> 7);
-
-    // The register file. Read combinationally, written on the edge that ends whichever phase has
-    // the answer; `x0` reads as zero here and its writes are dropped below.
     let w_en = port();
     let w_addr = port();
     let w_data = port();
+    // The previous instruction's writeback, registered. A `port()` in Spade is a *wire*, not a
+    // register — bypassing straight from `w_data.0` feeds this cycle's result back into its own
+    // operand and Verilator reports circular combinational logic, which is what happened. These
+    // three registers are the forwarding path, and they are also why it costs one flop per bit
+    // rather than a combinational loop.
+    reg(clk) fwd_en: bool reset(rst: false) = w_en.0;
+    reg(clk) fwd_addr: uint<5> reset(rst: 0) = w_addr.0;
+    reg(clk) fwd_data: uint<32> reset(rst: 0) = w_data.0;
     let regs: Memory<uint<32>, 32> = inst clocked_memory_init(
         clk,
         [(w_en.0, w_addr.0, w_data.0)],
@@ -194,26 +180,33 @@ pub entity core(
     );
     let raw1: uint<32> = inst read_memory(regs, rs1);
     let raw2: uint<32> = inst read_memory(regs, rs2);
-    let rs1v: uint<32> = if rs1 == 0 { 0 } else { raw1 };
-    let rs2v: uint<32> = if rs2 == 0 { 0 } else { raw2 };
+    // Forwarding from the write port. The register file's write is a `set` on a port, so a value
+    // decided in cycle N is in the array from N+2 — the instruction that follows it in N+1 would
+    // read the old one, and every dependent pair of instructions would need a bubble. The port's
+    // current value is exactly what the previous instruction computed, so passing it straight
+    // through is the whole hazard unit: two comparisons and two muxes.
+    let forward1: bool = fwd_en && (fwd_addr != 0) && (fwd_addr == rs1);
+    let forward2: bool = fwd_en && (fwd_addr != 0) && (fwd_addr == rs2);
+    let rs1v: uint<32> = if rs1 == 0 {
+        0
+    } else if forward1 {
+        fwd_data
+    } else {
+        raw1
+    };
+    let rs2v: uint<32> = if rs2 == 0 {
+        0
+    } else if forward2 {
+        fwd_data
+    } else {
+        raw2
+    };
 
-    let pc = port();
-    // Where the executing instruction came from. A memory instruction retires a phase after the
-    // pc has moved on, so `pc` is the wrong answer by then — for the trap frame and for RVFI
-    // alike.
-    reg(clk) instr_pc: uint<32> reset(rst: 0) = if ready && asking { pc.0 } else { instr_pc };
-    let e = exec(instr, pc.0, rs1v, rs2v);
+    let e = exec(word, ipc.0, rs1v, rs2v);
+    let op: Op = decode(word);
+    let imm: uint<32> = immediate(word);
 
-    let op: Op = decode(instr);
-    let imm: uint<32> = immediate(instr);
-
-    // --- the CSR file --------------------------------------------------------------------
-    //
-    // Eight registers, of which seven are state and `mip` is what the machine says. Only the
-    // `mstatus` bits in `IMPLEMENTED` are writeable: the rest read as zero rather than as a
-    // claim this core cannot honour.
-    // A port, not a register, because the trap unit reads `mstatus` and `mie` and writes them
-    // on the same edge. The registers that hold them are at the bottom, driven through `set`.
+    // ===== the CSR file ===================================================================
     let csrs = port();
     let mstatus: uint<32> = csrs.0.mstatus;
     let mie: uint<32> = csrs.0.mie;
@@ -222,18 +215,14 @@ pub entity core(
     let mepc: uint<32> = csrs.0.mepc;
     let mcause: uint<32> = csrs.0.mcause;
     let mtval: uint<32> = csrs.0.mtval;
-
-    // `mip` is the machine's: the timer device asserts a level, and software does not get to
-    // pretend otherwise.
     let mip: uint<32> = if irq { 0x80 } else { 0 };
 
-    let csr_addr: uint<12> = trunc(instr >> 20);
+    let csr_addr: uint<12> = trunc(word >> 20);
     let pmp_write = port();
-    let pmp_value = port();
-    let pmp = inst bank(clk, rst, csr_addr, pmp_write.0, pmp_value.0);
-    // A build input, not a runtime signal: the table declares what the core can do, and this says
-    // what this build includes. `false` folds every branch below and the bank stops existing.
+    let csr_value = port();
+    let pmp = inst bank(clk, rst, csr_addr, pmp_write.0, csr_value.0);
     let pmp_on: bool = enabled();
+
     let is_csr: bool = match op {
         Op::Csrrw => true,
         Op::Csrrs => true,
@@ -249,7 +238,6 @@ pub entity core(
         Op::Csrrci => true,
         _ => false,
     };
-    // The immediate forms take the register field as a five-bit unsigned value.
     let csr_src: uint<32> = if csr_imm { zext(rs1) } else { rs1v };
     let csr_old: uint<32> = if csr_addr == csr.mstatus {
         mstatus
@@ -281,10 +269,7 @@ pub entity core(
         Op::Csrrci => csr_old & (csr_src ^ 0xFFFF_FFFF),
         _ => csr_old,
     };
-    set pmp_value.1 = csr_new;
-    // Two rules, not one. The set/clear forms *read* `rd` whether or not the source is zero; what
-    // a zero source changes is the CSR, and writing back `old` is the no-op that says so. Only
-    // `csrrw`/`csrrwi` into `x0` skip the register write.
+    set csr_value.1 = csr_new;
     let csr_rd_gets: bool = match op {
         Op::Csrrw => rd != 0,
         Op::Csrrwi => rd != 0,
@@ -300,7 +285,7 @@ pub entity core(
         || csr_addr == csr.mip
         || (pmp_on && pmp.known);
 
-    // --- memory --------------------------------------------------------------------------
+    // ===== the datapath ===================================================================
     let is_load: bool = match op {
         Op::Lb => true,
         Op::Lh => true,
@@ -331,31 +316,6 @@ pub entity core(
     };
     let store_data: uint<32> = rs2v << bits;
     let store_strb: uint<4> = trunc(width << lane);
-
-    // The pipeline register: everything the bus needs, captured at the end of `act`. The address
-    // is the long one — it is what the PMP check and the bus both want, and it used to be
-    // recomputed from the instruction in the same cycle as both.
-    reg(clk) request_addr: uint<32> reset(rst: 0) = if at_act { target } else {
-        request_addr
-    };
-    reg(clk) request_data: uint<32> reset(rst: 0) = if at_act { store_data } else {
-        request_data
-    };
-    reg(clk) request_strb: uint<4> reset(rst: 0) = if at_act { store_strb } else {
-        request_strb
-    };
-
-    let pulled: uint<32> = rdata >> bits;
-    let loaded: uint<32> = match op {
-        Op::Lb => sext(pulled & 0xFF, 7),
-        Op::Lbu => pulled & 0xFF,
-        Op::Lh => sext(pulled & 0xFFFF, 15),
-        Op::Lhu => pulled & 0xFFFF,
-        _ => pulled,
-    };
-    // A halfword must start on an even byte and a word on a multiple of four; a byte is always
-    // aligned. A misaligned access traps rather than being split, which is what CATCH_MISALIGN
-    // did on the core this replaces.
     let straddles: bool = if width == 0xF {
         lane != 0
     } else if width == 3 {
@@ -366,64 +326,15 @@ pub entity core(
     let access_size: uint<3> = if width == 1 { 1 } else if width == 3 { 2 } else { 4 };
     let access_kind: uint<2> = if is_load { 0 } else { 1 };
 
-    // The address is not the whole question. `check` also asks *what kind* of access and *how
-    // wide*, and both were still coming from the decoder — so the protection file's comparison
-    // chain started at the instruction register and ran to the write enable. The operands cross
-    // the stage boundary with the address they describe.
-    reg(clk) request_access: uint<2> reset(rst: 0) = if at_act { access_kind } else {
-        request_access
+    let pulled: uint<32> = rdata >> bits;
+    let loaded: uint<32> = match op {
+        Op::Lb => sext(pulled & 0xFF, 7),
+        Op::Lbu => pulled & 0xFF,
+        Op::Lh => sext(pulled & 0xFFFF, 15),
+        Op::Lhu => pulled & 0xFFFF,
+        _ => pulled,
     };
-    reg(clk) request_size: uint<3> reset(rst: 0) = if at_act { access_size } else {
-        request_size
-    };
-    let checking_fetch: bool = at_fetch;
-    let checking_data: bool = at_check;
-    // The check runs twice — once for the fetch and once for the access — and the 3-bit answers
-    // are selected, rather than selecting the 32-bit address and checking once.
-    //
-    // One shared matcher meant the address arrived through a mux whose output drove every
-    // comparator in the tree: sixty-seven loads on a single net, which the fitter could not split
-    // and which paid 1.8 ns on one interconnect hop. Two matchers are twice the comparators and
-    // half the fanout each, and the fits prefer that. The bounds are a function of the PMP CSRs
-    // and nothing else, so they stay in a register and are shared by both.
-    // The protection block: its own region memory and one shared ALU, walked after a CSR write.
-    // `busy` holds the fetch until the table is current, so no access ever sees a half-written
-    // window — the sixteen cycles are the price of sixteen copies of the arithmetic becoming one.
-    let pmp_changed: bool = pmp_on && pmp_write.0 && pmp.known;
-    let pmp_engine = inst engine(clk, rst, pmp_changed, pmp.configs, pmp.addresses);
-    let pmp_regions: [Region; 16] = pmp_engine.regions;
-    // The data-side check is split across the two cycles it already has. `act` is where the
-    // address is made, so it can build the two predicate vectors — sixteen range tests on the
-    // first byte and sixteen on the last — and `check` is left with the priority select alone.
-    // A fit put the compare and the chain at about two nanoseconds each, end to end, in one path
-    // from `request_addr` to the pc. The split costs 32 flops and no cycle: a cycle that issues a
-    // load is never a cycle that writes a PMP CSR, so the region set cannot move between the two.
-    let check_start: uint<33> = zext(target);
-    let check_end: uint<33> = check_start +. zext(access_size);
-    reg(clk) checked_hits: [bool; 16] =
-        if at_act { hits(pmp_regions, check_start, 16) } else { checked_hits };
-    reg(clk) checked_whole: [bool; 16] =
-        if at_act { whole(pmp_regions, check_end) } else { checked_whole };
-    // The fetch check is one cycle wide and has to stay whole: `pc` is not *made* in `act`, it is
-    // the address, so there is no earlier cycle to build its predicates in.
-    // `fetch` is `hits` alone: a four-aligned word cannot straddle a four-aligned end.
-    let fetch_decision: uint<3> = fetch(pmp_regions, pmp.configs, 16, zext(pc.0));
-    let data_decision: uint<3> =
-        settle(checked_hits, checked_whole, pmp.configs, 16, true, request_access);
-    // The codes are `isa::pmp`'s, rendered into `soc/core_pmp.spade`; this machine only ever asks
-    // "did it pass", which is `!= 0`. A one-bit spelling of the same select was measured and was
-    // slower — three bits through one chain beat one bit through a wider one — so the three-bit
-    // answer stays and the core reads the bit out of it.
-    let fetch_allowed: bool = !pmp_on || fetch_decision == 0;
-    let data_allowed: bool = !pmp_on || data_decision == 0;
-    // The access check is its own phase now, so a denial is decided on a registered address and
-    // carries no decode to the trap.
-    let access_denied: bool = checking_data && !straddles && !data_allowed;
-    // `checking_fetch` is already in `checking_fetch && ...`; the second gate bought nothing and
-    // doubled the comparator's fanout.
-    let fetch_fault: bool = checking_fetch && !fetch_allowed;
 
-    // --- control flow --------------------------------------------------------------------
     let jump: bool = match op {
         Op::Jal => true,
         Op::Jalr => true,
@@ -438,7 +349,6 @@ pub entity core(
         Op::Bgeu => true,
         _ => false,
     };
-    // Signed less-than by flipping the sign bit, the trick the rendered ALU uses for `slt`.
     let lt: bool = (rs1v ^ 0x8000_0000) < (rs2v ^ 0x8000_0000);
     let taken: bool = match op {
         Op::Beq => rs1v == rs2v,
@@ -450,27 +360,20 @@ pub entity core(
         _ => false,
     };
     let next: uint<32> = match op {
-        Op::Jal => pc.0 +. imm,
+        Op::Jal => ipc.0 +. imm,
         Op::Jalr => (rs1v +. imm) & 0xFFFF_FFFE,
-        _ => if branch && taken { pc.0 +. imm } else { e.next },
+        _ => if branch && taken { ipc.0 +. imm } else { e.next },
     };
     let linking: bool = jump && (rd != 0);
     let returning: bool = match op {
-        Op::Mret => at_act,
+        Op::Mret => true,
         _ => false,
     };
 
-    // --- traps ---------------------------------------------------------------------------
-    //
-    // Everything that can go wrong in this instruction, decided in one place: an interrupt that
-    // was pending before it, an illegal word, an environment call, a misaligned access, or a
-    // jump that lands off a word boundary.
+    // ===== traps ==========================================================================
     let pending: bool = ((mip & mie) != 0) && ((mstatus & MIE) != 0);
     let illegal: bool = match op {
         Op::Illegal => true,
-        // Decoded by the table, and not implemented here: the M extension and the atomics need a
-        // multiplier, a divider and a bus that can do a read-modify-write. Retiring them silently
-        // is what the random bench caught, and a wrong answer is worse than a trap.
         Op::Mul => true,
         Op::Mulh => true,
         Op::Mulhsu => true,
@@ -501,25 +404,71 @@ pub entity core(
         _ => false,
     };
     let bad_csr: bool = is_csr && !known_csr;
-    let bad_access: bool = (is_load || is_store) && straddles;
+    let bad_access: bool = memory && straddles;
     let bad_fetch: bool = ((next & 3) != 0) && !returning && !pending;
+
+    // ===== the protection block, and the two checks ========================================
+    let pmp_engine = inst engine(clk, rst, pmp_on && pmp_write.0 && pmp.known, pmp.configs, pmp.addresses);
+    let regions: [Region; 16] = pmp_engine.regions;
+
+    // A's check is on the address about to be issued, so it sits in A's cone and never in B's:
+    // a denied fetch is never requested at all.
+    let fetch_allowed: bool = !pmp_on || fetch(regions, pmp.configs, 16, zext(pc.0)) == 0;
+    // B's check is on the access it is about to issue.
+    let data_allowed: bool = !pmp_on
+        || settle(
+            hits(regions, zext(target), 16),
+            whole(regions, zext(target) +. zext(access_size)),
+            pmp.configs,
+            16,
+            true,
+            access_kind,
+        ) == 0;
+
+    // ===== B, this cycle ==================================================================
     let exception: bool = illegal || ecall || ebreak || bad_csr || bad_access || bad_fetch;
-    // `faulting` is "do not let this instruction's effects land", and it is the `act` cone: what
-    // this instruction decides about itself. The access check happens two phases later and is a
-    // separate term of `trapping`.
-    //
-    // It used to include `access_denied` "for uniformity", and that single term was the whole of
-    // the failing fit: `at_act && at_check` is never true, but the fitter has no way to know two
-    // phase bits are exclusive, so it kept the sixteen-region compare tree in the cone of every
-    // enable in the core — `csr_writing` alone drove 47 sinks (all sixteen PMP entries, the
-    // data RAM, the framebuffer and the bram) and fourteen of the twenty violated paths ended on
-    // it. Dropping the term is not an approximation: in `act` the tree's answer is always false.
-    let faulting: bool = exception || pending;
+    let denied_access: bool = ivalid.0 && memory && !straddles && !data_allowed;
+    let faulting: bool = exception || pending || denied_access;
+    let trapping_b: bool = ivalid.0 && faulting;
+
+    // A memory instruction issues its request here and finishes when the answer arrives.
+    let b_is_memory: bool = ivalid.0 && memory && !straddles && data_allowed;
+    let issuing: bool = b_is_memory && !bwait.0;
+    // A device may answer in the cycle it is asked (the console, the exit port) or the next (the
+    // RAMs, which register their read). The bus used to hide that difference by latching
+    // `console.ready` high for ever; with the replies OR-ed, the core has to accept both.
+    let immediate: bool = issuing && ready;
+    let answered: bool = bwait.0 && ready;
+    let completes_alu: bool = ivalid.0 && !memory && !faulting;
+    let completes_mem: bool = immediate || answered;
+    let completes: bool = completes_alu || completes_mem;
+
+    // ===== A, this cycle ==================================================================
+    // One bus, so A issues only when B is not using it and the boundary will be free next cycle.
+    let ivalid_free: bool = !ivalid.0 || completes_alu;
+    // One fetch outstanding at a time: `out_valid` is the request whose answer arrives next
+    // cycle, and the boundary has a single register to put it in. Issuing again before that is
+    // taken drops the instruction in between — the first version of this issued every cycle and
+    // silently skipped every other instruction.
+    // A control change resolved here redirects the fetch, so nothing may be issued this cycle: a
+    // request already in flight would be captured from the wrong address and execute once.
+    let control_change: bool = completes_alu && (returning || jump || (branch && taken));
+    let wanting_fetch: bool = ivalid_free
+        && !out_valid.0
+        && !control_change
+        && !issuing
+        && !bwait.0
+        && !trapping_b
+        && !pmp_engine.busy;
+    let fetch_denied: bool = wanting_fetch && !fetch_allowed;
+    let issue_fetch: bool = wanting_fetch && fetch_allowed;
+    let trap_now: bool = trapping_b || fetch_denied;
+
     let cause: uint<32> = if pending {
         codes.timer
-    } else if fetch_fault {
+    } else if fetch_denied {
         codes.fetch_access
-    } else if access_denied {
+    } else if denied_access {
         if is_load { codes.load_access } else { codes.store_access }
     } else if bad_fetch {
         codes.misaligned_fetch
@@ -536,88 +485,73 @@ pub entity core(
     };
     let tval: uint<32> = if pending {
         0
-    } else if fetch_fault {
+    } else if fetch_denied {
         pc.0
-    } else if access_denied {
-        request_addr
+    } else if denied_access {
+        target
     } else if bad_fetch {
         next
     } else if bad_access {
         target
     } else {
-        instr
+        word
     };
-    // Instruction faults are decided in `act`; fetch faults are decided before the request.
-    // Either path traps before its instruction or memory side effects.
-    let trapping: bool = fetch_fault
-        || (at_act && faulting)
-        || (checking_data && access_denied);
-    let interrupted: bool = trapping && pending;
 
-    let reading: bool = at_waited && is_load && ready;
-    // Exactly one cycle of `write`, the `issue` cycle: a device that acts on a write (the console,
-    // the exit port) would take a second one if this stayed high while the bus answered.
-    let writing: bool = at_issue && is_store;
-    let answering: bool = at_issue || at_waited;
+    // A control change flushes the fetch issued this cycle: it came from the old pc.
+    let redirect: bool = trap_now || control_change;
 
-    // Every phase, every successor — rendered from `typestate::RULES`, in its order. The guards
-    // below are the signals the table names, so a transition added there arrives here.
-    let next_state: Phase = next_state(
-        state.0, fetch_fault, ready, faulting, memory, access_denied, pmp_engine.busy,
-    );
-
-    // What a register write is worth this cycle: the datapath's answer, a load's answer, or a
-    // CSR read. Nothing writes when a trap is being taken.
-    let write_rd: bool = if at_act {
-        !faulting && ((e.write && (e.rd != 0)) || linking || (is_csr && csr_rd_gets))
+    // ===== writeback ======================================================================
+    let writeback: bool = completes && !(faulting && ivalid.0);
+    // `exec` leaves `write` false for the memory ops — their value is the bus's, not the
+    // datapath's — so a load's write is decided here, not by `e.write`.
+    let write_rd: bool = writeback
+        && ((completes_mem && is_load && rd != 0)
+            || (e.write && e.rd != 0)
+            || linking
+            || (is_csr && csr_rd_gets));
+    let rd_value: uint<32> = if completes_mem {
+        loaded
+    } else if is_csr {
+        csr_old
+    } else if jump {
+        ipc.0 +. 4
     } else {
-        reading && (rd != 0)
+        e.value
     };
-    let rd_value: uint<32> = if is_csr { csr_old } else if jump { pc.0 +. 4 } else { e.value };
-    let rd_index: uint<5> = if is_csr || jump { rd } else { e.rd };
+    // `e.rd` is the datapath's answer, and `exec` does not fill it for a load — the index is in
+    // the instruction either way, so the load path reads `rd` directly, as the multi-cycle core
+    // did.
+    let rd_index: uint<5> = if is_csr || jump || (completes_mem && is_load) { rd } else { e.rd };
     set w_en.1 = write_rd;
-    set w_addr.1 = if at_act { rd_index } else { rd };
-    set w_data.1 = if at_act { rd_value } else { loaded };
+    set w_addr.1 = rd_index;
+    set w_data.1 = if completes_mem { loaded } else { rd_value };
 
-    // The CSRs, one next-value each: a trap writes three of them, a `csrrw` writes one, and
-    // both can happen in the same cycle only for different registers.
-    let csr_writing: bool = at_act && is_csr && !faulting;
+    // ===== the CSRs =======================================================================
+    let csr_writing: bool = writeback && is_csr;
     set pmp_write.1 = pmp_on && csr_writing;
-    let set_csr: bool = csr_writing;
-    let mstatus_next: uint<32> = if trapping {
+    let mstatus_next: uint<32> = if trap_now {
         mstatus_across_trap(mstatus, true)
-    } else if returning {
+    } else if completes_alu && returning {
         mstatus_across_trap(mstatus, false)
-    } else if set_csr && csr_addr == csr.mstatus {
+    } else if csr_writing && csr_addr == csr.mstatus {
         csr_new & IMPLEMENTED
     } else {
         mstatus
     };
-    let mie_next: uint<32> = if set_csr && csr_addr == csr.mie { csr_new } else { mie };
-    // `mtvec` stores what was written, mode bits and all; the base is masked where the jump is
-    // made. Masking on the way in is a different machine: it loses the mode field, and a program
-    // that reads the register back sees a value it did not write.
-    let mtvec_next: uint<32> = if set_csr && csr_addr == csr.mtvec {
-        csr_new
-    } else {
-        mtvec
-    };
-    let mscratch_next: uint<32> = if set_csr && csr_addr == csr.mscratch {
-        csr_new
-    } else {
-        mscratch
-    };
-    let mepc_next: uint<32> = if fetch_fault {
+    let mie_next: uint<32> = if csr_writing && csr_addr == csr.mie { csr_new } else { mie };
+    let mtvec_next: uint<32> = if csr_writing && csr_addr == csr.mtvec { csr_new } else { mtvec };
+    let mscratch_next: uint<32> = if csr_writing && csr_addr == csr.mscratch { csr_new } else { mscratch };
+    let mepc_next: uint<32> = if fetch_denied {
         pc.0
-    } else if trapping {
-        instr_pc
-    } else if set_csr && csr_addr == csr.mepc {
+    } else if trapping_b {
+        ipc.0
+    } else if csr_writing && csr_addr == csr.mepc {
         csr_new & 0xFFFF_FFFC
     } else {
         mepc
     };
-    let mcause_next: uint<32> = if trapping { cause } else { mcause };
-    let mtval_next: uint<32> = if trapping { tval } else { mtval };
+    let mcause_next: uint<32> = if trap_now { cause } else { mcause };
+    let mtval_next: uint<32> = if trap_now { tval } else { mtval };
 
     reg(clk) mstatus_q: uint<32> reset(rst: 0) = mstatus_next;
     reg(clk) mie_q: uint<32> reset(rst: 0) = mie_next;
@@ -636,36 +570,43 @@ pub entity core(
         mtval: mtval_q,
     };
 
-    // Where the program goes next: a trap to `mtvec`, a return to `mepc`, or the instruction's
-    // own answer.
-    let target_pc: uint<32> = if trapping {
+    let target_pc: uint<32> = if trap_now {
         mtvec & 0xFFFF_FFFC
-    } else if returning {
+    } else if completes_alu && returning {
         mepc
     } else {
         next
     };
 
-    // Retirement: the cycle the instruction's effects are final — the end of `act` for everything
-    // that is not memory, the end of `waited` for everything that is. A trapping instruction
-    // retires nothing and is not reported.
-    let retiring: bool = if faulting {
-        false
-    } else if at_act {
-        !memory
-    } else {
-        at_waited && ready
-    };
-    // The value and index the register file is about to take, named once so the write port and
-    // RVFI cannot disagree about them.
-    let written_index: uint<5> = if at_act { rd_index } else { rd };
-    let written_value: uint<32> = if at_act { rd_value } else { loaded };
-    let writes_now: bool = if at_act {
-        write_rd
-    } else {
-        reading && (rd != 0)
-    };
+    // ===== the boundary ===================================================================
+    // A's request went out last cycle, so its answer is here now.
+    // Wait for the reply rather than assuming how long it takes: the machine's core-to-bus links
+    // are registered, so a fetch the bench answers in one cycle takes two there. `ready` with a
+    // request outstanding is exactly "my word is here", and nothing else can be outstanding.
+    let capture: bool = out_valid.0 && ready && ivalid_free && !redirect;
+    let keep: bool = ivalid.0 && !completes && !redirect;
+    reg(clk) out_pc_q: uint<32> reset(rst: 0) = if issue_fetch { pc.0 } else { out_pc_q };
+    reg(clk) instr_q: uint<32> reset(rst: 0) = if capture { rdata } else { instr.0 };
+    reg(clk) ipc_q: uint<32> reset(rst: 0) = if capture { out_pc_q } else { ipc.0 };
+    reg(clk) ivalid_q: bool reset(rst: false) = if capture { true } else { keep };
+    reg(clk) bwait_q: bool reset(rst: false) =
+        if issuing { true } else if answered { false } else { bwait.0 };
+    set instr.1 = instr_q;
+    set ipc.1 = ipc_q;
+    set ivalid.1 = ivalid_q;
+    set bwait.1 = bwait_q;
 
+    // A redirect kills the fetch in flight as well as the one in the boundary: its word came from
+    // the old path, and capturing it after the branch jumps twice.
+    reg(clk) out_valid_q: bool reset(rst: false) =
+        (issue_fetch || (out_valid.0 && !capture)) && !redirect;
+    reg(clk) pc_q: uint<32> reset(rst: 0) =
+        if redirect { target_pc } else if issue_fetch { pc.0 +. 4 } else { pc.0 };
+    set out_valid.1 = out_valid_q;
+    set pc.1 = pc_q;
+
+    // ===== retirement =====================================================================
+    let retiring: bool = completes && !(faulting && ivalid.0);
     reg(clk) order: uint<32> reset(rst: 0) = if retiring { order +. 1 } else { order };
     reg(clk) rvfi: Rvfi reset(rst: Rvfi {
         valid: false,
@@ -690,43 +631,37 @@ pub entity core(
     }) = Rvfi {
         valid: retiring,
         order: order,
-        insn: instr,
+        insn: word,
         trap: false,
         halt: false,
         intr: false,
-        pc_rdata: instr_pc,
+        pc_rdata: ipc.0,
         pc_wdata: target_pc,
         rs1_addr: rs1,
         rs2_addr: rs2,
         rs1_rdata: rs1v,
         rs2_rdata: rs2v,
-        rd_addr: if writes_now { written_index } else { 0 },
-        rd_wdata: if writes_now { written_value } else { 0 },
-        mem_addr: if memory { request_addr } else { 0 },
-        mem_rmask: if is_load { trunc(width << (trunc(request_addr) & 3)) } else { 0 },
-        mem_wmask: if is_store { request_strb } else { 0 },
-        mem_rdata: if is_load { rdata } else { 0 },
-        mem_wdata: if is_store { request_data } else { 0 },
+        rd_addr: if write_rd { rd_index } else { 0 },
+        rd_wdata: if write_rd { rd_value } else { 0 },
+        mem_addr: if b_is_memory { target } else { 0 },
+        mem_rmask: if is_load && completes_mem { trunc(width << lane) } else { 0 },
+        mem_wmask: if is_store && issuing { store_strb } else { 0 },
+        mem_rdata: if is_load && completes_mem { rdata } else { 0 },
+        mem_wdata: if is_store && issuing { store_data } else { 0 },
     };
 
-    reg(clk) pc_q: uint<32> reset(rst: 0) =
-        if at_act || fetch_fault { target_pc }
-        else if checking_data && access_denied { mtvec & 0xFFFF_FFFC }
-        else { pc_q };
-    set pc.1 = pc_q;
-
-    reg(clk) state_q: Phase reset(rst: Phase::Fetch) = next_state;
-    set state.1 = state_q;
-
+    // ===== the bus ========================================================================
+    // One port, arbitrated: a data access wins the cycle it needs, the fetch takes the rest.
+    let request: bool = issuing || issue_fetch;
     CoreOut {
-        valid: (asking && !fetch_fault) || answering,
-        write: writing,
-        addr: if asking { pc.0 } else { request_addr },
-        wdata: if writing { request_data } else { 0 },
-        strb: if writing { request_strb } else { 0 },
-        trap: trapping,
+        valid: request,
+        write: issuing && is_store,
+        addr: if issuing { target } else { pc.0 },
+        wdata: if is_store { store_data } else { 0 },
+        strb: if is_store { store_strb } else { 0 },
+        trap: trap_now,
         halted: false,
-        pc: pc.0,
+        pc: if ivalid.0 { ipc.0 } else { pc.0 },
         dbg: if dbg_sel == 0 { 0 } else { inst read_memory(regs, dbg_sel) },
         rvfi: rvfi,
     }

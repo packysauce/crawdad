@@ -29,7 +29,9 @@ pub entity mailbox(
 
     DeviceOut {
         ready: answered,
-        rdata: rdata,
+        // Gated by `answered`, for the same reason — and this read register has no reset, so
+        // ungated it is `x` until the first read.
+        rdata: if answered { rdata } else { 0 },
         irq: false,
         tx: None,
         halt: None,

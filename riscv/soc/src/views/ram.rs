@@ -213,7 +213,11 @@ fn memory<M: Machine>(
     let _ = writeln!(out, "        ready: answered,");
     let _ = writeln!(
         out,
-        "        rdata: zext(r0) | (zext(r1) << 8) | (zext(r2) << 16) | (zext(r3) << 24),"
+        // Gated by `answered`: the read registers hold the *last* address read, not this one, and
+        // a reply that is always driven would mix this window's stale word into another device's
+        // answer once the bus stops muxing and starts OR-ing — which it must, because the console
+        // answers in the same cycle and this device answers a cycle later.
+        "        rdata: if answered {{ zext(r0) | (zext(r1) << 8) | (zext(r2) << 16) | (zext(r3) << 24) }} else {{ 0 }},"
     );
     let _ = writeln!(out, "        irq: false,");
     let _ = writeln!(out, "        tx: None,");

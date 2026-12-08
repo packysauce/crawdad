@@ -44,8 +44,10 @@ pub entity timer(
     };
 
     DeviceOut {
-        ready: true,
-        rdata: rdata,
+        ready: valid,
+        // Gated by `valid`: the bus ORs every device's reply, so a device that drives its
+        // read data all the time mixes it into another device's answer.
+        rdata: if valid { rdata } else { 0 },
         irq: mtime >= mtimecmp,
         tx: None,
         halt: None,
