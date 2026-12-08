@@ -20,11 +20,11 @@ the wayfinding.
 
 | I want | go to |
 |---|---|
-| **the CPU** — five phases, the register file, CSRs, trap entry | [`riscv/src/core.spade`](riscv/src/core.spade) |
+| **the CPU** — five phases, the register file, CSRs, trap entry | [`riscv/src/core.spade`](riscv/src/core.spade); its phase alphabet and its transition are rendered from [`typestate::RULES`](riscv/soc/src/typestate.rs) by [`views/core_phase.rs`](riscv/soc/src/views/core_phase.rs), its CSR addresses from [`isa::Csr`](riscv/isa/src/lib.rs) by [`views/core_csr.rs`](riscv/soc/src/views/core_csr.rs), and its `mcause` codes from [`isa::CAUSES`](riscv/isa/src/lib.rs) by [`views/core_cause.rs`](riscv/soc/src/views/core_cause.rs) |
 | **the machine** — the core wired to the bus | [`riscv/src/machine.spade`](riscv/src/machine.spade) |
-| **the devices** | hand-written: `console`, `timer`, `exit`, `mailbox`, `sdram` in [`riscv/src/soc/`](riscv/src/soc); rendered: `decode`, `exec`, `alu`, the bus and the memories arrive there as **symlinks** from [`riscv/build/generated/`](riscv/build/generated) |
+| **the devices** | hand-written: `console`, `timer`, `exit`, `mailbox`, `sdram` in [`riscv/src/soc/`](riscv/src/soc); rendered: `decode`, `exec`, `alu`, `core_phase`, `core_csr`, `core_cause`, the bus and the memories arrive there as **symlinks** from [`riscv/build/generated/`](riscv/build/generated) |
 | **the video generator** | [`riscv/src/main.spade`](riscv/src/main.spade) |
-| **the PMP** — the matcher and its register bank | [`riscv/src/pmp_match.spade`](riscv/src/pmp_match.spade), [`riscv/src/pmp_bank.spade`](riscv/src/pmp_bank.spade) |
+| **the PMP** — the matcher and its register bank; `CRAWDAD_WITHOUT=pmp` renders a core without it |  [`riscv/src/pmp_match.spade`](riscv/src/pmp_match.spade), [`riscv/src/pmp_bank.spade`](riscv/src/pmp_bank.spade) |
 | **the generated decoder and execution slice** | [`riscv/soc/src/views/isa.rs`](riscv/soc/src/views/isa.rs) and [`riscv/soc/src/views/exec.rs`](riscv/soc/src/views/exec.rs) render them |
 
 ## The generator
@@ -40,7 +40,7 @@ host program that turns it into RTL, constants and documentation.
 | **the hardware's own timeline** — one record per retired instruction, in the same file `soc spans` reads | `vvp sim_random +RVFI_TRACE=<path>`; the bench writes it from `rvfi_valid` in [`tb_random.v`](riscv/verify/tb_random.v) |
 | **the carrier's Verilog half** | [`riscv/soc/src/views/core_top.rs`](riscv/soc/src/views/core_top.rs) writes `board/pocket/src/fpga/generated/machine.vh` |
 | **the figures** — bitfield, bus, wave, schematic, floorplan | [`riscv/soc/src/plot.rs`](riscv/soc/src/plot.rs), with interchange formats in [`interchange.rs`](riscv/soc/src/interchange.rs) |
-| **the maps** — address space, opcode space, ISA coverage, cell area, and what Quartus made of it: fit, memory, timing, the critical path down to the device site, the path graph, every violated path grouped by shape, the cells that carry all of them, the phase graph those paths belong to, and `compare` for two runs side by side | `cargo soc map --help`; code in [`map.rs`](riscv/soc/src/map.rs), [`fit.rs`](riscv/soc/src/fit.rs), [`timing.rs`](riscv/soc/src/timing.rs), [`paths.rs`](riscv/soc/src/paths.rs), [`graph.rs`](riscv/soc/src/graph.rs), [`graph_page.rs`](riscv/soc/src/graph_page.rs), [`splat.rs`](riscv/soc/src/splat.rs), [`shapes.rs`](riscv/soc/src/shapes.rs), [`flow.rs`](riscv/soc/src/flow.rs), [`typestate.rs`](riscv/soc/src/typestate.rs) and [`closure.rs`](riscv/soc/src/closure.rs) |
+| **the maps** — address space, opcode space, ISA coverage, cell area, and what Quartus made of it: fit, memory, timing, the critical path down to the device site, the path graph, every violated path grouped by shape, the cells that carry all of them, the cost of distance on the fabric, the phase graph those paths belong to, and `compare` for two runs side by side | `cargo soc map --help`; code in [`map.rs`](riscv/soc/src/map.rs), [`fit.rs`](riscv/soc/src/fit.rs), [`timing.rs`](riscv/soc/src/timing.rs), [`paths.rs`](riscv/soc/src/paths.rs), [`graph.rs`](riscv/soc/src/graph.rs), [`graph_page.rs`](riscv/soc/src/graph_page.rs), [`splat.rs`](riscv/soc/src/splat.rs), [`shapes.rs`](riscv/soc/src/shapes.rs), [`flow.rs`](riscv/soc/src/flow.rs), [`typestate.rs`](riscv/soc/src/typestate.rs) and [`closure.rs`](riscv/soc/src/closure.rs) |
 
 ## The system
 

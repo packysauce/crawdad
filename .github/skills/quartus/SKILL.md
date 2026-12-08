@@ -152,6 +152,190 @@ is not the cost" (correlation −0.52), while the per-element rows said the two 
 high-fanout wire and a final hop. **Read the per-element report before drawing a conclusion from any
 summary**, including one you computed yourself.
 
+## A dead term is still a wire
+
+`at_act && at_check` is never true. The fitter cannot know two phase bits are exclusive, so it keeps
+the cone. `faulting = exception || pending || access_denied` therefore put the sixteen-region PMP
+compare tree into every enable in the core — `csr_writing` alone drove **47 sinks**: all sixteen PMP
+entry write enables, the dataram, the framebuffer and the bram. Fourteen of twenty violated paths
+ended on it. Dropping the term is not an approximation; in `act` the tree's answer is always false.
+
+    slack  -2.653 -> -2.549 ns        registers 4,320 -> 3,706
+
+The lesson generalises: a `&&` between signals that are never both high is free logic to a
+simulator and a real route to the fitter. When a phase gates a term, gate it at the source.
+
+**Why the fitter cannot see it.** Spade lowers `match state { Phase::Act => true, _ => false }` to
+
+```verilog
+assign _e_33566 = __n2[2:0] == 3'd2;          // state == Act
+always_comb begin
+    priority casez ({_e_33566, _e_33567})
+        2'b1?: \at_act = 1'd1;
+        2'b01: \at_act = 1'd0;
+        2'b?:  \at_act = 1'dx;                // don't-care default
+    endcase
+end
+```
+
+— a `priority casez` whose default is `x`. Quartus widens each predicate's don't-cares
+*independently*, so the exclusivity the enum encodes is gone before the minimiser sees it. This is
+not a fitter deficiency to work around; it is a fact about the lowering.
+
+So the rule is enforced in the source, by a test: [`fsm.rs`](../../../riscv/soc/src/fsm.rs)
+`no_conjunction_names_two_phases` walks every `let`'s cone (stopping at registers, because a flop
+is a boundary) and fails if a clause gated by one phase reaches another. It catches the
+three-hop form — `csr_writing → faulting → access_denied → checking_data` — at `make verify` time,
+for free, instead of after a fit.
+
+## Split a wide check where the address is made
+
+`request_addr → add → sixteen 33-bit tests → sixteen-deep priority → mux → pc_q` was 10 levels and
+1.085 ns short; the compare and the chain were ~2 ns each, end to end in the cycle that had to reach
+the pc. `core.spade` now builds `hits` and `whole` as **registered vectors in `act`**, where `target`
+and `access_size` are made, and `check` is left with `pmp_match::settle` — the priority select alone.
+
+    slack  -2.549 -> -1.568 ns        fmax 62.03 -> 66.51 MHz        CPI 4.37 unchanged
+    ALMs    7,725 -> 7,832            registers 4,320 -> 4,442
+
+It costs 32 flops and no cycle, because a cycle that issues a load is never a cycle that writes a
+PMP CSR — `hold_regions` cannot move between `act` and `check`.
+
+**That argument does not hold for the fetch check, and the obvious fix does not rescue it.** `pc`
+is not made in `act`, it *is* the address, so registering its predicates means sampling
+`target_pc` in the cycle the fetch is *issued from* — which is the same cycle a `pmpcfg` write
+lands. Making `hold_regions` zero-lag does not help either: the write lands at the edge *after*
+the predicates were sampled, so any registered copy misses it by construction. The fetch check can
+be made cheaper, not earlier. One cycle of extra visibility lag on a security check is not a trade
+to make quietly for 1.5 ns.
+
+After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
+`fetch_fault` — which is the map saying there is exactly one cone left.
+
+## The PMP is a block now, and the arithmetic is shared
+
+The area measurement said `hold_regions` was 2,441 ALMs — more than every comparator in the
+design — because `regions_of` is sixteen copies of `region()` (a shift, an XOR, two 33-bit adds,
+three muxes) **rebuilt every cycle** for a value that changes only when software writes a
+`pmpaddr`.
+
+`pmp_match::engine` is that value's own block: sixteen region registers as the memory, **one**
+`region()` as the ALU, and a cursor that walks the table after a write and reports `busy`. The
+check is untouched — sixteen comparators still answer in one cycle, because an access cannot wait.
+
+    slack  -1.394 -> -0.849 ns      fmax 67.29 -> 69.85 MHz
+    ALMs    7,176 -> 5,891  (-1,285)  registers 4,132 -> 4,756
+
+Two things made it work, and both are about the fabric rather than the algorithm:
+
+- `reg(clk) r = if enable { next } else { r }` is a **synchronous load enable**, not a mux per bit,
+  so sixteen registers can share one ALU's output. (`pmp.spade`'s `entry` is the same shape at 22
+  ALMs.) The shared arithmetic is what the saving is; the enable is why it is not given back as
+  1,072 muxes.
+- The walk costs sixteen cycles and **must not start on the write's own cycle**: `configs` and
+  `addresses` are the bank's registers and take the new value at the end of it, so starting then
+  computes row 0 from the old CSR. The `pmp_faults` bench caught exactly that — a `pmpaddr` write
+  that never took effect. The engine registers the write into `armed` and walks from the cycle
+  after.
+
+The stall is one row in `typestate::RULES` — `Arm { guard: "settle", to: State::Fetch }`, ahead of
+`fetch_fault` — which is why the phase table being ordered data paid off here: the generated
+`next_state`, `map typestate` and the phase-cone guard all picked it up.
+
+## What the PMP costs, measured by leaving it out
+
+`CRAWDAD_WITHOUT=pmp` renders `soc/core_pmp.spade` with `enabled() -> false`; the core's four
+capability points fold and the matcher stops existing. Same kernel, same transcript, same halt
+cycle (273,690), so the software does not notice.
+
+| | PMP | no PMP | |
+| --- | --- | --- | --- |
+| ALMs | 7,176 | **2,338** | **−4,838 (−67%)** |
+| registers | 4,132 | 1,765 | −2,367 |
+| slack | −1.394 ns | **−1.159 ns** | +0.235 |
+| fmax | 67.29 MHz | 68.37 MHz | +1.08 |
+| levels | 8 | 9 | +1 |
+| worst path | `mtval_q → dataram we` | **`instr → dataram datain`** | different cone |
+
+Two things this settles:
+
+- Production is **two thirds of the area** — the sixteen-region matcher is ~960 comparators and
+  their registers — and barely a quarter of a nanosecond. It is not what is stopping the clock.
+- Without it the wall moves to `instr → decode → the dataram`, nine levels deep and still 1.159 ns
+  short. **The remaining deficit is the datapath**, not protection. Every experiment aimed at the
+  fetch check (this whole file's path work) was aiming at 0.235 ns of a 1.394 ns gap.
+
+The seam is four lines in `core.spade` plus a generated literal, which is the modularity claim
+worth having: a capability the table declares can be removed by a build input, and the RTL folds.
+
+## Every fitter lever measured on this design, and what each did
+
+Baseline for all of them: `-1.394 ns`, 67.29 MHz, 7,176 ALMs, 8 levels.
+
+| lever | result | note |
+| --- | --- | --- |
+| `MAX_FANOUT 64 -to "*sp_pc_q*"` | −2.070 ns, 9 levels | applied (fanout 1100 → 852) and worse: a duplicate register is still an LE |
+| `PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF` | −2.138 ns | retiming is doing good here |
+| `PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION OFF` + `ROUTER_LCELL_INSERTION_AND_LOGIC_DUPLICATION OFF` | −1.903 ns, 10 levels | duplication is doing good here |
+| `PLACE_REGION` | *removed* | not in this edition |
+| LogicLock (`LL_*`) | *removed* | no subscription licence — see above |
+
+So the settings are at a local optimum: every switch that looked like a lever made it worse, which
+is itself the measurement. What is left is RTL.
+
+The worst path, level by level, is 15.36 ns of data over eight levels — and **4.0 ns of it is pure
+distance**: `pc` at X24–X28, a comparator at **X44**, and the result back to X25. Every `pc`
+register copy is in X24–X28, so nothing local serves that comparator; the fitter spread the
+matcher's ~960 comparator LEs across twenty columns. Without placement control that is the
+fitter's call, and it has already duplicated `pc` about four times to cope.
+
+## A narrower mux is not a shorter path
+
+The PMP check answers in three bits (allow / no match / partial / permission) and the core only
+ever reads `!= 0`, so splitting it into a one-bit gate plus a three-bit cause looked free. It is
+not:
+
+| shape | slack | fmax | ALMs |
+| --- | --- | --- | --- |
+| one 3-bit select, inline decision | **−1.394 ns** | 67.29 MHz | 7,176 |
+| 1-bit gate + 3-bit cause, both present | −1.759 ns | 65.67 MHz | 7,329 |
+| 1-bit gate only (the cause was dead logic) | −1.759 ns | 65.67 MHz | 7,329 |
+
+Two things the second and third rows say. Removing the cause changed **nothing**, which means the
+synthesiser had already deleted it — the core never read it, so it was never a cone. And the
+one-bit select on its own was still slower: hoisting `permits_for` in front of the taps costs more
+than the two mux bits it saves, because the extra AND per entry lands on the same cone.
+
+The 3-bit answer is kept and the core derives the bit from it. Recorded rather than re-argued.
+
+## Measure the cost of distance before moving anything
+
+`soc map rate --fit output_files` regresses every wire on a path's `IC` row against the span
+between the logic sites at its ends:
+
+| | measured | meaning |
+| --- | --- | --- |
+| fixed cost per wire | **0.81–0.84 ns** | the LAB's own input route, paid before the wire goes anywhere |
+| per column + row | **0.043–0.061 ns** | r² 0.70–0.78 over 124–130 wires |
+| median wire | 3–7 columns | 1.0–1.4 ns |
+
+The intercept is fourteen times the slope, which changes what a fix should be. The worst path
+travels 45–56 columns and its wires cost 8.5–10.3 ns: **most of that is the count of wires, not
+their length.** To buy 1.4 ns a placement move must remove ~25 columns — half the entire walk —
+so placement is a weak lever here, and one *fewer logic level* is worth 1.2–1.4 ns.
+
+Two experiments that followed from the old, wrong assumption, both measured and both reverted:
+
+| lever | what happened |
+| --- | --- |
+| `MAX_FANOUT 64 -to "*sp_pc_q*"` on a 1,100-load `pc` | **applied** (fanout 1100 → 852, net renamed) and made it **worse**: −1.394 → −2.070 ns, fmax 67.29 → 64.36, +105 ALMs. Duplication multiplies endpoints; it does not shorten a wire |
+| `PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF` | worse: −1.394 → −2.138 ns, fmax 67.29 → 64.08, −60 ALMs. It was measured better at a different design state; it is not better here |
+
+What the first attempt got wrong is worth keeping: regressing the **arriving cell's** `incr` on
+distance gave 0.017 ns per column and an **r² below zero** — a model worse than the mean. The
+wire is the `IC` row; the `CELL` row that follows it is the destination's own logic. When a fit
+comes back explaining nothing, suspect the sample before the fabric.
+
 ## One consumer, two producers: do not mux the operand
 
 The access check served both a fetch and a data access by muxing the 32-bit address before the
@@ -203,6 +387,28 @@ started somewhere else. **Constrain the path's actual endpoints, not the thing y
 The PMP matcher: **484 cells over X2..X41, Y10..Y36** — most of the die, at 42% utilisation. Ten logic
 levels, ~1.5 ns each, and routing is the whole cost. A path-level waterfall says "compare 2.1 ns";
 this says *why*, and it is not the comparator.
+
+## Placement is not available in this container
+
+Both placement spellings were tried against the worst path, and **neither can work here**:
+
+| syntax | what Quartus says |
+| --- | --- |
+| `set_instance_assignment -name PLACE_REGION …` | `Assignment "PLACE_REGION" is not supported in this edition of the Quartus Prime software -- removing assignment` |
+| `LL_ENABLED`/`LL_WIDTH`/`LL_HEIGHT`/`LL_ORIGIN` + `LL_MEMBER_OF` | accepted when written, then `Critical Warning (140003): Current license file does not support LogicLock regions. The Quartus Prime software removes all the LogicLock regions in your design automatically` |
+
+The second one is the dangerous kind: `set_*_assignment` succeeds, the QSF keeps the lines, and the
+fit comes back **byte-identical** because the region was deleted after being read. That is the same
+symptom the section below attributes to an unmatched `-to` pattern — so read the log for `140003`
+and `292013` before concluding that a pattern missed. This container has no subscription licence.
+
+**What this means for every placement experiment recorded in this file:** the ones that "moved the
+PMP bank X25 -> X32" cannot have been LogicLock, because LogicLock does nothing here — the movement
+was the fitter's own, and the region was a no-op. Treat any placement claim in a pre-`140003` note
+as unproven.
+
+Without placement control, the fitter decides geometry and the only lever left is **RTL**: fewer
+levels, fewer comparators, fewer wires. Budget a fit for each and measure.
 
 ## `-to` must match, and a silent miss looks exactly like a stubborn design
 

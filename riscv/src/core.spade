@@ -16,13 +16,23 @@
 use std::mem::clocked_memory_init;
 use std::mem::read_memory;
 
+use super::soc::core_csr::csr_addresses;
+use super::soc::core_pmp::enabled;
+use super::soc::core_cause::causes;
+use super::soc::core_phase::Phase;
+use super::soc::core_phase::next_state;
+use super::soc::core_phase::phases;
 use super::soc::decode::decode;
 use super::soc::decode::immediate;
 use super::soc::decode::Op;
 use super::soc::exec::exec;
 use super::pmp_bank::bank;
-use super::pmp_match::check_regions;
-use super::pmp_match::hold_regions;
+use super::pmp_match::settle;
+use super::pmp_match::fetch;
+use super::pmp_match::hits;
+use super::pmp_match::engine;
+use super::pmp_match::Region;
+use super::pmp_match::whole;
 
 /// Sign-extend the low bits of a value from the bit named by `sign`.
 ///
@@ -107,18 +117,8 @@ pub struct CoreOut {
     rvfi: Rvfi,
 }
 
-/// A phase of the machine. The variant *is* the state encoding now: `uint<3>` was a number whose
-/// ordering meant nothing to the compiler, and a `next_state` written as an if-chain could reach
-/// any state from any other without a word. A `match` over this has to name every transition.
-enum Phase {
-    Fetch,
-    Fetched,
-    Act,
-    Check,
-    Issue,
-    Waited,
-    Drain,
-}
+// `Phase` is rendered: `soc/core_phase.spade` from `typestate::STATES`. A phase cannot exist in
+// the transition table and be missing here, and the predicates below are that same list.
 
 #[no_mangle]
 pub entity core(
@@ -149,53 +149,25 @@ pub entity core(
     let IMPLEMENTED: uint<32> = 0x1888;
     let MIE: uint<32> = 0x8;
 
-    // CSR addresses, spelled once rather than at every read.
-    let CSR_MSTATUS: uint<12> = 0x300;
-    let CSR_MIE: uint<12> = 0x304;
-    let CSR_MTVEC: uint<12> = 0x305;
-    let CSR_MSCRATCH: uint<12> = 0x340;
-    let CSR_MEPC: uint<12> = 0x341;
-    let CSR_MCAUSE: uint<12> = 0x342;
-    let CSR_MTVAL: uint<12> = 0x343;
+    // The CSR addresses are `isa::Csr::address`'s, rendered into `soc/core_csr.spade`: one
+    // table, and no number written twice.
+    let csr = csr_addresses();
 
     // `mcause` values; the interrupt bit is the top one, as the ISA says.
-    let CAUSE_MISALIGNED_FETCH: uint<32> = 0;
-    let CAUSE_FETCH_ACCESS: uint<32> = 1;
-    let CAUSE_ILLEGAL: uint<32> = 2;
-    let CAUSE_BREAKPOINT: uint<32> = 3;
-    let CAUSE_LOAD_MISALIGNED: uint<32> = 4;
-    let CAUSE_LOAD_ACCESS: uint<32> = 5;
-    let CAUSE_STORE_MISALIGNED: uint<32> = 6;
-    let CAUSE_STORE_ACCESS: uint<32> = 7;
-    let CAUSE_ECALL: uint<32> = 11;
-    let CAUSE_TIMER: uint<32> = 0x8000_0007;
+    // The `mcause` codes are `isa::CAUSES`', rendered into `soc/core_cause.spade`; `Trap::cause`
+    // computes the same numbers for the simulator, and a test joins the two.
+    let codes = causes();
 
 
     let state = port();
-    let at_fetch: bool = match state.0 {
-        Phase::Fetch => true,
-        _ => false,
-    };
-    let at_fetched: bool = match state.0 {
-        Phase::Fetched => true,
-        _ => false,
-    };
-    let at_act: bool = match state.0 {
-        Phase::Act => true,
-        _ => false,
-    };
-    let at_check: bool = match state.0 {
-        Phase::Check => true,
-        _ => false,
-    };
-    let at_issue: bool = match state.0 {
-        Phase::Issue => true,
-        _ => false,
-    };
-    let at_waited: bool = match state.0 {
-        Phase::Waited => true,
-        _ => false,
-    };
+    // One call, one bit per phase, every bit named by `typestate::STATES`.
+    let ph = phases(state.0);
+    let at_fetch: bool = ph.at_fetch;
+    let at_fetched: bool = ph.at_fetched;
+    let at_act: bool = ph.at_act;
+    let at_check: bool = ph.at_check;
+    let at_issue: bool = ph.at_issue;
+    let at_waited: bool = ph.at_waited;
 
     let asking: bool = at_fetch || at_fetched;
 
@@ -259,6 +231,9 @@ pub entity core(
     let pmp_write = port();
     let pmp_value = port();
     let pmp = inst bank(clk, rst, csr_addr, pmp_write.0, pmp_value.0);
+    // A build input, not a runtime signal: the table declares what the core can do, and this says
+    // what this build includes. `false` folds every branch below and the bank stops existing.
+    let pmp_on: bool = enabled();
     let is_csr: bool = match op {
         Op::Csrrw => true,
         Op::Csrrs => true,
@@ -276,23 +251,23 @@ pub entity core(
     };
     // The immediate forms take the register field as a five-bit unsigned value.
     let csr_src: uint<32> = if csr_imm { zext(rs1) } else { rs1v };
-    let csr_old: uint<32> = if csr_addr == CSR_MSTATUS {
+    let csr_old: uint<32> = if csr_addr == csr.mstatus {
         mstatus
-    } else if csr_addr == CSR_MIE {
+    } else if csr_addr == csr.mie {
         mie
-    } else if csr_addr == CSR_MTVEC {
+    } else if csr_addr == csr.mtvec {
         mtvec
-    } else if csr_addr == CSR_MSCRATCH {
+    } else if csr_addr == csr.mscratch {
         mscratch
-    } else if csr_addr == CSR_MEPC {
+    } else if csr_addr == csr.mepc {
         mepc
-    } else if csr_addr == CSR_MCAUSE {
+    } else if csr_addr == csr.mcause {
         mcause
-    } else if csr_addr == CSR_MTVAL {
+    } else if csr_addr == csr.mtval {
         mtval
-    } else if csr_addr == 0x344 {
+    } else if csr_addr == csr.mip {
         mip
-    } else if pmp.known {
+    } else if pmp_on && pmp.known {
         pmp.value
     } else {
         0
@@ -315,15 +290,15 @@ pub entity core(
         Op::Csrrwi => rd != 0,
         _ => true,
     };
-    let known_csr: bool = csr_addr == CSR_MSTATUS
-        || csr_addr == CSR_MIE
-        || csr_addr == CSR_MTVEC
-        || csr_addr == CSR_MSCRATCH
-        || csr_addr == CSR_MEPC
-        || csr_addr == CSR_MCAUSE
-        || csr_addr == CSR_MTVAL
-        || csr_addr == 0x344
-        || pmp.known;
+    let known_csr: bool = csr_addr == csr.mstatus
+        || csr_addr == csr.mie
+        || csr_addr == csr.mtvec
+        || csr_addr == csr.mscratch
+        || csr_addr == csr.mepc
+        || csr_addr == csr.mcause
+        || csr_addr == csr.mtval
+        || csr_addr == csr.mip
+        || (pmp_on && pmp.known);
 
     // --- memory --------------------------------------------------------------------------
     let is_load: bool = match op {
@@ -411,18 +386,42 @@ pub entity core(
     // and which paid 1.8 ns on one interconnect hop. Two matchers are twice the comparators and
     // half the fanout each, and the fits prefer that. The bounds are a function of the PMP CSRs
     // and nothing else, so they stay in a register and are shared by both.
-    let pmp_regions = inst hold_regions(clk, pmp.configs, pmp.addresses);
-    let fetch_decision: uint<3> = check_regions(pmp_regions, pmp.configs, 16, true, 2, pc.0, 4);
-    let data_decision: uint<3> = check_regions(
-        pmp_regions, pmp.configs, 16, true, request_access, request_addr, request_size,
-    );
-    let pmp_decision: uint<3> = if checking_fetch { fetch_decision } else { data_decision };
-    let pmp_allowed: bool = pmp_decision == 0;
+    // The protection block: its own region memory and one shared ALU, walked after a CSR write.
+    // `busy` holds the fetch until the table is current, so no access ever sees a half-written
+    // window — the sixteen cycles are the price of sixteen copies of the arithmetic becoming one.
+    let pmp_changed: bool = pmp_on && pmp_write.0 && pmp.known;
+    let pmp_engine = inst engine(clk, rst, pmp_changed, pmp.configs, pmp.addresses);
+    let pmp_regions: [Region; 16] = pmp_engine.regions;
+    // The data-side check is split across the two cycles it already has. `act` is where the
+    // address is made, so it can build the two predicate vectors — sixteen range tests on the
+    // first byte and sixteen on the last — and `check` is left with the priority select alone.
+    // A fit put the compare and the chain at about two nanoseconds each, end to end, in one path
+    // from `request_addr` to the pc. The split costs 32 flops and no cycle: a cycle that issues a
+    // load is never a cycle that writes a PMP CSR, so the region set cannot move between the two.
+    let check_start: uint<33> = zext(target);
+    let check_end: uint<33> = check_start +. zext(access_size);
+    reg(clk) checked_hits: [bool; 16] =
+        if at_act { hits(pmp_regions, check_start, 16) } else { checked_hits };
+    reg(clk) checked_whole: [bool; 16] =
+        if at_act { whole(pmp_regions, check_end) } else { checked_whole };
+    // The fetch check is one cycle wide and has to stay whole: `pc` is not *made* in `act`, it is
+    // the address, so there is no earlier cycle to build its predicates in.
+    // `fetch` is `hits` alone: a four-aligned word cannot straddle a four-aligned end.
+    let fetch_decision: uint<3> = fetch(pmp_regions, pmp.configs, 16, zext(pc.0));
+    let data_decision: uint<3> =
+        settle(checked_hits, checked_whole, pmp.configs, 16, true, request_access);
+    // The codes are `isa::pmp`'s, rendered into `soc/core_pmp.spade`; this machine only ever asks
+    // "did it pass", which is `!= 0`. A one-bit spelling of the same select was measured and was
+    // slower — three bits through one chain beat one bit through a wider one — so the three-bit
+    // answer stays and the core reads the bit out of it.
+    let fetch_allowed: bool = !pmp_on || fetch_decision == 0;
+    let data_allowed: bool = !pmp_on || data_decision == 0;
     // The access check is its own phase now, so a denial is decided on a registered address and
     // carries no decode to the trap.
-    let access_denied: bool = checking_data && !straddles && !pmp_allowed;
-    let fetch_denied: bool = checking_fetch && !pmp_allowed;
-    let fetch_fault: bool = checking_fetch && fetch_denied;
+    let access_denied: bool = checking_data && !straddles && !data_allowed;
+    // `checking_fetch` is already in `checking_fetch && ...`; the second gate bought nothing and
+    // doubled the comparator's fanout.
+    let fetch_fault: bool = checking_fetch && !fetch_allowed;
 
     // --- control flow --------------------------------------------------------------------
     let jump: bool = match op {
@@ -505,27 +504,35 @@ pub entity core(
     let bad_access: bool = (is_load || is_store) && straddles;
     let bad_fetch: bool = ((next & 3) != 0) && !returning && !pending;
     let exception: bool = illegal || ecall || ebreak || bad_csr || bad_access || bad_fetch;
-    // `faulting` is "do not let this instruction's effects land". The access check happens two
-    // phases after `act`, so it joins here rather than in `exception`, which is the `act` cone.
-    let faulting: bool = exception || pending || access_denied;
+    // `faulting` is "do not let this instruction's effects land", and it is the `act` cone: what
+    // this instruction decides about itself. The access check happens two phases later and is a
+    // separate term of `trapping`.
+    //
+    // It used to include `access_denied` "for uniformity", and that single term was the whole of
+    // the failing fit: `at_act && at_check` is never true, but the fitter has no way to know two
+    // phase bits are exclusive, so it kept the sixteen-region compare tree in the cone of every
+    // enable in the core — `csr_writing` alone drove 47 sinks (all sixteen PMP entries, the
+    // data RAM, the framebuffer and the bram) and fourteen of the twenty violated paths ended on
+    // it. Dropping the term is not an approximation: in `act` the tree's answer is always false.
+    let faulting: bool = exception || pending;
     let cause: uint<32> = if pending {
-        CAUSE_TIMER
+        codes.timer
     } else if fetch_fault {
-        CAUSE_FETCH_ACCESS
+        codes.fetch_access
     } else if access_denied {
-        if is_load { CAUSE_LOAD_ACCESS } else { CAUSE_STORE_ACCESS }
+        if is_load { codes.load_access } else { codes.store_access }
     } else if bad_fetch {
-        CAUSE_MISALIGNED_FETCH
+        codes.misaligned_fetch
     } else if bad_access && is_load {
-        CAUSE_LOAD_MISALIGNED
+        codes.load_misaligned
     } else if bad_access {
-        CAUSE_STORE_MISALIGNED
+        codes.store_misaligned
     } else if ecall {
-        CAUSE_ECALL
+        codes.ecall
     } else if ebreak {
-        CAUSE_BREAKPOINT
+        codes.breakpoint
     } else {
-        CAUSE_ILLEGAL
+        codes.illegal
     };
     let tval: uint<32> = if pending {
         0
@@ -553,33 +560,11 @@ pub entity core(
     let writing: bool = at_issue && is_store;
     let answering: bool = at_issue || at_waited;
 
-    // Every phase, every successor. No `_` arm: a phase added above is a build error here until
-    // it says where it goes, which is the check a `uint<3>` could never give.
-    let next_state: Phase = match state.0 {
-        Phase::Fetch => if fetch_fault {
-            Phase::Fetch
-        } else if ready {
-            Phase::Act
-        } else {
-            Phase::Fetched
-        },
-        Phase::Fetched => if ready { Phase::Act } else { Phase::Fetched },
-        Phase::Act => if faulting {
-            Phase::Fetch
-        } else if memory {
-            Phase::Check
-        } else {
-            Phase::Fetch
-        },
-        Phase::Check => if access_denied {
-            Phase::Fetch
-        } else {
-            Phase::Issue
-        },
-        Phase::Issue => Phase::Waited,
-        Phase::Waited => if ready { Phase::Drain } else { Phase::Waited },
-        Phase::Drain => Phase::Fetch,
-    };
+    // Every phase, every successor — rendered from `typestate::RULES`, in its order. The guards
+    // below are the signals the table names, so a transition added there arrives here.
+    let next_state: Phase = next_state(
+        state.0, fetch_fault, ready, faulting, memory, access_denied, pmp_engine.busy,
+    );
 
     // What a register write is worth this cycle: the datapath's answer, a load's answer, or a
     // CSR read. Nothing writes when a trap is being taken.
@@ -597,27 +582,27 @@ pub entity core(
     // The CSRs, one next-value each: a trap writes three of them, a `csrrw` writes one, and
     // both can happen in the same cycle only for different registers.
     let csr_writing: bool = at_act && is_csr && !faulting;
-    set pmp_write.1 = csr_writing;
+    set pmp_write.1 = pmp_on && csr_writing;
     let set_csr: bool = csr_writing;
     let mstatus_next: uint<32> = if trapping {
         mstatus_across_trap(mstatus, true)
     } else if returning {
         mstatus_across_trap(mstatus, false)
-    } else if set_csr && csr_addr == CSR_MSTATUS {
+    } else if set_csr && csr_addr == csr.mstatus {
         csr_new & IMPLEMENTED
     } else {
         mstatus
     };
-    let mie_next: uint<32> = if set_csr && csr_addr == CSR_MIE { csr_new } else { mie };
+    let mie_next: uint<32> = if set_csr && csr_addr == csr.mie { csr_new } else { mie };
     // `mtvec` stores what was written, mode bits and all; the base is masked where the jump is
     // made. Masking on the way in is a different machine: it loses the mode field, and a program
     // that reads the register back sees a value it did not write.
-    let mtvec_next: uint<32> = if set_csr && csr_addr == CSR_MTVEC {
+    let mtvec_next: uint<32> = if set_csr && csr_addr == csr.mtvec {
         csr_new
     } else {
         mtvec
     };
-    let mscratch_next: uint<32> = if set_csr && csr_addr == CSR_MSCRATCH {
+    let mscratch_next: uint<32> = if set_csr && csr_addr == csr.mscratch {
         csr_new
     } else {
         mscratch
@@ -626,7 +611,7 @@ pub entity core(
         pc.0
     } else if trapping {
         instr_pc
-    } else if set_csr && csr_addr == CSR_MEPC {
+    } else if set_csr && csr_addr == csr.mepc {
         csr_new & 0xFFFF_FFFC
     } else {
         mepc

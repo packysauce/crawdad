@@ -5,7 +5,7 @@
 //! ```spade
 //! let mepc_next = if fetch_fault { pc.0 }
 //!                 else if trapping { instr_pc }
-//!                 else if set_csr && csr_addr == CSR_MEPC { csr_new & 0xFFFF_FFFC }
+//!                 else if set_csr && csr_addr == csr.mepc { csr_new & 0xFFFF_FFFC }
 //!                 else { mepc };
 //! ```
 //!
@@ -25,7 +25,7 @@ pub enum Expr {
     Name(&'static str),
     /// One bit of a signal: `pc.0`.
     Bit(&'static str, u32),
-    /// A literal or a local parameter: `0xFFFF_FFFC`, `CSR_MEPC`.
+    /// A literal or a local: `0xFFFF_FFFC`, `csr.mepc`.
     Lit(&'static str),
     And(Box<Expr>, Box<Expr>),
     Eq(Box<Expr>, Box<Expr>),
@@ -95,7 +95,7 @@ pub fn mepc() -> Held {
         ("fetch_fault", Expr::Bit("pc", 0)),
         ("trapping", Expr::Name("instr_pc")),
         (
-            "set_csr && csr_addr == CSR_MEPC",
+            "set_csr && csr_addr == csr.mepc",
             Expr::Mask(Box::new(Expr::Name("csr_new")), "0xFFFF_FFFC"),
         ),
     ],
@@ -137,13 +137,189 @@ mod tests {
             Box::new(Expr::Name("set_csr")),
             Box::new(Expr::Eq(
                 Box::new(Expr::Name("csr_addr")),
-                Box::new(Expr::Lit("CSR_MEPC")),
+                Box::new(Expr::Lit("csr.mepc")),
             )),
         );
-        assert_eq!(guard.render(), "set_csr && csr_addr == CSR_MEPC");
+        assert_eq!(guard.render(), "set_csr && csr_addr == csr.mepc");
         assert_eq!(
             Expr::Mask(Box::new(Expr::Lit("x")), "0xff").render(),
             "x & 0xff"
         );
+    }
+
+    /// A conjunction may not name two phases, and "names" is transitive.
+    ///
+    /// The exclusion is the enum's, and Spade drops it on the way out: a `match` on `Phase`
+    /// becomes a `priority casez` whose default is `1'bx`, so `at_act` and `checking_data` reach
+    /// the fitter as two *independently* don't-care-widened nets. Quartus cannot then see that
+    /// they are exclusive, so the conjunction stays a real AND — which is how the sixteen-region
+    /// PMP compare tree ended up in the cone of every write enable in the core.
+    ///
+    /// The conjunction that did it was three hops away and never written down:
+    ///
+    /// ```text
+    /// csr_writing = at_act && is_csr && !faulting
+    /// faulting    = exception || pending || access_denied
+    /// access_denied = checking_data && ...
+    /// ```
+    ///
+    /// so this walks every binding's cone rather than the identifiers on one line. `||` between
+    /// phases is legitimate — "in fetch or fetched" — and only a conjunction is refused.
+    #[test]
+    fn no_conjunction_names_two_phases() {
+        let source = core_spade();
+        let cones = phase_cones(&source);
+        let mut offending: Vec<String> = Vec::new();
+        for (name, expression, _) in bindings(&source) {
+            for clause in expression.split("||") {
+                // The phases the clause *names*, and every phase its cone can reach.
+                let mut named: Vec<&str> = Vec::new();
+                for word in clause.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+                    if let Some(phase) = phase_of(word) {
+                        if !named.contains(&phase) {
+                            named.push(phase);
+                        }
+                    }
+                }
+                let reached = cone_of(clause, &cones);
+                let elsewhere: Vec<&&str> =
+                    reached.iter().filter(|phase| !named.contains(phase)).collect();
+                // A clause that names no phase is a value, not a gate: `if trapping` is a union
+                // of phases by design and is exactly what a trap register should read.
+                if named.len() > 1 || (!named.is_empty() && !elsewhere.is_empty()) {
+                    offending.push(format!(
+                        "{name} = … {} … gates {} but reaches {:?} — {}",
+                        named.join(" && "),
+                        if named.is_empty() { "nothing" } else { "one phase" },
+                        elsewhere,
+                        clause.trim()
+                    ));
+                }
+            }
+        }
+        assert!(
+            offending.is_empty(),
+            "a phase gate reads another phase's cone; Spade's `casez` hides that from the fitter:\n  {}",
+            offending.join("\n  ")
+        );
+    }
+
+    /// The phases this machine's `Phase` variants are decoded into.
+    const PHASES: [&str; 6] = [
+        "at_fetch",
+        "at_fetched",
+        "at_act",
+        "at_check",
+        "at_issue",
+        "at_waited",
+    ];
+
+    /// Two of the predicates are spelled twice — `checking_fetch` is `at_fetch` and
+    /// `checking_data` is `at_check` — so the analysis names each phase once. Without this a
+    /// clause gated by `checking_data` reads `access_denied`, whose cone says `at_check`, and
+    /// one phase looks like two.
+    fn phase_of(word: &str) -> Option<&'static str> {
+        match word {
+            "at_fetch" | "checking_fetch" => Some("at_fetch"),
+            "at_check" | "checking_data" => Some("at_check"),
+            word => PHASES.iter().copied().find(|phase| *phase == word),
+        }
+    }
+
+    /// Every binding in the file: its name, the expression on the right of `=`, and whether it
+    /// is a register.
+    ///
+    /// Only `let name: ty = …` and `reg(clk) name: ty … = …` bind a name the file can then read.
+    /// The flag matters: a flop is a boundary, and the whole point of `hold_regions` is that a
+    /// register stops a cone. Treating one as combinational makes `instr` reach the fetch phases
+    /// and then saturates every expression that reads an instruction.
+    fn bindings(source: &str) -> Vec<(String, String, bool)> {
+        let mut out = Vec::new();
+        for statement in statements(source) {
+            let Some((lhs, rhs)) = statement.split_once(" = ") else {
+                continue;
+            };
+            let lhs = lhs.trim_start();
+            let (name, is_reg) = if let Some(rest) = lhs.strip_prefix("let ") {
+                (
+                    rest.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .next(),
+                    false,
+                )
+            } else if let Some(rest) = lhs.strip_prefix("reg(") {
+                // `reg(clk) name: ty reset(…)` — the name is after the closing paren.
+                (
+                    rest.split_once(')')
+                        .and_then(|(_, rest)| rest.split(':').next())
+                        .map(str::trim),
+                    true,
+                )
+            } else {
+                (None, false)
+            };
+            if let Some(name) = name.filter(|name| !name.is_empty()) {
+                out.push((name.to_string(), rhs.to_string(), is_reg));
+            }
+        }
+        out
+    }
+
+    /// Each binding's phase cone, to a fixpoint, so a conjunction three hops away is still seen.
+    fn phase_cones(source: &str) -> std::collections::BTreeMap<String, std::collections::BTreeSet<&'static str>> {
+        use std::collections::{BTreeMap, BTreeSet};
+        let binds = bindings(source);
+        let mut cones: BTreeMap<String, BTreeSet<&'static str>> = BTreeMap::new();
+        for _ in 0..=binds.len() {
+            let mut changed = false;
+            for (name, expression, is_reg) in &binds {
+                if *is_reg {
+                    // A register is where a cone ends, so nothing downstream of it reaches the
+                    // phase the register's own guard names.
+                    continue;
+                }
+                let phases: Vec<&'static str> = PHASES
+                    .iter()
+                    .copied()
+                    .filter(|phase| cone_of(expression, &cones).contains(phase))
+                    .collect();
+                let entry = cones.entry(name.clone()).or_default();
+                for phase in phases {
+                    changed |= entry.insert(phase);
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        cones
+    }
+
+    /// The phases an expression reaches: the predicates it names, and the cones it reads.
+    fn cone_of(
+        expression: &str,
+        cones: &std::collections::BTreeMap<String, std::collections::BTreeSet<&'static str>>,
+    ) -> std::collections::BTreeSet<&'static str> {
+        let mut set = std::collections::BTreeSet::new();
+        for word in expression.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+            if let Some(phase) = phase_of(word) {
+                set.insert(phase);
+            }
+            if let Some(inner) = cones.get(word) {
+                set.extend(inner.iter().copied());
+            }
+        }
+        set
+    }
+
+    /// The file with comments removed, cut where an expression ends: `;`, and a block's braces.
+    fn statements(source: &str) -> Vec<String> {
+        source
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n")
+            .split(|c| c == ';' || c == '{' || c == '}')
+            .map(str::to_string)
+            .collect()
     }
 }
