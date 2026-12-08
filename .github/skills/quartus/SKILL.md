@@ -212,6 +212,33 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## Prefetching an instruction is throughput for clock, and here the trade is bad
+
+The machine is a multi-cycle sequencer, not a pipeline: `asking = at_fetch || at_fetched`, so no
+instruction is in flight while another executes. An ALU op costs Fetch, Fetched, Act — three
+cycles — and a load six. Measured CPI 3.12–4.54 over 24 programs, median 4.00.
+
+So the obvious fix is to issue the fetch for the successor while `act` executes, which is
+provably free on the bus (`valid` is raised only by `asking` or `answering`). It was built, it
+works, and it is **not** in the design:
+
+| | cycles per ALU op | CPI median | `vsim` halt | slack | fmax |
+| --- | --- | --- | --- | --- | --- |
+| as merged | 3 | 4.00 | 273,690 | −0.849 ns | 69.85 MHz |
+| prefetch `next` | **2** | **3.40** | **261,881** | −7.927 ns | 46.74 MHz |
+| prefetch `pc + 4` | 2 | 3.40 | 261,881 | −7.853 ns | 46.90 MHz |
+
+MIPS is `fmax / CPI`: 17.5 as merged, **15.9** with the prefetch. A 15% throughput gain cost a 33%
+clock loss, and the second variant — an adder on a register instead of the `next` mux — did not
+help, which says the cost is not the address mux but the shared bus: putting the fetch address into
+the same cycle as the datapath makes the bus decode part of the datapath's cone
+(`instr → bus_decode → register file`, sixteen levels).
+
+**What would make it pay** is a second port: code lives in `bram` and data in `dataram`, different
+devices in different regions, so a fetch and a data access can be in flight together without
+touching each other. That is a dual-port bus, and it is the prerequisite for the 3-cycle and
+5-cycle paths here becoming 2 and 3 — not a tweak to this core.
+
 ## Shortening one cone hands the clock to the next one
 
 After the engine landed at −0.849 ns the critical path was `instr → decode → csr_new → pmpaddr`.
