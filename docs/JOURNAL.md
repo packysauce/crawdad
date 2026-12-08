@@ -98,6 +98,56 @@ data port's `ready`, so `mepc` recorded 4 and the trap handler looped.
   costs three cycles and a load six. CPI median 4.00. A real pipeline is the only change that
   improves throughput *and* timing at once, and it is stages, not prefetch.
 
+## 2026-12-08 — the honest audit: what this core is, and the three options left
+
+Eleven of fourteen experiments lost. The three that won all removed redundancy, and the wins are
+now exhausted — what is left is not a bug but the *shape* of the machine. Written down so it is
+not rediscovered at the cost of another week of fits.
+
+### What the core actually is
+
+A seven-phase sequencer that retires **one instruction at a time**, talking to a bus that answers
+per word, with decode, control and the CSR write data all in the cycle that has to reach a
+register:
+
+| evidence | where |
+| --- | --- |
+| `asking = at_fetch \|\| at_fetched` — a fetch is a request/response, not a stream | `core.spade` |
+| `Check`, `Issue`, `Waited`, `Drain` exist to paper over a bus answer that arrives a cycle late; `Drain` is a settle cycle | `typestate::RULES` |
+| `faulting = exception \|\| pending \|\| access_denied` — an AND of two phase bits that can never both be high, costing 1.5 ns | fixed, `1fb0a6aa` |
+| `exec` decodes the word *again* (`let op = decode(word)`, `let immediate(word)`) while the core decodes separately | `views/exec.rs` |
+| eight `port()`s driven by `set` at the bottom: values that are one enum spread over wires | `core.spade` |
+
+CPI median 4.00. Three cycles for an ALU op, six for a load.
+
+### What the remaining 0.849 ns costs, by option
+
+| option | clock | CPI | MIPS | ALMs | work | gives back |
+| --- | --- | --- | --- | --- | --- | --- |
+| today | 69.85 | 4.00 | 17.5 | 5,891 | — | — |
+| **fewer regions** (16 → 8) | ~74 (est.) | 4.00 | ~18.5 | ~4,700 | a day: the sixteens are literal arrays in `pmp_match`, `pmp_bank`, the engine and five benches | a **feature** |
+| **pipeline** (5 stages, fetch FIFO) | ~80+ | ~1.5 | **~53** | similar | a week, red in the middle | nothing — it is the fix |
+| slower core clock (PLL, 61.875 MHz) | 61.875 | 4.00 | 15.5 | 5,891 | an afternoon | the clock goal, at the cost of the clock |
+
+Option three is the one to be suspicious of: it meets "timing" by lowering the target, and it is
+the only row where MIPS goes backwards.
+
+### The decision that is not mine
+
+`74.25 MHz` is the carrier's pin, not a requirement — the kernel derives its timing from
+`Core::CLOCK.hz()`, which is table data, so a PLL rate is a one-line change plus a fit. If the
+product needs PMP *and* 74.25, the choice is between a feature cut (8 regions) and a rewrite
+(pipeline). If it needs neither imminently, the pipeline is the only change that improves clock,
+features and footprint together, and it should be the next slice instead of the next experiment.
+
+### What a pipeline would actually replace, not add
+
+The eight failed experiments all *added* registers around the sequencer. A pipeline *deletes* it:
+`Fetch`/`Fetched` become one stage reading a fetch FIFO; `Act` splits into decode and execute
+registers; `Check`/`Issue`/`Waited`/`Drain` collapse into one memory stage; the seven-phase FSM
+becomes a two-state stall/flush machine. That is a removal of a block, which is the only shape
+this journal has ever recorded as a win — and it is why the failed attempts failed.
+
 ## How to add to this journal
 
 One row per experiment, in the table it belongs to, with the number and one sentence of why. A
