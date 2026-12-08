@@ -212,6 +212,30 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## PMP is the design's dominant cost — measure it, do not re-derive it
+
+Known before this file's later entries, and the reason `CRAWDAD_WITHOUT` exists. Current numbers,
+for the record rather than as news:
+
+| | with PMP | without PMP |
+| --- | --- | --- |
+| slack | −0.849 ns | **+0.015 ns — meets 74.25 MHz** |
+| ALMs | 5,891 | **2,317** |
+| registers | 4,756 | 1,789 |
+
+**Set the flag on the whole script**, `CRAWDAD_WITHOUT=pmp ./board/quartus.sh` — `quartus.sh` runs
+`build.sh`, which re-renders the views, so a flag given only to `make machine` is overwritten
+before the fit and both fits come back identical.
+
+A dual-port memory does **not** make PMP cheaper. The check reads all sixteen regions in one
+cycle, which is why the table is 1,072 flops: a dual-port BRAM returns two rows per cycle, and
+storing it transposed (sixteen `start` values in one word) exceeds M10K's 40-bit port. Dual port
+buys two independent readers; the matcher needs sixteen simultaneous ones. The lever here is
+*how many regions the machine implements*, not how to make sixteen free.
+
+The running record of every experiment — what won, what lost, and the numbers for both — is
+[docs/JOURNAL.md](../../../docs/JOURNAL.md). Read it before spending a fit.
+
 ## Two bus ports work, and the throughput they buy is not worth the clock
 
 Spade's `Memory` is **already dual-port capable** — no copying, no extern, no replication.
