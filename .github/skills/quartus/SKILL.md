@@ -212,6 +212,57 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## Prefetching an instruction is throughput for clock, and here the trade is bad
+
+The machine is a multi-cycle sequencer, not a pipeline: `asking = at_fetch || at_fetched`, so no
+instruction is in flight while another executes. An ALU op costs Fetch, Fetched, Act — three
+cycles — and a load six. Measured CPI 3.12–4.54 over 24 programs, median 4.00.
+
+So the obvious fix is to issue the fetch for the successor while `act` executes, which is
+provably free on the bus (`valid` is raised only by `asking` or `answering`). It was built, it
+works, and it is **not** in the design:
+
+| | cycles per ALU op | CPI median | `vsim` halt | slack | fmax |
+| --- | --- | --- | --- | --- | --- |
+| as merged | 3 | 4.00 | 273,690 | −0.849 ns | 69.85 MHz |
+| prefetch `next` | **2** | **3.40** | **261,881** | −7.927 ns | 46.74 MHz |
+| prefetch `pc + 4` | 2 | 3.40 | 261,881 | −7.853 ns | 46.90 MHz |
+
+MIPS is `fmax / CPI`: 17.5 as merged, **15.9** with the prefetch. A 15% throughput gain cost a 33%
+clock loss, and the second variant — an adder on a register instead of the `next` mux — did not
+help, which says the cost is not the address mux but the shared bus: putting the fetch address into
+the same cycle as the datapath makes the bus decode part of the datapath's cone
+(`instr → bus_decode → register file`, sixteen levels).
+
+**What would make it pay** is a second port: code lives in `bram` and data in `dataram`, different
+devices in different regions, so a fetch and a data access can be in flight together without
+touching each other. That is a dual-port bus, and it is the prerequisite for the 3-cycle and
+5-cycle paths here becoming 2 and 3 — not a tweak to this core.
+
+## Shortening one cone hands the clock to the next one
+
+After the engine landed at −0.849 ns the critical path was `instr → decode → csr_new → pmpaddr`.
+Two fixes were tried, both principled, both measured, both **worse**:
+
+| attempt | result | what happened |
+| --- | --- | --- |
+| decode the arriving word in the latch cycle (`op_q = decode(rdata)`) | −2.453 ns, 8 levels | removes three levels from every `act` cone and *works* — but the wall moved straight to the engine's walk, which the sharing had made the only copy of the arithmetic |
+| … plus a two-stage walk (select into registers, then compute) | −1.555 ns, 12 levels, +464 ALMs | the extra 73 registers cost more placement than the select-then-ALU split saved |
+
+Two lessons worth keeping:
+
+- **A shared block concentrates its own path.** Sixteen copies of `regions_of` each sat near their
+  own CSR register; one copy must read `addresses[trunc(at)]` through a sixteen-way select, so
+  the walk got *deeper* even as it got smaller. Sharing buys area and costs depth — and the
+  walk's depth is a real clock constraint even though its latency is not timed.
+- **With no placement control, registers are not free.** Every attempt to break a long path with a
+  pipeline register adds area, and area moves the fitter's choices everywhere else. −1.555 with
+  twelve levels is a *worse-placed* design, not a worse algorithm.
+
+The −0.849 configuration is the best measured state and is what is merged; the two experiments are
+reverted. What would make decode-early pay is depth in the engine's walk *and* the placement to
+absorb the registers, and the second is the one this container cannot give.
+
 ## The PMP is a block now, and the arithmetic is shared
 
 The area measurement said `hold_regions` was 2,441 ALMs — more than every comparator in the
