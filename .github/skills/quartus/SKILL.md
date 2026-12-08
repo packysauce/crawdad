@@ -212,6 +212,42 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## Two bus ports work, and the throughput they buy is not worth the clock
+
+Spade's `Memory` is **already dual-port capable** — no copying, no extern, no replication.
+`read_memory` may be called twice on one `Memory`, and with a `reg` on each the Verilog is the
+textbook pattern Quartus infers a true dual-port M10K from:
+
+```verilog
+logic[8-1:0] \m [16-1:0];
+always @(posedge clk) if (wr) \m [addr_a] <= d;
+reg [7:0] \x ;  always @(posedge clk) \x <= \m [\a];   // port A
+reg [7:0] \y ;  always @(posedge clk) \y <= \m [\b];   // port B
+```
+
+It was built end to end: `DEVICE_OUT` grew `ready_b`/`rdata_b`, the four MMIO devices answer
+`false` on B (a fetch to them is a fault, not a hang), the bus decodes two channels, the core has
+two request/reply pairs, and five benches answer both. `make verify` 22/22, `make vsim` halts,
+CPI median 4.00 → **3.40** — the prefetch that lost 7.9 ns on a shared bus is free on its own.
+
+| configuration | slack | fmax | CPI | MIPS | ALMs | M10K |
+| --- | --- | --- | --- | --- | --- | --- |
+| one port (merged) | **−0.849** | **69.85** | 4.00 | 17.46 | 5,891 | 29 |
+| two ports | −1.630 | 66.23 | 4.00 | 16.56 | 5,815 | 53 |
+| two ports + prefetch | −3.239 | 59.86 | **3.40** | 17.6 | 5,554 | 53 |
+
+The port split alone costs 0.78 ns — a second decode tree and a 231-bit wider reply path — and the
+prefetch then adds 1.6 ns more while buying 15% CPI. `fmax / CPI` lands at 17.6 against 17.46: a
+0.8% throughput gain for 2.4 ns of slack. Reverted.
+
+**The lesson is about what MIPS is made of.** A 15% CPI win cannot pay for a 14% clock loss, and on
+this design any datapath change of this size costs more than 14%. Throughput has to come from
+something that is *also* shorter — which is what a real pipeline is, and why the next step is
+stages, not prefetch.
+
+Also worth knowing: `M10K` goes 29 → 53, exactly two blocks per byte lane. That is the real price
+of a true dual port on this part, and it is affordable — the timing is what was not.
+
 ## Six experiments, six losses: the design is placement-bound, not logic-bound
 
 Every principled change tried after `#89` was measured against the same −0.849 ns baseline and
