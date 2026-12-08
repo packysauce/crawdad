@@ -212,6 +212,35 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## Six experiments, six losses: the design is placement-bound, not logic-bound
+
+Every principled change tried after `#89` was measured against the same −0.849 ns baseline and
+every one came back worse:
+
+| change | slack | levels |
+| --- | --- | --- |
+| decode the arriving word (`op_q`) | −2.453 | 8 |
+| … + two-stage engine walk | −1.555 | 12 |
+| prefetch `next` in `act` | −7.927 | 15 |
+| prefetch `pc + 4` in `act` | −7.853 | 16 |
+| engine with four ALUs | −1.883 | 11 |
+| four ALUs + decode early | −1.883 | 11 |
+
+The pattern is not the logic. Each change removed levels from a cone and each time the *reported*
+path was a different one, at a *higher* level count, with area barely changed. That is placement
+noise: the fitter re-solves the whole device when the register or LUT count moves, and this design
+sits close enough to its limit that any perturbation lands worse.
+
+**What that means for planning:** a slice's worth of RTL is not enough to move this design. Either
+the change is large enough to restructure the datapath (a second bus port, which cannot be sliced
+— it needs RAM replication, the bus, the core and three benches together), or it needs placement
+control this container does not have. Small optimisations here are a coin flip, and the coins have
+all come up tails.
+
+The one exception worth remembering: the changes that *did* win — the dead phase term, the
+`hits`-only fetch check, the shared region ALU — each **removed a whole cone or a whole block**,
+not a level. That is the shape to look for.
+
 ## Prefetching an instruction is throughput for clock, and here the trade is bad
 
 The machine is a multi-cycle sequencer, not a pipeline: `asking = at_fetch || at_fetched`, so no
