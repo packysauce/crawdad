@@ -212,6 +212,30 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## Shortening one cone hands the clock to the next one
+
+After the engine landed at −0.849 ns the critical path was `instr → decode → csr_new → pmpaddr`.
+Two fixes were tried, both principled, both measured, both **worse**:
+
+| attempt | result | what happened |
+| --- | --- | --- |
+| decode the arriving word in the latch cycle (`op_q = decode(rdata)`) | −2.453 ns, 8 levels | removes three levels from every `act` cone and *works* — but the wall moved straight to the engine's walk, which the sharing had made the only copy of the arithmetic |
+| … plus a two-stage walk (select into registers, then compute) | −1.555 ns, 12 levels, +464 ALMs | the extra 73 registers cost more placement than the select-then-ALU split saved |
+
+Two lessons worth keeping:
+
+- **A shared block concentrates its own path.** Sixteen copies of `regions_of` each sat near their
+  own CSR register; one copy must read `addresses[trunc(at)]` through a sixteen-way select, so
+  the walk got *deeper* even as it got smaller. Sharing buys area and costs depth — and the
+  walk's depth is a real clock constraint even though its latency is not timed.
+- **With no placement control, registers are not free.** Every attempt to break a long path with a
+  pipeline register adds area, and area moves the fitter's choices everywhere else. −1.555 with
+  twelve levels is a *worse-placed* design, not a worse algorithm.
+
+The −0.849 configuration is the best measured state and is what is merged; the two experiments are
+reverted. What would make decode-early pay is depth in the engine's walk *and* the placement to
+absorb the registers, and the second is the one this container cannot give.
+
 ## The PMP is a block now, and the arithmetic is shared
 
 The area measurement said `hold_regions` was 2,441 ALMs — more than every comparator in the
