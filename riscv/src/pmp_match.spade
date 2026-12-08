@@ -31,20 +31,88 @@ pub fn regions_of(configs: [uint<8>; 16], addresses: [uint<32>; 16]) -> [Region;
     ]
 }
 
-/// The regions, held in registers.
+/// The protection block: its own memory, one ALU, and a sequencer that walks the table.
 ///
-/// `region` was on the critical path: every access recomputed sixteen sets of TOR and NAPOT
-/// bounds before it could compare anything, and the measured path ran from the PMP bank through
-/// that arithmetic to the data RAM's write enable. The bounds change only when a `pmpcfg` or
-/// `pmpaddr` is written, so they can be a register and the access check can start from one.
+/// `regions_of` is sixteen copies of `region` — a shift, an XOR, two 33-bit adds and three muxes
+/// each — and the core held it as `reg(clk) held = regions_of(...)`, so all sixteen copies were
+/// rebuilt **every cycle** for a value that changes only when software writes a `pmpaddr`. The
+/// fitter billed it: 2,441 ALMs, a third of the whole machine, more than every comparator in the
+/// design put together.
+///
+/// So the arithmetic is one block now. Sixteen registers are the memory; one `region()` is the
+/// ALU, shared by all of them through the cursor; and a write starts a sixteen-cycle walk that
+/// reports `busy` while it runs. The check itself is untouched — sixteen comparators still answer
+/// in one cycle, because an access cannot wait — so what this changes is the *maintenance* of the
+/// table, which nobody is timing.
+///
+/// A register whose `if enable { next } else { self }` is a synchronous load enable on this
+/// fabric, not a mux per bit, which is why sharing the ALU does not simply move the cost into
+/// sixteen 67-bit muxes. `pmp.spade`'s `entry` is the same shape and costs 22 ALMs.
+pub struct EngineOut {
+    regions: [Region; 16],
+    // True while the walk is running: the core holds `Fetch` until it clears.
+    busy: bool,
+}
+
 #[no_mangle]
-pub entity hold_regions(
+pub entity engine(
     clk: clock,
+    rst: bool,
+    changed: bool,
     configs: [uint<8>; 16],
     addresses: [uint<32>; 16],
-) -> [Region; 16] {
-    reg(clk) held: [Region; 16] = regions_of(configs, addresses);
-    held
+) -> EngineOut {
+    // The walk starts the cycle *after* the write, because `configs` and `addresses` are the
+    // bank's registers and they take the new value at the edge that ends the write. Starting on
+    // the write's own cycle computed row 0 from the old CSR — which the bench caught as a
+    // pmpaddr write that never took effect.
+    reg(clk) armed: bool reset(rst: false) = changed;
+    // Cursor 0 with `armed` low is idle, and idle is a *state*, not a value: the walk must not
+    // restart from 0 on its own, so the idle case is checked before the increment.
+    reg(clk) cursor: uint<5> reset(rst: 0) =
+        if armed {
+            1
+        } else if cursor == 0 {
+            0
+        } else if cursor == 15 {
+            0
+        } else {
+            trunc(cursor +. 1)
+        };
+    let at: uint<5> = if armed { 0 } else { cursor };
+    let walking: bool = armed || cursor != 0;
+    let first: bool = at == 0;
+    let previous: uint<32> = if first { 0 } else { addresses[trunc(at -. 1)] };
+    let next_region: Region = region(configs[trunc(at)], addresses[trunc(at)], previous, first);
+
+    let off: Region = Region { active: false, start: 0u33, end: 0u33 };
+    // One register each, and the enable selects which of them takes the ALU's answer. A `reg`
+    // may read itself as its hold — the same shape `pmp.spade`'s `entry` uses — so this is a
+    // load enable on the fabric rather than a mux per bit.
+    reg(clk) r0: Region reset(rst: off) = if walking && at == 0 { next_region } else { r0 };
+    reg(clk) r1: Region reset(rst: off) = if walking && at == 1 { next_region } else { r1 };
+    reg(clk) r2: Region reset(rst: off) = if walking && at == 2 { next_region } else { r2 };
+    reg(clk) r3: Region reset(rst: off) = if walking && at == 3 { next_region } else { r3 };
+    reg(clk) r4: Region reset(rst: off) = if walking && at == 4 { next_region } else { r4 };
+    reg(clk) r5: Region reset(rst: off) = if walking && at == 5 { next_region } else { r5 };
+    reg(clk) r6: Region reset(rst: off) = if walking && at == 6 { next_region } else { r6 };
+    reg(clk) r7: Region reset(rst: off) = if walking && at == 7 { next_region } else { r7 };
+    reg(clk) r8: Region reset(rst: off) = if walking && at == 8 { next_region } else { r8 };
+    reg(clk) r9: Region reset(rst: off) = if walking && at == 9 { next_region } else { r9 };
+    reg(clk) r10: Region reset(rst: off) = if walking && at == 10 { next_region } else { r10 };
+    reg(clk) r11: Region reset(rst: off) = if walking && at == 11 { next_region } else { r11 };
+    reg(clk) r12: Region reset(rst: off) = if walking && at == 12 { next_region } else { r12 };
+    reg(clk) r13: Region reset(rst: off) = if walking && at == 13 { next_region } else { r13 };
+    reg(clk) r14: Region reset(rst: off) = if walking && at == 14 { next_region } else { r14 };
+    reg(clk) r15: Region reset(rst: off) = if walking && at == 15 { next_region } else { r15 };
+
+    EngineOut {
+        regions: [
+            r0, r1, r2, r3, r4, r5, r6, r7,
+            r8, r9, r10, r11, r12, r13, r14, r15,
+        ],
+        busy: walking,
+    }
 }
 
 fn region(cfg: uint<8>, address: uint<32>, previous: uint<32>, first: bool) -> Region {

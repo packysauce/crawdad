@@ -212,6 +212,36 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## The PMP is a block now, and the arithmetic is shared
+
+The area measurement said `hold_regions` was 2,441 ALMs — more than every comparator in the
+design — because `regions_of` is sixteen copies of `region()` (a shift, an XOR, two 33-bit adds,
+three muxes) **rebuilt every cycle** for a value that changes only when software writes a
+`pmpaddr`.
+
+`pmp_match::engine` is that value's own block: sixteen region registers as the memory, **one**
+`region()` as the ALU, and a cursor that walks the table after a write and reports `busy`. The
+check is untouched — sixteen comparators still answer in one cycle, because an access cannot wait.
+
+    slack  -1.394 -> -0.849 ns      fmax 67.29 -> 69.85 MHz
+    ALMs    7,176 -> 5,891  (-1,285)  registers 4,132 -> 4,756
+
+Two things made it work, and both are about the fabric rather than the algorithm:
+
+- `reg(clk) r = if enable { next } else { r }` is a **synchronous load enable**, not a mux per bit,
+  so sixteen registers can share one ALU's output. (`pmp.spade`'s `entry` is the same shape at 22
+  ALMs.) The shared arithmetic is what the saving is; the enable is why it is not given back as
+  1,072 muxes.
+- The walk costs sixteen cycles and **must not start on the write's own cycle**: `configs` and
+  `addresses` are the bank's registers and take the new value at the end of it, so starting then
+  computes row 0 from the old CSR. The `pmp_faults` bench caught exactly that — a `pmpaddr` write
+  that never took effect. The engine registers the write into `armed` and walks from the cycle
+  after.
+
+The stall is one row in `typestate::RULES` — `Arm { guard: "settle", to: State::Fetch }`, ahead of
+`fetch_fault` — which is why the phase table being ordered data paid off here: the generated
+`next_state`, `map typestate` and the phase-cone guard all picked it up.
+
 ## What the PMP costs, measured by leaving it out
 
 `CRAWDAD_WITHOUT=pmp` renders `soc/core_pmp.spade` with `enabled() -> false`; the core's four

@@ -43,17 +43,20 @@ pub struct Ctx {
     pub faulting: bool,
     pub memory: bool,
     pub access_denied: bool,
+    /// The protection block is still walking its region table, so no fetch may issue.
+    pub settle: bool,
 }
 
 impl Ctx {
     /// Every signal, in declaration order — the argument list the rendered `next_state` takes,
     /// and the names [`RULES`] spells as guards.
-    pub const FIELDS: [&'static str; 5] = [
+    pub const FIELDS: [&'static str; 6] = [
         "fetch_fault",
         "ready",
         "faulting",
         "memory",
         "access_denied",
+        "settle",
     ];
 
     /// One signal by the name the table uses. A name the machine does not have is a panic, not a
@@ -66,6 +69,7 @@ impl Ctx {
             "faulting" => self.faulting,
             "memory" => self.memory,
             "access_denied" => self.access_denied,
+            "settle" => self.settle,
             other => panic!("`{other}` is not a signal of the machine"),
         }
     }
@@ -91,7 +95,10 @@ pub struct Rule {
 pub const RULES: &[Rule] = &[
     Rule {
         from: State::Fetch,
+        // The protection block's walk outranks everything: while the region table is being
+        // rebuilt, a fetch would be checked against a window that is half old and half new.
         arms: &[
+            Arm { guard: "settle", to: State::Fetch },
             Arm { guard: "fetch_fault", to: State::Fetch },
             Arm { guard: "ready", to: State::Act },
         ],
@@ -550,6 +557,7 @@ mod tests {
                 faulting: field == "faulting",
                 memory: field == "memory",
                 access_denied: field == "access_denied",
+                settle: field == "settle",
             };
             for other in Ctx::FIELDS {
                 assert_eq!(
@@ -570,7 +578,9 @@ mod tests {
     fn written(state: State, c: &Ctx) -> State {
         match state {
             State::Fetch => {
-                if c.fetch_fault {
+                if c.settle {
+                    State::Fetch
+                } else if c.fetch_fault {
                     State::Fetch
                 } else if c.ready {
                     State::Act
@@ -615,13 +625,14 @@ mod tests {
 
     #[test]
     fn the_table_moves_the_way_the_written_machine_did() {
-        for bits in 0..32u32 {
+        for bits in 0..64u32 {
             let c = Ctx {
                 fetch_fault: bits & 1 != 0,
                 ready: bits & 2 != 0,
                 faulting: bits & 4 != 0,
                 memory: bits & 8 != 0,
                 access_denied: bits & 16 != 0,
+                settle: bits & 32 != 0,
             };
             for state in STATES {
                 assert_eq!(

@@ -30,7 +30,8 @@ use super::pmp_bank::bank;
 use super::pmp_match::settle;
 use super::pmp_match::fetch;
 use super::pmp_match::hits;
-use super::pmp_match::hold_regions;
+use super::pmp_match::engine;
+use super::pmp_match::Region;
 use super::pmp_match::whole;
 
 /// Sign-extend the low bits of a value from the bit named by `sign`.
@@ -385,7 +386,12 @@ pub entity core(
     // and which paid 1.8 ns on one interconnect hop. Two matchers are twice the comparators and
     // half the fanout each, and the fits prefer that. The bounds are a function of the PMP CSRs
     // and nothing else, so they stay in a register and are shared by both.
-    let pmp_regions = inst hold_regions(clk, pmp.configs, pmp.addresses);
+    // The protection block: its own region memory and one shared ALU, walked after a CSR write.
+    // `busy` holds the fetch until the table is current, so no access ever sees a half-written
+    // window — the sixteen cycles are the price of sixteen copies of the arithmetic becoming one.
+    let pmp_changed: bool = pmp_on && pmp_write.0 && pmp.known;
+    let pmp_engine = inst engine(clk, rst, pmp_changed, pmp.configs, pmp.addresses);
+    let pmp_regions: [Region; 16] = pmp_engine.regions;
     // The data-side check is split across the two cycles it already has. `act` is where the
     // address is made, so it can build the two predicate vectors — sixteen range tests on the
     // first byte and sixteen on the last — and `check` is left with the priority select alone.
@@ -557,7 +563,7 @@ pub entity core(
     // Every phase, every successor — rendered from `typestate::RULES`, in its order. The guards
     // below are the signals the table names, so a transition added there arrives here.
     let next_state: Phase = next_state(
-        state.0, fetch_fault, ready, faulting, memory, access_denied,
+        state.0, fetch_fault, ready, faulting, memory, access_denied, pmp_engine.busy,
     );
 
     // What a register write is worth this cycle: the datapath's answer, a load's answer, or a
