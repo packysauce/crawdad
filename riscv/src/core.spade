@@ -17,6 +17,7 @@ use std::mem::clocked_memory_init;
 use std::mem::read_memory;
 
 use super::soc::core_csr::csr_addresses;
+use super::soc::core_pmp::enabled;
 use super::soc::core_cause::causes;
 use super::soc::core_phase::Phase;
 use super::soc::core_phase::next_state;
@@ -229,6 +230,9 @@ pub entity core(
     let pmp_write = port();
     let pmp_value = port();
     let pmp = inst bank(clk, rst, csr_addr, pmp_write.0, pmp_value.0);
+    // A build input, not a runtime signal: the table declares what the core can do, and this says
+    // what this build includes. `false` folds every branch below and the bank stops existing.
+    let pmp_on: bool = enabled();
     let is_csr: bool = match op {
         Op::Csrrw => true,
         Op::Csrrs => true,
@@ -262,7 +266,7 @@ pub entity core(
         mtval
     } else if csr_addr == csr.mip {
         mip
-    } else if pmp.known {
+    } else if pmp_on && pmp.known {
         pmp.value
     } else {
         0
@@ -293,7 +297,7 @@ pub entity core(
         || csr_addr == csr.mcause
         || csr_addr == csr.mtval
         || csr_addr == csr.mip
-        || pmp.known;
+        || (pmp_on && pmp.known);
 
     // --- memory --------------------------------------------------------------------------
     let is_load: bool = match op {
@@ -404,8 +408,8 @@ pub entity core(
     // "did it pass", which is `!= 0`. A one-bit spelling of the same select was measured and was
     // slower — three bits through one chain beat one bit through a wider one — so the three-bit
     // answer stays and the core reads the bit out of it.
-    let fetch_allowed: bool = fetch_decision == 0;
-    let data_allowed: bool = data_decision == 0;
+    let fetch_allowed: bool = !pmp_on || fetch_decision == 0;
+    let data_allowed: bool = !pmp_on || data_decision == 0;
     // The access check is its own phase now, so a denial is decided on a registered address and
     // carries no decode to the trap.
     let access_denied: bool = checking_data && !straddles && !data_allowed;
@@ -572,7 +576,7 @@ pub entity core(
     // The CSRs, one next-value each: a trap writes three of them, a `csrrw` writes one, and
     // both can happen in the same cycle only for different registers.
     let csr_writing: bool = at_act && is_csr && !faulting;
-    set pmp_write.1 = csr_writing;
+    set pmp_write.1 = pmp_on && csr_writing;
     let set_csr: bool = csr_writing;
     let mstatus_next: uint<32> = if trapping {
         mstatus_across_trap(mstatus, true)

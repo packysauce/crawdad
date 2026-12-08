@@ -38,9 +38,33 @@ fn decisions() -> [(&'static str, Decision); 5] {
     ]
 }
 
+/// What this build leaves out — a build input, the way `--release` is, not a second table.
+///
+/// The machine table declares what a core *can* have; `CRAWDAD_WITHOUT=pmp` says what this build
+/// *does* have. The generated `enabled()` is a literal, so a build without the check folds every
+/// branch that reads it and the matcher's comparators stop being instantiated at all.
+fn left_out(capability: &str) -> bool {
+    std::env::var("CRAWDAD_WITHOUT")
+        .map(|list| list.split(',').any(|name| name.trim() == capability))
+        .unwrap_or(false)
+}
+
 pub fn render<M: Board>() -> String {
     let mut out = String::new();
     banner::<M>(&mut out, "//");
+    out.push('\n');
+
+    let enabled = !left_out("pmp");
+    let _ = writeln!(
+        out,
+        "/// Does this build check accesses against the PMP? A literal from `CRAWDAD_WITHOUT`, so"
+    );
+    let _ = writeln!(
+        out,
+        "/// `if enabled() {{ … }} else {{ true }}` in the core folds to one answer and the tree in"
+    );
+    let _ = writeln!(out, "/// the other arm is never built.");
+    let _ = writeln!(out, "pub fn enabled() -> bool {{ {enabled} }}");
     out.push('\n');
 
     let _ = writeln!(

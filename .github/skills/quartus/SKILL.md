@@ -212,6 +212,32 @@ to make quietly for 1.5 ns.
 After the split all twenty paths are one shape — `pc → compare → priority → mux → pc`, every one
 `fetch_fault` — which is the map saying there is exactly one cone left.
 
+## What the PMP costs, measured by leaving it out
+
+`CRAWDAD_WITHOUT=pmp` renders `soc/core_pmp.spade` with `enabled() -> false`; the core's four
+capability points fold and the matcher stops existing. Same kernel, same transcript, same halt
+cycle (273,690), so the software does not notice.
+
+| | PMP | no PMP | |
+| --- | --- | --- | --- |
+| ALMs | 7,176 | **2,338** | **−4,838 (−67%)** |
+| registers | 4,132 | 1,765 | −2,367 |
+| slack | −1.394 ns | **−1.159 ns** | +0.235 |
+| fmax | 67.29 MHz | 68.37 MHz | +1.08 |
+| levels | 8 | 9 | +1 |
+| worst path | `mtval_q → dataram we` | **`instr → dataram datain`** | different cone |
+
+Two things this settles:
+
+- Production is **two thirds of the area** — the sixteen-region matcher is ~960 comparators and
+  their registers — and barely a quarter of a nanosecond. It is not what is stopping the clock.
+- Without it the wall moves to `instr → decode → the dataram`, nine levels deep and still 1.159 ns
+  short. **The remaining deficit is the datapath**, not protection. Every experiment aimed at the
+  fetch check (this whole file's path work) was aiming at 0.235 ns of a 1.394 ns gap.
+
+The seam is four lines in `core.spade` plus a generated literal, which is the modularity claim
+worth having: a capability the table declares can be removed by a build input, and the RTL folds.
+
 ## Every fitter lever measured on this design, and what each did
 
 Baseline for all of them: `-1.394 ns`, 67.29 MHz, 7,176 ALMs, 8 levels.

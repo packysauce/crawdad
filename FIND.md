@@ -24,7 +24,7 @@ the wayfinding.
 | **the machine** — the core wired to the bus | [`riscv/src/machine.spade`](riscv/src/machine.spade) |
 | **the devices** | hand-written: `console`, `timer`, `exit`, `mailbox`, `sdram` in [`riscv/src/soc/`](riscv/src/soc); rendered: `decode`, `exec`, `alu`, `core_phase`, `core_csr`, `core_cause`, the bus and the memories arrive there as **symlinks** from [`riscv/build/generated/`](riscv/build/generated) |
 | **the video generator** | [`riscv/src/main.spade`](riscv/src/main.spade) |
-| **the PMP** — the matcher and its register bank | [`riscv/src/pmp_match.spade`](riscv/src/pmp_match.spade), [`riscv/src/pmp_bank.spade`](riscv/src/pmp_bank.spade) |
+| **the PMP** — the matcher and its register bank; `CRAWDAD_WITHOUT=pmp` renders a core without it |  [`riscv/src/pmp_match.spade`](riscv/src/pmp_match.spade), [`riscv/src/pmp_bank.spade`](riscv/src/pmp_bank.spade) |
 | **the generated decoder and execution slice** | [`riscv/soc/src/views/isa.rs`](riscv/soc/src/views/isa.rs) and [`riscv/soc/src/views/exec.rs`](riscv/soc/src/views/exec.rs) render them |
 
 ## The generator
