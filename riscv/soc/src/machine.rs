@@ -1354,7 +1354,7 @@ pub struct QemuVirt;
 
 impl QemuVirt {
     const fn init(t: &mut cap::Table) {
-        Uart::init::<cap::At<0x1000_0000, { 256 }>>(t, Rights::new(true, true, false));
+        Uart::init::<cap::At<0x1000_0000, 256>>(t, Rights::new(true, true, false));
         // 48 KiB, not 32: the CLINT's software-interrupt block is the first 16 KiB and its timer
         // block the next 32, and `mtime` is the *last* word of the timer block — offset 0xbff8 from
         // the base. A window that stopped at 32 KiB covered `mtimecmp` and missed the counter, and
