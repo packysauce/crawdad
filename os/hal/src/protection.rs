@@ -46,6 +46,95 @@ impl Rights {
     }
 }
 
+/// Rights, as a type.
+///
+/// A device's access is not a runtime opinion: a console is written to, a timer is read and
+/// written, a screen is written through a window that is never read back. Saying so in the type
+/// means the wrong access fails to compile instead of failing at the machine.
+///
+/// The bits are the ones `isa::pmp` already names — [`Rights::pmp_bits`] is built from
+/// `permission_bit`, so this vocabulary and the protection hardware's cannot drift.
+pub trait RightsOf {
+    const RIGHTS: Rights;
+}
+
+/// No access at all. A region exists but nothing may touch it.
+pub struct None;
+/// Read only.
+pub struct R;
+/// Write only.
+pub struct W;
+/// Read and write.
+pub struct RW;
+/// Read and execute.
+pub struct RX;
+/// Execute only. Unusual on a device and expressible by the encoding, so it exists: a table that
+/// can name seven of eight patterns is a table with a hole in it.
+pub struct X;
+/// Write and execute — legal in the encoding, refused by most protection backends.
+pub struct WX;
+/// Read, write and execute.
+pub struct RWX;
+
+impl RightsOf for None {
+    const RIGHTS: Rights = Rights::new(false, false, false);
+}
+impl RightsOf for R {
+    const RIGHTS: Rights = Rights::new(true, false, false);
+}
+impl RightsOf for W {
+    const RIGHTS: Rights = Rights::new(false, true, false);
+}
+impl RightsOf for RW {
+    const RIGHTS: Rights = Rights::new(true, true, false);
+}
+impl RightsOf for RX {
+    const RIGHTS: Rights = Rights::new(true, false, true);
+}
+impl RightsOf for X {
+    const RIGHTS: Rights = Rights::new(false, false, true);
+}
+impl RightsOf for WX {
+    const RIGHTS: Rights = Rights::new(false, true, true);
+}
+impl RightsOf for RWX {
+    const RIGHTS: Rights = Rights::new(true, true, true);
+}
+
+/// The two directions of one bridge: an MMIO window's permission is a set of rights, and a set of
+/// rights is a window permission. `ReadOnly` was always `r--`; now it says so.
+impl RightsOf for crate::mmio::ReadOnly {
+    const RIGHTS: Rights = Rights::new(true, false, false);
+}
+impl RightsOf for crate::mmio::WriteOnly {
+    const RIGHTS: Rights = Rights::new(false, true, false);
+}
+impl RightsOf for crate::mmio::ReadWrite {
+    const RIGHTS: Rights = Rights::new(true, true, false);
+}
+
+impl Rights {
+    /// The `pmpcfg` permission bits these rights ask for, from `isa::pmp`'s own encoding.
+    ///
+    /// `hal` does not invent a second `r|w|x` shift: the numbers come from the same [`Access`] the
+    /// matcher and the generated RTL use, so a bit that moves in the ISA moves here too.
+    ///
+    /// [`Access`]: isa::pmp::Access
+    pub const fn pmp_bits(self) -> u8 {
+        let mut bits = 0;
+        if self.read {
+            bits |= isa::pmp::permission_bit(isa::pmp::Access::Read);
+        }
+        if self.write {
+            bits |= isa::pmp::permission_bit(isa::pmp::Access::Write);
+        }
+        if self.execute {
+            bits |= isa::pmp::permission_bit(isa::pmp::Access::Execute);
+        }
+        bits
+    }
+}
+
 /// A nonempty byte range within a 64-bit address space.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Region {
@@ -317,5 +406,68 @@ pub fn install<B: ProtectionBackend>(
                 effect,
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod rights_tests {
+    use super::*;
+
+    /// The marker's rights are the ones the string spells. `---`, `r--`, … are what a person reads
+    /// in a table, so they are the check that the type and the prose agree.
+    #[test]
+    fn every_marker_says_what_it_means() {
+        assert_eq!(None::RIGHTS.as_str(), "---");
+        assert_eq!(R::RIGHTS.as_str(), "r--");
+        assert_eq!(W::RIGHTS.as_str(), "-w-");
+        assert_eq!(RW::RIGHTS.as_str(), "rw-");
+        assert_eq!(RX::RIGHTS.as_str(), "r-x");
+        assert_eq!(X::RIGHTS.as_str(), "--x");
+        assert_eq!(WX::RIGHTS.as_str(), "-wx");
+        assert_eq!(RWX::RIGHTS.as_str(), "rwx");
+    }
+
+    /// The same set of rights, said with the window vocabulary the MMIO layer already had.
+    #[test]
+    fn the_window_markers_are_rights() {
+        use crate::mmio::{ReadOnly, ReadWrite, WriteOnly};
+        assert_eq!(ReadOnly::RIGHTS, R::RIGHTS);
+        assert_eq!(WriteOnly::RIGHTS, W::RIGHTS);
+        assert_eq!(ReadWrite::RIGHTS, RW::RIGHTS);
+    }
+
+    /// `pmp_bits` is composed from `isa::pmp::permission_bit`, not from a second shift: the numbers
+    /// are the ISA's. If the matcher moved a bit, this test moves with it.
+    #[test]
+    fn the_bits_are_the_isa_s_own() {
+        use isa::pmp::{permission_bit, Access};
+        assert_eq!(R::RIGHTS.pmp_bits(), permission_bit(Access::Read));
+        assert_eq!(
+            RW::RIGHTS.pmp_bits(),
+            permission_bit(Access::Read) | permission_bit(Access::Write)
+        );
+        assert_eq!(
+            RWX::RIGHTS.pmp_bits(),
+            permission_bit(Access::Read)
+                | permission_bit(Access::Write)
+                | permission_bit(Access::Execute)
+        );
+        // Three bits, eight patterns, eight markers: the vocabulary is total, so any rights a
+        // machine wants to declare can be said.
+        let mut seen: Vec<u8> = [
+            None::RIGHTS,
+            R::RIGHTS,
+            W::RIGHTS,
+            X::RIGHTS,
+            RW::RIGHTS,
+            RX::RIGHTS,
+            WX::RIGHTS,
+            RWX::RIGHTS,
+        ]
+        .iter()
+        .map(|r| r.pmp_bits())
+        .collect();
+        seen.sort_unstable();
+        assert_eq!(seen, vec![0, 1, 2, 3, 4, 5, 6, 7]);
     }
 }
