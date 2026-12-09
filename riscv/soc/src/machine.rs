@@ -664,12 +664,23 @@ pub const fn register(name: &'static str) -> Register {
     }
 }
 
-/// An interrupt source. M-mode only, so there is no external controller yet: a source is
-/// just a code the kernel sees in `mcause` with the interrupt bit set.
+/// An interrupt source.
+///
+/// **The code is the `mcause` code, not the controller's source number.** They are different
+/// numbers and this table had them conflated: the FU540's UART0 is *source 10* in the PLIC, and it
+/// arrives at the core as `mcause` = interrupt bit | **11** (machine external). RISC-V has one
+/// trap entry per privilege mode, so the hardware never tells you which source fired — the PLIC
+/// does — and a table that called 10 a cause would send a kernel looking for a code the ISA does
+/// not have there.
+///
+/// The standard machine-mode trio is 3 (software), 7 (timer) and 11 (external).
 #[derive(Clone, Copy)]
 pub struct Irq {
     pub name: &'static str,
     pub code: u32,
+    /// The controller's number for this source, when it arrives through one. A 16550's 4 is a
+    /// PLIC source; a timer's 7 is a `mcause` and has no source.
+    pub source: Option<u32>,
     pub doc: &'static str,
 }
 
@@ -677,11 +688,18 @@ impl Irq {
     const EMPTY: Irq = Irq {
         name: "",
         code: 0,
+        source: None,
         doc: "",
     };
 
     pub const fn code(mut self, code: u32) -> Self {
         self.code = code;
+        self
+    }
+
+    /// The controller's number for this source: the PLIC's, not the ISA's.
+    pub const fn source(mut self, source: u32) -> Self {
+        self.source = Some(source);
         self
     }
 
@@ -1292,9 +1310,12 @@ impl Board for Hifive {
         irq("timer")
             .code(7)
             .doc("Machine timer interrupt from the CLINT; mcause reads 0x8000_0007."),
+        // Machine external: `mcause` 11. Source 10 is the *PLIC's* number for UART0, and the two
+        // were written as one number here until a reader pointed at the ISA's own list.
         irq("uart0")
-            .code(10)
-            .doc("UART0 interrupt, through the PLIC."),
+            .code(11)
+            .source(10)
+            .doc("UART0 interrupt: PLIC source 10, arriving as mcause 11 (machine external)."),
     ];
 
     const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::hifive::Core::CLOCK];
