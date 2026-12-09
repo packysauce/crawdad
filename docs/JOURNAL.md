@@ -377,15 +377,24 @@ into one span.
 | --- | --- | --- | --- | --- |
 | two-stage | 19 | 36.79 MHz | 27.18 ns | 1.43 |
 | three-stage | 14 | 56.27 MHz | 17.77 ns | 1.27 |
-| three-stage, decode registered | **13** | **59.92 MHz** | 16.69 ns | 1.28 |
+| three-stage, decode registered | 13 | 59.92 MHz | 16.69 ns | 1.28 |
+| three-stage, `csr_writing` de-conjoined | **12** | **61.86 MHz** | 16.17 ns | 1.35 |
+
+The fourth row is not a pipeline change at all: `csr_writing = writeback && is_csr` became
+`completes_alu && is_csr`, which is the same function — a CSR instruction is never a memory op —
+but it *states* the exclusion instead of asking the fitter to derive it through a `casez` with
+`1'bx` defaults. One line, 1.94 MHz, and the level it removed was the protection answer reaching
+the PMP bank's own write enable.
 
 Three points, one variable, and it holds in both directions: **the period is a function of the
 longest register-to-register path, and nothing else in this design moves it.** 1.9 → 1.0 ns per
 level, and the last level was worth 1.08 ns — so the *marginal* level is still expensive, which is
 the hypothesis surviving the test that would have killed it.
 
-Extrapolating at ~1.1 ns/level: 74.25 MHz needs a 13.47 ns period, and we are at 16.69. **Three
-more levels to find.** One more split, not a rebuild.
+Extrapolating at ~1.1 ns/level: 74.25 MHz needs a 13.47 ns period, and we are at 16.17 after the
+conjunction came out. **Two more levels.** The worst path has moved off the datapath and onto the
+fetch: `pc_q → the sixteen-region fetch check → valid → the RAM's datain register`. A check whose
+consumer is a wire, again — it wants its permission registered, or the check moved a stage earlier.
 
 The increment itself is the cheapest form of the claim: the D/E boundary now carries the *decode*
 (`op`, `imm`, `rd`, `rs1`, `rs2`, the CSR field) instead of the instruction word, so E's cone

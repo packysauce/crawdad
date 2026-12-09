@@ -598,7 +598,15 @@ pub entity core(
     set w_data.1 = if completes_mem { loaded } else { rd_value };
 
     // ===== the CSRs =======================================================================
-    let csr_writing: bool = writeback && is_csr;
+    // `completes_alu`, not `writeback`, and the difference is the whole point: `writeback` is
+    // `completes && …`, and `completes` includes `completes_mem`, which is downstream of the
+    // protection answer (`xok` gates `issuing`). A CSR instruction is never a memory op, so the
+    // product is dead — but both halves come from the same `Op`, and Spade lowers an enum to a
+    // priority `casez` with `1'bx` defaults, so the fitter cannot prove the exclusion. The path
+    // it built ran `xok_q → completes_mem → writeback → csr_writing → the PMP bank's write
+    // enable`, and it was the worst one in the fit. Stating the exclusion instead of asking
+    // synthesis to discover it is the same lesson as `fsm::no_conjunction_names_two_phases`.
+    let csr_writing: bool = completes_alu && is_csr;
     set pmp_write.1 = pmp_on && csr_writing;
     let mstatus_next: uint<32> = if trap_now {
         mstatus_across_trap(mstatus, true)
