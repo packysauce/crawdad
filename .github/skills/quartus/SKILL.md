@@ -382,6 +382,28 @@ The stall is one row in `typestate::RULES` — `Arm { guard: "settle", to: State
 `fetch_fault` — which is why the phase table being ordered data paid off here: the generated
 `next_state`, `map typestate` and the phase-cone guard all picked it up.
 
+## PMP: two compares beat a subtract, and its depth reaches the write enable
+
+`{base, size}` with `(x -. base) < size` is the shorter *formula* and a longer *path*: two compares
+in parallel are one carry chain each, a subtract feeding a compare is two adders deep.
+
+    {active, start, end}   fmax 36.79 MHz  slack -13.712  19 levels  6,025 ALMs  3,801 regs
+    {base, size}           fmax 33.18 MHz  slack -16.667  21 levels  5,963 ALMs  3,579 regs
+
+Both pass 23/23 and all 47 PMP spec fixtures; the second is 1% smaller and 3.6 MHz slower. The
+path report names the added element — `sp_whole_0|sp_wrapping_sub_1` sits in the worst path from
+`instr_q[31]` to `ram_block1a0~porta_datain_reg13`.
+
+**PMP is on the store-data path through an enable, not through data.** `data_allowed` gates
+`issuing`, `issuing` gates `write`, `write` is the RAM's write enable — so all sixteen regions'
+depth is charged to a store whose operands never touch a region. Fixing that is a scheduling
+change (check a cycle earlier, which the deleted `Check` phase did) or a narrower compare
+(`start >> 2` against aligned bounds), not a cheaper comparator.
+
+In the two-stage core, `CRAWDAD_WITHOUT=pmp` measures the block at 36.79 -> 54.39 MHz, 19 -> 13
+levels, 6,025 -> 2,482 ALMs. Nine tenths of the distance to 74.25 MHz is this block, so the next
+move is fewer regions or a check a cycle early — not a formula.
+
 ## What the PMP costs, measured by leaving it out
 
 `CRAWDAD_WITHOUT=pmp` renders `soc/core_pmp.spade` with `enabled() -> false`; the core's four

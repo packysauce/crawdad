@@ -248,6 +248,65 @@ Two ways the framework could lie, both closed:
   check immediately caught `order-increments-by-one`: it compared against the *previous cycle*
   rather than the previous retirement, and `rvfi_valid` is a pulse, so the guard never opened.
 
+## 2026-12-08 — PMP as base and length: a negative result with a mechanism
+
+The idea was the obvious one: `Region { active, start, end }` spends two 33-bit range compares per
+region per access, and `(x -. base) < size` is one subtract and one compare. Store a length instead
+of an end, drop the `active` bit into `size == 0`, done.
+
+It is correct — 23/23 gates, all 47 PMP spec fixtures, the kernel's own PMP faults — and it is
+worse where it counts.
+
+| | `{active, start, end}` | `{base, size}` | |
+| --- | --- | --- | --- |
+| fmax | **36.79 MHz** | 33.18 MHz | **−3.6** |
+| slack | −13.712 ns | −16.667 ns | −2.96 |
+| levels | **19** | 21 | +2 |
+| ALMs | 6,025 | **5,963** | −62 (−1%) |
+| registers | 3,801 | **3,579** | −222 |
+
+**The mechanism is in the path report, so this is not a guess.** The worst path in the restructured
+fit runs
+
+    instr_q[31] → decode → sp_wrapping_add_4 (target = rs1v + imm)
+                → sp_whole_0|sp_wrapping_sub_1  (end -. base, the subtract this change added)
+                → sp_whole_0|LessThan1~5 … ~32  (the compares)
+                → ram_block1a0~porta_datain_reg13
+
+Two compares in *parallel* against constants are one carry chain deep each. A subtract feeding a
+compare is two adders deep, and eighteen of them sit behind the same address.
+
+**Why PMP reaches the RAM's datain at all:** `data_allowed` gates `issuing`, `issuing` gates
+`write`, and `write` is the RAM's own write enable. So the depth of the whole sixteen-region check
+is on the store-data path even though a store's data never touches a region. That is the
+interesting part of the result, and it means the lever is not a cheaper comparator:
+
+- the check wants to happen **a cycle before** the instruction needs the answer — which is exactly
+  what the deleted `Check` phase was doing, and what the two-stage rewrite gave back;
+- or the compares want to be narrower, since every region bound is a multiple of four and
+  `start < end` is `(start >> 2) < (end >> 2)` when `end` is aligned — 31 bits instead of 33, a wire
+  shift and no adder.
+
+Reverted. Sixteen comparators a region were the cheap shape all along; the cost is their *depth
+relative to the write enable*, not their area.
+
+**And here is what the block costs in this core**, which the restructure barely dented — one fit
+with `CRAWDAD_WITHOUT=pmp`, same source otherwise:
+
+| | with PMP | without PMP | |
+| --- | --- | --- | --- |
+| fmax | 36.79 MHz | **54.39 MHz** | +17.6 (+48%) |
+| slack | −13.712 ns | **−4.919 ns** | +8.79 |
+| levels | 19 | **13** | −6 |
+| ALMs | 6,025 | **2,482** | **−3,543 (−59%)** |
+| registers | 3,801 | 1,807 | −1,994 |
+
+Nine tenths of the distance to 74.25 MHz is this one block. The core is a 2,482-ALM machine that
+meets nothing, plus a 3,543-ALM protection unit that is worth 17.6 MHz — so the next PMP move is
+not a better formula. It is either fewer regions (the feature cut: 8 instead of 16 halves the
+comparator count and the register file), or a check that happens a cycle early instead of in the
+cycle that issues.
+
 ## How to add to this journal
 
 One row per experiment, in the table it belongs to, with the number and one sentence of why. A
