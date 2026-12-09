@@ -28,6 +28,7 @@ pub trait Driver {
 }
 
 pub mod clock;
+mod console;
 pub mod display;
 pub mod exit;
 pub mod mmio;
@@ -37,10 +38,11 @@ pub mod timer;
 
 pub use clock::{Clock, ClockDomain, Domain, Executor, Overrun};
 pub use display::{ConsolePort, Display};
+pub use console::{ByteConsole, Console as ConsoleDevice, FifoConsole};
 pub use exit::ExitPort;
 pub use mmio::{MmioError, MmioWindow, ReadOnly, ReadWrite, WriteOnly};
 pub use schedule::{yield_now, Busy, Run, Scheduler, State, Task, Ticker, Wait, MAX_WAIT};
-pub use timer::TimerPort;
+pub use timer::{ClintTimer, Timer as TimerDevice, TimerPort};
 
 /// The device a [`Display`] draws on: the window a kernel's text layer lives in.
 ///
