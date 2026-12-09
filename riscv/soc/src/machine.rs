@@ -664,60 +664,9 @@ pub const fn register(name: &'static str) -> Register {
     }
 }
 
-/// A `mcause` code: the class of trap the ISA names.
-///
-/// A newtype rather than a `u32`, because the bug this replaces was two different numbers in one
-/// field — the PLIC's source 10 was written where a cause goes, and a cause there is 11 (machine
-/// external). A cause and a source are as different as a postal code and a street number, and the
-/// compiler can keep them apart at no cost.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Cause(u32);
-
-impl Cause {
-    /// Machine software interrupt.
-    pub const MACHINE_SOFTWARE: Cause = Cause(3);
-    /// Machine timer interrupt; the one every machine here has.
-    pub const MACHINE_TIMER: Cause = Cause(7);
-    /// Machine external interrupt: what a controller's sources all arrive as.
-    pub const MACHINE_EXTERNAL: Cause = Cause(11);
-
-    pub const fn new(code: u32) -> Cause {
-        Cause(code)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-
-    /// The class, in words. Three of these are the machine-mode trio; everything else is an
-    /// exception, which is a different question.
-    pub const fn name(self) -> &'static str {
-        match self.0 {
-            3 => "software",
-            7 => "timer",
-            11 => "external",
-            _ => "exception or custom",
-        }
-    }
-}
-
-/// An interrupt controller's own number for a source — the PLIC's, not the ISA's.
-///
-/// `IrqSource` rather than `Source`, which this file already uses for *clock* sources: a clock's
-/// source and an interrupt's source are two more things that share a word and mean different
-/// things, which is the whole point of writing them down.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct IrqSource(u32);
-
-impl IrqSource {
-    pub const fn new(number: u32) -> IrqSource {
-        IrqSource(number)
-    }
-
-    pub const fn get(self) -> u32 {
-        self.0
-    }
-}
+// The interrupt vocabulary is `hal`'s: a cause is the ISA's idea and a source is a
+// controller's, and the PLIC driver lives there. Re-exported so the table reads the same.
+pub use hal::{Cause, IrqSource};
 
 /// An interrupt source.
 ///
@@ -1411,6 +1360,9 @@ impl QemuVirt {
         // the base. A window that stopped at 32 KiB covered `mtimecmp` and missed the counter, and
         // `ClintTimer::BYTES` is what said so, on the first read.
         Clint::init::<cap::At<0x0200_0000, { 48 * KiB }>>(t, Rights::new(true, true, false));
+        // QEMU's `virt` models a PLIC at 0x0c00_0000, 6 MiB — the same block the FU540 has, so the
+        // same driver reads both.
+        Plic::init::<cap::At<0x0c00_0000, { 6 * MiB }>>(t, Rights::new(true, true, false));
     }
 }
 
