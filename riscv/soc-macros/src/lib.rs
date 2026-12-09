@@ -22,9 +22,11 @@ pub fn device(attr: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
-    let (kind, spade) = args(attr)?;
+    let (kind, spade, as_key) = args(attr)?;
     let ident = &item.ident;
-    let key = snake(&ident.to_string());
+    // The capability a device *provides* is not the device. The HiFive's console is a SiFive UART
+    // called `Uart`, and the kernel asks for `console`; `provides = "console"` is that sentence.
+    let key = as_key.unwrap_or_else(|| snake(&ident.to_string()));
     let name = doc_line(&item.attrs).unwrap_or_else(|| ident.to_string());
     let doc = doc_text(&item.attrs);
     let kind = syn::Ident::new(&kind, ident.span());
@@ -111,11 +113,12 @@ fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
 }
 
 /// `kind = Ram` (default `Mmio`), `spade = "timer::timer"` (default: no module).
-fn args(attr: TokenStream2) -> syn::Result<(String, Option<syn::LitStr>)> {
+fn args(attr: TokenStream2) -> syn::Result<(String, Option<syn::LitStr>, Option<String>)> {
     let mut kind = "Mmio".to_string();
     let mut spade = None;
+    let mut as_key = None;
     if attr.is_empty() {
-        return Ok((kind, spade));
+        return Ok((kind, spade, as_key));
     }
     let metas = Punctuated::<Meta, Token![,]>::parse_terminated.parse2(attr)?;
     for meta in metas {
@@ -129,6 +132,19 @@ fn args(attr: TokenStream2) -> syn::Result<(String, Option<syn::LitStr>)> {
                         .to_string();
                 } else {
                     return Err(syn::Error::new_spanned(&nv.value, "expected Mmio or Ram"));
+                }
+            }
+            Meta::NameValue(nv) if nv.path.is_ident("provides") => {
+                if let syn::Expr::Lit(syn::ExprLit {
+                    lit: Lit::Str(lit), ..
+                }) = &nv.value
+                {
+                    as_key = Some(lit.value());
+                } else {
+                    return Err(syn::Error::new_spanned(
+                        &nv.value,
+                        "expected a string: the capability key this device provides",
+                    ));
                 }
             }
             Meta::NameValue(nv) if nv.path.is_ident("spade") => {
@@ -153,7 +169,7 @@ fn args(attr: TokenStream2) -> syn::Result<(String, Option<syn::LitStr>)> {
             "kind must be Mmio or Ram",
         ));
     }
-    Ok((kind, spade))
+    Ok((kind, spade, as_key))
 }
 
 fn width(ty: &Type) -> syn::Result<u32> {
@@ -204,16 +220,27 @@ fn at(field: &Field) -> syn::Result<Option<u32>> {
 }
 
 fn number(lit: &syn::LitInt) -> syn::Result<u32> {
+    // The suffix cannot be found by trimming trailing letters: `0x0c` ends in one. That bug put the
+    // HiFive's `rxctrl` at offset **0** instead of 0x0c — a register silently aliased onto another,
+    // caught only because two registers may not share an offset. So: find the prefix, then take the
+    // digits *of that radix* and stop at the first character that is not one.
     let text = lit.to_string();
-    let digits = text.trim_end_matches(|c: char| c.is_ascii_alphabetic());
-    let value = if let Some(hex) = digits.strip_prefix("0x") {
-        u32::from_str_radix(hex, 16)
-    } else if let Some(bin) = digits.strip_prefix("0b") {
-        u32::from_str_radix(bin, 2)
+    let (body, radix) = if let Some(rest) = text.strip_prefix("0x") {
+        (rest, 16)
+    } else if let Some(rest) = text.strip_prefix("0b") {
+        (rest, 2)
+    } else if let Some(rest) = text.strip_prefix("0o") {
+        (rest, 8)
     } else {
-        digits.parse()
+        (text.as_str(), 10)
     };
-    value.map_err(|_| syn::Error::new_spanned(lit, "expected an integer offset"))
+    let digits = match body.find(|c: char| !c.is_digit(radix)) {
+        Some(end) => &body[..end],
+        None => body,
+    };
+    u32::from_str_radix(digits, radix).map_err(|e| {
+        syn::Error::new_spanned(lit, format!("expected an integer offset, not {text}: {e}"))
+    })
 }
 
 fn strip(fields: &mut Fields) {
