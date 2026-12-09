@@ -1141,31 +1141,53 @@ pub const fn cpu_fetch_align<M: Machine>() -> u32 {
 ///   the first evidence that the device shape generalises past what we wrote ourselves.
 pub struct Hifive;
 
-/// Core local interrupts.
-#[device]
+/// Core local interrupts: the software poke, the timer compare, and the shared counter.
+///
+/// The FU540 manual puts `msip` at 0x0000, `mtimecmp[N]` at 0x4000 + 8·N and the shared `mtime` at
+/// 0xBFF8, in a 48 KiB window. Each 64-bit register is two naturally-aligned 32-bit halves on this
+/// bus and the order matters — low half first on a write, high half first on a read, or a carry
+/// between the halves moves the value by 2³². `mtime` is here as well as the compare because a
+/// driver that cannot read the counter cannot arm a deadline against it.
+#[device(provides = "timer")]
 pub struct Clint {
     /// Software interrupt, written to poke another hart.
     #[at(0x0000)] msip0: u32,
-    /// Timer compare for hart 0; the same shape as our own timer.
+    /// Timer compare for hart 0; the interrupt stays pending until this moves past `mtime`.
     #[at(0x4000)] mtimecmp0: u64,
+    /// The shared counter the compare is held against.
+    #[at(0xbff8)] #[ro] mtime: u64,
 }
 
-/// The console on the FU540, which is **not** a 16550: it is SiFive's own UART, and the two
-/// differences are the kind that fail silently.
+/// The console on the FU540, which is **not** a 16550: it is SiFive's own UART, and every
+/// difference here is one that fails silently.
 ///
-/// `txdata` is a word whose bit 31 reads "fifo full" — a byte-wide read at offset 5 faults, because
-/// the register map has gaps there. And `txctrl`'s bit 0 is `txen`, which is **0 at reset**: a
-/// transmitter that is off accepts bytes and drops them, so an image that never calls this looks
-/// exactly like an image that never printed. Both were found by running an image on QEMU's
-/// `sifive_u`, which models this IP; `os/qemu-smoke` is the image.
-#[device]
+/// The register map is the FU540 manual's, and these are the four facts that cost a run each:
+///
+/// - **32-bit registers, naturally aligned.** A byte-wide access is not a narrower one, it is
+///   unsupported: a byte read at offset 5 faults, because the map has gaps there.
+/// - **`txdata` bit 31 reads back `FULL`, and writes are *ignored* while it is set.** So the port
+///   is not "write a byte", it is "write a byte when there is room" — which is why a console that
+///   only knows a width cannot drive this part.
+/// - **`txctrl` bit 0 is `txen`, and it is 0 at reset.** A transmitter that is off accepts bytes
+///   and drops them, which reads exactly like an image that never printed.
+/// - **`div` is the baud divisor.** QEMU ignores it — emulated time is not line time — and a real
+///   board needs it written before the first byte.
+#[device(provides = "console")]
 pub struct Uart {
-    /// Transmit fifo. Bits 7:0 are the byte; bit 31 reads back as "full".
+    /// Transmit fifo. Write the byte into bits 7:0; bit 31 reads back `FULL`.
     txdata: u32,
-    /// Transmitter control. Bit 0 is `txen`, and the reset value is 0.
+    /// Receive fifo. Reading dequeues; bit 31 reads back `EMPTY`.
+    #[at(0x04)] #[ro] rxdata: u32,
+    /// Transmitter control: bit 0 `txen`, bit 1 `nstop`.
     #[at(0x08)] txctrl: u32,
-    /// Interrupt pending; bit 0 is the transmit watermark.
+    /// Receiver control: bit 0 `rxen`.
+    #[at(0x0c)] rxctrl: u32,
+    /// Interrupt enables, one bit per source.
+    #[at(0x10)] ie: u32,
+    /// Interrupt pending, the same bits as `ie`.
     #[at(0x14)] #[ro] ip: u32,
+    /// Baud-rate divisor.
+    #[at(0x18)] div: u32,
 }
 
 /// Platform-level interrupt controller: 53 sources, one enable bit each.
@@ -1223,12 +1245,15 @@ impl Board for Hifive {
     const REGIONS: &'static [Region] = Self::TABLE.regions();
 
     const IRQS: &'static [Irq] = &[
+        // The kernel asks for a timer *by name*, and here the timer is the CLINT's compare.
+        // `mcause` code 7 is the ISA's machine-timer code — the same number the Pocket's table
+        // takes from `isa::CAUSES` — so it is written once, in the table, and nowhere else.
+        irq("timer")
+            .code(7)
+            .doc("Machine timer interrupt from the CLINT; mcause reads 0x8000_0007."),
         irq("uart0")
             .code(10)
             .doc("UART0 interrupt, through the PLIC."),
-        irq("clint")
-            .code(7)
-            .doc("Machine timer, the same cause code our own machine uses."),
     ];
 
     const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::hifive::Core::CLOCK];
@@ -1253,6 +1278,54 @@ mod tests {
     /// One shape means the numbers are two fields of one type — so the distinction is drawn where
     /// it belongs: between the values. If `Addr` ever became an alias of the word, this stops
     /// compiling.
+    /// The second machine's console is the FU540's UART, and its offsets are the manual's.
+    ///
+    /// `rxctrl` at 0x0c is the case that matters: the attribute parser used to find a literal's
+    /// type suffix by trimming trailing letters, and `0x0c` ends in one, so it read 0 — a register
+    /// silently aliased onto `txdata`, caught only because two registers may not share an offset.
+    #[test]
+    fn the_second_console_has_the_manual_s_offsets() {
+        let console = crate::Hifive::REGIONS
+            .iter()
+            .find(|r| r.name().starts_with("console"))
+            .expect("the HiFive has a console");
+        let offsets: Vec<(&str, u32)> = console
+            .registers
+            .iter()
+            .map(|r| (r.name, r.offset))
+            .collect();
+        assert_eq!(
+            offsets,
+            [
+                ("txdata", 0x00),
+                ("rxdata", 0x04),
+                ("txctrl", 0x08),
+                ("rxctrl", 0x0c),
+                ("ie", 0x10),
+                ("ip", 0x14),
+                ("div", 0x18),
+            ]
+        );
+    }
+
+    /// And its timer is the CLINT: the compare at 0x4000, the shared counter at 0xbff8.
+    #[test]
+    fn the_second_timer_has_the_clint_s_offsets() {
+        let timer = crate::Hifive::REGIONS
+            .iter()
+            .find(|r| r.name().starts_with("timer"))
+            .expect("the HiFive has a timer");
+        let offsets: Vec<(&str, u32)> = timer
+            .registers
+            .iter()
+            .map(|r| (r.name, r.offset))
+            .collect();
+        assert_eq!(
+            offsets,
+            [("msip0", 0x0000), ("mtimecmp0", 0x4000), ("mtime", 0xbff8)]
+        );
+    }
+
     #[test]
     fn a_word_is_not_an_address() {
         assert_eq!(<Riscv<32> as Shape>::WORD, <Riscv<32> as Shape>::ADDR);
