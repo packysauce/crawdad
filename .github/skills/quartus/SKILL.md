@@ -382,6 +382,41 @@ The stall is one row in `typestate::RULES` — `Arm { guard: "settle", to: State
 `fetch_fault` — which is why the phase table being ordered data paid off here: the generated
 `next_state`, `map typestate` and the phase-cone guard all picked it up.
 
+## Three stages: the shape that finally beat the sequencer
+
+    7-phase sequencer   69.85 MHz   9 levels   CPI 4.00   17.5 MIPS  5,891 ALMs
+    2-stage             36.79 MHz  19 levels   CPI 2.59   14.2 MIPS  6,025 ALMs
+    3-stage             56.27 MHz  14 levels   CPI 3.08   18.3 MIPS  5,925 ALMs
+    3-stage, no PMP     67.54 MHz   9 levels   CPI 3.08   21.9 MIPS  2,509 ALMs
+
+The two-stage rewrite won 35% on CPI and lost 32 MHz, because `data_allowed` gates `issuing` and
+`issuing` is the RAM's write enable: sixteen regions of check were charged to a store whose
+operands never touch a region. Splitting execute into D (decode, register read, address, PMP) and
+E (execute, bus, writeback) hands the check its own cycle. Worst path is now E's decode fanout,
+`xw_q[3] → decode`, 14 levels.
+
+Four traps, each of which cost a fit or an hour:
+
+- **`completes_mem` in the fetch's permission is a combinational loop through the bus.** `valid`
+  ← `issue_fetch` ← `ivalid_free` ← `completes_mem` ← `ready` ← the bus's `valid`. Verilator
+  prints it as `bus[51]`. Ask only about `completes_alu`, as the two-stage core did.
+- **A D/E boundary register needs a load enable.** `reg(clk) x = value` takes D's *next*
+  instruction every cycle while E waits for the bus; the register file filled with instruction
+  words. `if d_load { value } else { x }`.
+- **A fetch is never issued in the cycle before a memory instruction.** The two-stage got this
+  free — freeing the boundary left the execution stage empty — and the extra stage leaves an
+  instruction in it, so the fetch's reply lands on the same cycle as the data's and `rdata` is
+  whichever the bus answered.
+- **D holds while `pmp_engine.busy`.** Its answer is a register now, so latching it during the
+  engine's sixteen-cycle walk freezes a half-rebuilt region set.
+
+`CRAWDAD_WITHOUT=pmp ./board/quartus.sh` leaves `enabled() -> false` rendered. Every later
+simulation then runs a core with the protection file compiled out, and the symptom is *PMP CSRs
+trapping*, not "PMP is off". Run `make machine` after any such build.
+
+`swim build` can say "spade.sv is up to date" after a source edit made in the same second as the
+last build. `touch src/core.spade` first, or the bench is testing a netlist without the change.
+
 ## PMP: two compares beat a subtract, and its depth reaches the write enable
 
 `{base, size}` with `(x -. base) < size` is the shorter *formula* and a longer *path*: two compares

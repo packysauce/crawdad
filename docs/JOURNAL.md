@@ -307,6 +307,66 @@ not a better formula. It is either fewer regions (the feature cut: 8 instead of 
 comparator count and the register file), or a check that happens a cycle early instead of in the
 cycle that issues.
 
+## 2026-12-08 — three stages: the check gets its own cycle, and the machine gets faster than the sequencer
+
+The two-stage core was 32 MHz slower than the sequencer and the reason was in the path report, not
+in the pipeline's depth: `data_allowed` gates `issuing`, `issuing` gates `write`, and `write` is
+the RAM's write enable, so all sixteen regions of the protection check were charged to a store
+whose operands never touch a region. Splitting execute into **D** (decode, read the registers,
+form the address, ask the PMP) and **E** (execute, use the bus, write back) gives the check its
+own cycle and puts the store's bytes on a register.
+
+| | sequencer | two-stage | **three-stage** |
+| --- | --- | --- | --- |
+| fmax | 69.85 MHz | 36.79 | **56.27** |
+| levels | 9 | 19 | **14** |
+| CPI | 4.00 | 2.59 | 3.08 |
+| **MIPS** | 17.5 | 14.2 | **18.3** |
+| ALMs | 5,891 | 6,025 | 5,925 |
+| registers | 4,756 | 3,801 | 4,303 |
+| gate | 22 | 22 | 23 / 23 |
+
+**For the first time a pipeline beats the sequencer on the number the plan is about.** It is not a
+rout: 11% more MIPS, and the clock is still 18 MHz short of 74.25. But the two-stage's 14.2 was
+worse than not pipelining at all.
+
+The worst path is now `xw_q[3] → decode` at 14 levels — E's decode fanning to fifty loads. Not a
+memory access, not the protection file.
+
+**Forwarding disappeared rather than appearing.** D reads the register file and E writes it at the
+edge that ends E, so the instruction behind reads the array after the write has landed. The
+two-stage core needed `fwd_en`/`fwd_addr`/`fwd_data` *because* the read and the write were the same
+cycle. Three flops and two muxes deleted.
+
+Five bugs, all found by benches:
+
+- **A boundary register with no enable.** The D/E registers are `reg(clk) x = value` — so while E
+  waited for the bus, D's *next* instruction kept overwriting them. The register file filled with
+  instruction words (`x9 = 0x00909423`).
+- **A fetch reply taken as a load's answer.** Same as the two-stage's problem, but the extra stage
+  removes the invariant that used to prevent it: freeing the boundary used to leave the execution
+  stage *empty*, and now it leaves an instruction in it. So a fetch is never issued in the cycle
+  before a memory instruction, and `immediate` is left alone.
+- **`completes_mem` in the fetch's permission closes a combinational loop through the bus.** The
+  bus's `valid` comes from `issue_fetch`, the bus's `ready` comes back into `completes_mem`, and
+  verilator says so: `bus[51]`. `d_free` asks only about ALU completion, exactly as the two-stage
+  core did, and a memory access gives back the fetch slot that finished with it.
+- **The PMP's answer latched during the protection block's walk.** D checked against a half-rebuilt
+  region set, so a `pmpcfg0` write followed by a denied load let the load onto the bus. D now holds
+  while `pmp_engine.busy`.
+- **`xvalid` cleared whenever D had nothing to hand E**, which dropped an access that was waiting
+  for its reply. It clears on completion instead.
+
+**Two measurement traps, both of which cost a fit:**
+
+- `CRAWDAD_WITHOUT=pmp ./board/quartus.sh` re-renders `soc/core_pmp.spade` with
+  `enabled() -> false`, and nothing puts it back. Every later simulation then runs a core with the
+  protection file compiled out — which shows up as *PMP CSRs trapping*, not as "PMP is off". Run
+  `make machine` after any `CRAWDAD_WITHOUT` build.
+- `swim build` said "spade.sv is up to date" after `core.spade` had been edited twice inside the
+  same second. Its mtime check misses that. `touch src/core.spade` first, or check the hash — two
+  bench failures were chased against a netlist that did not contain the change.
+
 ## How to add to this journal
 
 One row per experiment, in the table it belongs to, with the number and one sentence of why. A
