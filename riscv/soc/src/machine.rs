@@ -1371,9 +1371,9 @@ impl Board for QemuVirt {
     type Console = hal::ByteConsole<'static>;
     /// An aclint, exactly as on the FU540 — so the *same* part, at a different address.
     type Timer = hal::ClintTimer<'static>;
-    /// No driver yet: a 16550's receive register is at 0x00 and its line status at 0x05, which is
-    /// the part `FifoConsole`'s cousin would be. `NoInput` says so rather than pretending.
-    type Input = hal::NoInput;
+    /// The 16550's receive register at 0x00 and its line status at 0x05 — so this machine has a
+    /// real keyboard, and the third board is the one that can be *used*.
+    type Input = hal::Ns16550Input<'static>;
 }
 
 #[cfg(test)]

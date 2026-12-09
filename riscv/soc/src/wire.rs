@@ -175,7 +175,13 @@ impl QemuVirt {
             console: unsafe {
                 hal::ByteConsole::from_window(hal::MmioWindow::from_address(console, console_size))
             },
-            input: hal::NoInput,
+            // The same window, the other direction — one 16550, two drivers.
+            input: unsafe {
+                hal::Ns16550Input::from_window(hal::MmioWindow::from_address(
+                    console,
+                    console_size,
+                ))
+            },
             timer: unsafe {
                 hal::ClintTimer::from_window(hal::MmioWindow::from_address(timer, timer_size))
             },

@@ -21,6 +21,14 @@ pub trait Input {
     /// Bytes the device's window must cover. Zero for a machine that has none.
     const BYTES: usize;
 
+    /// Bring the device to a state where `poll` can see a byte. Idempotent.
+    ///
+    /// A console needs this (`txen`) and so does an input — the same part's **receiver** has its
+    /// own enable, `rxctrl` bit 0 `rxen`, and it is **0 at reset** for exactly the same reason.
+    /// Without it the RX pin's state is ignored, so a keystroke never arrives and the driver
+    /// reports an empty fifo for ever: the mirror of the console bug, in the other direction.
+    fn start(&self) {}
+
     /// One byte, if there is one. `None` means "nothing waiting", not "the input is broken".
     fn poll(&self) -> Option<u8>;
 }
@@ -58,6 +66,10 @@ impl UartInput<'_> {
     /// `rxdata`'s read-back "fifo empty" bit — the same place as the transmitter's `FULL`, because
     /// it is the same register shape read from the other side.
     pub const EMPTY: Field = Field::bit(31);
+    /// Receiver control, whose bit 0 enables the receiver.
+    pub const RXCTRL: usize = 0x0c;
+    /// `rxctrl`'s enable bit — the mirror of the transmitter's, and 0 at reset.
+    pub const RXEN: Field = Field::bit(0);
 }
 
 impl<'a> UartInput<'a> {
@@ -73,6 +85,14 @@ impl<'a> UartInput<'a> {
 impl Input for UartInput<'_> {
     const BYTES: usize = UartInput::BYTES;
 
+    fn start(&self) {
+        // `rxctrl` bit 0 `rxen`, read-modify-written so `rxcnt` — the watermark — survives.
+        let mut register = unsafe { self.window.register::<u32, crate::mmio::ReadWrite>(Self::RXCTRL) }
+            .expect("the bound input port was validated");
+        let rxctrl = register.read();
+        register.write(Self::RXEN.write(rxctrl, 1));
+    }
+
     fn poll(&self) -> Option<u8> {
         let register = unsafe { self.window.register::<u32, ReadOnly>(Self::RXDATA) }
             .expect("the bound input port was validated");
@@ -82,6 +102,56 @@ impl Input for UartInput<'_> {
         } else {
             Some(value as u8)
         }
+    }
+}
+
+/// The receive half of an NS16550A: data at 0x00, the line status at 0x05 whose bit 0 is "data
+/// ready".
+///
+/// The part `virt` has, and the one nearly every x86 machine has had since 1987 — which is why it
+/// is worth a driver even though it is older than the ISA: it is the *other* 16550-shaped console,
+/// and the difference from SiFive's UART is the whole argument for this trait existing. A 16550
+/// does **not** need an enable, its data register is a *byte*, and its ready flag lives in a
+/// second register rather than in bit 31 of the first.
+///
+/// Reading `RBR` dequeues, so `poll` is not idempotent here either — same reason, same note.
+pub struct Ns16550Input<'a> {
+    window: MmioWindow<'a, ReadWrite>,
+}
+
+impl Ns16550Input<'_> {
+    /// Receive buffer.
+    pub const RBR: usize = 0x00;
+    /// Line status: bit 0 is "data ready".
+    pub const LSR: usize = 0x05;
+    /// Bytes the window needs: the line status is the last register a reader touches.
+    pub const BYTES: usize = 0x06;
+    /// `LSR`'s "data ready" bit.
+    pub const DATA_READY: Field = Field::bit(0);
+}
+
+impl<'a> Ns16550Input<'a> {
+    /// The window must map the machine's 16550 and remain mapped and exclusive for `'a`. It is the
+    /// same window the console writes through — one device, two directions.
+    pub const unsafe fn from_window(window: MmioWindow<'a, ReadWrite>) -> Self {
+        Self { window }
+    }
+}
+
+impl Input for Ns16550Input<'_> {
+    const BYTES: usize = Ns16550Input::BYTES;
+
+    fn poll(&self) -> Option<u8> {
+        let status = unsafe { self.window.register::<u8, ReadOnly>(Self::LSR) }
+            .expect("the bound input port was validated")
+            .read();
+        if !Self::DATA_READY.is_set(u32::from(status)) {
+            return None;
+        }
+        let byte = unsafe { self.window.register::<u8, ReadOnly>(Self::RBR) }
+            .expect("the bound input port was validated")
+            .read();
+        Some(byte)
     }
 }
 
@@ -115,6 +185,24 @@ mod tests {
 
         unsafe { base.add(UartInput::RXDATA / 4).write_volatile(u32::from(b'k')) };
         assert_eq!(input.poll(), Some(b'k'));
+    }
+
+    /// The 16550 reads its ready flag from a different register entirely — which is the whole
+    /// reason a width cannot describe a console.
+    #[test]
+    fn the_16550_input_reads_its_line_status() {
+        let mut device = Device([0; 7]);
+        let base = device.0.as_mut_ptr() as *mut u8;
+        let input = unsafe { Ns16550Input::from_window(window_at(base as *mut u32, 7)) };
+
+        // Nothing ready: bit 0 of the line status is clear.
+        unsafe { base.add(Ns16550Input::LSR).write_volatile(0) };
+        assert_eq!(input.poll(), None);
+
+        // Ready, with the byte in the receive buffer.
+        unsafe { base.add(Ns16550Input::RBR).write_volatile(b'x') };
+        unsafe { base.add(Ns16550Input::LSR).write_volatile(b'\x01') };
+        assert_eq!(input.poll(), Some(b'x'));
     }
 
     /// And a machine with no keyboard says so, truthfully, rather than reading a zero.

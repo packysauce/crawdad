@@ -148,7 +148,16 @@ pub extern "C" fn main() -> ! {
     // `EMPTY` flag, and on one with no input it is `NoInput`'s `None`. Either way the driver is
     // exercised rather than described — and neither answer is a failure, because a test that
     // requires a keystroke is a test that fails when nobody is watching.
-    match board::computer().input.poll() {
+    // Polled for a while rather than once, and through the `Computer` so the receiver is started.
+    // A single poll would only ever see a byte that was already in the fifo — the SiFive UART drops
+    // one that arrives while its receiver is off, and this image is past that point in microseconds.
+    let machine = board::computer();
+    let deadline = machine.now().saturating_add(2_000_000);
+    let mut key = None;
+    while key.is_none() && machine.now() < deadline {
+        key = machine.read();
+    }
+    match key {
         Some(byte) => {
             board::write(b"  key waiting: ");
             board::putc(byte);
@@ -169,7 +178,16 @@ pub extern "C" fn main() -> ! {
     // `EMPTY` flag, and on one with no input it is `NoInput`'s `None`. Either way the driver is
     // exercised rather than described — and neither answer is a failure, because a test that
     // requires a keystroke is a test that fails when nobody is watching.
-    match board::computer().input.poll() {
+    // Polled for a while rather than once, and through the `Computer` so the receiver is started.
+    // A single poll would only ever see a byte that was already in the fifo — the SiFive UART drops
+    // one that arrives while its receiver is off, and this image is past that point in microseconds.
+    let machine = board::computer();
+    let deadline = machine.now().saturating_add(2_000_000);
+    let mut key = None;
+    while key.is_none() && machine.now() < deadline {
+        key = machine.read();
+    }
+    match key {
         Some(byte) => {
             board::write(b"  key waiting: ");
             board::putc(byte);
