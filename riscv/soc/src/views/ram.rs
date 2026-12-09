@@ -15,8 +15,10 @@ use soc::{Board, Machine, WORDS};
 /// The machine's program memory: the block RAM the image is loaded into.
 pub fn bram<M: Board>() -> String {
     let lanes = window_lanes::<M>("memory");
-    // A 32-bit port with byte granularity is four byte-wide memories, and `latency(0)` is what
-    // makes the read combinational. Both are the port's facts, not this view's opinion.
+    assert_registered("memory", window_latency::<M>("memory"));
+    // A 32-bit port with byte granularity is four byte-wide memories. That split, and the one
+    // cycle the read costs, are the port's facts — the second of which the table had wrong until
+    // this assertion existed to check it.
     let memory_word = if lanes == 1 { "memory" } else { "memories" };
     let about = [
         format!("{} KiB of block RAM as the bus sees it: {WORDS} words with byte enables,", WORDS * 4 / 1024),
@@ -47,6 +49,7 @@ pub fn dataram<M: Board>() -> String {
         return "// This machine declares no kernel data RAM.\n".to_string();
     };
     let lanes = window_lanes::<M>("dataram");
+    assert_registered("dataram", window_latency::<M>("dataram"));
     let words = (region.size / 4) as usize;
     let image = crate::image::bytes(lanes);
     let stride = lanes.max(4);
@@ -107,6 +110,30 @@ fn window_words<M: Board>(key: &str) -> Option<usize> {
 /// Bytes in a transfer the region's write port asks for: a 32-bit port with 8-bit granularity is
 /// four lanes, which is why a byte store is not a read-modify-write. Falls back to the word width
 /// for a region that declares no accessor, which is the bus's own width.
+/// The latency the table declares for a RAM window's accessor.
+///
+/// This generator emits a **registered** read — an M10K needs one — so the table has to say one
+/// cycle. It said zero for every region until 2026-12-08, and nothing read the field, which is how
+/// the table and the RTL came to disagree about when data arrives. [`assert_registered`] is the
+/// join: a machine whose table says otherwise fails to generate rather than booting a cycle off.
+fn window_latency<M: Board>(key: &str) -> Option<u32> {
+    M::REGIONS
+        .iter()
+        .find(|region| region.capability.key == key)
+        .and_then(|region| region.ports.first())
+        .map(|port| port.latency)
+}
+
+fn assert_registered(key: &str, latency: Option<u32>) {
+    if let Some(latency) = latency {
+        assert!(
+            latency == 1,
+            "views/ram.rs emits a registered read, so the `{key}` port must declare latency 1, \
+             not {latency}: the table would say data arrives before it does"
+        );
+    }
+}
+
 fn window_lanes<M: Board>(key: &str) -> usize {
     let region = M::REGIONS
         .iter()

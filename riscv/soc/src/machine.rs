@@ -798,10 +798,20 @@ pub struct Memory;
 #[device(kind = Ram, spade = "dataram::dataram")]
 pub struct Dataram;
 
-/// The bus is the only accessor of the program and text windows today: word-wide, byte-granular,
-/// combinational. The lanes the RAM generator emits are read from this, not from a comment.
-const BUS_PORT: Port = port("cpu").width(32).granularity(8).latency(0);
-const BUS_PORTS: &[Port] = &[BUS_PORT];
+/// The bus's accessor: the CPU's single port, word-wide and byte-granular.
+///
+/// The **latency** is the second fact a port carries, and the table used to state it wrongly: every
+/// region declared `latency(0)`, including the three RAM windows, whose read is registered inside
+/// the byte lane because that is the shape an M10K infers. A core that believed the declaration and
+/// a core that believed the RTL disagreed by a cycle, which is a hang rather than a wrong answer.
+const CPU_PORT: Port = port("cpu").width(32).granularity(8);
+
+/// A RAM window: the read register makes it one cycle, not combinational.
+pub const RAM_PORTS: &[Port] = &[CPU_PORT.latency(1)];
+
+/// An MMIO device: it answers in the cycle it is asked. The console emits its byte then, the exit
+/// port halts then, and the timer's counters are registers read combinationally at the address.
+pub const MMIO_PORTS: &[Port] = &[CPU_PORT.latency(0)];
 
 /// The text layer: the top 320x120 of the 320x240 picture, one bit per pixel, 40 bytes a row.
 ///
@@ -817,24 +827,35 @@ pub struct Framebuffer;
 
 impl Pocket {
     /// Register the Pocket's windows. The table is threaded into each device's `init`.
+    ///
+    /// Every wired region declares its accessor and that accessor's latency, because the two kinds
+    /// answer on different cycles: a RAM window registers its read, an MMIO device answers in the
+    /// cycle it is asked. Leaving the MMIO ones out was how the table came to state that the whole
+    /// bus is combinational.
     const fn init(t: &mut cap::Table) {
         // The program, text layer and writable kernel data are separate RAM instances.
         Memory::init_device::<cap::At<0x0000_0000, { 8 * KiB }>>(
             t,
             Rights::new(true, false, true),
             Some("bram::bram"),
-        ).ports = BUS_PORTS;
+        ).ports = RAM_PORTS;
         // TODO(#38): the video entity reads this window instead of drawing its gradient. It scans
         // in the pixel clock domain while the CPU writes in the core domain, and
         // `riscv/verify/run.sh` asserts the pattern cycle for cycle, so it is its own slice.
         Framebuffer::init::<cap::At<0x0000_2000, { 8 * KiB }>>(t, Rights::new(false, true, false))
-            .ports = BUS_PORTS;
+            .ports = RAM_PORTS;
         Dataram::init::<cap::At<0x0000_4000, { 8 * KiB }>>(t, Rights::new(true, true, false))
-            .ports = BUS_PORTS;
-        Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t, Rights::new(false, true, false));
-        Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
-        Exit::init::<cap::At<0x8000_1000, { 4 * KiB }>>(t, Rights::new(false, true, false));
-        Mailbox::init::<cap::At<0x8008_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
+            .ports = RAM_PORTS;
+        Console::init::<cap::At<0x8000_0000, { 4 * KiB }>>(t, Rights::new(false, true, false))
+            .ports = MMIO_PORTS;
+        Timer::init::<cap::At<0x8004_0000, { 4 * KiB }>>(t, Rights::new(true, true, false))
+            .ports = MMIO_PORTS;
+        Exit::init::<cap::At<0x8000_1000, { 4 * KiB }>>(t, Rights::new(false, true, false))
+            .ports = MMIO_PORTS;
+        Mailbox::init::<cap::At<0x8008_0000, { 4 * KiB }>>(t, Rights::new(true, true, false))
+            .ports = MMIO_PORTS;
+        // The DDR window nothing answers yet: declared, so an access there waits rather than
+        // landing somewhere else, and with no port because there is no accessor to describe.
         Memory::init::<cap::At<0x9000_0000, { 64 * MiB }>>(t, Rights::new(true, true, false));
     }
 }
@@ -1004,6 +1025,102 @@ pub const fn packed_bits(fields: &[Field], bus: u32) -> u32 {
         i += 1;
     }
     sum
+}
+
+// ===== the bus and the CPU, derived from the table instead of declared beside it ==============
+//
+// `Machine::BUS` said how wide a transfer is, and every region's `Port` said it again — the same
+// fact in two places, which is the shape this crate keeps paying for. Worse, the ports declare a
+// **latency** that nothing read: the console answers in the cycle it is asked and the RAMs answer
+// the next, and a core that assumed one of those got it wrong. That was a real hang, not a
+// hypothetical.
+//
+// These are the derivations. The declaration is checked against them rather than trusted.
+
+/// The widest transfer any region's ports declare — what the bus has to be.
+///
+/// A port wider than this would need a bus the machine does not have, and
+/// [`tests::the_bus_is_the_machines_bus`] fails if `Machine::BUS` disagrees.
+pub const fn declared_bus_width<M: Board>() -> u32 {
+    let mut widest = 0;
+    let mut i = 0;
+    while i < M::REGIONS.len() {
+        let ports = M::REGIONS[i].ports;
+        let mut p = 0;
+        while p < ports.len() {
+            if ports[p].width > widest {
+                widest = ports[p].width;
+            }
+            p += 1;
+        }
+        i += 1;
+    }
+    widest
+}
+
+/// How many accessors the machine declares, counting duplicates.
+///
+/// Not the bus's port count — that is `BUS_PORTS` — but the number of *declared* accessor
+/// relationships, which is what a view drawing who touches what needs.
+pub const fn declared_ports<M: Board>() -> usize {
+    let mut count = 0;
+    let mut i = 0;
+    while i < M::REGIONS.len() {
+        count += M::REGIONS[i].ports.len();
+        i += 1;
+    }
+    count
+}
+
+/// The shortest and longest latency any declared port has, in cycles.
+///
+/// A core that waits for `ready` does not need this number. A core that assumes a fixed latency
+/// does, and the spread is the whole difficulty: `(0, 1)` means some device answers in the cycle
+/// it is asked and some answers the next, so an assumption of either is wrong for half the
+/// machine. This is the fact the table had and the RTL ignored.
+pub const fn declared_latencies<M: Board>() -> (u32, u32) {
+    let mut low = u32::MAX;
+    let mut high = 0;
+    let mut seen = false;
+    let mut i = 0;
+    while i < M::REGIONS.len() {
+        let ports = M::REGIONS[i].ports;
+        let mut p = 0;
+        while p < ports.len() {
+            let latency = ports[p].latency;
+            if latency < low {
+                low = latency;
+            }
+            if latency > high {
+                high = latency;
+            }
+            seen = true;
+            p += 1;
+        }
+        i += 1;
+    }
+    if seen {
+        (low, high)
+    } else {
+        (0, 0)
+    }
+}
+
+/// The word the CPU runs on, taken from the machine rather than declared again.
+///
+/// The kernel's `Core` marker used to be a unit struct whose doc claimed it was "the CPU, the bus
+/// and every device on it" — three things modelled by one name and one clock. This is the half of
+/// that claim that can be a fact: the width is the table's, not the marker's.
+pub const fn cpu_word<M: Machine>() -> u32 {
+    M::XLEN
+}
+
+/// The alignment an instruction fetch needs for this CPU, from the instruction width.
+///
+/// Declared once, in [`Machine::FETCH_ALIGN`], and re-exported here so a marker reads it from the
+/// machine instead of repeating a number.
+pub const fn cpu_fetch_align<M: Machine>() -> u32 {
+    M::FETCH_ALIGN
 }
 
 /// A second board, for the day the same description has to describe different silicon.
@@ -1223,6 +1340,38 @@ mod tests {
     fn the_bus_is_the_machines_bus() {
         assert_eq!(bus_bits(32), bus_bits(Pocket::BUS));
         assert_eq!(bus_bits(64), bus_bits(32) + 32);
+    }
+
+    /// The bus's width is written twice — once as `Machine::BUS`, once as the width of every
+    /// region's ports — and this is the join. A port wider than the declared bus would need
+    /// hardware the machine does not have, and the duplicate would have hidden it.
+    #[test]
+    fn the_declared_bus_is_the_widest_port() {
+        assert_eq!(
+            Pocket::BUS,
+            declared_bus_width::<Pocket>(),
+            "Machine::BUS disagrees with the ports the regions declare"
+        );
+        assert!(
+            declared_ports::<Pocket>() > 0,
+            "no region declares a port, so the table says nothing about how it is touched"
+        );
+    }
+
+    /// The latencies are **not** all the same, and that is the fact a core has to handle rather
+    /// than assume. The console answers in the cycle it is asked; the RAMs register their read and
+    /// answer the next. A core that assumed either value hung the machine on the other.
+    #[test]
+    fn the_ports_declare_two_different_latencies() {
+        let (low, high) = declared_latencies::<Pocket>();
+        assert!(
+            low <= high,
+            "the latency range is inverted: {low}..{high}"
+        );
+        assert!(
+            high > low,
+            "every port answers in {low} cycles — if that is now true, a core may assume it"
+        );
     }
 
     /// The declaration is what the silicon does, not what the table can describe: the core traps
