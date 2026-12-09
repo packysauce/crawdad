@@ -664,48 +664,112 @@ pub const fn register(name: &'static str) -> Register {
     }
 }
 
+/// A `mcause` code: the class of trap the ISA names.
+///
+/// A newtype rather than a `u32`, because the bug this replaces was two different numbers in one
+/// field — the PLIC's source 10 was written where a cause goes, and a cause there is 11 (machine
+/// external). A cause and a source are as different as a postal code and a street number, and the
+/// compiler can keep them apart at no cost.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Cause(u32);
+
+impl Cause {
+    /// Machine software interrupt.
+    pub const MACHINE_SOFTWARE: Cause = Cause(3);
+    /// Machine timer interrupt; the one every machine here has.
+    pub const MACHINE_TIMER: Cause = Cause(7);
+    /// Machine external interrupt: what a controller's sources all arrive as.
+    pub const MACHINE_EXTERNAL: Cause = Cause(11);
+
+    pub const fn new(code: u32) -> Cause {
+        Cause(code)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+
+    /// The class, in words. Three of these are the machine-mode trio; everything else is an
+    /// exception, which is a different question.
+    pub const fn name(self) -> &'static str {
+        match self.0 {
+            3 => "software",
+            7 => "timer",
+            11 => "external",
+            _ => "exception or custom",
+        }
+    }
+}
+
+/// An interrupt controller's own number for a source — the PLIC's, not the ISA's.
+///
+/// `IrqSource` rather than `Source`, which this file already uses for *clock* sources: a clock's
+/// source and an interrupt's source are two more things that share a word and mean different
+/// things, which is the whole point of writing them down.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct IrqSource(u32);
+
+impl IrqSource {
+    pub const fn new(number: u32) -> IrqSource {
+        IrqSource(number)
+    }
+
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
 /// An interrupt source.
 ///
-/// **The code is the `mcause` code, not the controller's source number.** They are different
-/// numbers and this table had them conflated: the FU540's UART0 is *source 10* in the PLIC, and it
-/// arrives at the core as `mcause` = interrupt bit | **11** (machine external). RISC-V has one
-/// trap entry per privilege mode, so the hardware never tells you which source fired — the PLIC
-/// does — and a table that called 10 a cause would send a kernel looking for a code the ISA does
-/// not have there.
-///
-/// The standard machine-mode trio is 3 (software), 7 (timer) and 11 (external).
+/// **The cause is a [`Cause`] and the controller's number is a [`Source`], and they are different
+/// types on purpose.** The FU540's UART0 is *source 10* in the PLIC and arrives at the core as
+/// `mcause` **11** (machine external); this table once wrote 10 as a cause, and the compiler could
+/// not see the difference. Now it can, and [`Irq::via`] is the only way to describe a sourced
+/// interrupt — which also settles its cause, because on RISC-V everything a controller routes is
+/// external.
 #[derive(Clone, Copy)]
 pub struct Irq {
     pub name: &'static str,
-    pub code: u32,
-    /// The controller's number for this source, when it arrives through one. A 16550's 4 is a
-    /// PLIC source; a timer's 7 is a `mcause` and has no source.
-    pub source: Option<u32>,
+    /// The `mcause` code, for an interrupt the core raises directly.
+    pub cause: Option<Cause>,
+    /// The controller's number, for one that arrives through a controller.
+    pub source: Option<IrqSource>,
     pub doc: &'static str,
 }
 
 impl Irq {
     const EMPTY: Irq = Irq {
         name: "",
-        code: 0,
+        cause: None,
         source: None,
         doc: "",
     };
 
-    pub const fn code(mut self, code: u32) -> Self {
-        self.code = code;
+    /// A cause the core raises itself: the timer, the software interrupt.
+    pub const fn cause(mut self, cause: Cause) -> Self {
+        self.cause = Some(cause);
         self
     }
 
-    /// The controller's number for this source: the PLIC's, not the ISA's.
-    pub const fn source(mut self, source: u32) -> Self {
+    /// A source that arrives through a controller. Settles the cause too: a routed interrupt is
+    /// `mcause` machine external, so nobody has to remember the 11.
+    pub const fn via(mut self, source: IrqSource) -> Self {
         self.source = Some(source);
+        self.cause = Some(Cause::MACHINE_EXTERNAL);
         self
     }
 
     pub const fn doc(mut self, doc: &'static str) -> Self {
         self.doc = doc;
         self
+    }
+
+    /// The `mcause` code, or 0 for an interrupt with no cause — which the validator refuses.
+    pub const fn code(self) -> u32 {
+        match self.cause {
+            Some(cause) => cause.get(),
+            None => 0,
+        }
     }
 }
 
@@ -942,7 +1006,7 @@ impl Board for Pocket {
     const REGIONS: &'static [Region] = Self::TABLE.regions();
 
     const IRQS: &'static [Irq] = &[irq("timer")
-        .code(7)
+        .cause(Cause::MACHINE_TIMER)
         .doc("Layout timer interrupt; mcause reads 0x8000_0007.")];
 
     const CLOCKS: &'static [&'static Clock<'static>] = &[
@@ -1308,13 +1372,12 @@ impl Board for Hifive {
         // `mcause` code 7 is the ISA's machine-timer code — the same number the Pocket's table
         // takes from `isa::CAUSES` — so it is written once, in the table, and nowhere else.
         irq("timer")
-            .code(7)
+            .cause(Cause::MACHINE_TIMER)
             .doc("Machine timer interrupt from the CLINT; mcause reads 0x8000_0007."),
-        // Machine external: `mcause` 11. Source 10 is the *PLIC's* number for UART0, and the two
-        // were written as one number here until a reader pointed at the ISA's own list.
+        // Source 10 is the *PLIC's* number for UART0; the cause is machine external, and `via`
+        // settles that rather than making the table write 11 beside it.
         irq("uart0")
-            .code(11)
-            .source(10)
+            .via(IrqSource::new(10))
             .doc("UART0 interrupt: PLIC source 10, arriving as mcause 11 (machine external)."),
     ];
 
@@ -1383,7 +1446,7 @@ impl Board for QemuVirt {
     const REGIONS: &'static [Region] = Self::TABLE.regions();
 
     const IRQS: &'static [Irq] = &[irq("timer")
-        .code(7)
+        .cause(Cause::MACHINE_TIMER)
         .doc("Machine timer interrupt from the CLINT; mcause reads 0x8000_0007.")];
 
     const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::virt::Core::CLOCK];

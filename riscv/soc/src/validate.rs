@@ -8,7 +8,9 @@
 //! The numbers a check measures against are the machine's own, read through [`Space`], so a
 //! check and the machine it checks cannot disagree about how wide a word is.
 
-use crate::machine::{fetch, lanes, space, Board, Clock, Irq, Kind, Machine, Region, Source};
+use crate::machine::{
+    fetch, lanes, space, Board, Cause, Clock, Irq, Kind, Machine, Region, Source,
+};
 
 /// One of the four alignments a machine has at once, named so a message can say which one.
 ///
@@ -329,11 +331,32 @@ pub const fn check_parts(
                 i,
             ));
         }
+        if a.cause.is_none() && a.source.is_none() {
+            return Err(Invalid::at_irq(
+                "an interrupt has neither a cause nor a source",
+                i,
+            ));
+        }
         let mut j = 0;
         while j < i {
             let b = irqs[j];
-            if b.code == a.code {
-                return Err(Invalid::at_irq("two interrupts share a code", i));
+            // A cause and a source are different namespaces, so they are checked separately: two
+            // interrupts may not share a `mcause`, and two may not share a controller source.
+            // Two namespaces, and the rule differs by kind. A **direct** interrupt — the timer,
+            // the software poke — owns its `mcause` and may not share it. A **routed** one arrives
+            // through a controller, so every source shares `mcause` 11 (external) *by definition*;
+            // what may not be shared there is the controller's source number.
+            if a.source.is_none() && b.source.is_none() {
+                if let (Some(one), Some(other)) = (a.cause, b.cause) {
+                    if one.get() == other.get() {
+                        return Err(Invalid::at_irq("two interrupts share a cause", i));
+                    }
+                }
+            }
+            if let (Some(one), Some(other)) = (a.source, b.source) {
+                if one.get() == other.get() {
+                    return Err(Invalid::at_irq("two interrupts share a source", i));
+                }
             }
             if str_eq(b.name, a.name) {
                 return Err(Invalid::at_irq("two interrupts share a name", i));
@@ -886,10 +909,45 @@ mod tests {
     }
 
     #[test]
-    fn rejects_two_interrupts_with_one_code() {
+    fn rejects_two_interrupts_with_one_source() {
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
-        let irqs = [irq("a").code(7), irq("b").code(7)];
-        assert!(why(&regions, &irqs).contains("share a code"));
+        let irqs = [
+            irq("a").via(crate::machine::IrqSource::new(1)),
+            irq("b").via(crate::machine::IrqSource::new(1)),
+        ];
+        assert!(why(&regions, &irqs).contains("share a source"));
+    }
+
+    /// Two interrupts may not share a `mcause` either — the timer and the software interrupt are
+    /// the two a machine raises itself, and they are different classes.
+    #[test]
+    fn rejects_two_interrupts_with_one_cause() {
+        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let irqs = [
+            irq("a").cause(Cause::MACHINE_TIMER),
+            irq("b").cause(Cause::MACHINE_TIMER),
+        ];
+        assert!(why(&regions, &irqs).contains("share a cause"));
+    }
+
+    /// And a source is not a cause: the same *number* in the two fields is not a collision, which
+    /// is exactly the distinction the newtypes exist for.
+    #[test]
+    fn a_source_and_a_cause_do_not_collide() {
+        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let irqs = [
+            irq("timer").cause(Cause::MACHINE_TIMER),
+            irq("uart0").via(crate::machine::IrqSource::new(7)),
+        ];
+        assert!(check_parts(&regions, &irqs, CLOCKS, Space::of::<Pocket>(), false).is_ok());
+    }
+
+    /// An interrupt that names neither is not an interrupt.
+    #[test]
+    fn rejects_an_interrupt_with_no_cause_and_no_source() {
+        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let irqs = [irq("nothing")];
+        assert!(why(&regions, &irqs).contains("neither a cause nor a source"));
     }
 
     #[test]

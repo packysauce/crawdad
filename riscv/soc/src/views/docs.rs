@@ -110,7 +110,7 @@ pub fn render<M: Board>() -> String {
                 out,
                 "    <tr><td class=\"mono\">{}</td><td class=\"addr\">{}</td><td>{}</td></tr>",
                 irq.name,
-                irq.code,
+                irq.code(),
                 escape(irq.doc)
             );
         }
