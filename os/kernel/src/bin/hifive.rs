@@ -21,7 +21,12 @@
 use core::panic::PanicInfo;
 
 use hal::system::ORDER_NAMES;
-use hal::{ConsoleDevice, Link, Msg, TimerDevice};
+use hal::{
+    ConsoleDevice, HartContext, InputDevice, IrqSource, Link, Msg, Plic, TimerDevice,
+};
+
+/// The PLIC's number for UART0 — a controller source, not an `mcause`.
+const UART0: IrqSource = IrqSource::new(10);
 use soc::machine::Hifive;
 
 /// What the timer sends.
@@ -80,24 +85,64 @@ fn arm() {
 
 /// The handler, given its state by the token. `&mut` here is derived, not assumed: a `Trap` can
 /// only exist while the interrupted context is suspended.
+/// One trap entry, two causes, and the difference between them is the whole architecture:
+/// `mcause` 7 is the timer, which the core raised itself; `mcause` 11 is "something external", and
+/// the only way to find out *what* is to ask the controller. That is why this function has a branch
+/// for the timer and a `claim` for everything else.
 extern "C" fn on_trap(cause: usize, _epc: usize) {
-    // The handler is the *producer*: it does not count, it sends. If the ring is full the message
-    // is dropped, which is the honest answer for an interrupt source — a producer that blocked
-    // here would be a producer that cannot service its own interrupt.
-    unsafe {
-        let count = core::ptr::read_volatile(&raw const HEARTBEATS);
-        core::ptr::write_volatile(&raw mut HEARTBEATS, count.wrapping_add(1));
+    if cause == MACHINE_TIMER {
+        // The handler is the *producer*: it does not count, it sends. If the ring is full the
+        // message is dropped, which is the honest answer for an interrupt source — a producer that
+        // blocked here would be a producer that cannot service its own interrupt.
+        unsafe {
+            let count = core::ptr::read_volatile(&raw const HEARTBEATS);
+            core::ptr::write_volatile(&raw mut HEARTBEATS, count.wrapping_add(1));
+        }
+        let _ = TICKS.send(Tick(heartbeats()));
+        arm();
+        return;
     }
-    let _ = TICKS.send(Tick(heartbeats()));
-    let _ = cause;
-    arm();
+    if cause == MACHINE_EXTERNAL {
+        external();
+    }
+}
+
+/// Machine external: ask the controller, answer it, and let it interrupt again.
+///
+/// The `Claimed` token is why this cannot go wrong: it is not `Clone`, and `complete` consumes it,
+/// so the source cannot be answered twice or left gated by an early return — which is what a
+/// controller's own protocol says, enforced by the borrow checker instead of by care.
+fn external() {
+    // SAFETY: the table's region is the machine's controller, and this image owns the machine.
+    let plic: Plic<'static> = unsafe { Hifive::plic() };
+    let Some(claimed) = plic.claim(HartContext::MACHINE_HART0) else {
+        // A spurious claim: nothing to answer.
+        return;
+    };
+    if claimed.source() == UART0 {
+        if let Some(byte) = machine().input.poll() {
+            unsafe { core::ptr::write_volatile(&raw mut FROM_INTERRUPT, true) };
+            let _ = KEYS.send(Key(byte));
+        }
+    }
+    claimed.complete();
 }
 
 /// How many ticks the handler has produced.
 static mut HEARTBEATS: u32 = 0;
 
+/// Did a keystroke arrive as an *interrupt*? Written by the handler when it claims the UART's
+/// source, read by the foreground to report which path the keyboard actually took — which is not a
+/// detail: the two machines this OS runs on disagree, and a silent fallback would hide it.
+static mut FROM_INTERRUPT: bool = false;
+
 fn heartbeats() -> u32 {
     unsafe { core::ptr::read_volatile(&raw const HEARTBEATS) }
+}
+
+/// Did the keyboard arrive as an interrupt rather than a poll?
+fn interrupted() -> bool {
+    unsafe { core::ptr::read_volatile(&raw const FROM_INTERRUPT) }
 }
 
 /// One trap entry, because RISC-V has one per privilege mode: save the frame, hand the cause to
@@ -152,6 +197,13 @@ extern "C" fn trap_entry() -> ! {
 
 const MSTATUS_MIE: usize = 1 << 3;
 const MIE_MTIE: usize = 1 << 7;
+/// Machine external: the door every controller source comes through.
+const MIE_MEIE: usize = 1 << 11;
+
+// `mcause`'s interrupt bit is XLEN-wide — bit 63 here — and the two codes this kernel takes are the
+// ISA's own: 7 is the machine timer, 11 is machine external.
+const MACHINE_TIMER: usize = (1 << 63) | 7;
+const MACHINE_EXTERNAL: usize = (1 << 63) | 11;
 
 fn install() {
     unsafe {
@@ -161,7 +213,9 @@ fn install() {
         #[allow(function_casts_as_integer)]
         let entry: usize = trap_entry as usize;
         core::arch::asm!("csrw mtvec, {t}", t = in(reg) entry);
-        core::arch::asm!("csrs mie, {b}", b = in(reg) MIE_MTIE);
+        // Timer and external: the two this kernel takes. The external one is what makes the
+        // keyboard an interrupt rather than a poll.
+        core::arch::asm!("csrs mie, {b}", b = in(reg) MIE_MTIE | MIE_MEIE);
         core::arch::asm!("csrs mstatus, {b}", b = in(reg) MSTATUS_MIE);
     }
 }
@@ -205,6 +259,21 @@ extern "C" fn kernel_main() -> ! {
     install();
     arm();
 
+    // The keyboard becomes an interrupt: the UART raises, the controller routes it to `mcause` 11,
+    // and the handler asks the controller which source it was. Both halves are needed — an enable
+    // without a priority is silence (priority 0 means "never interrupt"), and a 16550-shaped part
+    // without `rxen` never sees the byte at all.
+    let plic: Plic<'static> = unsafe { Hifive::plic() };
+    plic.set_priority(UART0, Plic::LOWEST_PRIORITY);
+    plic.enable(HartContext::MACHINE_HART0, UART0);
+    plic.set_threshold(HartContext::MACHINE_HART0, Plic::THRESHOLD_ALL);
+    // `start()` first, and this is the third time it has mattered: the receiver is **off** at reset,
+    // and a receiver that is off ignores the pin — so enabling the *interrupt* on a disabled
+    // receiver is a machine that silently never types. Polling used to hide it, because `read()`
+    // called `start()` for us; an interrupt path has to say it out loud.
+    machine().input.start();
+    machine().input.enable_receive_interrupt();
+
     // The two stages, and the proof that the graph is doing something: `stage1` drains **two**
     // rings — the timer's and the keyboard's — and puts work on a third; `stage2` drains that and
     // prints. No lock is taken anywhere, because each ring has one producer and one consumer, which
@@ -217,11 +286,20 @@ extern "C" fn kernel_main() -> ! {
     let start = computer.timer.now();
 
     loop {
-        // The keyboard is a producer here rather than a stage, because polling the device is the
-        // only thing that needs to know the device exists — everything downstream sees a byte.
-        if let Some(byte) = computer.read() {
-            if KEYS.send(Key(byte)).is_ok() {
-                keys_seen += 1;
+        // The timer is always an interrupt. The keyboard is *meant* to be — and on the machine this
+        // is developed on it cannot be, because QEMU's `sifive_u` does not connect the UART's IRQ
+        // line to the PLIC: the part asserts (`ip` bit 1 reads back set), the controller is
+        // configured (priority, enable, threshold all read back correct) and **no source ever goes
+        // pending**, measured across sources 1..=53. That is a gap in the model, not in the wiring
+        // here, and the honest response is a fallback that says so rather than a silent poll.
+        //
+        // So: if nothing has arrived by the fifth tick, poll. A board that wires the line never
+        // takes this path, and reports `keyboard irq`; this one reports `keyboard poll`.
+        // The fallback only *produces*; the drain below is the one place a key is counted, so the
+        // accounting cannot double-count a byte that came in this way.
+        if ticks_seen >= 5 && keys_seen == 0 {
+            if let Some(byte) = computer.read() {
+                let _ = KEYS.send(Key(byte));
             }
         }
         if TICKS.recv().is_some() {
@@ -229,6 +307,7 @@ extern "C" fn kernel_main() -> ! {
             let _ = WORK.send(Work(b'.'));
         }
         if let Some(Key(byte)) = KEYS.recv() {
+            keys_seen += 1;
             let _ = WORK.send(Work(byte));
             echoed = byte;
         }
@@ -266,7 +345,9 @@ extern "C" fn kernel_main() -> ! {
 
     print("kernel: ");
     if ticks_seen >= TICKS_WANTED && keys_seen >= 1 && printed == ticks_seen + keys_seen {
-        print("graph ran, ");
+        print("graph ran on ");
+        print(if interrupted() { "irq" } else { "poll" });
+        print(", ");
         print_count(printed);
         print(" work items, echoed '");
         computer.console.putc(echoed);
