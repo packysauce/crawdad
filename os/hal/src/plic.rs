@@ -137,6 +137,20 @@ impl<'a> Plic<'a> {
         }
     }
 
+    /// Is `source` enabled for `context`? The read-back that separates "the controller is not
+    /// forwarding" from "the line is not wired to it".
+    pub fn enabled(&self, context: HartContext, source: IrqSource) -> bool {
+        let offset = Self::ENABLE
+            + Self::ENABLE_STRIDE * context.index() as usize
+            + 4 * (source.get() / 32) as usize;
+        Field::bit((source.get() % 32) as u8).is_set(self.read(offset))
+    }
+
+    /// The threshold `context` is comparing priorities against.
+    pub fn threshold(&self, context: HartContext) -> u32 {
+        self.read(Self::CONTEXT + Self::CONTEXT_STRIDE * context.index() as usize)
+    }
+
     /// Is `source` pending, whether or not it is enabled?
     pub fn pending(&self, source: IrqSource) -> bool {
         Field::bit((source.get() % 32) as u8)

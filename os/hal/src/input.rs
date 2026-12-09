@@ -70,6 +70,12 @@ impl UartInput<'_> {
     pub const RXCTRL: usize = 0x0c;
     /// `rxctrl`'s enable bit — the mirror of the transmitter's, and 0 at reset.
     pub const RXEN: Field = Field::bit(0);
+    /// Interrupt enables: bit 0 is the transmit watermark, bit 1 the receive one.
+    pub const IE: usize = 0x10;
+    /// Interrupt pending, the same bits as `ie` but read-only.
+    pub const IP: usize = 0x14;
+    /// `ie`'s receive-watermark bit: raise an interrupt when a byte is waiting.
+    pub const RXWM: Field = Field::bit(1);
 }
 
 impl<'a> UartInput<'a> {
@@ -79,6 +85,51 @@ impl<'a> UartInput<'a> {
     /// builds both from one region rather than asking the table for it twice.
     pub const unsafe fn from_window(window: MmioWindow<'a, ReadWrite>) -> Self {
         Self { window }
+    }
+}
+
+impl UartInput<'_> {
+    /// Let the device raise an interrupt when a byte arrives.
+    ///
+    /// Polling is what this driver did first, and it is what every keyboard driver should not do: a
+    /// byte that arrives between two polls waits for the next one, and on a machine with a timer
+    /// that is up to a tick of latency for a keystroke that took a human 100 ms to make. The
+    /// interrupt says "now".
+    ///
+    /// This is not on the [`Input`] trait because a machine's controller is what routes it: the
+    /// trait is "give me a byte", and *being told* is a property of the pair. The kernel asks for
+    /// it and wires the controller itself.
+    pub fn enable_receive_interrupt(&self) {
+        let mut register =
+            unsafe { self.window.register::<u32, crate::mmio::ReadWrite>(Self::IE) }
+                .expect("the bound input port was validated");
+        let enabled = register.read();
+        register.write(Self::RXWM.write(enabled, 1));
+    }
+}
+
+impl UartInput<'_> {
+    /// Is the receive interrupt enabled? The read-back a diagnostic needs, because "the interrupt
+    /// is on" is a claim about a register and not about intent.
+    pub fn interrupt_enabled(&self) -> bool {
+        let register = unsafe { self.window.register::<u32, crate::mmio::ReadOnly>(Self::IE) }
+            .expect("the bound input port was validated");
+        Self::RXWM.is_set(register.read())
+    }
+
+    /// Does the device think it is interrupting? The third read-back, and the one that separates
+    /// "the part is not raising" from "the line is not wired".
+    pub fn interrupt_pending(&self) -> bool {
+        let register = unsafe { self.window.register::<u32, crate::mmio::ReadOnly>(Self::IP) }
+            .expect("the bound input port was validated");
+        Self::RXWM.is_set(register.read())
+    }
+
+    /// Is the receiver on? The other half, and the one that cost three runs.
+    pub fn receiver_enabled(&self) -> bool {
+        let register = unsafe { self.window.register::<u32, crate::mmio::ReadOnly>(Self::RXCTRL) }
+            .expect("the bound input port was validated");
+        Self::RXEN.is_set(register.read())
     }
 }
 
@@ -135,6 +186,22 @@ impl<'a> Ns16550Input<'a> {
     /// same window the console writes through — one device, two directions.
     pub const unsafe fn from_window(window: MmioWindow<'a, ReadWrite>) -> Self {
         Self { window }
+    }
+}
+
+impl Ns16550Input<'_> {
+    /// Interrupt enable: bit 0 is "received data available".
+    pub const IER: usize = 0x01;
+    /// `ier`'s received-data bit.
+    pub const RX_AVAILABLE: Field = Field::bit(0);
+
+    /// Let the device raise an interrupt when a byte arrives — the 16550's version of the same
+    /// sentence, one register and one bit later.
+    pub fn enable_receive_interrupt(&self) {
+        let mut register = unsafe { self.window.register::<u8, crate::mmio::ReadWrite>(Self::IER) }
+            .expect("the bound input port was validated");
+        let enabled = register.read();
+        register.write(Self::RX_AVAILABLE.write(u32::from(enabled), 1) as u8);
     }
 }
 

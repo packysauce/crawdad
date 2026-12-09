@@ -139,6 +139,14 @@ impl Pocket {
 }
 
 impl Hifive {
+    /// The interrupt controller, from the table — the same pattern as `computer()`, because a
+    /// machine is the only thing that knows where its controller is.
+    pub const unsafe fn plic() -> hal::Plic<'static> {
+        let (base, size) = extent::<Self>("plic");
+        // SAFETY: the table's region is the machine's controller, and the caller owns the machine.
+        unsafe { hal::Plic::from_window(hal::MmioWindow::from_address(base, size)) }
+    }
+
     pub const unsafe fn computer() -> hal::Computer<
         <Self as Board>::Console,
         <Self as Board>::Input,
@@ -164,6 +172,13 @@ impl Hifive {
 }
 
 impl QemuVirt {
+    /// The same block the FU540 has, at a different address — so one driver reads both.
+    pub const unsafe fn plic() -> hal::Plic<'static> {
+        let (base, size) = extent::<Self>("plic");
+        // SAFETY: as above.
+        unsafe { hal::Plic::from_window(hal::MmioWindow::from_address(base, size)) }
+    }
+
     pub const unsafe fn computer() -> hal::Computer<
         <Self as Board>::Console,
         <Self as Board>::Input,
