@@ -207,24 +207,27 @@ extern "C" fn trap_handler(cause: usize, epc: usize) {
     let _ = epc;
 }
 
+// Bits of `mstatus` and `mie`, named once. The CSR is written with `csrs`, so what goes into the
+// register is the mask itself — which is what a `Field` is for.
+const MSTATUS_MIE: hal::Field = hal::Field::bit(3);
+const MIE_MTIE: hal::Field = hal::Field::bit(7);
+
 /// Install the entry and enable machine timer interrupts; the caller arms the timer.
 pub fn install() {
     extern "C" {
         fn trap_entry();
     }
-    const MSTATUS_MIE: usize = 1 << 3;
-    const MIE_MTIE: usize = 1 << 7;
     unsafe {
         core::arch::asm!("csrw mtvec, {t}", t = in(reg) trap_entry as usize);
-        core::arch::asm!("csrs mie, {b}", b = in(reg) MIE_MTIE);
-        core::arch::asm!("csrs mstatus, {b}", b = in(reg) MSTATUS_MIE);
+        core::arch::asm!("csrs mie, {b}", b = in(reg) MIE_MTIE.mask() as usize);
+        core::arch::asm!("csrs mstatus, {b}", b = in(reg) MSTATUS_MIE.mask() as usize);
     }
 }
 
 /// Mask everything again, so a test can stop and read the counters without them moving.
 pub fn shutdown() {
     unsafe {
-        core::arch::asm!("csrc mstatus, {b}", b = in(reg) 1usize << 3);
+        core::arch::asm!("csrc mstatus, {b}", b = in(reg) MSTATUS_MIE.mask() as usize);
     }
     board::disarm();
 }

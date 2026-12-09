@@ -13,6 +13,7 @@
 //! that. An interrupt-driven input can be added as a second implementation, which is the whole
 //! point of the trait being here.
 
+use crate::field::Field;
 use crate::mmio::{MmioWindow, ReadOnly, ReadWrite};
 
 /// A source of bytes a person produced.
@@ -54,8 +55,9 @@ impl UartInput<'_> {
     pub const RXDATA: usize = 0x04;
     /// Bytes the window needs: the receive register is the last of the two a reader touches.
     pub const BYTES: usize = 0x08;
-    /// `rxdata`'s read-back "fifo empty" bit.
-    pub const EMPTY: u32 = 1 << 31;
+    /// `rxdata`'s read-back "fifo empty" bit — the same place as the transmitter's `FULL`, because
+    /// it is the same register shape read from the other side.
+    pub const EMPTY: Field = Field::bit(31);
 }
 
 impl<'a> UartInput<'a> {
@@ -75,7 +77,7 @@ impl Input for UartInput<'_> {
         let register = unsafe { self.window.register::<u32, ReadOnly>(Self::RXDATA) }
             .expect("the bound input port was validated");
         let value = register.read();
-        if value & Self::EMPTY != 0 {
+        if Self::EMPTY.is_set(value) {
             None
         } else {
             Some(value as u8)
@@ -108,7 +110,7 @@ mod tests {
         let base = device.0.as_mut_ptr();
         let input = unsafe { UartInput::from_window(window_at(base, 7)) };
 
-        unsafe { base.add(UartInput::RXDATA / 4).write_volatile(UartInput::EMPTY) };
+        unsafe { base.add(UartInput::RXDATA / 4).write_volatile(UartInput::EMPTY.mask()) };
         assert_eq!(input.poll(), None, "an empty fifo is not a byte");
 
         unsafe { base.add(UartInput::RXDATA / 4).write_volatile(u32::from(b'k')) };
