@@ -35,6 +35,8 @@ pub const TASKS: &[(&str, &str)] = &[
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("schematic", "the core as a block schematic, read out of core.spade"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
+    ("qemu", "ask the emulator: `map <machine>` for a memory map, `trace <machine> <elf> [secs]`"),
+    ("elf", "an image's entry point and segments, and whether the entry is loadable"),
     ("kernel-check", "link the kernel for a specified Rust target"),
     ("build", "Spade -> Verilog -> Quartus project sources"),
     ("bitstream", "Quartus in a container -> .sof -> .rbf"),
@@ -51,6 +53,8 @@ pub const TASKS: &[(&str, &str)] = &[
 /// own flags and to the text tools.
 pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
     Some(match task {
+        "qemu" => crate::qemu::run(args),
+        "elf" => crate::qemu::elf(args),
         "board" => board(args, root),
         "verify" => crate::verify::run(args, root),
         "bench" => {
