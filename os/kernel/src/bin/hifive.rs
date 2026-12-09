@@ -20,7 +20,7 @@
 
 use core::panic::PanicInfo;
 
-use hal::graph::{check, edge, node, Edge, Node};
+use hal::system::ORDER_NAMES;
 use hal::{ConsoleDevice, Link, Msg, TimerDevice};
 use soc::machine::Hifive;
 
@@ -33,23 +33,6 @@ impl Msg for Tick {}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Work(pub u32);
 impl Msg for Work {}
-
-/// The graph: the timer produces, stage one turns ticks into work, stage two prints it.
-///
-/// Two edges and no reply path — a reply edge back would be a cycle, and [`check`] refuses one.
-/// That is the whole argument for making the topology data: this file cannot describe a deadlock.
-pub const NODES: &[Node] = &[node("timer"), node("stage1"), node("stage2"), node("console")];
-pub const EDGES: &[Edge] = &[
-    edge("tick", "timer", "stage1", 8),
-    edge("work", "stage1", "stage2", 4),
-    edge("log", "stage2", "console", 8),
-];
-
-/// Checked in the compiler, not at boot.
-const _: () = match check(NODES, EDGES) {
-    Ok(()) => (),
-    Err(_) => panic!("the message graph is not a graph"),
-};
 
 /// The two rings the demo uses. `Link` is `!Clone`, so the halves below are the only way either end
 /// is reached — one producer, one consumer, enforced by the type.
@@ -240,7 +223,18 @@ extern "C" fn kernel_main() -> ! {
     unsafe { core::arch::asm!("csrc mstatus, {b}", b = in(reg) MSTATUS_MIE) };
     machine().timer.set_compare(u64::MAX);
 
-    print("\nkernel: ");
+    // The graph is `hal`'s, so the order it starts in is the order the compiler computed — and a
+    // cycle in it would have been a build failure rather than a hang here.
+    print("\nkernel: order ");
+    for (at, name) in ORDER_NAMES.iter().enumerate() {
+        if at > 0 {
+            print(" -> ");
+        }
+        print(name);
+    }
+    print("\n");
+
+    print("kernel: ");
     if ticks_seen >= TICKS_WANTED && work_done == ticks_seen {
         print("graph ran, ");
         print_count(work_done);

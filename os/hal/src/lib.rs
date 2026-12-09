@@ -93,6 +93,7 @@ mod trap_handling;
 pub mod mmio;
 pub mod protection;
 pub mod schedule;
+pub mod system;
 pub mod timer;
 
 pub use clock::{Clock, ClockDomain, Domain, Executor, Overrun};

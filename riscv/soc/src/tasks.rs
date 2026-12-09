@@ -34,6 +34,7 @@ pub const TASKS: &[(&str, &str)] = &[
     ("spans", "run a host harness traced — the scheduler, or --cpu; draw it (--ui in chat)"),
     ("figures", "the machine page's pictures, for a surface that draws them"),
     ("schematic", "the core as a block schematic, read out of core.spade"),
+    ("graph", "the system's message graph: the table, the start order, and mermaid (--mermaid)"),
     ("kernel", "build the kernel to riscv/build/kernel.bin"),
     ("qemu", "ask the emulator: `map <machine>` for a memory map, `trace <machine> <elf> [secs]`"),
     ("elf", "an image's entry point and segments, and whether the entry is loadable"),
@@ -53,6 +54,7 @@ pub const TASKS: &[(&str, &str)] = &[
 /// own flags and to the text tools.
 pub fn run(task: &str, args: &[String], root: &Path) -> Option<ExitCode> {
     Some(match task {
+        "graph" => crate::graphpage::run(args),
         "qemu" => crate::qemu::run(args),
         "elf" => crate::qemu::elf(args),
         "board" => board(args, root),
