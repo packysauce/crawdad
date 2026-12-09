@@ -15,7 +15,7 @@ FETCH := riscv/isa/spec/fetch.sh >/dev/null
 SOC := $(FETCH) && cargo run --quiet --manifest-path riscv/soc/Cargo.toml --
 
 
-.PHONY: help spec machine report check json board verify bench lint random tools targets roadmap map numbers spans spade spans1 kernel isa \
+.PHONY: help spec machine report check json board verify bench lint random tools targets roadmap map numbers spans spade spans1 kernel isa qemu-test \
 	build sim vsim ui vscode bitstream quartus-image pkg clean
 
 # The instruction definitions the ISA is generated from, downloaded once (pinned commit).
@@ -44,6 +44,10 @@ build:         ; @$(SOC) build
 sim:           ; @$(SOC) sim
 vsim:          ; @$(SOC) vsim
 ui:            ; @$(SOC) ui
+# The one target that is not a `soc` subcommand: it is a separate workspace on the OS side, it
+# needs QEMU rather than the fitter, and `soc` is the SoC generator. `cargo test` boots the image
+# in QEMU and the image's exit status is the verdict, so there is nothing for `soc` to add.
+qemu-test:     ; @cd os/qemu-smoke && cargo test
 vscode:        ; @$(SOC) vscode
 bitstream:     ; @$(SOC) bitstream
 quartus-image: ; @$(SOC) quartus-image

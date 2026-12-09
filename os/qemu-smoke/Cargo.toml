@@ -1,0 +1,23 @@
+[package]
+name = "qemu-smoke"
+version = "0.1.0"
+edition = "2021"
+description = "One test target that runs on QEMU: proves `cargo test` reaches the kernel's machine at all."
+publish = false
+# PolyForm Noncommercial 1.0.0; there is no SPDX identifier for it, so the file is the licence.
+license-file = "../../LICENSE"
+
+# Its own workspace: the runner in `.cargo/config.toml` belongs to this crate and must not apply
+# to anything else, and a test target with `harness = false` is not something the kernel or `hal`
+# want to be built with.
+[workspace]
+
+[dependencies]
+hal = { path = "../hal" }
+soc = { path = "../../riscv/soc", default-features = false }
+isa = { path = "../../riscv/isa", default-features = false }
+
+[[test]]
+name = "smoke"
+harness = false
+path = "tests/smoke.rs"

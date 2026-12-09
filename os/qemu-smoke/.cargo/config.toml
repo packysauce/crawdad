@@ -1,0 +1,13 @@
+# `cargo test` for a bare RISC-V target runs the test binary in QEMU.
+#
+# The runner is invoked with the built ELF and must exit non-zero when the test fails; that exit
+# code *is* the verdict, so everything else here is about making QEMU honest about it.
+#
+# Resolved relative to this directory, which is why the crate is its own workspace: run it as
+#     cd os/qemu-smoke && cargo test --target riscv32imac-unknown-none-elf
+# and `.cargo/config.toml` next to the manifest is the one Cargo reads.
+[target.riscv32imac-unknown-none-elf]
+runner = "./runner.sh"
+
+[build]
+target = "riscv32imac-unknown-none-elf"
