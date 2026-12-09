@@ -285,6 +285,9 @@ mod tests {
         const REGIONS: &'static [Region] = Self::TABLE.regions();
         const IRQS: &'static [Irq] = &[];
         const CLOCKS: &'static [&'static Clock<'static>] = &[&CORE, &HALF, &THIRD];
+        // Synthetic: a clock picture, no hardware. It borrows the Pocket's parts.
+        type Console = ::hal::ByteConsole<'static>;
+        type Timer = ::hal::TimerPort<'static>;
     }
 
     /// A derived clock hangs off its parent *clock*. It used to hang off a second `pll_` node

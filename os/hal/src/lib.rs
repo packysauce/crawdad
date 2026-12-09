@@ -105,6 +105,12 @@ impl Driver for Exit {
 
 /// A device's machine-table region: address, bounds, and its requested rights.
 ///
+/// # Here be page tables
+///
+/// The address is **physical and directly addressable** — the core puts it on the bus. On a machine
+/// with paging that is only true while the region is identity-mapped, and a driver built from this
+/// would be touching a physical address the kernel believes is virtual. See `soc::machine::Region`.
+///
 /// `requested` is policy metadata only. It does not grant MMIO access or prove that a protection
 /// backend installed or enforced these rights.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
