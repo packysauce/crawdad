@@ -433,7 +433,105 @@ and Spade lowers an enum to a `priority casez` with `1'bx` defaults, so Quartus 
 exclusion. Writing `csr_writing = completes_alu && is_csr` states the exclusion instead of asking
 synthesis to discover it — the same lesson as `fsm::no_conjunction_names_two_phases`.
 
+## Ideas, not results — 2026-12-09
+
+Everything above this line is a fit. **Nothing in this section has been measured**, and the rule
+for this file is one row per experiment with the number, so ideas live here in their own section
+and are written as questions with what would falsify them. The distinction is the point: the
+fifteen losses above are worth more than any of this, because they were paid for.
+
+### Batshit architectures are single-variable ablations
+
+Each of these violates exactly one assumption of the standard model. Read as experiments rather
+than as products, they are the same move as a fit — hold everything else fixed, remove the thing
+you think is free, see what happens to the number.
+
+| machine | the assumption it violates | who it worked for |
+| --- | --- | --- |
+| Mill | the register file's read ports are the cost; results ride a rotating *belt* | nobody — no silicon |
+| Itanium / EPIC | dynamic latency can be statically scheduled | nobody — the cautionary tale |
+| VLIW DSPs (C6x, SHARC) | the same, where the latency really is static and the compiler owns the program | **yes** — the premise held |
+| GPUs / SIMT | latency is hidden by prediction → hide it with thousands of threads | **yes, overwhelmingly** |
+| TTA (transport-triggered) | the *move* is the opcode; the interconnect is the architecture | research only |
+| Stack machines (Forth, picoJava) | naming operands is overhead | niche |
+| Transputer | the network is the machine | niche; the idea became the NoC |
+
+The pattern worth keeping: **a wild idea wins where its premise is forced, not where it is
+elegant.** GPUs are the most successful architecture on earth because graphics and ML supply the
+parallelism they assume. VLIW won in DSPs because a real-time audio schedule is genuinely static.
+Where the premise was merely plausible, it died — and that is a statement about premises, not
+about ambition.
+
+### Itanium's rule, and where our line is
+
+EPIC failed for one specific reason, and it is worth stating precisely because the smug version
+teaches nothing: it bet the **ISA** on statically-knowable latency while memory's latency is
+dynamic. The compiler had to predict cache misses; the hardware had to recover semantics when the
+prediction broke — NaT bits, `check` instructions, recovery state. Both halves paid, and the
+bundle encoding then locked the design in place for back-compatibility.
+
+> **Never put a statically-scheduled bet in the ISA when the thing being scheduled has dynamic
+> latency.**
+
+The interesting part is that this machine is already on the safe side of that line and does not
+spend it: `machine.rs` declares every device's latency (BRAM 1, MMIO 0), the validator enforces
+it, and nothing reads it. That is the Mill's *premise* — deterministic, declared, no cache —
+arrived at by accident.
+
+Where it stops being safe is `sdram.spade`: latency that depends on bank state and refresh. Any
+scheme that lets software assume a fixed SDRAM latency is the same mistake at pocket scale.
+
+### The Mill's claim, which our own path reports make for it
+
+The belt is not an aesthetic; it is a **naming cost** argument. A register file needs a wide read
+mux per operand and a five-bit name fanned to a decoder; a short ordered queue read by position
+is a shift, not a mux tree. Our fits spent the whole session finding the same thing from the other
+end:
+
+> 18 of 20 worst paths left one flop whose consumers are thirty-two-comparator arrays; `xok_q`
+> drives 72 loads; the decoder drove 50.
+
+**This core is fanout-bound, which is exactly the cost the Mill was built to remove.** Its cure is
+not available to us — a belt shifts every value every cycle, and our binding constraint is
+distance, not read ports. The transferable form is much narrower.
+
+### What to steal
+
+- **Spend flops to split nets.** Measured this session: two registers with the same next value,
+  used by different consumers, bought 1.02 MHz for no logic. Worth trying as a *policy*: any net
+  over ~40 loads gets a duplicate, in the source, not just in the fitter's retry.
+  *Falsified if* a second split buys less than the fit noise (~0.3 MHz).
+- **Spend the declared latency.** The core has no forwarding, so a load-use pair stalls; the
+  table already says a BRAM answers in 1 cycle and MMIO in 0. Codegen that knew those numbers
+  could space the pair and remove the stall without touching the hardware.
+  *Falsified by* instrumenting the random programs: if load-use stalls are not a measurable share
+  of CPI 3.08, there is nothing to win. That count is cheap and should be taken **before** any
+  work.
+  *Blocked by*: rustc will not emit it; this is assembly-side, so it helps the kernel's hand-
+  written paths and nothing else. That is a much smaller prize than it first looks.
+
+### What not to steal
+
+- **The belt.** Wrong cost for this machine: it trades read-port muxes for a shift on every value
+  every cycle, and we are not short of read ports.
+- **Moving work from the hardware to the compiler.** Both Itanium and the Mill agree on the
+  condition — it pays only when the compiler can see what the hardware knows — and the Mill's
+  compiler *is* the product, which is why there is still no silicon.
+- **Anything that hides latency with parallelism.** One in-order core, no threads, no caches: the
+  premise is not merely absent, it is denied.
+
+### The one sentence to keep
+
+These architectures are worth reading as ablations — *what if this one thing were the bottleneck?*
+— and our own fits are the same experiment with a number attached. We found the bottleneck is a
+net with 72 loads on it. The Mill would recognise that instantly, and then offer a cure this
+machine cannot afford.
+
 ## How to add to this journal
 
 One row per experiment, in the table it belongs to, with the number and one sentence of why. A
 loss is worth more than a win because a win you would try again anyway.
+
+An idea with no number yet goes in **Ideas, not results**, with what would falsify it. A row in
+one of the tables above is a claim that something was fitted; a paragraph in the ideas section is
+a claim that something is worth a fit. Mixing them is how a journal stops being evidence.
