@@ -34,6 +34,19 @@
 //! - **the kernel path allocates nothing and holds no trait objects.** Every port is built by a
 //!   `const unsafe fn from_window`, so a driver has no place to keep a heap node or a vtable.
 //!
+//! # What this crate assumes about the machine
+//!
+//! A machine with **atomics**. [`sync`] is a spinlock and a once-cell built on `AtomicBool` and
+//! `AtomicU8`, and the two targets the OS is developed against both have them: `riscv32imac`
+//! (QEMU `virt`) and `riscv64gc` (the HiFive Unleashed). The Pocket is *not* one of them — its
+//! ISA is `rv32().zicsr()`, with no `A`, and `riscv32i-unknown-none-elf` has no atomics at all —
+//! so the FPGA core is a later, separate configuration rather than a constraint on the seam. When
+//! it grows `A`, it gets [`sync`] for free.
+//!
+//! For the same reason the single-hart reasoning in [`trap_handling`] is about *interrupts*, not
+//! about concurrency: [`Trap`] proves the interrupted context is suspended on this hart, which is
+//! what makes `&mut` honest — and says nothing about another hart, which is [`sync`]'s job.
+//!
 //! What is allowed to grow is layer 2: another part, another trait implementation, another
 //! `provides = "..."` on a machine. What is not is a *registry* — one trait held by another, or a
 //! device that knows how to find a device.
@@ -66,6 +79,12 @@ pub mod display;
 pub mod exit;
 mod field;
 mod input;
+// Only on a machine with atomics. `riscv32i-unknown-none-elf` — the Pocket — has none at all, so
+// this module does not exist there and nothing above it may be written as if it did. That is the
+// whole of the "the OS targets machines with atomics" decision, expressed where the compiler can
+// enforce it rather than in a document.
+#[cfg(target_has_atomic = "8")]
+mod sync;
 mod trap_handling;
 pub mod mmio;
 pub mod protection;
@@ -78,6 +97,8 @@ pub use console::{ByteConsole, Console as ConsoleDevice, FifoConsole};
 pub use exit::ExitPort;
 pub use field::Field;
 pub use input::{Input as InputDevice, NoInput, UartInput};
+#[cfg(target_has_atomic = "8")]
+pub use sync::{Guard, OnceLock, SpinLock};
 pub use trap_handling::{with_context, Context, Trap};
 pub use mmio::{MmioError, MmioWindow, ReadOnly, ReadWrite, WriteOnly};
 pub use schedule::{yield_now, Busy, Run, Scheduler, State, Task, Ticker, Wait, MAX_WAIT};
