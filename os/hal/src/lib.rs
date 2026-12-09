@@ -9,6 +9,39 @@
 //! The machine supplies addresses, bounds, and requested [`protection::Rights`] from its own
 //! table. Requested rights are policy metadata only, not a grant of access or proof of
 //! enforcement; MMIO windows separately carry the operations their typed handles allow.
+//!
+//! # Three layers, and which one this is
+//!
+//! 1. **The machine** — a table of regions, registers, ports and interrupts, and the *types* of
+//!    the parts that answer there. Compile-time, `const`, no kernel code knows a register.
+//! 2. **The driver** — one trait implementation per *part*: [`console::ByteConsole`] or
+//!    [`console::FifoConsole`], [`TimerPort`] or [`ClintTimer`]. The machine names which.
+//! 3. **The kernel's use** — the log, the scheduler tick, the screen. Written against the traits
+//!    and unaware of which part it is on.
+//!
+//! This is deliberately *not* a device model, and the temptation to grow one has a nameable shape:
+//! a `Device` trait with `probe`, `read`, `write` and `ioctl`, a registry matched at boot, and a
+//! `compatible` string per part. None of those can appear here without changing what the machine
+//! *is*, because:
+//!
+//! - **there is nothing to probe.** A machine is a `const` — [`crate::Soc`] is evaluated and
+//!   sealed at compile time. The bitstream is fixed before the kernel exists, so a device that
+//!   appeared at runtime would be a device the silicon does not have.
+//! - **the table names capabilities, never parts.** A machine declares that it *provides a console*
+//!   and then says which part does it, by naming a driver type. A table entry keyed
+//!   `sifive,uart0` would satisfy no [`Need`], so [`Hal::seal`] refuses it: the line is enforced,
+//!   not merely intended.
+//! - **the kernel path allocates nothing and holds no trait objects.** Every port is built by a
+//!   `const unsafe fn from_window`, so a driver has no place to keep a heap node or a vtable.
+//!
+//! What is allowed to grow is layer 2: another part, another trait implementation, another
+//! `provides = "..."` on a machine. What is not is a *registry* — one trait held by another, or a
+//! device that knows how to find a device.
+//!
+//! Two rules that follow, learned the hard way: **a trait stays about one device** (`Display` used
+//! to own a `ConsolePort`, and unpicking that was the first slice of the second-machine work), and
+//! **composition happens in the kernel, not here** — a screen that also logs is the kernel's
+//! sentence to write, not `hal`'s.
 
 use crate::protection::Rights;
 
