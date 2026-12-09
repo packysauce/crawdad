@@ -288,6 +288,7 @@ mod tests {
         // Synthetic: a clock picture, no hardware. It borrows the Pocket's parts.
         type Console = ::hal::ByteConsole<'static>;
         type Timer = ::hal::TimerPort<'static>;
+        type Input = ::hal::NoInput;
     }
 
     /// A derived clock hangs off its parent *clock*. It used to hang off a second `pll_` node

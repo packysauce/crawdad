@@ -378,6 +378,10 @@ pub trait Board: Machine {
     type Console: hal::ConsoleDevice;
     /// The timer part this machine has, for the same reason.
     type Timer: hal::TimerDevice;
+    /// Where a character comes from. [`hal::NoInput`] for a machine that has no input port at all —
+    /// which is a fact about the board, and better said here than discovered as a register that
+    /// reads zero for ever.
+    type Input: hal::InputDevice;
 }
 
 /// The picture a machine draws: the visible area, and the shape it is presented at.
@@ -921,6 +925,8 @@ impl Board for Pocket {
     // and compare at the bottom of a 16-byte window.
     type Console = hal::ByteConsole<'static>;
     type Timer = hal::TimerPort<'static>;
+    // The entity has no input port: `pocket(clk, rst) -> SocOut` and nothing comes in.
+    type Input = hal::NoInput;
 }
 
 // A machine that cannot exist does not compile. The const evaluator cannot format, so the
@@ -1286,6 +1292,8 @@ impl Board for Hifive {
     // the CLINT, whose counter is 16 KiB away from its compare.
     type Console = hal::FifoConsole<'static>;
     type Timer = hal::ClintTimer<'static>;
+    // The same UART, other direction: one device, two windows onto one region.
+    type Input = hal::UartInput<'static>;
 }
 
 #[cfg(test)]
@@ -1387,6 +1395,7 @@ mod tests {
         // Synthetic: no hardware, so it borrows the Pocket's parts and cannot be wrong about them.
         type Console = hal::ByteConsole<'static>;
         type Timer = hal::TimerPort<'static>;
+        type Input = hal::NoInput;
     }
 
     #[test]
@@ -1668,9 +1677,10 @@ impl Board for Mos {
     const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::mos::Core::CLOCK];
 
     // A machine with no hardware yet: it inherits the Pocket's parts, because a part it does not
-    // have is a part it cannot be wrong about. The day it has a board, these two lines are the
-    // whole of what changes here.
+    // have is a part it cannot be wrong about. The day it has a board, these lines are the whole of
+    // what changes here.
     type Console = hal::ByteConsole<'static>;
     type Timer = hal::TimerPort<'static>;
+    type Input = hal::NoInput;
 }
 // endregion: a-machine-that-is-not-this-one

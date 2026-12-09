@@ -159,7 +159,12 @@ impl<'a, P> MmioWindow<'a, P> {
     /// `base` is **physical** and must be directly addressable by the core *now*. A machine with
     /// paging can only satisfy that while the window is identity-mapped, and the first driver such a
     /// machine needs is the one that makes it true, not one that uses it.
-    pub(crate) const unsafe fn from_address(base: usize, len: usize) -> Self {
+    /// # Safety
+    ///
+    /// The range must be a live, exclusively-owned mapping of the device for as long as the window
+    /// exists. This is `pub` because a *machine* lives outside this crate and is the only thing
+    /// that knows the address: the table is its, and a window is how a driver reaches it.
+    pub const unsafe fn from_address(base: usize, len: usize) -> Self {
         assert!(base != 0, "MMIO windows cannot start at the null address");
         assert!(
             base.checked_add(len).is_some(),
