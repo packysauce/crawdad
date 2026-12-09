@@ -15,7 +15,7 @@ FETCH := riscv/isa/spec/fetch.sh >/dev/null
 SOC := $(FETCH) && cargo run --quiet --manifest-path riscv/soc/Cargo.toml --
 
 
-.PHONY: help spec machine report check json board verify bench lint random tools targets roadmap map numbers spans spade spans1 kernel isa qemu-test qemu-map \
+.PHONY: help spec machine report check json board verify bench lint random tools targets roadmap map numbers spans spade spans1 kernel isa qemu-test qemu-map qemu-kernel \
 	build sim vsim ui vscode bitstream quartus-image pkg clean
 
 # The instruction definitions the ISA is generated from, downloaded once (pinned commit).
@@ -50,6 +50,12 @@ ui:            ; @$(SOC) ui
 # Both machines: 32-bit QEMU `virt` and 64-bit `sifive_u`, which is the HiFive Unleashed.
 qemu-test:     ; @cd os/qemu-smoke && cargo test && cargo test --target riscv64gc-unknown-none-elf
 qemu-map:      ; @$(SOC) qemu map $(or $(M),sifive_u)
+# The kernel, booted on the HiFive's machine. Its own link script: the Pocket's windows are symbols
+# the generator passes, and `sifive_u` boots from the bottom of RAM at 0x8000_0000.
+qemu-kernel:   ; @cd os/kernel && RUSTFLAGS="-C link-arg=-T$$(pwd)/link-hifive.ld" \
+                  cargo build --bin hifive --release --target riscv64gc-unknown-none-elf && \
+                  QEMU_PASS="kernel: PASS" QEMU_FAIL="kernel: FAIL" QEMU_INPUT_DELAY=0 \
+                  ../qemu-smoke/runner.sh sifive_u $$(pwd)/target/riscv64gc-unknown-none-elf/release/hifive
 vscode:        ; @$(SOC) vscode
 bitstream:     ; @$(SOC) bitstream
 quartus-image: ; @$(SOC) quartus-image

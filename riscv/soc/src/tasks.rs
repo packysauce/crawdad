@@ -417,6 +417,11 @@ fn build_kernel(root: &Path, target: &str) -> Result<()> {
             "--release",
             "--target",
             target,
+            // Named, not discovered: the crate has a second image for machines that boot from RAM
+            // (`--bin hifive`, RV64 only), and building everything would compile a 64-bit kernel
+            // for a 32-bit target.
+            "--bin",
+            "kernel",
             "--manifest-path",
             "os/kernel/Cargo.toml",
         ])
