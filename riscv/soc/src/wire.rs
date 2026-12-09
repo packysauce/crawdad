@@ -16,7 +16,7 @@ use crate::machine::{
 use hal::protection::Rights;
 use hal::{Console, ConsoleDevice, Exit, Hal, Screen, Soc, Timer, TimerDevice};
 
-use crate::machine::{Board, Kind, Pocket};
+use crate::machine::{Board, Hifive, Kind, Pocket, QemuVirt};
 use crate::validate::str_eq;
 use crate::Region;
 
@@ -86,6 +86,102 @@ pub const fn wire<M: Board>(hal: &mut Hal) {
             );
         }
         i += 1;
+    }
+}
+
+/// The base and size of the region a capability answers in.
+///
+/// This is the `const fn` that turns a *table* into an *address*, and it is the only place that
+/// happens. A machine's `computer()` calls it, so the image that runs on the board never restates
+/// an address — which is how the wrong timer part got picked once: an image with its own constants
+/// had nothing to disagree with.
+const fn extent<M: Board>(key: &str) -> (usize, usize) {
+    let mut i = 0;
+    while i < M::REGIONS.len() {
+        let region = M::REGIONS[i];
+        if str_eq(region.capability.key, key) {
+            return (region.base.word() as usize, region.size as usize);
+        }
+        i += 1;
+    }
+    panic!("the machine has no region with that capability")
+}
+
+/// The `Computer` this machine is, built from its own table.
+///
+/// One `impl` per machine because the parts differ and a trait method cannot be `const`: a
+/// `Computer` cannot be assembled from nothing, only by a machine that knows what it has. The
+/// window kinds are the parts' own — a console that only writes takes a write-only window, and a
+/// fifo console that polls `FULL` needs to read.
+impl Pocket {
+    pub const unsafe fn computer() -> hal::Computer<
+        <Self as Board>::Console,
+        <Self as Board>::Input,
+        <Self as Board>::Timer,
+    > {
+        let (console_base, console_size) = extent::<Self>("console");
+        let (timer_base, timer_size) = extent::<Self>("timer");
+        hal::Computer {
+            console: unsafe {
+                hal::ByteConsole::from_window(hal::MmioWindow::from_address(
+                    console_base,
+                    console_size,
+                ))
+            },
+            input: hal::NoInput,
+            timer: unsafe {
+                hal::TimerPort::from_mmio(hal::MmioWindow::from_address(timer_base, timer_size))
+            },
+            exit: None,
+            irq_timer: irq_code::<Self>("timer"),
+        }
+    }
+}
+
+impl Hifive {
+    pub const unsafe fn computer() -> hal::Computer<
+        <Self as Board>::Console,
+        <Self as Board>::Input,
+        <Self as Board>::Timer,
+    > {
+        let (uart, uart_size) = extent::<Self>("console");
+        let (timer, timer_size) = extent::<Self>("timer");
+        hal::Computer {
+            // One region, two windows: the console and the input are the same UART.
+            console: unsafe {
+                hal::FifoConsole::from_window(hal::MmioWindow::from_address(uart, uart_size))
+            },
+            input: unsafe {
+                hal::UartInput::from_window(hal::MmioWindow::from_address(uart, uart_size))
+            },
+            timer: unsafe {
+                hal::ClintTimer::from_window(hal::MmioWindow::from_address(timer, timer_size))
+            },
+            exit: None,
+            irq_timer: irq_code::<Self>("timer"),
+        }
+    }
+}
+
+impl QemuVirt {
+    pub const unsafe fn computer() -> hal::Computer<
+        <Self as Board>::Console,
+        <Self as Board>::Input,
+        <Self as Board>::Timer,
+    > {
+        let (console, console_size) = extent::<Self>("console");
+        let (timer, timer_size) = extent::<Self>("timer");
+        hal::Computer {
+            console: unsafe {
+                hal::ByteConsole::from_window(hal::MmioWindow::from_address(console, console_size))
+            },
+            input: hal::NoInput,
+            timer: unsafe {
+                hal::ClintTimer::from_window(hal::MmioWindow::from_address(timer, timer_size))
+            },
+            exit: None,
+            irq_timer: irq_code::<Self>("timer"),
+        }
     }
 }
 
