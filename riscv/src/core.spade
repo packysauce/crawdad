@@ -589,8 +589,22 @@ pub entity core(
     reg(clk) instr_q: uint<32> reset(rst: 0) = if capture { rdata } else { instr.0 };
     reg(clk) ipc_q: uint<32> reset(rst: 0) = if capture { out_pc_q } else { ipc.0 };
     reg(clk) ivalid_q: bool reset(rst: false) = if capture { true } else { keep };
-    reg(clk) bwait_q: bool reset(rst: false) =
-        if issuing { true } else if answered { false } else { bwait.0 };
+    // `redirect` first: a data request in flight when a trap or branch redirects comes back
+    // immediately, and the bus is free again. Without this the request outlived the instruction
+    // that made it — the lease the machine never gave back — and every later memory access saw a
+    // busy bus and waited for a reply to a request nobody had issued. That was the hang: a timer
+    // interrupt arriving one cycle after a load issued.
+    reg(clk) bwait_q: bool reset(rst: false) = if redirect {
+        false
+    } else if immediate {
+        false
+    } else if issuing {
+        true
+    } else if answered {
+        false
+    } else {
+        bwait.0
+    };
     set instr.1 = instr_q;
     set ipc.1 = ipc_q;
     set ivalid.1 = ivalid_q;
