@@ -19,7 +19,9 @@ SOC := $(FETCH) && cargo run --quiet --manifest-path riscv/soc/Cargo.toml --
 	build sim vsim ui vscode bitstream quartus-image pkg clean
 
 # The instruction definitions the ISA is generated from, downloaded once (pinned commit).
-spec:          ; @riscv/isa/spec/fetch.sh
+# Both documents: the instruction database `soc` and `isa` are built from, and the privileged
+# chapter — which is where the `mcause` table and the interrupt priority rule are read from.
+spec:          ; @riscv/isa/spec/fetch.sh; @riscv/isa/spec/priv.sh
 help:          ; @$(SOC) help
 machine:       ; @$(SOC) machine
 report:        ; @$(SOC) report

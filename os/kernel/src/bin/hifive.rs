@@ -195,15 +195,17 @@ extern "C" fn trap_entry() -> ! {
     )
 }
 
+/// `mstatus.MIE`, bit 3 of the register.
 const MSTATUS_MIE: usize = 1 << 3;
-const MIE_MTIE: usize = 1 << 7;
+// `mie`'s bits are the interrupt codes, which is why these are derived rather than typed.
+const MIE_MTIE: usize = 1 << isa::InterruptCode::MachineTimer.num();
 /// Machine external: the door every controller source comes through.
-const MIE_MEIE: usize = 1 << 11;
+const MIE_MEIE: usize = 1 << isa::InterruptCode::MachineExternal.num();
 
-// `mcause`'s interrupt bit is XLEN-wide — bit 63 here — and the two codes this kernel takes are the
-// ISA's own: 7 is the machine timer, 11 is machine external.
-const MACHINE_TIMER: usize = (1 << 63) | 7;
-const MACHINE_EXTERNAL: usize = (1 << 63) | 11;
+// The two causes this kernel takes, from the generated tables — `interrupt_cause` puts the interrupt
+// bit where XLEN puts it, so the width is stated once instead of remembered.
+const MACHINE_TIMER: usize = isa::interrupt_cause(isa::InterruptCode::MachineTimer, 64) as usize;
+const MACHINE_EXTERNAL: usize = isa::interrupt_cause(isa::InterruptCode::MachineExternal, 64) as usize;
 
 fn install() {
     unsafe {

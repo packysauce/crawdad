@@ -80,3 +80,5 @@ docs/generated/
 # pages workflow writes it with `make spans` and publishes it. Default output of that job, and a
 # build product like any other.
 docs/15-timeline.html
+
+riscv/isa/spec/priv

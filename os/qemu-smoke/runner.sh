@@ -44,10 +44,13 @@ trap 'rm -f "$log"' EXIT
 # gets far enough to poll. Without it the image reports "no key waiting", which is true and dull.
 if [ -n "${QEMU_INPUT:-}" ]; then
     # Delayed, and that is a device fact rather than a test hack: the SiFive UART's receiver is
-    # **off** until the image enables it and a byte arriving while it is off is *dropped*, while a
-    # 16550's fifo keeps it. `-T` in the runner would hide that difference; a quarter of a second
-    # lets the image get to `read()` first.
-    ( sleep "${QEMU_INPUT_DELAY:-0.05}"; printf '%s' "$QEMU_INPUT" ) | \
+    # **off** until the image enables it, and a byte arriving while it is off is *dropped* — while a
+    # 16550's fifo keeps it. `-T` would hide that difference.
+    #
+    # Half a second, not fifty milliseconds: at 0.05 the byte sometimes arrived before the guest had
+    # brought the receiver up and the kernel reported `0 keys`, which is a race in the harness
+    # masquerading as a bug in the driver. It reproduced about one run in three.
+    ( sleep "${QEMU_INPUT_DELAY:-0.5}"; printf '%s' "$QEMU_INPUT" ) | \
         "$emulator" -machine "$machine" -bios none -m 128M -nographic -kernel "$elf" >"$log" 2>&1 &
 else
     "$emulator" -machine "$machine" -bios none -m 128M -nographic -kernel "$elf" >"$log" 2>&1 &
