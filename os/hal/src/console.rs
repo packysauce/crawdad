@@ -9,6 +9,7 @@
 //! The trait is deliberately tiny: `start` once, `putc` per byte. Everything above it — the text
 //! layer, the kernel's log — works against the trait and does not know which part it is on.
 
+use crate::field::Field;
 use crate::mmio::{MmioWindow, ReadWrite, WriteOnly};
 
 /// A byte sink a machine provides.
@@ -71,10 +72,10 @@ impl FifoConsole<'_> {
     pub const DIV: usize = 0x18;
     /// Bytes the window needs: `div` is the last register, and it is one word wide.
     pub const BYTES: usize = 0x1c;
-    /// `txctrl`'s enable bit.
-    pub const TXEN: u32 = 1 << 0;
-    /// `txdata`'s read-back "fifo full" bit.
-    pub const FULL: u32 = 1 << 31;
+    /// `txctrl`'s enable bit — bit 0 of the register, per the manual.
+    pub const TXEN: Field = Field::bit(0);
+    /// `txdata`'s read-back "fifo full" bit — bit 31 of the same word as the byte.
+    pub const FULL: Field = Field::bit(31);
 }
 
 impl<'a> FifoConsole<'a> {
@@ -97,7 +98,7 @@ impl<'a> FifoConsole<'a> {
 
     /// Is there room in the transmit fifo?
     pub fn ready(&self) -> bool {
-        self.read(Self::TXDATA) & Self::FULL == 0
+        !Self::FULL.is_set(self.read(Self::TXDATA))
     }
 }
 
@@ -107,7 +108,10 @@ impl Console for FifoConsole<'_> {
     fn start(&self) {
         // `txen` and one stop bit. The divisor is left alone: QEMU ignores it, and a board that
         // needs it sets it through `set_divisor` before the first byte.
-        self.write(Self::TXCTRL, FifoConsole::TXEN);
+        // Read-modify-write through the field, so `nstop` and the watermark keep whatever the
+        // firmware that ran before us left them as.
+        let txctrl = self.read(Self::TXCTRL);
+        self.write(Self::TXCTRL, Self::TXEN.write(txctrl, 1));
     }
 
     fn putc(&self, byte: u8) {
@@ -179,7 +183,7 @@ mod tests {
         // Not started: nothing has touched `txctrl`.
         assert_eq!(at(FifoConsole::TXCTRL), 0);
         console.start();
-        assert_eq!(at(FifoConsole::TXCTRL), FifoConsole::TXEN);
+        assert!(FifoConsole::TXEN.is_set(at(FifoConsole::TXCTRL)));
 
         // Room: the byte goes into bits 7:0 of a *word* at offset 0, not into a byte lane.
         assert!(console.ready());
@@ -188,7 +192,7 @@ mod tests {
 
         // Full: `ready` says so and `putc` waits on it. The wait is bounded, so the write happens
         // anyway — a console that hangs the kernel is worse than one dropped byte.
-        unsafe { base.write_volatile(FifoConsole::FULL) };
+        unsafe { base.write_volatile(FifoConsole::FULL.mask()) };
         assert!(!console.ready());
         console.putc(b'Q');
         assert_eq!(at(FifoConsole::TXDATA), u32::from(b'Q'));
