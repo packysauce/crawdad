@@ -172,6 +172,13 @@ pub entity core(
     let xlm = port();
     let xok = port();
     let xstr = port();
+    let xtarget = port();
+    // A second copy of `pc`, used by nothing but the fetch check. Eighteen of the twenty worst
+    // paths in the fit left `pc_q`, and two of its three consumers are thirty-two-comparator
+    // arrays — the protection check and the bus decode. Two flops with the same next value give
+    // the fitter two nets to place instead of one, which is the only lever left when the logic is
+    // already one level deep.
+    let pchk = port();
 
     let w_en = port();
     let w_addr = port();
@@ -269,7 +276,7 @@ pub entity core(
 
     // A's check is on the address about to be issued, so it sits in A's cone and never in E's:
     // a denied fetch is never requested at all.
-    let fetch_allowed: bool = !pmp_on || fetch(regions, pmp.configs, 16, zext(pc.0)) == 0;
+    let fetch_allowed: bool = !pmp_on || fetch(regions, pmp.configs, 16, zext(pchk.0)) == 0;
     // D's check is on the address E will use, and its answer is a register.
     let data_allowed: bool = !pmp_on
         || settle(
@@ -298,7 +305,7 @@ pub entity core(
     let erd: uint<5> = xrd.0;
     let ers1v: uint<32> = xrs1v.0;
     let ers2v: uint<32> = xrs2v.0;
-    let etarget: uint<32> = ers1v +. eimm;
+    let etarget: uint<32> = xtarget.0;
 
     let e_is_load: bool = match eop {
         Op::Lb => true,
@@ -719,6 +726,9 @@ pub entity core(
     reg(clk) xlm_q: uint<4> reset(rst: 0) = if d_load { load_mask } else { xlm_q };
     reg(clk) xok_q: bool reset(rst: false) = if d_load { data_allowed } else { xok_q };
     reg(clk) xstr_q: bool reset(rst: false) = if d_load { straddles } else { xstr_q };
+    // The address D already formed for the protection check. E used to add `rs1v +. imm` again,
+    // which put an adder in front of the bus's decode and in front of every branch target.
+    reg(clk) xtarget_q: uint<32> reset(rst: 0) = if d_load { target } else { xtarget_q };
     set xvalid.1 = xvalid_q;
     set xw.1 = xw_q;
     set xop.1 = xop_q;
@@ -736,15 +746,18 @@ pub entity core(
     set xlm.1 = xlm_q;
     set xok.1 = xok_q;
     set xstr.1 = xstr_q;
+    set xtarget.1 = xtarget_q;
 
     // A redirect kills the fetch in flight as well as the one in the boundary: its word came from
     // the old path, and capturing it after the branch jumps twice.
     reg(clk) out_valid_q: bool reset(rst: false) =
         (issue_fetch || (out_valid.0 && !capture)) && !redirect;
-    reg(clk) pc_q: uint<32> reset(rst: 0) =
-        if redirect { target_pc } else if issue_fetch { pc.0 +. 4 } else { pc.0 };
+    let pc_next: uint<32> = if redirect { target_pc } else if issue_fetch { pc.0 +. 4 } else { pc.0 };
+    reg(clk) pc_q: uint<32> reset(rst: 0) = pc_next;
+    reg(clk) pchk_q: uint<32> reset(rst: 0) = pc_next;
     set out_valid.1 = out_valid_q;
     set pc.1 = pc_q;
+    set pchk.1 = pchk_q;
 
     // ===== retirement =====================================================================
     let retiring: bool = completes && !(faulting && xvalid.0);

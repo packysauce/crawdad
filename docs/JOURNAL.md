@@ -378,7 +378,8 @@ into one span.
 | two-stage | 19 | 36.79 MHz | 27.18 ns | 1.43 |
 | three-stage | 14 | 56.27 MHz | 17.77 ns | 1.27 |
 | three-stage, decode registered | 13 | 59.92 MHz | 16.69 ns | 1.28 |
-| three-stage, `csr_writing` de-conjoined | **12** | **61.86 MHz** | 16.17 ns | 1.35 |
+| three-stage, `csr_writing` de-conjoined | 12 | 61.86 MHz | 16.17 ns | 1.35 |
+| three-stage, address registered + `pc` split | **12** | **62.88 MHz** | 15.90 ns | 1.33 |
 
 The fourth row is not a pipeline change at all: `csr_writing = writeback && is_csr` became
 `completes_alu && is_csr`, which is the same function — a CSR instruction is never a memory op —
@@ -391,10 +392,29 @@ longest register-to-register path, and nothing else in this design moves it.** 1
 level, and the last level was worth 1.08 ns — so the *marginal* level is still expensive, which is
 the hypothesis surviving the test that would have killed it.
 
-Extrapolating at ~1.1 ns/level: 74.25 MHz needs a 13.47 ns period, and we are at 16.17 after the
-conjunction came out. **Two more levels.** The worst path has moved off the datapath and onto the
-fetch: `pc_q → the sixteen-region fetch check → valid → the RAM's datain register`. A check whose
-consumer is a wire, again — it wants its permission registered, or the check moved a stage earlier.
+Extrapolating at ~1.1 ns/level: 74.25 MHz needs a 13.47 ns period, and we are at 15.90 after two
+more fixes that are not pipeline at all:
+
+- **the address is registered.** E was adding `rs1v +. imm` a second time, after D had already
+  formed it for the protection check; the adder sat in front of the bus's decode and in front of
+  every branch target. D's answer crosses the boundary instead of being recomputed.
+- **`pc` has two flops.** Eighteen of twenty worst paths left `pc_q`, and two of its three
+  consumers are thirty-two-comparator arrays. A second register with the same next value, used by
+  nothing but the fetch check, gives the fitter two nets to place instead of one. That is the
+  cheapest level in this journal — 1.02 MHz for two lines and no logic.
+
+**Where the snake ends.** The worst path is now `xok_q → the bus's write enable → the RAM's
+datain`, at 72 loads. `xok` reaching `valid`/`write`/`addr` is not a mistake to be removed: there
+is one bus port, so the protection answer *must* gate the request. The only remaining structural
+fix is registering the request, and the arithmetic says don't:
+
+> a memory access is 2 cycles today (issue, reply); a registered request makes it 3. That is
+> +0.33 on a CPI of 3.08, which needs fmax > 69.6 MHz just to break even on MIPS — and the request
+> cone leaving the critical path is worth ~3 MHz, not 7.
+
+So the next lever is not a level. It is **eight regions instead of sixteen** (halves the compare
+tree and the 1,056-flop table, and the feature cut is already named in the audit), or a seed
+sweep, or leaving it here at 20.4 MIPS — 17% over the sequencer.
 
 The increment itself is the cheapest form of the claim: the D/E boundary now carries the *decode*
 (`op`, `imm`, `rd`, `rs1`, `rs2`, the CSR field) instead of the instruction word, so E's cone
