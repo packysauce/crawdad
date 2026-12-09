@@ -1,32 +1,28 @@
-//! One test image that runs on QEMU, so `cargo test` exercises the target instead of the host.
+//! The image's entry point and its cases: the machine table, the board's devices, and a trap.
 //!
-//! The point is the loop, not the assertions: this is the smallest thing that proves
-//! `cargo test` → QEMU → a verdict, with the pass/fail coming from the *image* rather than from
-//! the host's linker. The assertions it carries are the ones that need a target: the machine
-//! table's answers are `const fn`s, and a const that is wrong on the host can still be wrong when
-//! the kernel is linked against it.
-//!
-//! Deliberately no `embedded-test`, no `probe-rs`, no `defmt`: the mechanism is Cargo's `runner`
-//! key plus `harness = false`, and a smoke test should show the mechanism rather than a framework
-//! built on top of it. Replacing this file with `embedded-test` later is a two-line change.
+//! The point is the loop — `cargo test` → QEMU → a verdict — and the cases are the ones that need
+//! a target: `const fn`s from the machine table, an MMIO console, a CLINT counter, and a timer
+//! interrupt that has to arrive and be returned from without disturbing the interrupted code.
 
 #![no_std]
 #![no_main]
 
 use core::panic::PanicInfo;
 
+use qemu_smoke::{board, trap};
+
 use soc::machine::{cpu_fetch_align, cpu_word, declared_bus_width, declared_latencies, Pocket};
 
 // `-bios none` drops us at the base of RAM with no stack pointer, no `.bss` clear and no runtime,
-// so the entry point does the three things a `crt0` would. `_start` goes in its own section so the
-// linker script can assert it landed at 0x8000_0000.
+// so the entry point does what a `crt0` would. `_start` has its own section so the linker script
+// can assert it landed at the base of RAM.
 core::arch::global_asm!(
     ".section .text.entry",
     ".globl _start",
     "_start:",
-    // `sifive_u` starts *every* hart at the reset vector, and two harts racing through the same
-    // image is two programs sharing one UART and one finisher. The boot hart is the only one that
-    // carries on; the rest park here. `virt` starts one hart, so this is free there.
+    // `sifive_u` starts *every* hart at the reset vector, and two harts racing through one image
+    // is two programs writing over each other's UART. Only the boot hart carries on; `virt`
+    // starts one hart, so this is free there.
     "    csrr t0, mhartid",
     "    bnez t0, 2f",
     "    la sp, __stack_top",
@@ -38,7 +34,6 @@ core::arch::global_asm!(
     main = sym main,
 );
 
-/// Zero `.bss`, which a bare image does not get for free.
 unsafe extern "C" fn clear_bss() {
     extern "C" {
         static mut __bss_start: u8;
@@ -52,180 +47,115 @@ unsafe extern "C" fn clear_bss() {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Saying something, and leaving.
-//
-// Neither board has a device that exits QEMU, so the verdict is a *line of text* and the runner
-// reads it. That is the technique that also works on the physical HiFive, which has no finisher
-// either — and it is one mechanism for both machines instead of two.
-//
-// The two UARTs are genuinely different parts, which is worth knowing before a HAL is written
-// against the wrong one:
-//
-//   QEMU `virt`        NS16550A — THR at 0x0, LSR at 0x5, byte-wide, bit 5 "transmitter empty"
-//   `sifive_u` (FU540) SiFive UART — TXDATA at 0x0, *word*-wide, bit 31 "fifo full", and a byte
-//                      read at offset 5 faults because the register map has gaps there
-//
-// Semihosting would be the machine-independent way to do both and it does not work here: QEMU
-// 11.1.4 takes the `ebreak` as a breakpoint exception (cause 3) and traps to `mtvec`, which on
-// bare metal is zero. `-cpu rv32,s=true` does not change it.
-// ---------------------------------------------------------------------------------------------
-
-/// `sifive_u` starts *every* hart at the reset vector, so the image parks all but hart 0 — two
-/// harts racing through one UART is two programs writing over each other. `virt` starts one, so
-/// this costs nothing there. Written in the entry stub, before any Rust runs.
-#[cfg(target_pointer_width = "32")]
-mod board {
-    pub const NAME: &[u8] = b"virt (rv32, QEMU)\n";
-    pub const CLINT_MTIME: *const u64 = 0x0200_BFF8 as *const u64;
-
-    /// Nothing to turn on before a 16550 will transmit.
-    pub fn init() {}
-
-    const THR: *mut u8 = 0x1000_0000 as *mut u8;
-    const LSR: *const u8 = 0x1000_0005 as *const u8;
-    const LSR_THR_EMPTY: u8 = 1 << 5;
-
-    pub fn putc(byte: u8) {
-        // Bounded: QEMU's UART is always ready, and a real one that is not should give up
-        // visibly rather than spin for ever inside a test.
-        for _ in 0..100_000 {
-            if unsafe { core::ptr::read_volatile(LSR) } & LSR_THR_EMPTY != 0 {
-                break;
-            }
-        }
-        unsafe { core::ptr::write_volatile(THR, byte) };
-    }
-}
-
-#[cfg(target_pointer_width = "64")]
-mod board {
-    pub const NAME: &[u8] = b"sifive_u (rv64, the HiFive Unleashed)\n";
-    pub const CLINT_MTIME: *const u64 = 0x0200_BFF8 as *const u64;
-
-    // UART0 is 0x1001_0000 — not 0x1000_0000, which is the PRCI, and not 0x1000_0005 either.
-    // Both mistakes were made and both fault on load, which is how the map got read.
-    const TXDATA: *mut u32 = 0x1001_0000 as *mut u32;
-    const TXCTRL: *mut u32 = 0x1001_0008 as *mut u32;
-    const TXDATA_FULL: u32 = 1 << 31;
-    const TXCTRL_TXEN: u32 = 1 << 0;
-
-    /// The SiFive UART's transmitter is **off** at reset: without `txen` the FIFO accepts bytes and
-    /// drops them, which reads exactly like "the image never printed" and cost an hour. OpenSBI
-    /// writes this register before its banner for the same reason.
-    pub fn init() {
-        unsafe { core::ptr::write_volatile(TXCTRL, TXCTRL_TXEN) };
-    }
-
-    pub fn putc(byte: u8) {
-        for _ in 0..100_000 {
-            if unsafe { core::ptr::read_volatile(TXDATA) } & TXDATA_FULL == 0 {
-                break;
-            }
-        }
-        unsafe { core::ptr::write_volatile(TXDATA, byte as u32) };
-    }
-}
-
-fn write(text: &[u8]) {
-    for &byte in text {
-        board::putc(byte);
-    }
-}
-
-/// Stop the hart. The runner is what turns "it said PASS" into an exit status.
-fn halt() -> ! {
-    loop {
-        unsafe { core::arch::asm!("wfi", options(nomem, nostack)) };
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// The assertions.
-// ---------------------------------------------------------------------------------------------
-
-/// Cases that have to hold wherever this image boots. Returning a count of failures rather than
-/// panicking on the first one means a wrong table reports every wrong answer in a single run.
 fn check() -> u32 {
     let mut failures = 0;
 
-    // The CPU's own description, from the table rather than from a `cfg`.
     if cpu_word::<Pocket>() != 32 {
-        write(b"FAIL cpu_word is not 32\n");
+        board::write(b"FAIL cpu_word is not 32\n");
         failures += 1;
     }
-    // `cpu_fetch_align` is a *log2* count, not a byte count: 2 means a four-byte-aligned fetch.
-    // Worth pinning on the target because it reads like bytes and the mistake is silent.
+    // A *log2* count, not a byte count: 2 means a four-byte-aligned fetch. Pinned because it
+    // reads like bytes and getting it wrong is silent.
     if cpu_fetch_align::<Pocket>() != 2 {
-        write(b"FAIL cpu_fetch_align is not 2 (log2 of four bytes)\n");
+        board::write(b"FAIL cpu_fetch_align is not 2 (log2 of four bytes)\n");
         failures += 1;
     }
-
-    // The widest port any region declares, which is the width the bus is built to.
-    let width = declared_bus_width::<Pocket>();
-    if width != 32 {
-        write(b"FAIL declared_bus_width is not 32\n");
+    if declared_bus_width::<Pocket>() != 32 {
+        board::write(b"FAIL declared_bus_width is not 32\n");
         failures += 1;
     }
-
     // Devices answer on different cycles and the table says so: the RAMs register their read (1)
-    // and the MMIO devices answer in the cycle they are asked (0). A table that has lost that
-    // difference is the bug `declared_latencies` exists to catch, and it is cheapest to catch here.
+    // and MMIO answers in the cycle it is asked (0).
     let (low, high) = declared_latencies::<Pocket>();
     if low != 0 || high != 1 {
-        write(b"FAIL declared_latencies is not (0, 1)\n");
+        board::write(b"FAIL declared_latencies is not (0, 1)\n");
         failures += 1;
     }
 
-    // Something that is about *this image* rather than the table: the linker put `_start` at the
-    // bottom of RAM and `__bss_end` above it, so the layout the script asserts is the layout that
-    // ran. If this fails, the test is not testing what it says.
-    extern "C" {
-        static __bss_end: u8;
-    }
-    let bss_end = core::ptr::addr_of!(__bss_end) as usize;
-    if bss_end < 0x8000_0000 {
-        write(b"FAIL __bss_end is below the base of RAM\n");
-        failures += 1;
-    }
-
-    // The counter the kernel's timer compares against has to be running. Two reads with work
-    // between them: a CLINT that never ticks is the "timer never fires" bug, and it is far cheaper
-    // to see here than in a scheduler.
-    let first = unsafe { core::ptr::read_volatile(board::CLINT_MTIME) };
+    // The counter the kernel's timer compares against has to be running.
+    let first = board::mtime();
     let mut sink = first;
     for i in 0..1000u64 {
         sink = sink.wrapping_add(i);
     }
-    let second = unsafe { core::ptr::read_volatile(board::CLINT_MTIME) };
-    if second <= first || sink == u64::MAX {
-        write(b"FAIL the CLINT mtime counter is not advancing\n");
+    if board::mtime() <= first || sink == u64::MAX {
+        board::write(b"FAIL the CLINT mtime counter is not advancing\n");
         failures += 1;
     }
 
     failures
 }
 
+/// The timer, end to end: install the entry, arm the CLINT, and wait for ticks.
+///
+/// The value in `s1` is the point of the case. It is carried by a *callee-saved* register across
+/// three interrupts; if the trap entry saves the registers in one order and restores them in
+/// another — the classic way to get this wrong — the interrupted code sees a corrupted `s1` and
+/// nothing else complains.
+fn check_timer() -> u32 {
+    trap::install();
+    board::arm(board::TICK);
+    let deadline = board::mtime().saturating_add(board::TICK * 200);
+
+    // The loop does real work while it is interrupted, and checks the work afterwards. A trap
+    // entry that saves the registers in one order and restores them in another does not fault —
+    // it corrupts one register and the damage shows up wherever that value was going. A checksum
+    // that comes out wrong is that damage, caught where it happened.
+    let mut checksum: u64 = 0;
+    let mut i: u64 = 0;
+    while trap::ticks() < 3 && board::mtime() < deadline {
+        i = i.wrapping_add(1);
+        checksum = checksum.wrapping_add(i.wrapping_mul(2_654_435_761));
+    }
+    trap::shutdown();
+
+    let mut failures = 0;
+    if trap::ticks() < 3 {
+        board::write(b"FAIL the machine timer did not tick three times\n");
+        failures += 1;
+    }
+    if trap::last_cause() != trap::MACHINE_TIMER {
+        board::write(b"FAIL the trap entry reported the wrong mcause\n");
+        failures += 1;
+    }
+    if checksum != checksum_expected(i) {
+        board::write(b"FAIL a register did not survive the trap\n");
+        failures += 1;
+    }
+    failures
+}
+
+/// The same sum, computed the same way, with no interrupts in it.
+fn checksum_expected(n: u64) -> u64 {
+    let mut sum: u64 = 0;
+    let mut i: u64 = 0;
+    while i < n {
+        i = i.wrapping_add(1);
+        sum = sum.wrapping_add(i.wrapping_mul(2_654_435_761));
+    }
+    sum
+}
+
 #[no_mangle]
 pub extern "C" fn main() -> ! {
     board::init();
-    write(b"qemu-smoke: running on ");
-    write(board::NAME);
-    let failures = check();
+    board::write(b"qemu-smoke: running on ");
+    board::write(board::NAME);
+    board::write(b"\n");
+
+    let failures = check() + check_timer();
     if failures == 0 {
-        write(b"qemu-smoke: PASS\n");
+        board::write(b"qemu-smoke: PASS\n");
     } else {
-        write(b"qemu-smoke: FAIL ");
+        board::write(b"qemu-smoke: FAIL ");
         board::putc(b'0' + failures as u8);
-        write(b"\n");
+        board::write(b"\n");
     }
-    halt()
+    board::halt()
 }
 
 #[panic_handler]
-fn panic(info: &PanicInfo) -> ! {
-    // A panic is a failure of the image, not of a case, so it exits with its own code and says so.
-    let _ = info;
-    write(b"qemu-smoke: FAIL panic\n");
-    halt()
+fn panic(_info: &PanicInfo) -> ! {
+    board::write(b"qemu-smoke: FAIL panic\n");
+    board::halt()
 }
