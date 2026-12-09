@@ -79,6 +79,8 @@ pub mod display;
 pub mod exit;
 mod field;
 mod input;
+mod irq;
+mod plic;
 // Only on a machine with atomics. `riscv32i-unknown-none-elf` — the Pocket — has none at all, so
 // this module does not exist there and nothing above it may be written as if it did. That is the
 // whole of the "the OS targets machines with atomics" decision, expressed where the compiler can
@@ -97,6 +99,8 @@ pub use console::{ByteConsole, Console as ConsoleDevice, FifoConsole};
 pub use exit::ExitPort;
 pub use field::Field;
 pub use input::{Input as InputDevice, NoInput, Ns16550Input, UartInput};
+pub use irq::{Cause, IrqSource};
+pub use plic::{Claimed, HartContext, Plic};
 #[cfg(target_has_atomic = "8")]
 pub use sync::{Guard, OnceLock, SpinLock};
 pub use trap_handling::{with_context, Context, Trap};
