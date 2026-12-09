@@ -387,7 +387,13 @@ The stall is one row in `typestate::RULES` — `Arm { guard: "settle", to: State
     7-phase sequencer   69.85 MHz   9 levels   CPI 4.00   17.5 MIPS  5,891 ALMs
     2-stage             36.79 MHz  19 levels   CPI 2.59   14.2 MIPS  6,025 ALMs
     3-stage             56.27 MHz  14 levels   CPI 3.08   18.3 MIPS  5,925 ALMs
+    3-stage, decode registered   59.92 MHz  13 levels  CPI 3.08  19.5 MIPS  5,862 ALMs
+    3-stage, csr_writing fixed   61.86 MHz  12 levels  CPI 3.08  20.1 MIPS  5,879 ALMs
     3-stage, no PMP     67.54 MHz   9 levels   CPI 3.08   21.9 MIPS  2,509 ALMs
+
+**The period is a function of the longest register-to-register path and nothing else here**:
+19 levels / 27.18 ns, 14 / 17.77, 13 / 16.69, 12 / 16.17. About 1.1 ns per level, still climbing
+at the margin. 74.25 MHz is a 13.47 ns period — two levels from where this now sits.
 
 The two-stage rewrite won 35% on CPI and lost 32 MHz, because `data_allowed` gates `issuing` and
 `issuing` is the RAM's write enable: sixteen regions of check were charged to a store whose
