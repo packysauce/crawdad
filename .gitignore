@@ -24,6 +24,9 @@ riscv/build/vsim/
 sim/ui/target/
 sim/ui/shots/*.png
 os/kernel/target/
+# `os/qemu-smoke` is its own workspace too: the QEMU runner in its `.cargo/config.toml` must not
+# apply to the kernel build, and a `harness = false` test target is not a thing to inherit.
+os/qemu-smoke/target/
 sim/vscode/node_modules/
 sim/vscode/out/
 sim/vscode/preview*.html

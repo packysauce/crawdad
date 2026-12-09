@@ -481,6 +481,49 @@ arrived at by accident.
 Where it stops being safe is `sdram.spade`: latency that depends on bank state and refresh. Any
 scheme that lets software assume a fixed SDRAM latency is the same mistake at pocket scale.
 
+### The clock is a choice, and the board only offers two of them
+
+Read out of the fit's own clock table (`ap_core.sta.rpt`), not from a comment:
+
+| clock | period | frequency | drives |
+| --- | --- | --- | --- |
+| `clk_74a` | 13.468 ns | 74.25 MHz | **the whole machine** — core, bus, BRAM |
+| `clk_74b` | 13.468 ns | 74.25 MHz | nothing yet; already its own async group |
+| PLL out 0 | 81.359 ns | **12.29 MHz** | the video generator (`clk_core_12288`) |
+| PLL out 1 | 81.359 ns | 12.29 MHz, 90° | the video generator |
+
+The name `clk_core_12288` is *12.288*, not 122.88 — and the arithmetic agrees with the comment in
+`core_top.v`: 400 clocks per line × 512 lines = 204,800 per frame, × 60 Hz = 12.288 MHz. It is a
+320×240 pixel clock.
+
+**So the only clock pressure in this design is the CPU.** The video has 81 ns to play with and the
+PLL's outputs 2 and 3 are unconfigured — the constraint file lists async groups for clocks that
+nothing drives.
+
+That makes "move the CPU off 74.25" a real lever and a smaller one than it first looks:
+
+- **±2 from what exists is useless**: 12.288 ÷ 2 = 6.144 MHz, 74.25 ÷ 2 = 37.125 MHz (12 MIPS,
+  worse than the sequencer we replaced).
+- **The PLL can multiply.** Its VCO is 602.41 MHz = 49 × 12.288, so 61.44 MHz is 5 × 12.288 and
+  is a natural output for this PLL — where 74.25 is not, which is *why* the PLL is not already
+  feeding the machine. Regenerating `mf_pllbase` with an output at 61.44 MHz is the change; it is
+  a Megawizard edit, not a line of Verilog.
+- 61.44 MHz is a 16.276 ns period against a 15.90 ns path: **+0.38 ns**, i.e. the machine closes
+  and the 74.25 requirement evaporates without another fit.
+- What it costs first: the console. `SocOut.tx` is `Option<uint<8>>`, packed with `halt` into 19
+  bits and sampled by the APF bridge on `clk_74a` every cycle. A one-cycle `Some(byte)` is safe
+  today only because both sides share a clock; across domains it tears. The crossing needs a
+  handshake (hold `tx` until acknowledged, or a small FIFO) — a protocol change in `machine.spade`
+  and `core_top.v`, and the ARM side is not simulated here, so it is the part to be careful about.
+
+Two things this rules out, cheaply:
+
+- **`clk_74b`** is the same 74.25 MHz. Splitting the bridge onto it buys isolation, not clock.
+- **A ÷2 toggle flop** looks like one line and is a trap: `create_generated_clock` on a hand-made
+  divider silently constrains nothing if the pin name is wrong, and the fit then reports a success
+  that means nothing. If it is ever done, check `report_clocks` for the new clock at the frequency
+  you asked for before believing any number that follows.
+
 ### The Mill's claim, which our own path reports make for it
 
 The belt is not an aesthetic; it is a **naming cost** argument. A register file needs a wide read
