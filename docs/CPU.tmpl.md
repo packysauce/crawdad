@@ -49,6 +49,12 @@ Three checks hold it up, and they are the ones a hardware team would ask for fir
   and the `mtvec` bug in its first three seeds.
 - **Static.** `make lint` runs verilator and yosys: no width mismatches, no inferred latches, no
   multiple drivers, no combinational loops.
+- **Architectural.** `tb_arch` runs random programs and checks `riscv/soc/src/views/arch.rs`'s
+  properties on every cycle: nothing traps and retires, `x0` reads zero, redirects are aligned,
+  one retirement per step, the bus port is well-formed. This is the one check that does not need
+  the simulator, so it is the only one that can catch a rule the core and the model both get
+  wrong. A property names the bug it would have caught; a signal it names that `CoreOut` does not
+  have is a build failure, and a property whose guard never opens fails the run.
 
 The kernel boots on it in the SoC bench. The Cyclone V fit is not measured in this tree yet: the
 carrier's top does not instantiate the machine.

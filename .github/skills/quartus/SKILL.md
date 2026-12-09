@@ -27,7 +27,7 @@ What it reads, and how each one is made:
 
     make numbers                     # read what is on disk
     ./board/quartus.sh               # regenerate the fit reports (~10 min)
-    make verify                      # regenerate the CPI logs (~1 min, 22 steps)
+    make verify                      # regenerate the CPI logs (~1.5 min, 23 steps)
 
     # A one-off subcommand. `soc` is how the help and the Makefile name this crate; there is no
     # `soc` binary on PATH, so spell it out:
@@ -251,7 +251,7 @@ reg [7:0] \y ;  always @(posedge clk) \y <= \m [\b];   // port B
 
 It was built end to end: `DEVICE_OUT` grew `ready_b`/`rdata_b`, the four MMIO devices answer
 `false` on B (a fetch to them is a fault, not a hang), the bus decodes two channels, the core has
-two request/reply pairs, and five benches answer both. `make verify` 22/22, `make vsim` halts,
+two request/reply pairs, and five benches answer both. `make verify` 23/23, `make vsim` halts,
 CPI median 4.00 → **3.40** — the prefetch that lost 7.9 ns on a shared bus is free on its own.
 
 | configuration | slack | fmax | CPI | MIPS | ALMs | M10K |

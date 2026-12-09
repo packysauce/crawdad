@@ -7,6 +7,8 @@
 
 use soc::{Board, Machine, Shape};
 
+pub mod arch;
+
 use soc::facts::Facts;
 use soc::page;
 
@@ -58,7 +60,7 @@ pub struct View {
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
 pub const PROGRESS: &str = "docs/generated/11-progress.html";
 
-pub fn all<M: Board>() -> [View; 29] {
+pub fn all<M: Board>() -> [View; 30] {
     [
         // The carrier's Verilog half: what `core_top.v` includes. A build input to Quartus, not
         // a committed file — it is generated from the table like the Spade it instantiates.
@@ -138,6 +140,15 @@ pub fn all<M: Board>() -> [View; 29] {
             path: "riscv/build/generated/bench/core_io.vh",
             committed: true,
             render: |_| bench::core_io(),
+            stable: true,
+        },
+        View {
+            // The architectural properties, checked every cycle by `tb_arch.v`. Rendered rather
+            // than hand-written because the list is data: a property added to `arch.rs` appears
+            // here, and a property naming a `CoreOut` field that does not exist fails generation.
+            path: "riscv/build/generated/bench/arch_props.vh",
+            committed: true,
+            render: |_| arch::render(),
             stable: true,
         },
         View {

@@ -671,8 +671,13 @@ pub entity core(
         valid: request,
         write: issuing && is_store,
         addr: if issuing { target } else { pc.0 },
+        // `strb` is only defined while a store is issuing: `is_store` is stage B's decode and is
+        // still true the cycle a *fetch* owns the port, so strobes gated on `is_store` alone told
+        // the bus a read had written lanes. `arch.rs` checks that, and checks that the bytes are
+        // in the lanes `strb` selects. `wdata` is left ungated: it is don't-care while `write` is
+        // low, and `issuing && is_store` on the RAM's datain cone cost 0.6 MHz.
         wdata: if is_store { store_data } else { 0 },
-        strb: if is_store { store_strb } else { 0 },
+        strb: if issuing && is_store { store_strb } else { 0 },
         trap: trap_now,
         halted: false,
         pc: if ivalid.0 { ipc.0 } else { pc.0 },

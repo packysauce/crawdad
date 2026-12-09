@@ -175,6 +175,14 @@ pub const STEPS: &[Step] = &[
         ),
     },
     Step {
+        tag: "arch",
+        name: "arch — generated programs against the core's architectural properties",
+        cmd: Cmd::ScriptEnv(
+            "riscv/verify/run_arch.sh",
+            &[("SEEDS", "16"), ("OPS", "32")],
+        ),
+    },
+    Step {
         tag: "alu",
         name: "alu — the printed ALU against the vectors",
         cmd: Cmd::Script("riscv/verify/run_alu.sh"),
