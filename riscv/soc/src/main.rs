@@ -12,6 +12,7 @@
 //! `make`. The list of jobs lives in [`tasks`]; the gate's steps live in [`verify`].
 
 mod carrier;
+mod qemu;
 mod diagram;
 mod emit;
 mod expr;

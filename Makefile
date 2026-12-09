@@ -15,7 +15,7 @@ FETCH := riscv/isa/spec/fetch.sh >/dev/null
 SOC := $(FETCH) && cargo run --quiet --manifest-path riscv/soc/Cargo.toml --
 
 
-.PHONY: help spec machine report check json board verify bench lint random tools targets roadmap map numbers spans spade spans1 kernel isa qemu-test \
+.PHONY: help spec machine report check json board verify bench lint random tools targets roadmap map numbers spans spade spans1 kernel isa qemu-test qemu-map \
 	build sim vsim ui vscode bitstream quartus-image pkg clean
 
 # The instruction definitions the ISA is generated from, downloaded once (pinned commit).
@@ -49,6 +49,7 @@ ui:            ; @$(SOC) ui
 # in QEMU and the image's exit status is the verdict, so there is nothing for `soc` to add.
 # Both machines: 32-bit QEMU `virt` and 64-bit `sifive_u`, which is the HiFive Unleashed.
 qemu-test:     ; @cd os/qemu-smoke && cargo test && cargo test --target riscv64gc-unknown-none-elf
+qemu-map:      ; @$(SOC) qemu map $(or $(M),sifive_u)
 vscode:        ; @$(SOC) vscode
 bitstream:     ; @$(SOC) bitstream
 quartus-image: ; @$(SOC) quartus-image
