@@ -459,6 +459,7 @@ mod tests {
         // Synthetic: no hardware, so it borrows the Pocket's parts.
         type Console = hal::ByteConsole<'static>;
         type Timer = hal::TimerPort<'static>;
+        type Input = hal::NoInput;
     }
 
     #[test]
@@ -521,6 +522,7 @@ mod tests {
         // Synthetic: no hardware, so it borrows the Pocket's parts.
         type Console = hal::ByteConsole<'static>;
         type Timer = hal::TimerPort<'static>;
+        type Input = hal::NoInput;
     }
 
     /// A machine may offer more than the kernel asks for: the bus still answers for the

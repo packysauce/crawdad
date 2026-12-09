@@ -64,6 +64,7 @@ pub mod clock;
 mod console;
 pub mod display;
 pub mod exit;
+mod input;
 pub mod mmio;
 pub mod protection;
 pub mod schedule;
@@ -73,6 +74,7 @@ pub use clock::{Clock, ClockDomain, Domain, Executor, Overrun};
 pub use display::{ConsolePort, Display};
 pub use console::{ByteConsole, Console as ConsoleDevice, FifoConsole};
 pub use exit::ExitPort;
+pub use input::{Input as InputDevice, NoInput, UartInput};
 pub use mmio::{MmioError, MmioWindow, ReadOnly, ReadWrite, WriteOnly};
 pub use schedule::{yield_now, Busy, Run, Scheduler, State, Task, Ticker, Wait, MAX_WAIT};
 pub use timer::{ClintTimer, Timer as TimerDevice, TimerPort};
@@ -291,6 +293,52 @@ pub struct Soc {
     pub exit: Option<Region>,
 }
 
+/// A primitive computer: the parts a kernel can actually use, together.
+///
+/// This is the thing the whole seam is for. Before it, every driver was reachable only through
+/// `Soc` — a struct of *addresses*, which is what a machine knows and not what a kernel wants. A
+/// `Computer` is the other side: a console it can write to, an input it can poll, a timer it can
+/// read and arm, and a screen, with no address in sight.
+///
+/// It is built by the **machine**, in a `const fn`, because the machine is the only thing that
+/// knows where its parts are. That is also why there is no constructor here: a `Computer` cannot
+/// be assembled from nothing, only from a machine's own table.
+pub struct Computer<C: ConsoleDevice, I: InputDevice, T: TimerDevice> {
+    pub console: C,
+    pub input: I,
+    pub timer: T,
+    /// `None` on a machine with no screen — or on an image that has one but nothing to show it on.
+    pub display: Option<Display<'static>>,
+    /// `None` on a machine with no halt device.
+    pub exit: Option<ExitPort<'static>>,
+    /// The machine's timer interrupt, as `mcause` reports it.
+    pub irq_timer: u32,
+}
+
+impl<C: ConsoleDevice, I: InputDevice, T: TimerDevice> Computer<C, I, T> {
+    /// Write a string to the console, starting it if the part needs that.
+    pub fn print(&self, text: &str) {
+        self.console.start();
+        for byte in text.bytes() {
+            self.console.putc(byte);
+        }
+    }
+
+    /// One byte a person produced, if there is one waiting.
+    pub fn read(&self) -> Option<u8> {
+        self.input.poll()
+    }
+
+    /// The counter, and a deadline against it.
+    pub fn now(&self) -> u64 {
+        self.timer.now()
+    }
+
+    pub fn arm(&self, at: u64) {
+        self.timer.set_compare(at);
+    }
+}
+
 /// A running platform's typed device consumers.
 pub struct MappedPlatform<'a> {
     pub display: Display<'a>,
@@ -337,20 +385,21 @@ impl Soc {
     /// `requested` rights are retained as machine intent only: this function does not install or
     /// imply hardware protection.
     pub const unsafe fn map(&self) -> MappedPlatform<'static> {
-        let console =
-            unsafe { MmioWindow::<WriteOnly>::from_address(self.console.base, self.console.size) };
-        let display_window =
-            unsafe { MmioWindow::<WriteOnly>::from_address(self.display.base, self.display.size) };
+        let console = unsafe { MmioWindow::<WriteOnly>::from_address(self.console.base, self.console.size) }
+            ;
+        let display_window = unsafe { MmioWindow::<WriteOnly>::from_address(self.display.base, self.display.size) }
+            ;
         // `Option::map` is not const, so the absence is handled the long way.
         let exit = match self.exit {
             Some(exit) => {
-                let window = unsafe { MmioWindow::<WriteOnly>::from_address(exit.base, exit.size) };
+                let window = unsafe { MmioWindow::<WriteOnly>::from_address(exit.base, exit.size) }
+                    ;
                 Some(unsafe { ExitPort::from_mmio(window) })
             }
             None => None,
         };
-        let timer_window =
-            unsafe { MmioWindow::<ReadWrite>::from_address(self.timer.base, self.timer.size) };
+        let timer_window = unsafe { MmioWindow::<ReadWrite>::from_address(self.timer.base, self.timer.size) }
+            ;
         let display = unsafe { Display::from_mmio(display_window, Some(console)) };
         let timer = unsafe { TimerPort::from_mmio(timer_window) };
         MappedPlatform {
