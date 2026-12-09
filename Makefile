@@ -55,7 +55,7 @@ qemu-map:      ; @$(SOC) qemu map $(or $(M),sifive_u)
 # the generator passes, and `sifive_u` boots from the bottom of RAM at 0x8000_0000.
 qemu-kernel:   ; @cd os/kernel && RUSTFLAGS="-C link-arg=-T$$(pwd)/link-hifive.ld" \
                   cargo build --bin hifive --release --target riscv64gc-unknown-none-elf && \
-                  QEMU_PASS="kernel: PASS" QEMU_FAIL="kernel: FAIL" QEMU_INPUT_DELAY=0 \
+                  QEMU_PASS="kernel: PASS" QEMU_FAIL="kernel: FAIL" QEMU_INPUT="$${QEMU_INPUT:-k}" \
                   ../qemu-smoke/runner.sh sifive_u $$(pwd)/target/riscv64gc-unknown-none-elf/release/hifive
 vscode:        ; @$(SOC) vscode
 bitstream:     ; @$(SOC) bitstream

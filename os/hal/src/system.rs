@@ -20,6 +20,7 @@ use crate::graph::{check, edge, node, order, Edge, Node};
 /// The nodes. Names are the identities every error message uses.
 pub const NODES: &[Node] = &[
     node("timer"),
+    node("keyboard"),
     node("stage1"),
     node("stage2"),
     node("console"),
@@ -28,6 +29,11 @@ pub const NODES: &[Node] = &[
 /// The edges: a chain from the timer to the console, with no reply path.
 pub const EDGES: &[Edge] = &[
     edge("tick", "timer", "stage1", 8),
+    // A second producer into the same node. Legal and cheap: an edge is one `from` and one `to`, and
+    // `Link` is single-producer/single-consumer, so a *node* with two input rings is two links with
+    // one reader each — no lock, no merge machinery. Worth having in the graph early, because the
+    // day it is not cheap is the day the shape is wrong.
+    edge("key", "keyboard", "stage1", 8),
     edge("work", "stage1", "stage2", 4),
     edge("log", "stage2", "console", 8),
 ];
@@ -42,17 +48,18 @@ const _: () = match check(NODES, EDGES) {
 ///
 /// Computed by peeling rather than written down, so it cannot drift from [`EDGES`], and a cycle
 /// makes this a compile error in the *same* place the check fails.
-pub const ORDER: [usize; 4] = match order(NODES, EDGES) {
-    Ok(ordered) => [ordered[0], ordered[1], ordered[2], ordered[3]],
+pub const ORDER: [usize; 5] = match order(NODES, EDGES) {
+    Ok(ordered) => [ordered[0], ordered[1], ordered[2], ordered[3], ordered[4]],
     Err(_) => panic!("the system's message graph has a cycle, so it has no start order"),
 };
 
 /// The order as names, for a log line or a test.
-pub const ORDER_NAMES: [&str; 4] = [
+pub const ORDER_NAMES: [&str; 5] = [
     NODES[ORDER[0]].name,
     NODES[ORDER[1]].name,
     NODES[ORDER[2]].name,
     NODES[ORDER[3]].name,
+    NODES[ORDER[4]].name,
 ];
 
 #[cfg(test)]
@@ -63,10 +70,26 @@ mod tests {
     /// The graph the kernel actually runs, checked here so a change to it fails in `cargo test`
     /// and in the compiler rather than in QEMU.
     #[test]
-    fn the_system_graph_is_a_chain_from_the_timer_to_the_console() {
+    fn the_system_graph_is_a_merge_and_then_a_chain() {
         assert_eq!(check(NODES, EDGES), Ok(()));
-        assert_eq!(ORDER_NAMES, ["timer", "stage1", "stage2", "console"]);
+        // Two producers, one consumer: both come before the node that drains them.
+        assert_eq!(
+            ORDER_NAMES,
+            ["timer", "keyboard", "stage1", "stage2", "console"]
+        );
         assert_eq!(loops(NODES.len(), EDGES.len()), 0, "a tree owes no loop checks");
+    }
+
+    /// The merge is a node with two input links, which is the shape the check has to allow: the
+    /// single-consumer rule is per *link*, and a second edge into one node does not break it.
+    #[test]
+    fn two_edges_into_one_node_is_not_a_problem() {
+        let into_stage1: Vec<&str> = EDGES
+            .iter()
+            .filter(|e| e.to == "stage1")
+            .map(|e| e.name)
+            .collect();
+        assert_eq!(into_stage1, ["tick", "key"]);
     }
 
     /// Every edge's endpoints are names the order can be used with, which is what makes `ORDER`
