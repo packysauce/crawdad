@@ -57,7 +57,14 @@ static mut BOOT_DATA: u32 = 0x4b45_524e;
 static mut BOOT_BSS: u32 = 0;
 
 fn exit(code: u8) -> ! {
-    platform().exit.write(code);
+    // A machine may have no exit device — the HiFive Unleashed has none — so a kernel that would
+    // have exited halts instead. To everything outside the machine that is the same event.
+    match &platform().exit {
+        Some(exit) => exit.write(code),
+        None => loop {
+            unsafe { core::arch::asm!("wfi", options(nomem, nostack)) };
+        },
+    }
     loop {
         core::hint::spin_loop();
     }

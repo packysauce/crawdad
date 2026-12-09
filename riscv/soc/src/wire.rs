@@ -169,11 +169,11 @@ mod tests {
                     requested: Rights::new(true, true, false),
                 },
                 irq_timer: 7,
-                exit: hal::Region {
+                exit: Some(hal::Region {
                     base: 0x8000_1000,
                     size: 0x1000,
                     requested: Rights::new(false, true, false),
-                }
+                })
             }
         );
     }
@@ -456,7 +456,7 @@ mod tests {
         assert_eq!(platform.display.base, 0x8000);
         assert_eq!(platform.timer.base, 0x2000);
         assert_eq!(platform.irq_timer, 2);
-        assert_eq!(platform.exit.base, 0x3000);
+        assert_eq!(platform.exit.unwrap().base, 0x3000);
     }
 
     /// ...and a device the wiring has never heard of does not.

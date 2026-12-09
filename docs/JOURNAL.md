@@ -570,6 +570,42 @@ These architectures are worth reading as ablations — *what if this one thing w
 net with 72 loads on it. The Mill would recognise that instantly, and then offer a cure this
 machine cannot afford.
 
+## Ideas, not results — 2026-12-09, the second machine
+
+Porting the kernel to the HiFive was expected to need a machine table entry and a linker script.
+It needs two changes to the **seam**, and both were found by running rather than reading.
+
+**The console's contract is a 16550's.** `hal::Console` is "write one byte at offset zero", which is
+what a 16550's THR is. The FU540's UART wants a *word* write to `txdata`, and it has no `lsr`: the
+"fifo full" bit is bit 31 of the same register. A byte-wide store to `0x1001_0000` — the exact
+write the HAL specifies — **prints nothing at all**, which was measured on `sifive_u` rather than
+assumed. So `Hifive::Uart` cannot be keyed `console` without the abstraction lying.
+
+**The timer's contract is the Pocket's.** `hal::TimerPort` documents a fixed register layout. The
+CLINT has `mtimecmp` at +0x4000 and `mtime` at +0xBFF8; the Pocket's timer has its own. One port
+type cannot describe both, and the difference is not a rename.
+
+**And there is no exit device.** That one is now fixed: `Soc::exit` is an `Option`, `seal` no longer
+insists on a halt register, and a kernel that has none halts where it would have exited. A board
+with no way to stop should not be forced to invent one — that was the abstraction, not the board,
+being parochial.
+
+The pattern is worth naming, because it is the one this journal keeps finding: **an abstraction is
+only as general as the second machine makes it, and the second machine finds the leak in the layer
+below the one you were porting.** The table generalised fine — regions, addresses, IRQs, latency,
+all of it. What did not generalise is the *device contract* sitting on top of the table, which the
+Pocket and the 16550 happened to agree about.
+
+Both remaining changes are small and both are decisions about the seam rather than about either
+board:
+
+- `Console` becomes "write a byte" with the driver knowing the width, or the port grows a width.
+- `Timer` becomes a trait over "read the counter" / "set the compare", with one implementation per
+  layout.
+
+Neither is a rewrite. Both are the kind of change that should happen while there are exactly two
+machines to satisfy, not five.
+
 ## How to add to this journal
 
 One row per experiment, in the table it belongs to, with the number and one sentence of why. A
