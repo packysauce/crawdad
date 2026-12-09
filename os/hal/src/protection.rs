@@ -136,6 +136,14 @@ impl Rights {
 }
 
 /// A nonempty byte range within a 64-bit address space.
+///
+/// # Here be page tables
+///
+/// Unlike `soc::machine::Region`, this one is **virtual** — the addresses a caller asked to be
+/// protected, which a backend maps onto whatever the architecture calls a translation. The two
+/// share a name and mean different things on purpose: one is what the bus decodes, the other is
+/// what a process sees. `docs/protection-x86-64.md` and `docs/protection-aarch64.md` are the
+/// candidates for the second, and both say it outright.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Region {
     base: u64,

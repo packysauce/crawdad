@@ -14,7 +14,7 @@ use crate::machine::{
     Console as ConsoleCap, Exit as ExitCap, Framebuffer as FramebufferCap, Timer as TimerCap,
 };
 use hal::protection::Rights;
-use hal::{Console, Exit, Hal, Screen, Soc, Timer};
+use hal::{Console, ConsoleDevice, Exit, Hal, Screen, Soc, Timer, TimerDevice};
 
 use crate::machine::{Board, Kind, Pocket};
 use crate::validate::str_eq;
@@ -37,6 +37,13 @@ pub const fn wire<M: Board>(hal: &mut Hal) {
                 matches!(region.kind, Kind::Mmio),
                 "the console is not an mmio region"
             );
+            // The table says where the console is; the machine said which part answers there. A
+            // window smaller than the part's register map is a build failure, not a truncated
+            // write at runtime — and it is the part's own number, not one written here.
+            assert!(
+                region.size as usize >= <M::Console as ConsoleDevice>::BYTES,
+                "the console region is smaller than the console part needs"
+            );
             hal.region::<Console>(
                 region.base.word() as usize,
                 region.size as usize,
@@ -56,6 +63,10 @@ pub const fn wire<M: Board>(hal: &mut Hal) {
             assert!(
                 matches!(region.kind, Kind::Mmio),
                 "the timer is not an mmio region"
+            );
+            assert!(
+                region.size as usize >= <M::Timer as TimerDevice>::BYTES,
+                "the timer region is smaller than the timer part needs"
             );
             hal.region::<Timer>(
                 region.base.word() as usize,
@@ -445,6 +456,9 @@ mod tests {
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
+        // Synthetic: no hardware, so it borrows the Pocket's parts.
+        type Console = hal::ByteConsole<'static>;
+        type Timer = hal::TimerPort<'static>;
     }
 
     #[test]
@@ -504,6 +518,9 @@ mod tests {
         ];
         const IRQS: &'static [Irq] = &[irq("timer").code(2)];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
+        // Synthetic: no hardware, so it borrows the Pocket's parts.
+        type Console = hal::ByteConsole<'static>;
+        type Timer = hal::TimerPort<'static>;
     }
 
     /// A machine may offer more than the kernel asks for: the bus still answers for the

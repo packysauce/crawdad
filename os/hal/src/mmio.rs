@@ -154,6 +154,11 @@ impl<'a, P> MmioWindow<'a, P> {
     ///
     /// `base..base + len` must be a non-null, live mapping for the entire lifetime `'a`, and the
     /// caller must uphold the target's MMIO mapping and exclusivity requirements.
+    /// # Here be page tables
+    ///
+    /// `base` is **physical** and must be directly addressable by the core *now*. A machine with
+    /// paging can only satisfy that while the window is identity-mapped, and the first driver such a
+    /// machine needs is the one that makes it true, not one that uses it.
     pub(crate) const unsafe fn from_address(base: usize, len: usize) -> Self {
         assert!(base != 0, "MMIO windows cannot start at the null address");
         assert!(

@@ -371,6 +371,13 @@ pub trait Board: Machine {
     /// Every clock the machine runs on. A region names one; nothing runs on a clock that is
     /// not here.
     const CLOCKS: &'static [&'static Clock<'static>];
+
+    /// The console *part* this machine has. The table says where it is; this says what it is, and
+    /// `wire` checks the region against `Console::BYTES` so a window too small for its driver is a
+    /// build failure rather than a truncated register write.
+    type Console: hal::ConsoleDevice;
+    /// The timer part this machine has, for the same reason.
+    type Timer: hal::TimerDevice;
 }
 
 /// The picture a machine draws: the visible area, and the shape it is presented at.
@@ -470,6 +477,18 @@ impl Clock<'_> {
 /// A region is the unit of bus decode: one region, one chip select, one comparison.
 /// Sizes are powers of two and bases are aligned to them, so the decode is a pair of
 /// comparisons and an offset is a subtraction.
+///
+/// Every address here is **physical and directly addressable** — the core puts it on the bus and a
+/// chip select answers. That holds because neither machine in this table has paging.
+///
+/// # Here be page tables
+///
+/// A machine whose addresses are virtual cannot be described by this type. On x86-64 and AArch64 a
+/// device is unreachable until a translation exists, so the first thing such a machine needs is a
+/// page-table driver, not a console — and `Region` would then mean *virtual* on the kernel's side
+/// and *physical* on the device's, with frames in between. `hal::protection::Region` already means
+/// virtual (see `docs/protection-x86-64.md`, `docs/protection-aarch64.md`): two different types
+/// share one name, and conflating them is the bug this warning exists to prevent.
 #[derive(Clone, Copy)]
 pub struct Region {
     pub capability: crate::cap::CapabilityInfo,
@@ -897,6 +916,11 @@ impl Board for Pocket {
         &domains::crawdad::Core::CLOCK,
         &domains::crawdad::Pixel::CLOCK,
     ];
+
+    // Our own RTL, so our own parts: a console register that transmits on a write, and a counter
+    // and compare at the bottom of a 16-byte window.
+    type Console = hal::ByteConsole<'static>;
+    type Timer = hal::TimerPort<'static>;
 }
 
 // A machine that cannot exist does not compile. The const evaluator cannot format, so the
@@ -1257,6 +1281,11 @@ impl Board for Hifive {
     ];
 
     const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::hifive::Core::CLOCK];
+
+    // SiFive's own UART, which needs a fifo-full poll and an enable before it will transmit, and
+    // the CLINT, whose counter is 16 KiB away from its compare.
+    type Console = hal::FifoConsole<'static>;
+    type Timer = hal::ClintTimer<'static>;
 }
 
 #[cfg(test)]
@@ -1355,6 +1384,9 @@ mod tests {
         const REGIONS: &'static [Region] = Self::TABLE.regions();
         const IRQS: &'static [Irq] = &[];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
+        // Synthetic: no hardware, so it borrows the Pocket's parts and cannot be wrong about them.
+        type Console = hal::ByteConsole<'static>;
+        type Timer = hal::TimerPort<'static>;
     }
 
     #[test]
@@ -1634,5 +1666,11 @@ impl Board for Mos {
     const IRQS: &'static [Irq] = &[];
 
     const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::mos::Core::CLOCK];
+
+    // A machine with no hardware yet: it inherits the Pocket's parts, because a part it does not
+    // have is a part it cannot be wrong about. The day it has a board, these two lines are the
+    // whole of what changes here.
+    type Console = hal::ByteConsole<'static>;
+    type Timer = hal::TimerPort<'static>;
 }
 // endregion: a-machine-that-is-not-this-one
