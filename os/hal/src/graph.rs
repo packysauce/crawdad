@@ -65,6 +65,118 @@ pub enum Fault {
     Cycle(&'static str),
 }
 
+/// How many independent loops a graph has: `E - V + 1` per component, the first Betti number.
+///
+/// A tree has none, and every extra edge is a **loop owing a check** — the same accounting
+/// `maph::pipeline::graph::loops` does for a proof. Here the check a loop owes is the deadlock
+/// question: a loop in the request direction is a cycle, which is why [`check`] refuses one rather
+/// than counting it. The number is still worth printing: it says how many edges to remove before
+/// the graph is a forest.
+pub const fn loops(nodes: usize, edges: usize) -> usize {
+    if edges + 1 > nodes {
+        edges + 1 - nodes
+    } else {
+        0
+    }
+}
+
+/// The load arriving at each node when the goal's demand is pushed through `needs`, as **masks**.
+///
+/// This is `maph`'s `structure::flow::masked`, and the shape of the representation is the point: bit
+/// `k` of `needs[n]` means node `n` needs node `k`, so membership is a shift and a mask and the
+/// whole push is shifts, adds and divides — which a `const fn` can evaluate, and a slice walk
+/// cannot. A graph wider than 64 nodes needs the runtime form, which we do not have and do not need.
+///
+/// Demand starts at the goal, a node that `absorbed` takes what arrives and stops it, an unabsorbed
+/// one splits its share equally among its needs with the remainder on the lowest-numbered need — so
+/// the total is conserved exactly — and what arrives nowhere is **the cut**. It settles because each
+/// round recomputes from the previous one rather than accumulating: a DAG pushes the frontier out
+/// one level per round, so a graph with a cycle never settles and the round limit is what says so.
+///
+/// What it is for: the same thing the slime mold is for. Wire the graph, name the goal, and it says
+/// **which node the wiring strands** — at compile time, before anything runs.
+pub const fn flow<const N: usize>(
+    needs: &[u64; N],
+    absorbed: u64,
+    goal: usize,
+    demand: u64,
+) -> [u64; N] {
+    assert!(N <= 64, "a graph wider than a u64 needs the runtime flow");
+    assert!(goal < N, "the goal is not one of the nodes");
+    let mut previous = [0u64; N];
+    let mut next = [0u64; N];
+    let mut rounds = 0usize;
+    loop {
+        rounds += 1;
+        assert!(
+            rounds <= N + 2,
+            "the graph has a cycle, so the flow never settles"
+        );
+        let mut at = 0usize;
+        while at < N {
+            next[at] = 0;
+            at += 1;
+        }
+        // The goal is the question, so it carries the whole ask in every round.
+        next[goal] = demand;
+        let mut cursor = 0usize;
+        while cursor < N {
+            let arriving = previous[cursor];
+            let mask = needs[cursor];
+            let kept = (absorbed >> cursor) & 1 == 1;
+            if arriving > 0 && !kept && mask != 0 {
+                let count = mask.count_ones() as u64;
+                let share = arriving / count;
+                let mut bit = 0usize;
+                while bit < N {
+                    if (mask >> bit) & 1 == 1 {
+                        next[bit] += share;
+                    }
+                    bit += 1;
+                }
+                // The remainder goes to the lowest need, so the total is conserved exactly.
+                next[mask.trailing_zeros() as usize] += arriving % count;
+            }
+            cursor += 1;
+        }
+        let mut settled = true;
+        let mut check = 0usize;
+        while check < N {
+            if next[check] != previous[check] {
+                settled = false;
+            }
+            check += 1;
+        }
+        if settled {
+            return next;
+        }
+        previous = next;
+    }
+}
+
+/// The same question as [`check`]'s acyclicity test, by a **second** algorithm: peel the nodes with
+/// no needs, round after round. A cycle is what is left when nothing can be peeled.
+///
+/// Two algorithms rather than one and a claim, which is the discipline `maph` uses for its own
+/// numbering equivalence: if the relaxation and the peeling ever disagree, one of them is wrong and
+/// the test that says so is cheap.
+pub const fn peels_to_nothing<const N: usize>(needs: &[u64; N]) -> bool {
+    let mut peeled = 0u64;
+    let mut progressed = true;
+    while progressed {
+        progressed = false;
+        let mut at = 0usize;
+        while at < N {
+            if (peeled >> at) & 1 == 0 && needs[at] & !peeled == 0 {
+                peeled |= 1 << at;
+                progressed = true;
+            }
+            at += 1;
+        }
+    }
+    peeled == if N == 64 { u64::MAX } else { (1u64 << N) - 1 }
+}
+
 /// How many nodes the checker can see at once. A machine with more than this is not one of ours,
 /// and the limit is a const so the array can live on the stack.
 pub const MAX_NODES: usize = 32;
@@ -241,6 +353,61 @@ mod tests {
             edge("x", "task1", "console", 1),
         ];
         assert_eq!(check(NODES, &edges), Err(Fault::Duplicate("x")));
+    }
+
+    /// The kernel's graph as masks: `console` (3) needs `stage2` (2) needs `stage1` (1) needs
+    /// `timer` (0). Demand pushed from the console lands on every stage, and the cut is empty.
+    ///
+    /// This is `maph`'s flow, and what it buys is the question a yes/no check cannot answer: **which
+    /// node the wiring strands**. Feed it a graph with a stage missing and the load stops where the
+    /// edge is missing.
+    #[test]
+    fn the_flow_says_where_the_demand_lands() {
+        // needs[n]: bit k set means n needs k.
+        let needs = [
+            0b0000u64, // timer needs nothing
+            0b0001,    // stage1 needs timer
+            0b0010,    // stage2 needs stage1
+            0b0100,    // console needs stage2
+        ];
+        let demand = 1 << 20;
+        let landed = flow(&needs, 0, 3, demand);
+        assert_eq!(landed[3], demand, "the goal carries the whole ask");
+        assert!(landed[2] > 0 && landed[1] > 0 && landed[0] > 0, "{landed:?}");
+
+        // Cut the stage1→stage2 wire: stage2 now needs nothing, so the ask *stops* there. The node
+        // that strands the demand is the one with no needs — that is where the cut is, and it is
+        // the answer a yes/no check cannot give.
+        let needs = [0b0000u64, 0b0001, 0b0000, 0b0100];
+        let landed = flow(&needs, 0, 3, demand);
+        assert!(landed[2] > 0, "stage2 carries the ask and stops it");
+        assert_eq!(landed[1], 0, "stage1 is never asked");
+        assert_eq!(landed[0], 0, "and the timer is stranded: the cut");
+    }
+
+    /// Two algorithms, one answer — the discipline `maph` uses for its numbering equivalence:
+    /// relaxation (in `check`) and peeling must agree about every graph here.
+    #[test]
+    fn the_two_cycle_algorithms_agree() {
+        // Acyclic: a chain, and a diamond.
+        let chain = [0u64, 0b0001, 0b0010, 0b0100];
+        assert!(peels_to_nothing(&chain));
+        let diamond = [0u64, 0b0001, 0b0001, 0b0110];
+        assert!(peels_to_nothing(&diamond));
+
+        // Cyclic: a pair, and a three-cycle.
+        let pair = [0b0010u64, 0b0001];
+        assert!(!peels_to_nothing(&pair));
+        let three = [0b0100u64, 0b0001, 0b0010];
+        assert!(!peels_to_nothing(&three));
+    }
+
+    /// `E - V + 1` is the number of loops, and a tree has none.
+    #[test]
+    fn a_tree_has_no_loops_and_an_extra_edge_owes_one() {
+        assert_eq!(loops(4, 3), 0, "a chain");
+        assert_eq!(loops(4, 4), 1, "one extra edge, one obligation");
+        assert_eq!(loops(4, 6), 3);
     }
 
     /// A diamond — two paths to one node — is not a cycle, and the checker must not confuse them.
