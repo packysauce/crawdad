@@ -154,6 +154,106 @@ pub const fn flow<const N: usize>(
     }
 }
 
+/// The nodes in an order where every consumer comes after everything it needs — or the nodes that
+/// could not be ordered, which are exactly the ones on a cycle.
+///
+/// This is `maph`'s `ClaimGraph::order`, and it is better than a yes/no answer in two ways. A
+/// kernel needs the order anyway — a scheduler has to start a producer before the consumer that
+/// drains it — and the failure case is *the set of names on the cycle* rather than one name it
+/// happens to reach first, which is the difference between "there is a cycle" and "here it is".
+///
+/// The algorithm is peeling: repeatedly take every node whose needs are all already taken. What
+/// survives has a need that is still waiting, which is only possible on a cycle.
+pub const fn order(
+    nodes: &'static [Node],
+    edges: &[Edge],
+) -> Result<[usize; MAX_NODES], Cycle> {
+    let n = nodes.len();
+    if n > MAX_NODES {
+        panic!("the graph has more nodes than MAX_NODES");
+    }
+    let mut placed = [false; MAX_NODES];
+    let mut out = [0usize; MAX_NODES];
+    let mut count = 0usize;
+
+    let mut progressed = true;
+    while progressed && count < n {
+        progressed = false;
+        let mut at = 0usize;
+        while at < n {
+            if !placed[at] && needs_met(nodes, edges, &placed, nodes[at].name) {
+                placed[at] = true;
+                out[count] = at;
+                count += 1;
+                progressed = true;
+            }
+            at += 1;
+        }
+    }
+
+    if count == n {
+        return Ok(out);
+    }
+    Err(Cycle {
+        placed,
+        nodes,
+    })
+}
+
+/// What could not be ordered: the nodes left over when peeling stopped, which are the cycle.
+#[derive(Clone, Copy)]
+pub struct Cycle {
+    placed: [bool; MAX_NODES],
+    nodes: &'static [Node],
+}
+
+impl core::fmt::Debug for Cycle {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Cycle(")?;
+        for (at, name) in self.members().enumerate() {
+            if at > 0 {
+                f.write_str(", ")?;
+            }
+            f.write_str(name)?;
+        }
+        f.write_str(")")
+    }
+}
+
+impl Cycle {
+    /// The names that are on a cycle. Every remaining node depends on another remaining node, and a
+    /// finite set like that contains at least one loop.
+    pub fn members(&self) -> impl Iterator<Item = &'static str> + '_ {
+        let placed = self.placed;
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(move |(at, _)| !placed[*at])
+            .map(|(_, node)| node.name)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.members().next().is_none()
+    }
+}
+
+/// Does every edge into `name` come from a node already placed? An edge whose `to` is `name` must
+/// have its `from` placed first.
+const fn needs_met(nodes: &[Node], edges: &[Edge], placed: &[bool; MAX_NODES], name: &str) -> bool {
+    if !has(nodes, name) {
+        return false;
+    }
+    let mut i = 0;
+    while i < edges.len() {
+        let e = edges[i];
+        if str_eq(e.to, name) && !placed[index_of(nodes, e.from)] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// The same question as [`check`]'s acyclicity test, by a **second** algorithm: peel the nodes with
 /// no needs, round after round. A cycle is what is left when nothing can be peeled.
 ///
@@ -400,6 +500,34 @@ mod tests {
         assert!(!peels_to_nothing(&pair));
         let three = [0b0100u64, 0b0001, 0b0010];
         assert!(!peels_to_nothing(&three));
+    }
+
+    /// The order a scheduler needs: every consumer after the thing it drains — and the failure is
+    /// the *set* on the cycle, not one name.
+    #[test]
+    fn the_order_puts_producers_first_and_names_the_whole_cycle() {
+        // `NODES` here is timer, task0, task1, console.
+        let edges = [
+            edge("tick", "timer", "task0", 8),
+            edge("work", "task0", "task1", 4),
+            edge("log", "task1", "console", 8),
+        ];
+        let ordered = order(NODES, &edges).expect("the chain orders");
+        let names: Vec<&str> = ordered[..NODES.len()]
+            .iter()
+            .map(|at| NODES[*at].name)
+            .collect();
+        assert_eq!(names, ["timer", "task0", "task1", "console"]);
+
+        // A cycle: both members come back, because both are unorderable.
+        let cyclic = [
+            edge("work", "task0", "task1", 4),
+            edge("reply", "task1", "task0", 4),
+        ];
+        let cycle = order(NODES, &cyclic).expect_err("a cycle cannot be ordered");
+        let mut members: Vec<&str> = cycle.members().collect();
+        members.sort_unstable();
+        assert_eq!(members, ["task0", "task1"]);
     }
 
     /// `E - V + 1` is the number of loops, and a tree has none.
