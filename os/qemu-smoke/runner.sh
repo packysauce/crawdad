@@ -31,6 +31,11 @@ if ! command -v gtimeout >/dev/null 2>&1; then
     exit 2
 fi
 
+# The verdict markers, so one runner boots a test image and a kernel. A kernel has no business
+# printing a test harness's word.
+pass_marker="${QEMU_PASS:-qemu-smoke: PASS}"
+fail_marker="${QEMU_FAIL:-qemu-smoke: FAIL}"
+
 log=$(mktemp -t qemu-smoke)
 trap 'rm -f "$log"' EXIT
 
@@ -51,8 +56,8 @@ qemu=$!
 
 status=124
 for _ in $(seq 1 $((seconds * 10))); do
-    if grep -q "qemu-smoke: PASS" "$log" 2>/dev/null; then status=0; break; fi
-    if grep -q "qemu-smoke: FAIL" "$log" 2>/dev/null; then status=1; break; fi
+    if grep -qF "$pass_marker" "$log" 2>/dev/null; then status=0; break; fi
+    if grep -qF "$fail_marker" "$log" 2>/dev/null; then status=1; break; fi
     if ! kill -0 "$qemu" 2>/dev/null; then
         # QEMU stopped on its own, which on these machines means it died, not that the test passed.
         status=1
