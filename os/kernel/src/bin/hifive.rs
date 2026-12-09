@@ -29,14 +29,22 @@ use soc::machine::Hifive;
 pub struct Tick(pub u32);
 impl Msg for Tick {}
 
-/// What the first stage forwards.
+/// What the keyboard sends: one byte a person typed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Work(pub u32);
+pub struct Key(pub u8);
+impl Msg for Key {}
+
+/// What the first stage forwards: a byte to put on the console.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Work(pub u8);
 impl Msg for Work {}
 
 /// The two rings the demo uses. `Link` is `!Clone`, so the halves below are the only way either end
 /// is reached — one producer, one consumer, enforced by the type.
 pub static TICKS: Link<Tick, 8> = Link::new();
+/// The keyboard's ring: a **second producer** into `stage1`, which is a shape the graph says is
+/// legal — one `Link` per edge, one reader each, so a node with two inputs needs no lock.
+pub static KEYS: Link<Key, 8> = Link::new();
 pub static WORK: Link<Work, 4> = Link::new();
 
 /// The machine, as a value of addresses, from its table.
@@ -197,24 +205,46 @@ extern "C" fn kernel_main() -> ! {
     install();
     arm();
 
-    // The two stages, and the proof that the graph is doing something: stage one takes ticks off
-    // one ring and puts work on another, stage two drains that and prints. No lock is taken, because
-    // each ring has one producer and one consumer — which is what `Link` is, and what the graph
-    // check refuses to let anyone break.
+    // The two stages, and the proof that the graph is doing something: `stage1` drains **two**
+    // rings — the timer's and the keyboard's — and puts work on a third; `stage2` drains that and
+    // prints. No lock is taken anywhere, because each ring has one producer and one consumer, which
+    // is what `Link` is and what the graph check refuses to let anyone break.
+    let computer = machine();
     let mut ticks_seen = 0u32;
-    let mut work_done = 0u32;
-    let start = machine().timer.now();
+    let mut keys_seen = 0u32;
+    let mut printed = 0u32;
+    let mut echoed = 0u8;
+    let start = computer.timer.now();
 
     loop {
-        if let Some(Tick(n)) = TICKS.recv() {
+        // The keyboard is a producer here rather than a stage, because polling the device is the
+        // only thing that needs to know the device exists — everything downstream sees a byte.
+        if let Some(byte) = computer.read() {
+            if KEYS.send(Key(byte)).is_ok() {
+                keys_seen += 1;
+            }
+        }
+        if TICKS.recv().is_some() {
             ticks_seen += 1;
-            let _ = WORK.send(Work(n));
+            let _ = WORK.send(Work(b'.'));
         }
-        if let Some(Work(_)) = WORK.recv() {
-            work_done += 1;
-            print("#");
+        if let Some(Key(byte)) = KEYS.recv() {
+            let _ = WORK.send(Work(byte));
+            echoed = byte;
         }
-        if ticks_seen >= TICKS_WANTED || machine().timer.now().saturating_sub(start) > TICK * 200 {
+        if let Some(Work(byte)) = WORK.recv() {
+            printed += 1;
+            computer.console.putc(byte);
+        }
+        // Bounded, and the bound matters: `mtime` runs at the board's rate, so this is a budget of
+        // *time*, not of iterations. Forty ticks is eight seconds at 200k apiece on a 1 MHz counter
+        // — generous for three ticks, and short enough that a missing keystroke is a reported
+        // failure rather than a runner timeout. That distinction cost a debugging round: the first
+        // version's deadline was longer than the runner's patience, so "no key arrived" looked
+        // exactly like a hang.
+        if (ticks_seen >= TICKS_WANTED && keys_seen >= 1)
+            || computer.timer.now().saturating_sub(start) > TICK * 40
+        {
             break;
         }
     }
@@ -235,18 +265,22 @@ extern "C" fn kernel_main() -> ! {
     print("\n");
 
     print("kernel: ");
-    if ticks_seen >= TICKS_WANTED && work_done == ticks_seen {
+    if ticks_seen >= TICKS_WANTED && keys_seen >= 1 && printed == ticks_seen + keys_seen {
         print("graph ran, ");
-        print_count(work_done);
-        print(" work items\n");
+        print_count(printed);
+        print(" work items, echoed '");
+        computer.console.putc(echoed);
+        print("'\n");
         print("kernel: halted\n");
         print("kernel: PASS\n");
     } else {
         print("FAIL graph ");
         print_count(ticks_seen);
-        print("/");
-        print_count(work_done);
-        print("\n");
+        print(" ticks/");
+        print_count(keys_seen);
+        print(" keys/");
+        print_count(printed);
+        print(" printed\n");
     }
     halt()
 }
