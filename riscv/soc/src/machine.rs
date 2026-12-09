@@ -1150,13 +1150,22 @@ pub struct Clint {
     #[at(0x4000)] mtimecmp0: u64,
 }
 
-/// The first console: an NS16550A, one byte at offset 0.
+/// The console on the FU540, which is **not** a 16550: it is SiFive's own UART, and the two
+/// differences are the kind that fail silently.
+///
+/// `txdata` is a word whose bit 31 reads "fifo full" — a byte-wide read at offset 5 faults, because
+/// the register map has gaps there. And `txctrl`'s bit 0 is `txen`, which is **0 at reset**: a
+/// transmitter that is off accepts bytes and drops them, so an image that never calls this looks
+/// exactly like an image that never printed. Both were found by running an image on QEMU's
+/// `sifive_u`, which models this IP; `os/qemu-smoke` is the image.
 #[device]
 pub struct Uart {
-    /// Transmit holding register.
-    thr: u8,
-    /// Line status; bit 5 says the fifo is empty.
-    #[at(0x5)] #[ro] lsr: u8,
+    /// Transmit fifo. Bits 7:0 are the byte; bit 31 reads back as "full".
+    txdata: u32,
+    /// Transmitter control. Bit 0 is `txen`, and the reset value is 0.
+    #[at(0x08)] txctrl: u32,
+    /// Interrupt pending; bit 0 is the transmit watermark.
+    #[at(0x14)] #[ro] ip: u32,
 }
 
 /// Platform-level interrupt controller: 53 sources, one enable bit each.

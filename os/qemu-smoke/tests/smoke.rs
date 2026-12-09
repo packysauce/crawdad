@@ -24,10 +24,16 @@ core::arch::global_asm!(
     ".section .text.entry",
     ".globl _start",
     "_start:",
+    // `sifive_u` starts *every* hart at the reset vector, and two harts racing through the same
+    // image is two programs sharing one UART and one finisher. The boot hart is the only one that
+    // carries on; the rest park here. `virt` starts one hart, so this is free there.
+    "    csrr t0, mhartid",
+    "    bnez t0, 2f",
     "    la sp, __stack_top",
     "    call {clear_bss}",
     "    call {main}",
     "1:  j 1b",           // `main` never returns; if it does, stop rather than run off the end
+    "2:  j 2b",           // a parked hart
     clear_bss = sym clear_bss,
     main = sym main,
 );
@@ -49,46 +55,88 @@ unsafe extern "C" fn clear_bss() {
 // ---------------------------------------------------------------------------------------------
 // Saying something, and leaving.
 //
-// Semihosting would be the machine-independent way to do both, and it does not work here: QEMU
-// 11.1.4 on `-M virt` takes the `ebreak` as a breakpoint exception (cause 3) and traps to
-// `mtvec`, which on bare metal is zero. `-cpu rv32,s=true` does not change it. So this image talks
-// to the two devices `virt` does model, which is also what the kernel will need:
+// Neither board has a device that exits QEMU, so the verdict is a *line of text* and the runner
+// reads it. That is the technique that also works on the physical HiFive, which has no finisher
+// either — and it is one mechanism for both machines instead of two.
 //
-//   0x1000_0000  NS16550A UART — register 0 is the transmit byte, 5 is the line status
-//   0x0010_0000  the SiFive test finisher — `0x5555` exits 0, `(code << 16) | 0x3333` exits `code`
+// The two UARTs are genuinely different parts, which is worth knowing before a HAL is written
+// against the wrong one:
 //
-// The UART is the same part as the `Hifive` machine's `Uart` in the table, so this is the first
-// exercise of a real driver rather than a harness-specific channel.
+//   QEMU `virt`        NS16550A — THR at 0x0, LSR at 0x5, byte-wide, bit 5 "transmitter empty"
+//   `sifive_u` (FU540) SiFive UART — TXDATA at 0x0, *word*-wide, bit 31 "fifo full", and a byte
+//                      read at offset 5 faults because the register map has gaps there
+//
+// Semihosting would be the machine-independent way to do both and it does not work here: QEMU
+// 11.1.4 takes the `ebreak` as a breakpoint exception (cause 3) and traps to `mtvec`, which on
+// bare metal is zero. `-cpu rv32,s=true` does not change it.
 // ---------------------------------------------------------------------------------------------
 
-const UART_THR: *mut u8 = 0x1000_0000 as *mut u8;
-const UART_LSR: *const u8 = 0x1000_0005 as *const u8;
-const LSR_THR_EMPTY: u8 = 1 << 5;
-const TEST_FINISHER: *mut u32 = 0x0010_0000 as *mut u32;
+/// `sifive_u` starts *every* hart at the reset vector, so the image parks all but hart 0 — two
+/// harts racing through one UART is two programs writing over each other. `virt` starts one, so
+/// this costs nothing there. Written in the entry stub, before any Rust runs.
+#[cfg(target_pointer_width = "32")]
+mod board {
+    pub const NAME: &[u8] = b"virt (rv32, QEMU)\n";
+    pub const CLINT_MTIME: *const u64 = 0x0200_BFF8 as *const u64;
 
-/// How long to wait for the transmitter before writing anyway: QEMU's UART is always ready, and a
-/// real one that is not should hang visibly rather than silently drop the message.
-const DRAIN_SPINS: u32 = 100_000;
+    /// Nothing to turn on before a 16550 will transmit.
+    pub fn init() {}
 
-fn write(text: &[u8]) {
-    for &byte in text {
-        let mut spins = 0;
-        while spins < DRAIN_SPINS {
-            if unsafe { core::ptr::read_volatile(UART_LSR) } & LSR_THR_EMPTY != 0 {
+    const THR: *mut u8 = 0x1000_0000 as *mut u8;
+    const LSR: *const u8 = 0x1000_0005 as *const u8;
+    const LSR_THR_EMPTY: u8 = 1 << 5;
+
+    pub fn putc(byte: u8) {
+        // Bounded: QEMU's UART is always ready, and a real one that is not should give up
+        // visibly rather than spin for ever inside a test.
+        for _ in 0..100_000 {
+            if unsafe { core::ptr::read_volatile(LSR) } & LSR_THR_EMPTY != 0 {
                 break;
             }
-            spins += 1;
         }
-        unsafe { core::ptr::write_volatile(UART_THR, byte) };
+        unsafe { core::ptr::write_volatile(THR, byte) };
     }
 }
 
-/// Leave QEMU with `code`, through the board's own finisher.
-fn exit(code: u32) -> ! {
-    let value = if code == 0 { 0x5555 } else { (code << 16) | 0x3333 };
-    unsafe {
-        core::ptr::write_volatile(TEST_FINISHER, value);
-        core::arch::asm!("ebreak", options(noreturn));
+#[cfg(target_pointer_width = "64")]
+mod board {
+    pub const NAME: &[u8] = b"sifive_u (rv64, the HiFive Unleashed)\n";
+    pub const CLINT_MTIME: *const u64 = 0x0200_BFF8 as *const u64;
+
+    // UART0 is 0x1001_0000 — not 0x1000_0000, which is the PRCI, and not 0x1000_0005 either.
+    // Both mistakes were made and both fault on load, which is how the map got read.
+    const TXDATA: *mut u32 = 0x1001_0000 as *mut u32;
+    const TXCTRL: *mut u32 = 0x1001_0008 as *mut u32;
+    const TXDATA_FULL: u32 = 1 << 31;
+    const TXCTRL_TXEN: u32 = 1 << 0;
+
+    /// The SiFive UART's transmitter is **off** at reset: without `txen` the FIFO accepts bytes and
+    /// drops them, which reads exactly like "the image never printed" and cost an hour. OpenSBI
+    /// writes this register before its banner for the same reason.
+    pub fn init() {
+        unsafe { core::ptr::write_volatile(TXCTRL, TXCTRL_TXEN) };
+    }
+
+    pub fn putc(byte: u8) {
+        for _ in 0..100_000 {
+            if unsafe { core::ptr::read_volatile(TXDATA) } & TXDATA_FULL == 0 {
+                break;
+            }
+        }
+        unsafe { core::ptr::write_volatile(TXDATA, byte as u32) };
+    }
+}
+
+fn write(text: &[u8]) {
+    for &byte in text {
+        board::putc(byte);
+    }
+}
+
+/// Stop the hart. The runner is what turns "it said PASS" into an exit status.
+fn halt() -> ! {
+    loop {
+        unsafe { core::arch::asm!("wfi", options(nomem, nostack)) };
     }
 }
 
@@ -141,26 +189,43 @@ fn check() -> u32 {
         failures += 1;
     }
 
+    // The counter the kernel's timer compares against has to be running. Two reads with work
+    // between them: a CLINT that never ticks is the "timer never fires" bug, and it is far cheaper
+    // to see here than in a scheduler.
+    let first = unsafe { core::ptr::read_volatile(board::CLINT_MTIME) };
+    let mut sink = first;
+    for i in 0..1000u64 {
+        sink = sink.wrapping_add(i);
+    }
+    let second = unsafe { core::ptr::read_volatile(board::CLINT_MTIME) };
+    if second <= first || sink == u64::MAX {
+        write(b"FAIL the CLINT mtime counter is not advancing\n");
+        failures += 1;
+    }
+
     failures
 }
 
 #[no_mangle]
 pub extern "C" fn main() -> ! {
-    write(b"qemu-smoke: the image is running on the target\n");
+    board::init();
+    write(b"qemu-smoke: running on ");
+    write(board::NAME);
     let failures = check();
     if failures == 0 {
-        write(b"qemu-smoke: all cases held\n");
-        exit(0)
+        write(b"qemu-smoke: PASS\n");
     } else {
-        write(b"qemu-smoke: cases failed\n");
-        exit(failures)
+        write(b"qemu-smoke: FAIL ");
+        board::putc(b'0' + failures as u8);
+        write(b"\n");
     }
+    halt()
 }
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
     // A panic is a failure of the image, not of a case, so it exits with its own code and says so.
     let _ = info;
-    write(b"qemu-smoke: panicked\n");
-    exit(101)
+    write(b"qemu-smoke: FAIL panic\n");
+    halt()
 }

@@ -1,41 +1,59 @@
 #!/usr/bin/env bash
-# The Cargo runner for the QEMU test target: boot the test image, let it exit, pass the verdict on.
+# The Cargo runner for the QEMU test targets: boot the test image, read its verdict, pass it on.
 #
-# Cargo calls this as `runner <path-to-elf>` and takes the exit status as the result, so the whole
-# job is to make QEMU's status mean what the test said. The image reports through the board's own
-# devices: the NS16550 for output and the SiFive test finisher at 0x0010_0000 for the verdict. It
-# is not semihosting, because QEMU 11.1.4 on `-M virt` turns the semihosting `ebreak` into an
-# ordinary breakpoint exception and traps to `mtvec`.
+# Cargo calls this as `runner <machine> <path-to-elf>` — the machine comes from the `runner` line
+# in `.cargo/config.toml`, one per target triple — and takes the exit status as the result.
 #
-# A timeout is not optional: a kernel that spins would otherwise hang `cargo test` for ever, and a
-# CI job that never finishes is worse than one that fails.
+# The verdict is a line of text, not an exit code, because neither board has a device that exits
+# QEMU: `sifive_u` models no test finisher at all (its map goes mrom 0x1000, then UARTs at
+# 0x1001_0000), and a bare `-M virt` image that loops is indistinguishable from one that passed if
+# the only signal is "QEMU stopped". Reading a marker also works on the physical HiFive, so the
+# same image can be flashed later without changing how it reports.
+#
+# A timeout is not optional: an image that faults on its first load spins on a fetch at 0x0 for
+# ever, and a CI job that never finishes is worse than one that fails.
 set -uo pipefail
 
-elf="${1:?the runner needs the test ELF as its first argument}"
+machine="${1:?the runner needs a machine name: virt or sifive_u}"
+elf="${2:?the runner needs the test ELF as its second argument}"
 seconds="${QEMU_TIMEOUT:-30}"
 
-if command -v timeout >/dev/null 2>&1; then
-    limit=(timeout "$seconds")
-elif command -v gtimeout >/dev/null 2>&1; then
-    limit=(gtimeout "$seconds")
-else
-    # macOS has no `timeout`; perl is always there and `alarm` is the same idea.
-    limit=(perl -e 'alarm shift; exec @ARGV' "$seconds")
+case "$machine" in
+    virt)     emulator=qemu-system-riscv32 ;;
+    sifive_u) emulator=qemu-system-riscv64 ;;
+    *) echo "qemu-runner: unknown machine '$machine'" >&2; exit 2 ;;
+esac
+
+# `perl -e 'alarm'` is not a timeout here: QEMU traps SIGALRM and carries on, which is how the
+# first version of this script hung for three minutes instead of three seconds.
+if ! command -v gtimeout >/dev/null 2>&1; then
+    echo "qemu-runner: needs gtimeout (brew install coreutils)" >&2
+    exit 2
 fi
 
-"${limit[@]}" qemu-system-riscv32 \
-    -machine virt \
-    -bios none \
-    -m 128M \
-    -nographic \
-    -kernel "$elf"
-status=$?
+log=$(mktemp -t qemu-smoke)
+trap 'rm -f "$log"' EXIT
 
-# 124 is `timeout`'s own code and perl's alarm leaves 142 (SIGALRM); both mean the test hung,
-# which is a failure with a different cause and should not be reported as a verdict from the image.
-if [ "$status" -eq 124 ] || [ "$status" -eq 142 ]; then
-    echo "qemu-runner: the test image did not exit within ${seconds}s" >&2
-    exit 124
+"$emulator" -machine "$machine" -bios none -m 128M -nographic -kernel "$elf" >"$log" 2>&1 &
+qemu=$!
+
+status=124
+for _ in $(seq 1 $((seconds * 10))); do
+    if grep -q "qemu-smoke: PASS" "$log" 2>/dev/null; then status=0; break; fi
+    if grep -q "qemu-smoke: FAIL" "$log" 2>/dev/null; then status=1; break; fi
+    if ! kill -0 "$qemu" 2>/dev/null; then
+        # QEMU stopped on its own, which on these machines means it died, not that the test passed.
+        status=1
+        break
+    fi
+    sleep 0.1
+done
+
+kill "$qemu" 2>/dev/null
+wait "$qemu" 2>/dev/null
+
+cat "$log"
+if [ "$status" -eq 124 ]; then
+    echo "qemu-runner: no verdict within ${seconds}s on $machine" >&2
 fi
-
 exit "$status"
