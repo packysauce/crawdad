@@ -92,11 +92,12 @@ pub fn mepc() -> Held {
     reset: "0",
     hold: "mepc",
     when: vec![
-        // The two-stage core's guards, which are the same three questions the sequencer asked:
-        // a fetch the protection file refused, an instruction that trapped, and a `csrw mepc`.
-        // The names changed with the design; the register did not.
+        // The core's guards, which are the same three questions the sequencer asked: a fetch the
+        // protection file refused, an instruction that trapped, and a `csrw mepc`. The names
+        // changed with each design — `trapping_b` became `trapping_e` when execution split — and
+        // the register did not.
         ("fetch_denied", Expr::Bit("pc", 0)),
-        ("trapping_b", Expr::Bit("ipc", 0)),
+        ("trapping_e", Expr::Bit("xipc", 0)),
         (
             "csr_writing && csr_addr == csr.mepc",
             Expr::Mask(Box::new(Expr::Name("csr_new")), "0xFFFF_FFFC"),

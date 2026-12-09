@@ -167,26 +167,32 @@ S-mode, MMU, caches, a floating-point unit.
 
 ## Microarchitecture
 
-| option | CPI | cost | verdict |
+| option | CPI measured | fmax measured | verdict |
 |---|---|---|---|
-| multi-cycle | 3–5 | one ALU, no hazards | good for M0 only |
-| **two-stage** (fetch/decode ∥ execute/mem/wb) | 1, loads 2–3 | small hazard set | **the plan** |
-| five-stage | 1 | forwarding, hazard unit, branch penalty | a month of debugging for ~2× on a machine with no caches |
+| multi-cycle, seven phases | 4.00 | 69.85 MHz | built first; 17.5 MIPS |
+| two-stage (fetch ∥ execute/mem/wb) | 2.59 | 36.79 MHz | built; 14.2 MIPS — **slower than the sequencer** |
+| **three-stage** (fetch ∥ decode+address+check ∥ execute/bus/wb) | 3.08 | 56.27 MHz | **built; 18.3 MIPS — the fastest so far** |
+| five-stage | — | — | a month of debugging for ~2× on a machine with no caches |
 
 - 74 MHz core clock. (The original note here said "slack is ~5.9 ns today"; it is −0.849 ns now, and
   `make numbers` is the only number worth quoting.)
 - Area is not the constraint: 18,480 ALMs, and the whole machine with the protection file is 5,891.
 
-That table was written before there was a core to measure, and it has been right ever since. What
-got built is the first row: a multi-cycle machine, seven phases, CPI 4.00. `make numbers` prints
-it; so does the random harness.
+That table was written before there was a core to measure, and the *ordering* in it was wrong:
+fewer stages is not faster here. The seven-phase sequencer came first, the two-stage rewrite was
+expected to win on CPI (it did, 4.00 → 2.59) and lost 32 MHz doing it, and the three-stage split
+— which the table did not list — is the only shape so far that beats the sequencer on the product.
 
-**Nothing in this section has been built yet.** Fourteen experiments have been measured against
-the sequencer and eleven of them lost ([JOURNAL.md](JOURNAL.md) has every one with its numbers);
-the two-stage split is the next slice, and it is a *removal* — `Fetch`/`Fetched` become one stage
-reading a fetch FIFO, `Act`/`Check`/`Issue`/`Waited`/`Drain` become the execute/memory/writeback
-stage, and the seven-phase FSM shrinks to a stall/flush pair. The hazard set is the price: with
-no forwarding, an instruction whose source the previous instruction writes costs one bubble.
+**The two-stage lesson is a path, not a pipeline depth:** with one execution stage, the sixteen-
+region protection check sat in the store-data cone, because `data_allowed` gates `issuing` and
+`issuing` is the RAM's write enable. A check that does not count its own cycle is a check on
+everybody else's critical path. `JOURNAL.md` has every fit with its numbers, the eleven losses
+included.
+
+The current core is three stages in `riscv/src/core.spade`: A issues the fetch, D decodes and
+forms and checks the address, E executes and uses the bus. There is **no forwarding network** —
+D reads the register file and E writes it at the edge that ends E, so the instruction behind reads
+the array after the write has landed.
 
 ### How that compares (gathered 2025-12, sources in the links)
 
