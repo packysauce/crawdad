@@ -154,6 +154,42 @@ registers; `Check`/`Issue`/`Waited`/`Drain` collapse into one memory stage; the 
 becomes a two-state stall/flush machine. That is a removal of a block, which is the only shape
 this journal has ever recorded as a win — and it is why the failed attempts failed.
 
+## 2026-12-08 — the two-stage core, which the manual said to build
+
+`docs/CPU.tmpl.md`'s microarchitecture table picked **two-stage** before there was a core to
+measure, and the multi-cycle machine got built instead. This is the table's answer, finally.
+
+| | before | after |
+| --- | --- | --- |
+| stages | 7 phases, one instruction at a time | 2: fetch, then execute/memory/writeback |
+| CPI (median of 24) | 4.00 | **2.59** |
+| `make vsim` halt | 273,690 | **256,288** |
+| gate | 22 / 22 | 22 / 22 |
+
+`A` issues the fetch for `pc` and captures the word a cycle later; `B` executes it. `Fetch` and
+`Fetched` are one stage; `Act`, `Check`, `Issue`, `Waited` and `Drain` are the other.
+
+**There is no forwarding network, because there is nothing to forward from.** A `port()` in Spade
+is a *wire*, not a register: the register file's write is visible the cycle it is decided, so the
+next instruction reads it from the array. The first attempt forwarded from the write port and
+Verilator called it circular combinational logic — which was the compiler telling me the port was
+not what I had assumed.
+
+**Seven bugs, every one found by a bench.** The one worth the entry:
+
+> **`bwait` outlived a trap.** A load issued, the timer interrupt arrived the next cycle, the
+> redirect cleared `ivalid` and left `bwait` set — and every later memory access saw a busy bus and
+> waited for a reply to a request nobody had issued. The machine ran a bss clear, a fill loop, and
+> then sat in a spin loop for 400,000 cycles.
+
+That is exactly the lease the model says cannot exist: a borrow that outlives its holder. `lease`
+was written the same day, and `redirect` is its `cancel`. The type would have refused the first
+version; the bench found it instead, by symptom, which cost an hour of probing pc and targets.
+
+**The plan-level lesson:** the seven phases were not doing seven phases' worth of work. `Fetched`
+waited on the bus, `Check` existed because the PMP cone was too long for `Act`, `Issue`/`Waited`/
+`Drain` were a handshake plus a settle cycle. Removing the machine removed four of them.
+
 ## How to add to this journal
 
 One row per experiment, in the table it belongs to, with the number and one sentence of why. A
