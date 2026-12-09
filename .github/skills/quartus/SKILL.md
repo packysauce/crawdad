@@ -389,6 +389,7 @@ The stall is one row in `typestate::RULES` — `Arm { guard: "settle", to: State
     3-stage             56.27 MHz  14 levels   CPI 3.08   18.3 MIPS  5,925 ALMs
     3-stage, decode registered   59.92 MHz  13 levels  CPI 3.08  19.5 MIPS  5,862 ALMs
     3-stage, csr_writing fixed   61.86 MHz  12 levels  CPI 3.08  20.1 MIPS  5,879 ALMs
+    3-stage, address reg + 2nd pc 62.88 MHz 12 levels  CPI 3.08  20.4 MIPS  5,792 ALMs
     3-stage, no PMP     67.54 MHz   9 levels   CPI 3.08   21.9 MIPS  2,509 ALMs
 
 **The period is a function of the longest register-to-register path and nothing else here**:
