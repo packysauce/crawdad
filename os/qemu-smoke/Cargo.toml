@@ -12,6 +12,12 @@ license-file = "../../LICENSE"
 # want to be built with.
 [workspace]
 
+[lib]
+# `cargo test` would otherwise build the library's own unit-test harness, which needs `std` and a
+# panic handler this crate does not have.
+test = false
+doctest = false
+
 [dependencies]
 hal = { path = "../hal" }
 soc = { path = "../../riscv/soc", default-features = false }
