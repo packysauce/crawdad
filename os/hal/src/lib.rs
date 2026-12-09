@@ -78,7 +78,9 @@ mod console;
 pub mod display;
 pub mod exit;
 mod field;
+pub mod graph;
 mod input;
+mod link;
 mod irq;
 mod plic;
 // Only on a machine with atomics. `riscv32i-unknown-none-elf` — the Pocket — has none at all, so
@@ -99,6 +101,7 @@ pub use console::{ByteConsole, Console as ConsoleDevice, FifoConsole};
 pub use exit::ExitPort;
 pub use field::Field;
 pub use input::{Input as InputDevice, NoInput, Ns16550Input, UartInput};
+pub use link::{Link, Msg};
 pub use irq::{Cause, IrqSource};
 pub use plic::{Claimed, HartContext, Plic};
 #[cfg(target_has_atomic = "8")]

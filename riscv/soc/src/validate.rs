@@ -9,7 +9,7 @@
 //! check and the machine it checks cannot disagree about how wide a word is.
 
 use crate::machine::{
-    fetch, lanes, space, Board, Cause, Clock, Irq, Kind, Machine, Region, Source,
+    fetch, lanes, space, Board, Clock, Irq, Kind, Machine, Region, Source,
 };
 
 /// One of the four alignments a machine has at once, named so a message can say which one.
@@ -924,8 +924,8 @@ mod tests {
     fn rejects_two_interrupts_with_one_cause() {
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
         let irqs = [
-            irq("a").cause(Cause::MACHINE_TIMER),
-            irq("b").cause(Cause::MACHINE_TIMER),
+            irq("a").cause(crate::machine::Cause::MACHINE_TIMER),
+            irq("b").cause(crate::machine::Cause::MACHINE_TIMER),
         ];
         assert!(why(&regions, &irqs).contains("share a cause"));
     }
@@ -936,7 +936,7 @@ mod tests {
     fn a_source_and_a_cause_do_not_collide() {
         let regions = [region("a").at(0x0000_0000).size(0x1000)];
         let irqs = [
-            irq("timer").cause(Cause::MACHINE_TIMER),
+            irq("timer").cause(crate::machine::Cause::MACHINE_TIMER),
             irq("uart0").via(crate::machine::IrqSource::new(7)),
         ];
         assert!(check_parts(&regions, &irqs, CLOCKS, Space::of::<Pocket>(), false).is_ok());

@@ -20,8 +20,41 @@
 
 use core::panic::PanicInfo;
 
-use hal::{ConsoleDevice, TimerDevice};
+use hal::graph::{check, edge, node, Edge, Node};
+use hal::{ConsoleDevice, Link, Msg, TimerDevice};
 use soc::machine::Hifive;
+
+/// What the timer sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tick(pub u32);
+impl Msg for Tick {}
+
+/// What the first stage forwards.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Work(pub u32);
+impl Msg for Work {}
+
+/// The graph: the timer produces, stage one turns ticks into work, stage two prints it.
+///
+/// Two edges and no reply path — a reply edge back would be a cycle, and [`check`] refuses one.
+/// That is the whole argument for making the topology data: this file cannot describe a deadlock.
+pub const NODES: &[Node] = &[node("timer"), node("stage1"), node("stage2"), node("console")];
+pub const EDGES: &[Edge] = &[
+    edge("tick", "timer", "stage1", 8),
+    edge("work", "stage1", "stage2", 4),
+    edge("log", "stage2", "console", 8),
+];
+
+/// Checked in the compiler, not at boot.
+const _: () = match check(NODES, EDGES) {
+    Ok(()) => (),
+    Err(_) => panic!("the message graph is not a graph"),
+};
+
+/// The two rings the demo uses. `Link` is `!Clone`, so the halves below are the only way either end
+/// is reached — one producer, one consumer, enforced by the type.
+pub static TICKS: Link<Tick, 8> = Link::new();
+pub static WORK: Link<Work, 4> = Link::new();
 
 /// The machine, as a value of addresses, from its table.
 fn machine() -> hal::Computer<
@@ -41,8 +74,6 @@ fn print(text: &str) {
     }
 }
 
-/// Ticks the handler has counted. Written by the trap, read by the foreground.
-static mut TICKS: u32 = 0;
 
 /// How many ticks before the kernel stops: enough to prove the timer interrupts and returns.
 const TICKS_WANTED: u32 = 3;
@@ -59,15 +90,23 @@ fn arm() {
 /// The handler, given its state by the token. `&mut` here is derived, not assumed: a `Trap` can
 /// only exist while the interrupted context is suspended.
 extern "C" fn on_trap(cause: usize, _epc: usize) {
-    // `mcause`'s interrupt bit is XLEN-wide — bit 63 here — and the machine timer is 7. The entry
-    // does not filter on it (there is one trap entry and this kernel takes one kind of interrupt),
-    // so the cause is only carried for a debugger to see.
+    // The handler is the *producer*: it does not count, it sends. If the ring is full the message
+    // is dropped, which is the honest answer for an interrupt source — a producer that blocked
+    // here would be a producer that cannot service its own interrupt.
     unsafe {
-        let count = core::ptr::read_volatile(&raw const TICKS);
-        core::ptr::write_volatile(&raw mut TICKS, count.wrapping_add(1));
+        let count = core::ptr::read_volatile(&raw const HEARTBEATS);
+        core::ptr::write_volatile(&raw mut HEARTBEATS, count.wrapping_add(1));
     }
+    let _ = TICKS.send(Tick(heartbeats()));
     let _ = cause;
     arm();
+}
+
+/// How many ticks the handler has produced.
+static mut HEARTBEATS: u32 = 0;
+
+fn heartbeats() -> u32 {
+    unsafe { core::ptr::read_volatile(&raw const HEARTBEATS) }
 }
 
 /// One trap entry, because RISC-V has one per privilege mode: save the frame, hand the cause to
@@ -125,7 +164,12 @@ const MIE_MTIE: usize = 1 << 7;
 
 fn install() {
     unsafe {
-        core::arch::asm!("csrw mtvec, {t}", t = in(reg) trap_entry as usize);
+        // The address the CSR wants. `trap_entry` is a naked function, so a plain `as usize` is the
+        // address and the lint that complains is about *safe* function items — allowed here with
+        // the reason, which is that a naked entry has no Rust body to call.
+        #[allow(function_casts_as_integer)]
+        let entry: usize = trap_entry as usize;
+        core::arch::asm!("csrw mtvec, {t}", t = in(reg) entry);
         core::arch::asm!("csrs mie, {b}", b = in(reg) MIE_MTIE);
         core::arch::asm!("csrs mstatus, {b}", b = in(reg) MSTATUS_MIE);
     }
@@ -170,35 +214,66 @@ extern "C" fn kernel_main() -> ! {
     install();
     arm();
 
-    // Wait for the ticks the handler counts. A bounded wait, so a wedged timer prints a wrong
-    // number rather than hanging the test runner.
+    // The two stages, and the proof that the graph is doing something: stage one takes ticks off
+    // one ring and puts work on another, stage two drains that and prints. No lock is taken, because
+    // each ring has one producer and one consumer — which is what `Link` is, and what the graph
+    // check refuses to let anyone break.
+    let mut ticks_seen = 0u32;
+    let mut work_done = 0u32;
     let start = machine().timer.now();
+
     loop {
-        let ticks = unsafe { core::ptr::read_volatile(&raw const TICKS) };
-        if ticks >= TICKS_WANTED || machine().timer.now().saturating_sub(start) > TICK * 200 {
-            print("kernel: ");
-            match ticks {
-                0 => print("no"),
-                1 => print("1"),
-                _ => print(if ticks >= 3 { "3" } else { "2" }),
-            }
-            print(" ticks\n");
+        if let Some(Tick(n)) = TICKS.recv() {
+            ticks_seen += 1;
+            let _ = WORK.send(Work(n));
+        }
+        if let Some(Work(_)) = WORK.recv() {
+            work_done += 1;
+            print("#");
+        }
+        if ticks_seen >= TICKS_WANTED || machine().timer.now().saturating_sub(start) > TICK * 200 {
             break;
         }
     }
 
-    // Mask, so the count cannot move while it is being read, then report and stop.
+    // Mask, so the count cannot move while it is being read, then report.
     unsafe { core::arch::asm!("csrc mstatus, {b}", b = in(reg) MSTATUS_MIE) };
     machine().timer.set_compare(u64::MAX);
 
-    let ticks = unsafe { core::ptr::read_volatile(&raw const TICKS) };
-    if ticks >= TICKS_WANTED {
+    print("\nkernel: ");
+    if ticks_seen >= TICKS_WANTED && work_done == ticks_seen {
+        print("graph ran, ");
+        print_count(work_done);
+        print(" work items\n");
         print("kernel: halted\n");
         print("kernel: PASS\n");
     } else {
-        print("kernel: FAIL timer\n");
+        print("FAIL graph ");
+        print_count(ticks_seen);
+        print("/");
+        print_count(work_done);
+        print("\n");
     }
     halt()
+}
+
+/// Print a small count without an allocator or a formatting machinery.
+fn print_count(mut n: u32) {
+    if n == 0 {
+        print("0");
+        return;
+    }
+    let mut digits = [0u8; 10];
+    let mut at = digits.len();
+    while n > 0 {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    for &digit in &digits[at..] {
+        let machine = machine();
+        machine.console.putc(digit);
+    }
 }
 
 #[panic_handler]
