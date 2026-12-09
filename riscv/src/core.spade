@@ -22,7 +22,7 @@ use super::soc::core_cause::causes;
 use super::soc::decode::decode;
 use super::soc::decode::immediate;
 use super::soc::decode::Op;
-use super::soc::exec::exec;
+use super::soc::exec::run;
 use super::pmp_bank::bank;
 use super::pmp_match::settle;
 use super::pmp_match::fetch;
@@ -157,6 +157,12 @@ pub entity core(
     // E's cone starts at a flop rather than at a decode.
     let xvalid = port();
     let xw = port();
+    let xop = port();
+    let ximm = port();
+    let xrd = port();
+    let xrs1 = port();
+    let xrs2 = port();
+    let xcsr = port();
     let xipc = port();
     let xrs1v = port();
     let xrs2v = port();
@@ -175,7 +181,7 @@ pub entity core(
     let csr_value = port();
 
     let pmp_on: bool = enabled();
-    let csr_addr: uint<12> = trunc(xw.0 >> 20);
+    let csr_addr: uint<12> = xcsr.0;
     let pmp = inst bank(clk, rst, csr_addr, pmp_write.0, csr_value.0);
 
     // ===== D: decode, read the registers, form the address, ask the PMP ==================
@@ -276,12 +282,20 @@ pub entity core(
         ) == 0;
 
     // ===== E: execute, use the bus, write back ============================================
+    //
+    // E does not decode. Everything the word is good for has already been decided in D and
+    // arrived here in registers — the tag, the immediate, the three register fields, the address
+    // and the protection answer — so the cone starts at a flop holding an `Op` rather than at
+    // thirty-two raw bits feeding a decoder that fans out to fifty loads. That fanout was twenty
+    // of the twenty worst paths in the two-stage fit; the word itself is still carried, because
+    // `mtval` and the rvfi record are the instruction, but its only consumers are those two
+    // outputs.
     let ew: uint<32> = xw.0;
-    let eop: Op = decode(ew);
-    let eimm: uint<32> = immediate(ew);
-    let ers1: uint<5> = trunc(ew >> 15);
-    let ers2: uint<5> = trunc(ew >> 20);
-    let erd: uint<5> = trunc(ew >> 7);
+    let eop: Op = xop.0;
+    let eimm: uint<32> = ximm.0;
+    let ers1: uint<5> = xrs1.0;
+    let ers2: uint<5> = xrs2.0;
+    let erd: uint<5> = xrd.0;
     let ers1v: uint<32> = xrs1v.0;
     let ers2v: uint<32> = xrs2v.0;
     let etarget: uint<32> = ers1v +. eimm;
@@ -313,7 +327,7 @@ pub entity core(
         _ => pulled,
     };
 
-    let e = exec(ew, xipc.0, ers1v, ers2v);
+    let e = run(eop, eimm, erd, xipc.0, ers1v, ers2v);
 
     // ===== the CSR file ===================================================================
     let mstatus: uint<32> = csrs.0.mstatus;
@@ -682,6 +696,12 @@ pub entity core(
     // record and the writeback all describe a word that is no longer there.
     reg(clk) xvalid_q: bool reset(rst: false) = d_load;
     reg(clk) xw_q: uint<32> reset(rst: 0) = if d_load { word } else { xw_q };
+    reg(clk) xop_q: Op reset(rst: Op::Illegal) = if d_load { op } else { xop_q };
+    reg(clk) ximm_q: uint<32> reset(rst: 0) = if d_load { imm } else { ximm_q };
+    reg(clk) xrd_q: uint<5> reset(rst: 0) = if d_load { rd } else { xrd_q };
+    reg(clk) xrs1_q: uint<5> reset(rst: 0) = if d_load { rs1 } else { xrs1_q };
+    reg(clk) xrs2_q: uint<5> reset(rst: 0) = if d_load { rs2 } else { xrs2_q };
+    reg(clk) xcsr_q: uint<12> reset(rst: 0) = if d_load { trunc(word >> 20) } else { xcsr_q };
     reg(clk) xipc_q: uint<32> reset(rst: 0) = if d_load { ipc.0 } else { xipc_q };
     reg(clk) xrs1v_q: uint<32> reset(rst: 0) = if d_load { rs1v } else { xrs1v_q };
     reg(clk) xrs2v_q: uint<32> reset(rst: 0) = if d_load { rs2v } else { xrs2v_q };
@@ -693,6 +713,12 @@ pub entity core(
     reg(clk) xstr_q: bool reset(rst: false) = if d_load { straddles } else { xstr_q };
     set xvalid.1 = xvalid_q;
     set xw.1 = xw_q;
+    set xop.1 = xop_q;
+    set ximm.1 = ximm_q;
+    set xrd.1 = xrd_q;
+    set xrs1.1 = xrs1_q;
+    set xrs2.1 = xrs2_q;
+    set xcsr.1 = xcsr_q;
     set xipc.1 = xipc_q;
     set xrs1v.1 = xrs1v_q;
     set xrs2v.1 = xrs2v_q;

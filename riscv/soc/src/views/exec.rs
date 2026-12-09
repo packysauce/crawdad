@@ -98,16 +98,14 @@ pub fn spade<M: Machine>() -> String {
     }
     s.close("");
     s.blank();
+    // Two entry points, one body. `exec` takes the word, so a bench can test the decode and the
+    // execution together; `run` takes what the decode *produced*, so a pipeline can decode in one
+    // cycle and execute in the next without the decode's fanout sitting in front of the ALU.
     s.line("#[no_mangle]");
-    s.open(format!("pub fn exec(word: {w}, pc: {w}, rs1: {w}, rs2: {w}) -> Exec"));
-    for line in [
-        "let op = decode(word);".to_string(),
-        "let imm = immediate(word);".to_string(),
-        "let rd: uint<5> = trunc(word >> 7);".to_string(),
-        format!("let next: {w} = pc +. 4;"),
-    ] {
-        s.line(line);
-    }
+    s.open(format!(
+        "pub fn run(op: Op, imm: {w}, rd: uint<5>, pc: {w}, rs1: {w}, rs2: {w}) -> Exec"
+    ));
+    s.line(format!("let next: {w} = pc +. 4;"));
     s.open("match op");
     for class in RV32IM {
         for row in class.rows {
@@ -123,6 +121,13 @@ pub fn spade<M: Machine>() -> String {
         "Exec { next: next, write: false, rd: 0, value: 0 }",
     );
     s.close("");
+    s.close("");
+    s.blank();
+    s.line("#[no_mangle]");
+    s.open(format!("pub fn exec(word: {w}, pc: {w}, rs1: {w}, rs2: {w}) -> Exec"));
+    s.line(format!(
+        "run(decode(word), immediate(word), trunc(word >> 7), pc, rs1, rs2)"
+    ));
     s.close("");
     s.finish()
 }
