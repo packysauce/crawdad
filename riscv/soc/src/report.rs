@@ -107,7 +107,7 @@ let regions: Vec<RegionRow> = M::REGIONS.iter().map(region_row).collect();
                 .iter()
                 .map(|i| IrqRow {
                     name: i.name,
-                    code: i.code,
+                    code: i.code(),
                 })
                 .collect(),
             regions,

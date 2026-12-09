@@ -49,7 +49,7 @@ pub fn render<M: Board>() -> String {
             out,
             "pub const IRQ_{}: u32 = {};",
             upper(irq.name),
-            irq.code
+            irq.code()
         );
         out.push('\n');
     }

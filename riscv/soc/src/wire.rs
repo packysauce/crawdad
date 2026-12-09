@@ -204,7 +204,7 @@ const fn irq_code<M: Board>(name: &str) -> u32 {
     let mut i = 0;
     while i < M::IRQS.len() {
         if str_eq(M::IRQS[i].name, name) {
-            return M::IRQS[i].code;
+            return M::IRQS[i].code();
         }
         i += 1;
     }
@@ -556,7 +556,7 @@ mod tests {
                 .kind(Kind::Mmio)
                 .rights(crate::Rights::new(false, true, false)),
         ];
-        const IRQS: &'static [Irq] = &[irq("timer").code(2)];
+        const IRQS: &'static [Irq] = &[irq("timer").cause(crate::machine::Cause::new(2))];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
         // Synthetic: no hardware, so it borrows the Pocket's parts.
         type Console = hal::ByteConsole<'static>;
@@ -619,7 +619,7 @@ mod tests {
                 .kind(Kind::Mmio)
                 .rights(crate::Rights::new(false, true, false)),
         ];
-        const IRQS: &'static [Irq] = &[irq("timer").code(2)];
+        const IRQS: &'static [Irq] = &[irq("timer").cause(crate::machine::Cause::new(2))];
         const CLOCKS: &'static [&'static Clock<'static>] = &[];
         // Synthetic: no hardware, so it borrows the Pocket's parts.
         type Console = hal::ByteConsole<'static>;
