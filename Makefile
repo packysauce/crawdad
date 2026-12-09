@@ -47,7 +47,8 @@ ui:            ; @$(SOC) ui
 # The one target that is not a `soc` subcommand: it is a separate workspace on the OS side, it
 # needs QEMU rather than the fitter, and `soc` is the SoC generator. `cargo test` boots the image
 # in QEMU and the image's exit status is the verdict, so there is nothing for `soc` to add.
-qemu-test:     ; @cd os/qemu-smoke && cargo test
+# Both machines: 32-bit QEMU `virt` and 64-bit `sifive_u`, which is the HiFive Unleashed.
+qemu-test:     ; @cd os/qemu-smoke && cargo test && cargo test --target riscv64gc-unknown-none-elf
 vscode:        ; @$(SOC) vscode
 bitstream:     ; @$(SOC) bitstream
 quartus-image: ; @$(SOC) quartus-image

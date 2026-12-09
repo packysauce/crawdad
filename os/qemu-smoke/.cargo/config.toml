@@ -6,8 +6,14 @@
 # Resolved relative to this directory, which is why the crate is its own workspace: run it as
 #     cd os/qemu-smoke && cargo test --target riscv32imac-unknown-none-elf
 # and `.cargo/config.toml` next to the manifest is the one Cargo reads.
+# One test image, two machines: the same `tests/smoke.rs` compiles for each triple and the runner
+# is told which board to boot. 32-bit gets QEMU's `virt` (RV32); 64-bit gets `sifive_u`, which is
+# the HiFive Unleashed — the board this is aiming at.
 [target.riscv32imac-unknown-none-elf]
-runner = "./runner.sh"
+runner = "./runner.sh virt"
+
+[target.riscv64gc-unknown-none-elf]
+runner = "./runner.sh sifive_u"
 
 [build]
 target = "riscv32imac-unknown-none-elf"
