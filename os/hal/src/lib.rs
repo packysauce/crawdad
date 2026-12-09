@@ -162,11 +162,12 @@ impl Hal {
             self.timer.irq.is_some(),
             "the machine has no timer interrupt"
         );
-        assert!(self.exit.region.is_some(), "the machine has no exit");
+        // A machine need not have an exit device. The HiFive Unleashed has none — there is no
+        // halt register on the board and none in the emulator — and inventing one would be the
+        // abstraction lying. A kernel on a machine with no exit halts where it would have exited.
         let console = self.console.region.unwrap();
         let display = self.display.region.unwrap();
         let timer = self.timer.region.unwrap();
-        let exit = self.exit.region.unwrap();
         assert!(
             console.base != 0 && console.base.checked_add(console.size).is_some(),
             "the console region has an invalid address range"
@@ -179,10 +180,17 @@ impl Hal {
             timer.base != 0 && timer.base.checked_add(timer.size).is_some(),
             "the timer region has an invalid address range"
         );
-        assert!(
-            exit.base != 0 && exit.base.checked_add(exit.size).is_some(),
-            "the exit region has an invalid address range"
-        );
+        if let Some(exit) = self.exit.region {
+            assert!(
+                exit.base != 0 && exit.base.checked_add(exit.size).is_some(),
+                "the exit region has an invalid address range"
+            );
+            assert!(exit.size > 0, "the exit region is empty");
+            assert!(
+                exit.requested.write,
+                "the exit device's requested policy does not allow writes"
+            );
+        }
         assert!(console.size > 0, "the console region is empty");
         assert!(
             display.size >= Display::BYTES as usize,
@@ -197,7 +205,6 @@ impl Hal {
             timer.base.is_multiple_of(core::mem::align_of::<u32>()),
             "the timer window is not word-aligned"
         );
-        assert!(exit.size > 0, "the exit region is empty");
         assert!(
             console.requested.write,
             "the console's requested policy does not allow writes"
@@ -214,16 +221,13 @@ impl Hal {
             timer.requested.write,
             "the timer's requested policy does not allow writes"
         );
-        assert!(
-            exit.requested.write,
-            "the exit device's requested policy does not allow writes"
-        );
+
         Soc {
             console,
             display,
             timer,
             irq_timer: self.timer.irq.unwrap(),
-            exit,
+            exit: self.exit.region,
         }
     }
 }
@@ -241,14 +245,16 @@ pub struct Soc {
     pub display: Region,
     pub timer: Region,
     pub irq_timer: u32,
-    pub exit: Region,
+    /// `None` on a machine with no halt device — the HiFive Unleashed has none. The kernel halts
+    /// instead, which on that board is the same thing to everything outside it.
+    pub exit: Option<Region>,
 }
 
 /// A running platform's typed device consumers.
 pub struct MappedPlatform<'a> {
     pub display: Display<'a>,
     pub timer: TimerPort<'a>,
-    pub exit: ExitPort<'a>,
+    pub exit: Option<ExitPort<'a>>,
     /// The table's timer interrupt code, unchanged by MMIO binding.
     pub irq_timer: u32,
 }
@@ -272,7 +278,7 @@ impl Soc {
     ///     display: device,
     ///     timer: device,
     ///     irq_timer: 7,
-    ///     exit: device,
+    ///     exit: Some(device),
     /// };
     /// platform.map();
     /// ```
@@ -294,12 +300,17 @@ impl Soc {
             unsafe { MmioWindow::<WriteOnly>::from_address(self.console.base, self.console.size) };
         let display_window =
             unsafe { MmioWindow::<WriteOnly>::from_address(self.display.base, self.display.size) };
-        let exit_window =
-            unsafe { MmioWindow::<WriteOnly>::from_address(self.exit.base, self.exit.size) };
+        // `Option::map` is not const, so the absence is handled the long way.
+        let exit = match self.exit {
+            Some(exit) => {
+                let window = unsafe { MmioWindow::<WriteOnly>::from_address(exit.base, exit.size) };
+                Some(unsafe { ExitPort::from_mmio(window) })
+            }
+            None => None,
+        };
         let timer_window =
             unsafe { MmioWindow::<ReadWrite>::from_address(self.timer.base, self.timer.size) };
         let display = unsafe { Display::from_mmio(display_window, Some(console)) };
-        let exit = unsafe { ExitPort::from_mmio(exit_window) };
         let timer = unsafe { TimerPort::from_mmio(timer_window) };
         MappedPlatform {
             display,
@@ -358,7 +369,7 @@ mod tests {
             platform.display.console().unwrap().write(b'!');
             platform.display.clear();
             platform.display.print("T\n");
-            platform.exit.write(0x5a);
+            platform.exit.expect("this machine has an exit device").write(0x5a);
             assert_eq!(platform.timer.now(), 0x9abc_def0_1234_5678);
             platform.timer.set_compare(0x1122_3344_5566_7788);
             assert_eq!(platform.irq_timer, 7);
@@ -422,11 +433,11 @@ mod tests {
                     requested: Rights::new(true, true, false),
                 },
                 irq_timer: 7,
-                exit: Region {
+                exit: Some(Region {
                     base: 0x8000_1000,
                     size: 0x1000,
                     requested: Rights::new(false, true, false),
-                },
+                }),
             }
         );
     }
