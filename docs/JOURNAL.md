@@ -154,6 +154,100 @@ registers; `Check`/`Issue`/`Waited`/`Drain` collapse into one memory stage; the 
 becomes a two-state stall/flush machine. That is a removal of a block, which is the only shape
 this journal has ever recorded as a win — and it is why the failed attempts failed.
 
+## 2026-12-08 — the two-stage core, which the manual said to build
+
+`docs/CPU.tmpl.md`'s microarchitecture table picked **two-stage** before there was a core to
+measure, and the multi-cycle machine got built instead. This is the table's answer, finally.
+
+| | before | after |
+| --- | --- | --- |
+| stages | 7 phases, one instruction at a time | 2: fetch, then execute/memory/writeback |
+| CPI (median of 24) | 4.00 | **2.59** |
+| `make vsim` halt | 273,690 | **256,288** |
+| gate | 22 / 22 | 22 / 22 |
+
+`A` issues the fetch for `pc` and captures the word a cycle later; `B` executes it. `Fetch` and
+`Fetched` are one stage; `Act`, `Check`, `Issue`, `Waited` and `Drain` are the other.
+
+**There is no forwarding network, because there is nothing to forward from.** A `port()` in Spade
+is a *wire*, not a register: the register file's write is visible the cycle it is decided, so the
+next instruction reads it from the array. The first attempt forwarded from the write port and
+Verilator called it circular combinational logic — which was the compiler telling me the port was
+not what I had assumed.
+
+**Seven bugs, every one found by a bench.** The one worth the entry:
+
+> **`bwait` outlived a trap.** A load issued, the timer interrupt arrived the next cycle, the
+> redirect cleared `ivalid` and left `bwait` set — and every later memory access saw a busy bus and
+> waited for a reply to a request nobody had issued. The machine ran a bss clear, a fill loop, and
+> then sat in a spin loop for 400,000 cycles.
+
+That is exactly the lease the model says cannot exist: a borrow that outlives its holder. `lease`
+was written the same day, and `redirect` is its `cancel`. The type would have refused the first
+version; the bench found it instead, by symptom, which cost an hour of probing pc and targets.
+
+**The plan-level lesson:** the seven phases were not doing seven phases' worth of work. `Fetched`
+waited on the bus, `Check` existed because the PMP cone was too long for `Act`, `Issue`/`Waited`/
+`Drain` were a handshake plus a settle cycle. Removing the machine removed four of them.
+
+## 2026-12-08 — the architectural properties, which the differential benches cannot see
+
+Every bench so far compares the RTL to the simulator. That catches a core that disagrees with its
+model and *cannot* catch a rule both get wrong, because both were written from the same table —
+and the seven bugs above were exactly that shape: the model agreed with the core about a bus that
+could stay busy forever.
+
+So the properties are now data. `riscv/soc/src/views/arch.rs` holds one row per invariant — a
+guard, a condition, and the bug it would have caught, in the words of a bug that happened — and
+`make machine` renders them into `riscv/build/generated/bench/arch_props.vh`. `tb_arch.v` runs a
+generated program through the core and calls `arch_check` on **every cycle**.
+
+| | |
+| --- | --- |
+| properties | 13, over 17 `CoreOut` signals |
+| checks per program | 39,999 (one per cycle, 40,000 cycles) |
+| programs in the gate | 16 seeds × 32 instructions |
+| gate | 23 / 23 |
+
+What the fix cost, measured three ways:
+
+| netlist | fmax | levels | ALMs |
+| --- | --- | --- | --- |
+| before the arch work | 36.82 MHz | 19 | 5,872 |
+| `strb` **and** `wdata` gated | 36.20 MHz | 20 | 5,779 |
+| `strb` gated, `wdata` left (shipped) | **36.79 MHz** | 19 | 6,025 |
+
+The `wdata` gate was the 0.6 MHz: it sits on the RAM datain cone, whose start point is
+`fwd_addr[3]`. `strb` reaches only `byteena`, which had slack.
+
+**It found a real defect on the first seed.** `strb` was gated on `is_store` alone while `valid`
+is `issuing || issue_fetch`, so during a *fetch* — a cycle where the port is carrying a read —
+the strobes said a store was writing lanes. Harmless in this machine, because every device gates
+on `valid` and `write` was already correctly low, and unfindable by any functional bench: nothing
+observable changes. `strb` is gated on `issuing && is_store` now. `wdata` is deliberately left
+ungated — gating it too costs 0.6 MHz on the RAM's datain cone, for a signal `strb` already
+qualifies.
+
+**It also caught my own spec, twice.** The first lane property asserted that data only occupies
+the lanes the strobes select — false by construction, because the core sends `rs2v << lane` and
+lets the strobes gate it. The replacement asserted the run starts at the address lane, and its
+first form enumerated five strobe shapes and forgot the one-hot cases `sb` produces. Both were
+found by the bench on a seed, in seconds, which is what a property is for.
+
+**The proof that it covers different ground:** reporting a misaligned redirect (`pc_wdata:
+target_pc + 2`) fails `pc-wdata-aligned` on the first seed and passes all 24 random programs of
+the differential bench, which only ever compares final state.
+
+Two ways the framework could lie, both closed:
+
+- **A property about a signal that does not exist** is an always-zero wire and a check that passes
+  by doing nothing. Every signal name is resolved against `views::bench::CORE_OUT` at generation
+  time, so a typo is a build failure.
+- **A property whose guard never opens** is the same lie one level up. Each one counts the cycles
+  its guard held, and `run_arch.sh` fails if a property is guarded off in *every* program. That
+  check immediately caught `order-increments-by-one`: it compared against the *previous cycle*
+  rather than the previous retirement, and `rvfi_valid` is a pulse, so the guard never opened.
+
 ## How to add to this journal
 
 One row per experiment, in the table it belongs to, with the number and one sentence of why. A

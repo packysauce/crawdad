@@ -115,8 +115,10 @@ pub const STEPS: &[Step] = &[
                 "test",
                 "--quiet",
                 "--no-fail-fast",
-                "--lib",
-                "--bins",
+                // No target selectors, on purpose: the default set includes the doctests, and
+                // the refusals live there. `lease::Lease` cannot be cloned and cannot be
+                // invented, and `compile_fail` is the only thing that re-proves it — a refusal
+                // nobody runs is a comment.
                 "--manifest-path",
                 SOCC,
             ],
@@ -170,6 +172,14 @@ pub const STEPS: &[Step] = &[
         cmd: Cmd::ScriptEnv(
             "riscv/verify/run_random.sh",
             &[("SEEDS", "24"), ("OPS", "32")],
+        ),
+    },
+    Step {
+        tag: "arch",
+        name: "arch — generated programs against the core's architectural properties",
+        cmd: Cmd::ScriptEnv(
+            "riscv/verify/run_arch.sh",
+            &[("SEEDS", "16"), ("OPS", "32")],
         ),
     },
     Step {

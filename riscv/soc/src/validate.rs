@@ -252,9 +252,15 @@ pub const fn check_parts(
                 ));
             }
             if matches!(r.kind, Kind::Ram) {
-                if port.latency != 0 {
+                // A RAM window's read is **registered**, and that is the inference rather than a
+                // choice: an M10K needs a register on its read, and `views/ram.rs` emits one. The
+                // rule here used to demand `latency == 0`, which made the table state a latency
+                // the RTL did not have — and a core that believed the table waited a cycle fewer
+                // than the hardware took. An MMIO device is the one that may answer in the cycle
+                // it is asked.
+                if port.latency != 1 {
                     return Err(Invalid::at_region(
-                        "a RAM is read combinationally; a port asks for a registered read",
+                        "a RAM's read is registered, so its port has one cycle of latency",
                         i,
                     ));
                 }
@@ -531,8 +537,10 @@ mod tests {
     /// serve, so the table refuses it before the RTL is written.
     #[test]
     fn a_region_with_two_writers_is_refused() {
-        const ONE: &[Port] = &[port("cpu").write()];
-        const TWO: &[Port] = &[port("cpu").write(), port("dma").write()];
+        // A RAM's read is registered, so its port carries one cycle of latency — the fixtures have
+        // to say so or they are refused for the wrong reason.
+        const ONE: &[Port] = &[port("cpu").write().latency(1)];
+        const TWO: &[Port] = &[port("cpu").write().latency(1), port("dma").write().latency(1)];
 
         let one = [region("mem").at(0).size(0x1000).ports(ONE)];
         check_parts(&one, &[], CLOCKS, Space::of::<Pocket>(), false).expect("one writer is a memory");
@@ -644,7 +652,9 @@ mod tests {
             .collect();
         assert_eq!(rights, ["r-x", "-w-", "rw-", "-w-", "rw-", "-w-", "rw-", "rw-"]);
         for region in &Pocket::REGIONS[..3] {
-            assert_eq!(region.ports, &[crate::machine::port("cpu")]);
+            // The three RAM windows: one accessor, and it registers its read.
+            assert_eq!(region.ports, crate::machine::RAM_PORTS);
+            assert_eq!(region.ports[0].latency, 1);
         }
         check::<crate::Hifive>().unwrap();
         check::<crate::Mos>().unwrap();

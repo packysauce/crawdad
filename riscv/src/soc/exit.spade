@@ -19,7 +19,7 @@ pub entity exit(
     let hit: bool = valid && write && (low_byte == 1);
 
     DeviceOut {
-        ready: true,
+        ready: valid,
         rdata: 0,
         irq: false,
         tx: None,

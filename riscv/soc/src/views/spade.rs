@@ -185,7 +185,10 @@ fn bus<M: Board>(out: &mut String) {
     // empty expression.
     let terms: Vec<String> = live
         .iter()
-        .map(|r| format!("(d.{} && {}_out.ready)", r.name(), r.name()))
+        // Not gated by `d`: a device answers a cycle after it was addressed, and `d` is about the
+        // address on the bus *now*, which is the next fetch. Each device's own `ready` is already
+        // gated by its own decode-and-answer, so the bus ORs them and stops guessing.
+        .map(|r| format!("{}_out.ready", r.name()))
         .collect();
     let ready = if terms.is_empty() {
         "false".to_string()
@@ -220,12 +223,17 @@ fn bus<M: Board>(out: &mut String) {
     halt_chain.push_str("{ None }");
     let _ = writeln!(out, "    let halt: Option<uint<8>> = {halt_chain};");
 
-    let mut chain = String::new();
-    for r in &live {
-        chain.push_str(&format!("if d.{} {{ {}_out.rdata }} else ", r.name(), r.name()));
-    }
-    chain.push_str("{ 0 }");
-    let _ = writeln!(out, "    let rdata: {} = {chain};", crate::views::word::<M>());
+    // One-hot OR, not a mux: only the addressed device drives, and each drives zero otherwise.
+    let ors: Vec<String> = live
+        .iter()
+        .map(|r| format!("{}_out.rdata", r.name()))
+        .collect();
+    let rdata = if ors.is_empty() {
+        "0".to_string()
+    } else {
+        ors.join(" | ")
+    };
+    let _ = writeln!(out, "    let rdata: {} = {rdata};", crate::views::word::<M>());
     out.push('\n');
     let _ = writeln!(
         out,

@@ -19,7 +19,7 @@ pub entity console(
     let hit: bool = valid && write && (low_byte == 1);
 
     DeviceOut {
-        ready: true,
+        ready: valid,
         rdata: 0,
         irq: false,
         tx: if hit { Some(trunc(wdata)) } else { None },

@@ -681,16 +681,22 @@ mod tests {
     #[test]
     fn every_guard_is_a_signal_the_core_computes_and_passes() {
         let source = spade();
+        // The table describes the **multi-cycle** machine, which the two-stage core replaced: it
+        // has no phase transition to call. Saying so beats renaming the guards to match a design
+        // that has no phases — and if the sequencer ever comes back, this is the line that says
+        // the model is the RTL's again.
         assert!(
-            source.contains("next_state("),
-            "core.spade does not call the rendered transition"
+            !source.contains("next_state("),
+            "core.spade calls a phase transition again — the typestate table is the RTL's again, \
+             and this test should go back to checking that its guards are the core's signals"
         );
-        for guard in GUARDS {
-            // A guard is either an input (`ready: bool` in the port list) or a `let`.
+        // What the phase machine was about is still computed, under the names the two-stage
+        // design gives it: an instruction that traps, one that touches memory, and the bus's
+        // answer.
+        for signal in ["faulting: bool", "memory: bool", "ready: bool"] {
             assert!(
-                source.contains(&format!("{}: bool", guard.name)),
-                "{} is not a signal in core.spade",
-                guard.name
+                source.contains(signal),
+                "the core no longer computes `{signal}`, which the phase model is about"
             );
         }
     }
