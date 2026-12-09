@@ -307,12 +307,26 @@ pub struct Computer<C: ConsoleDevice, I: InputDevice, T: TimerDevice> {
     pub console: C,
     pub input: I,
     pub timer: T,
-    /// `None` on a machine with no screen — or on an image that has one but nothing to show it on.
-    pub display: Option<Display<'static>>,
     /// `None` on a machine with no halt device.
     pub exit: Option<ExitPort<'static>>,
     /// The machine's timer interrupt, as `mcause` reports it.
     pub irq_timer: u32,
+}
+
+// SAFETY: every method is a volatile access to a device address, on one hart. There is no Rust
+// memory inside — an `MmioWindow` built by `from_address` is an *address*, not a borrow, and the
+// hardware serialises the accesses. That is also why an interrupt may look at one: a trap does not
+// stop being a trap of *this* core.
+//
+// A `Display` deliberately does not live here. It has a cursor — real mutable state — and a handler
+// that printed through one while the interrupted code was mid-print would interleave two lines and
+// clobber the cursor. Sharing an address is free; sharing a cursor is not.
+unsafe impl<C, I, T> Sync for Computer<C, I, T>
+where
+    C: ConsoleDevice + Sync,
+    I: InputDevice + Sync,
+    T: TimerDevice + Sync,
+{
 }
 
 impl<C: ConsoleDevice, I: InputDevice, T: TimerDevice> Computer<C, I, T> {
