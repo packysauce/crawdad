@@ -96,7 +96,7 @@ pub use display::{ConsolePort, Display};
 pub use console::{ByteConsole, Console as ConsoleDevice, FifoConsole};
 pub use exit::ExitPort;
 pub use field::Field;
-pub use input::{Input as InputDevice, NoInput, UartInput};
+pub use input::{Input as InputDevice, NoInput, Ns16550Input, UartInput};
 #[cfg(target_has_atomic = "8")]
 pub use sync::{Guard, OnceLock, SpinLock};
 pub use trap_handling::{with_context, Context, Trap};
@@ -364,7 +364,11 @@ impl<C: ConsoleDevice, I: InputDevice, T: TimerDevice> Computer<C, I, T> {
     }
 
     /// One byte a person produced, if there is one waiting.
+    ///
+    /// Starting the input here rather than once at boot is deliberate: a receiver that is off
+    /// reports an empty fifo for ever, and that is the bug this call makes impossible.
     pub fn read(&self) -> Option<u8> {
+        self.input.start();
         self.input.poll()
     }
 

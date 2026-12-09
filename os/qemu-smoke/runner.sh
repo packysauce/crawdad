@@ -34,7 +34,19 @@ fi
 log=$(mktemp -t qemu-smoke)
 trap 'rm -f "$log"' EXIT
 
-"$emulator" -machine "$machine" -bios none -m 128M -nographic -kernel "$elf" >"$log" 2>&1 &
+# `-serial mon:stdio` is what lets a *character* reach the guest: QEMU's default `-nographic`
+# wiring already routes stdin to the serial port, and `QEMU_INPUT` puts one there before the image
+# gets far enough to poll. Without it the image reports "no key waiting", which is true and dull.
+if [ -n "${QEMU_INPUT:-}" ]; then
+    # Delayed, and that is a device fact rather than a test hack: the SiFive UART's receiver is
+    # **off** until the image enables it and a byte arriving while it is off is *dropped*, while a
+    # 16550's fifo keeps it. `-T` in the runner would hide that difference; a quarter of a second
+    # lets the image get to `read()` first.
+    ( sleep "${QEMU_INPUT_DELAY:-0.05}"; printf '%s' "$QEMU_INPUT" ) | \
+        "$emulator" -machine "$machine" -bios none -m 128M -nographic -kernel "$elf" >"$log" 2>&1 &
+else
+    "$emulator" -machine "$machine" -bios none -m 128M -nographic -kernel "$elf" >"$log" 2>&1 &
+fi
 qemu=$!
 
 status=124
