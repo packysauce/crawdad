@@ -287,21 +287,22 @@ impl Interrupt {
     /// the list order *is* the arbitration rule.
     /// The bit of `mie` and `mip`.
     pub const fn bit(self) -> Word {
+        // `mie`/`mip` are numbered like `mcause`, on purpose: the bit *is* the code.
+        1 << self.code().num()
+    }
+
+    /// The specification's name for this interrupt, from the generated table.
+    pub const fn code(self) -> InterruptCode {
         match self {
-            Interrupt::MachineSoftware => 1 << 3,
-            Interrupt::MachineTimer => 1 << 7,
-            Interrupt::MachineExternal => 1 << 11,
+            Interrupt::MachineExternal => InterruptCode::MachineExternal,
+            Interrupt::MachineSoftware => InterruptCode::MachineSoftware,
+            Interrupt::MachineTimer => InterruptCode::MachineTimer,
         }
     }
 
     /// `mcause` with the interrupt bit set — the only place bit 31 is written.
     pub const fn cause(self) -> Word {
-        1 << 31
-            | match self {
-                Interrupt::MachineSoftware => 3,
-                Interrupt::MachineTimer => 7,
-                Interrupt::MachineExternal => 11,
-            }
+        interrupt_cause(self.code(), 32) as Word
     }
 
     pub const fn name(self) -> &'static str {
@@ -909,32 +910,52 @@ pub enum Trap {
 /// code cannot be changed in one place and left in the other.
 ///
 /// The interrupt bit is the top one, as the ISA says; `timer` is `0x8000_0007`.
+// The two code tables, generated from the database the manual's `mcause` table is rendered from —
+// see `riscv/isa/build/codes.rs`. `spec/udb/exception_code` and `spec/udb/interrupt_code` are the
+// YAML `csr/mcause.yaml` loops over, so these numbers are the specification's own and no literal
+// below has to be trusted.
+include!(concat!(env!("OUT_DIR"), "/codes.rs"));
+
+/// `mcause` with the interrupt bit set, at a given XLEN — the bit is the top one, so 31 on RV32 and
+/// 63 on RV64. The one place a width has to be known, and it is stated rather than assumed: the
+/// kernel got this wrong once by writing the RV64 constant into an RV32 build, which reads as
+/// "unrecognised interrupt" forever.
+pub const fn interrupt_cause(code: InterruptCode, xlen: u32) -> u64 {
+    (1u64 << (xlen - 1)) | code.num() as u64
+}
+
 pub const CAUSES: &[(&str, Word)] = &[
-    ("misaligned_fetch", 0),
-    ("fetch_access", 1),
-    ("illegal", 2),
-    ("breakpoint", 3),
-    ("load_misaligned", 4),
-    ("load_access", 5),
-    ("store_misaligned", 6),
-    ("store_access", 7),
-    ("ecall", 11),
-    ("timer", 1 << 31 | 7),
+    (
+        "misaligned_fetch",
+        ExceptionCode::InstructionAddressMisaligned.num(),
+    ),
+    ("fetch_access", ExceptionCode::InstructionAccessFault.num()),
+    ("illegal", ExceptionCode::IllegalInstruction.num()),
+    ("breakpoint", ExceptionCode::Breakpoint.num()),
+    ("load_misaligned", ExceptionCode::LoadAddressMisaligned.num()),
+    ("load_access", ExceptionCode::LoadAccessFault.num()),
+    ("store_misaligned", ExceptionCode::StoreAmoAddressMisaligned.num()),
+    ("store_access", ExceptionCode::StoreAmoAccessFault.num()),
+    ("ecall", ExceptionCode::Mcall.num()),
+    ("timer", interrupt_cause(InterruptCode::MachineTimer, 32) as Word),
 ];
 
 impl Trap {
     /// What `mcause` says.
     pub const fn cause(self) -> Word {
         match self {
-            Trap::InstructionMisaligned(_) => 0,
-            Trap::InstructionAccessFault(_) => 1,
-            Trap::Illegal(_) | Trap::NotImplemented(..) => 2,
-            Trap::Ebreak => 3,
-            Trap::LoadMisaligned(_) => 4,
-            Trap::LoadAccessFault(_) => 5,
-            Trap::StoreMisaligned(_) => 6,
-            Trap::StoreAccessFault(_) => 7,
-            Trap::Ecall => 11, // from machine mode, which is the only mode there is
+            Trap::InstructionMisaligned(_) => ExceptionCode::InstructionAddressMisaligned.num(),
+            Trap::InstructionAccessFault(_) => ExceptionCode::InstructionAccessFault.num(),
+            Trap::Illegal(_) | Trap::NotImplemented(..) => {
+                ExceptionCode::IllegalInstruction.num()
+            }
+            Trap::Ebreak => ExceptionCode::Breakpoint.num(),
+            Trap::LoadMisaligned(_) => ExceptionCode::LoadAddressMisaligned.num(),
+            Trap::LoadAccessFault(_) => ExceptionCode::LoadAccessFault.num(),
+            Trap::StoreMisaligned(_) => ExceptionCode::StoreAmoAddressMisaligned.num(),
+            Trap::StoreAccessFault(_) => ExceptionCode::StoreAmoAccessFault.num(),
+            // From machine mode, which is the only mode this machine has.
+            Trap::Ecall => ExceptionCode::Mcall.num(),
             Trap::Interrupt(irq) => irq.cause(),
         }
     }
@@ -1783,6 +1804,57 @@ mod tests {
     ///
     /// The RTL reads the table; the simulator and the kernel read `Trap::cause`. Two readers of
     /// one number is the shape this repository keeps paying for, so here is the join.
+    /// The generated tables are the database's, in both directions.
+    ///
+    /// `spec/udb/{exception,interrupt}_code/*.yaml` is what `csr/mcause.yaml` builds the manual's
+    /// table from, so a disagreement here is a disagreement with the specification's own source
+    /// rather than with a rendered page. Both directions matter: a number that maps back to itself
+    /// (`from_num(num().num())`), and a name that the database spells the way the enum variant does.
+    #[test]
+    fn the_generated_codes_round_trip() {
+        for code in ExceptionCode::ALL {
+            assert_eq!(ExceptionCode::from_num(code.num()), Some(*code), "{code:?}");
+            assert!(!code.display_name().is_empty(), "{code:?} has no display name");
+        }
+        for code in InterruptCode::ALL {
+            assert_eq!(InterruptCode::from_num(code.num()), Some(*code), "{code:?}");
+            assert!(!code.name().is_empty());
+        }
+
+        // The machine's three interrupts are the specification's, and the codes are 3, 7, 11.
+        assert_eq!(InterruptCode::MachineSoftware.num(), 3);
+        assert_eq!(InterruptCode::MachineTimer.num(), 7);
+        assert_eq!(InterruptCode::MachineExternal.num(), 11);
+
+        // The machine's exceptions, by the same rule. `Mcall` is 11 — the same number as machine
+        // external, which is exactly why the `INT` bit exists and why the two code kinds are
+        // different types.
+        assert_eq!(ExceptionCode::Mcall.num(), 11);
+        assert_eq!(ExceptionCode::IllegalInstruction.num(), 2);
+        assert_eq!(
+            ExceptionCode::InstructionAddressMisaligned.num(),
+            0,
+            "misaligned fetch is code zero, and a zero looks like 'no cause' without an enum"
+        );
+    }
+
+    /// A code this machine cannot raise still has a name, because the database defines it. The
+    /// subset is the machine's business; the vocabulary is the specification's.
+    #[test]
+    fn the_specification_defines_codes_this_machine_cannot_raise() {
+        assert_eq!(
+            ExceptionCode::StoreAmoPageFault.name(),
+            "StoreAmoPageFault",
+            "a page fault exists in the vocabulary"
+        );
+        assert!(!CAUSES.iter().any(|(_, c)| *c == ExceptionCode::StoreAmoPageFault.num()));
+        assert_eq!(
+            InterruptCode::SupervisorTimer.name(),
+            "SupervisorTimer",
+            "an S-mode interrupt exists in the vocabulary"
+        );
+    }
+
     #[test]
     fn every_cause_is_the_one_the_trap_computes() {
         let traps: [Trap; 10] = [

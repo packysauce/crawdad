@@ -32,8 +32,17 @@ curl -fsSL -o "$TMP/udb.tgz" \
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
+# The instructions land in the root; the two code directories the manual's `mcause` table is
+# *rendered from* keep their names, because `implemented_exception_codes` and
+# `implemented_interrupt_codes` in `csr/mcause.yaml` are loops over exactly these files. This is the
+# machine-readable form of the numbers, not a transcription of a table somebody formatted.
 tar xzf "$TMP/udb.tgz" -C "$OUT" --strip-components=5 \
     "riscv-unified-db-$COMMIT/spec/std/isa/inst"
+for codes in exception_code interrupt_code; do
+    mkdir -p "$OUT/$codes"
+    tar xzf "$TMP/udb.tgz" -C "$OUT/$codes" --strip-components=5 \
+        "riscv-unified-db-$COMMIT/spec/std/isa/$codes"
+done
 curl -fsSL -o "$OUT/LICENSE" \
     "https://raw.githubusercontent.com/riscv/riscv-unified-db/$COMMIT/LICENSE-BSD-3-Clause-Clear.txt"
 echo "$COMMIT" > "$OUT/COMMIT"
