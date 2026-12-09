@@ -9,6 +9,7 @@
 
 use core::panic::PanicInfo;
 
+use hal::InputDevice as _;
 use qemu_smoke::{board, trap};
 
 use soc::machine::{cpu_fetch_align, cpu_word, declared_bus_width, declared_latencies, Pocket};
@@ -143,6 +144,19 @@ pub extern "C" fn main() -> ! {
     board::write(board::NAME);
     board::write(b"\n");
 
+    // One read of the receive register: on a machine with a UART this touches `rxdata` and its
+    // `EMPTY` flag, and on one with no input it is `NoInput`'s `None`. Either way the driver is
+    // exercised rather than described — and neither answer is a failure, because a test that
+    // requires a keystroke is a test that fails when nobody is watching.
+    match board::computer().input.poll() {
+        Some(byte) => {
+            board::write(b"  key waiting: ");
+            board::putc(byte);
+            board::write(b"\n");
+        }
+        None => board::write(b"  no key waiting\n"),
+    }
+
     let failures = check() + check_timer();
     if failures == 0 {
         board::write(b"qemu-smoke: PASS\n");
@@ -150,6 +164,19 @@ pub extern "C" fn main() -> ! {
         board::write(b"qemu-smoke: FAIL ");
         board::putc(b'0' + failures as u8);
         board::write(b"\n");
+
+    // One read of the receive register: on a machine with a UART this touches `rxdata` and its
+    // `EMPTY` flag, and on one with no input it is `NoInput`'s `None`. Either way the driver is
+    // exercised rather than described — and neither answer is a failure, because a test that
+    // requires a keystroke is a test that fails when nobody is watching.
+    match board::computer().input.poll() {
+        Some(byte) => {
+            board::write(b"  key waiting: ");
+            board::putc(byte);
+            board::write(b"\n");
+        }
+        None => board::write(b"  no key waiting\n"),
+    }
     }
     board::halt()
 }

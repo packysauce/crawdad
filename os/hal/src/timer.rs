@@ -36,7 +36,13 @@ impl<'a> TimerPort<'a> {
     ///
     /// The window must exclusively map a CLINT-shaped timer for `'a`, with readable 32-bit
     /// counter words at offsets 0 and 4 and writable compare words at offsets 8 and 12.
-    pub(crate) const unsafe fn from_mmio(window: MmioWindow<'a, ReadWrite>) -> Self {
+    /// # Safety
+    ///
+    /// The window must map a timer of this shape — counter at 0 and 4, compare at 8 and 12 — and
+    /// must remain mapped and exclusive for `'a`. `pub` for the same reason
+    /// [`MmioWindow::from_address`] is: a machine lives outside this crate and is the only thing
+    /// that knows where its timer is.
+    pub const unsafe fn from_mmio(window: MmioWindow<'a, ReadWrite>) -> Self {
         Self { window }
     }
 
