@@ -123,6 +123,17 @@ pub mod domains {
         }
     }
 
+    pub mod virt {
+        use super::*;
+        /// QEMU's `virt` machine: the emulator's clock is nominal, and saying so is better than
+        /// inventing a rate. The table wants a domain because every region names one.
+        pub struct Core;
+        impl Core {
+            pub const CLOCK: Clock<'static> = clock("core", pin("emulated", 1_000_000_000))
+                .doc("QEMU's nominal rate. Nothing measures it; the emulator does not run in time.");
+        }
+    }
+
     pub mod hifive {
         use super::*;
         pub struct Core;
@@ -1294,6 +1305,75 @@ impl Board for Hifive {
     type Timer = hal::ClintTimer<'static>;
     // The same UART, other direction: one device, two windows onto one region.
     type Input = hal::UartInput<'static>;
+}
+
+/// QEMU's `virt` machine: the third board, and the first that is **not hardware**.
+///
+/// It exists because the OS's test image kept its own addresses in a file of constants, and that
+/// is exactly where the wrong timer part got picked — `TimerPort` in place of the CLINT, one
+/// screen away from a comment saying the counter lives at 0xbff8. A machine in the table puts the
+/// address, the size and the part in one place, and the image reads them instead of restating
+/// them.
+///
+/// The devices are QEMU's, not a vendor's: an NS16550A at 0x1000_0000 and a CLINT — the same
+/// aclint the FU540 has, counter at 0xbff8 — at 0x0200_0000, in 32 KiB.
+pub struct QemuVirt;
+
+impl QemuVirt {
+    const fn init(t: &mut cap::Table) {
+        Uart::init::<cap::At<0x1000_0000, { 256 }>>(t, Rights::new(true, true, false));
+        // 48 KiB, not 32: the CLINT's software-interrupt block is the first 16 KiB and its timer
+        // block the next 32, and `mtime` is the *last* word of the timer block — offset 0xbff8 from
+        // the base. A window that stopped at 32 KiB covered `mtimecmp` and missed the counter, and
+        // `ClintTimer::BYTES` is what said so, on the first read.
+        Clint::init::<cap::At<0x0200_0000, { 48 * KiB }>>(t, Rights::new(true, true, false));
+    }
+}
+
+impl Machine for QemuVirt {
+    type Shape = Riscv<32, 32>;
+
+    /// RV32IMAC: what `riscv32imac-unknown-none-elf` compiles for, and what QEMU executes. The
+    /// `A` is the reason this board can hold a lock the Pocket cannot.
+    const ISA: Option<Isa> = Some(
+        Isa::rv32()
+            .with(Ext::M)
+            .with(Ext::A)
+            .with(Ext::C)
+            .zicsr(),
+    );
+    const TARGET: Option<&'static str> = Some("riscv32imac-unknown-none-elf");
+}
+
+impl Board for QemuVirt {
+    const NAME: &'static str = "virt";
+
+    const DOC: &'static str =
+        "QEMU's `virt` machine: a 16550, a CLINT, and 128 MiB of RAM. Not hardware — the third \
+         board exists so the OS's test image reads its addresses and its parts from the table \
+         instead of from a file of constants.";
+
+    const TABLE: cap::Table = {
+        let mut t = cap::Table::new();
+        Self::init(&mut t);
+        t.finish()
+    };
+
+    const REGIONS: &'static [Region] = Self::TABLE.regions();
+
+    const IRQS: &'static [Irq] = &[irq("timer")
+        .code(7)
+        .doc("Machine timer interrupt from the CLINT; mcause reads 0x8000_0007.")];
+
+    const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::virt::Core::CLOCK];
+
+    /// A real 16550: one byte per store, no fifo flag to poll, no enable.
+    type Console = hal::ByteConsole<'static>;
+    /// An aclint, exactly as on the FU540 — so the *same* part, at a different address.
+    type Timer = hal::ClintTimer<'static>;
+    /// No driver yet: a 16550's receive register is at 0x00 and its line status at 0x05, which is
+    /// the part `FifoConsole`'s cousin would be. `NoInput` says so rather than pretending.
+    type Input = hal::NoInput;
 }
 
 #[cfg(test)]
