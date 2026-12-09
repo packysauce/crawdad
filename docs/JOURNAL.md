@@ -367,6 +367,43 @@ Five bugs, all found by benches:
   same second. Its mtime check misses that. `touch src/core.spade` first, or check the hash — two
   bench failures were chased against a netlist that did not contain the change.
 
+## 2026-12-08 — the string has a minimum length, and we are below it
+
+packy's hypothesis, and the last three fits are the test: **more pipeline steps is easier to
+route**, because each stage gets its own hardware instead of the whole datapath being crumpled
+into one span.
+
+| build | levels | fmax | period | ns per level |
+| --- | --- | --- | --- | --- |
+| two-stage | 19 | 36.79 MHz | 27.18 ns | 1.43 |
+| three-stage | 14 | 56.27 MHz | 17.77 ns | 1.27 |
+| three-stage, decode registered | **13** | **59.92 MHz** | 16.69 ns | 1.28 |
+
+Three points, one variable, and it holds in both directions: **the period is a function of the
+longest register-to-register path, and nothing else in this design moves it.** 1.9 → 1.0 ns per
+level, and the last level was worth 1.08 ns — so the *marginal* level is still expensive, which is
+the hypothesis surviving the test that would have killed it.
+
+Extrapolating at ~1.1 ns/level: 74.25 MHz needs a 13.47 ns period, and we are at 16.69. **Three
+more levels to find.** One more split, not a rebuild.
+
+The increment itself is the cheapest form of the claim: the D/E boundary now carries the *decode*
+(`op`, `imm`, `rd`, `rs1`, `rs2`, the CSR field) instead of the instruction word, so E's cone
+starts at a flop holding an `Op` rather than at thirty-two raw bits feeding a fifty-load decoder
+fanout. Twenty of the twenty worst paths left that one register. `soc/exec.spade` grew a second
+entry point over the same body — `run(op, imm, rd, pc, rs1, rs2)` — so nothing is duplicated and
+`tb_exec` still tests the word interface.
+
+CPI unchanged at 3.08: a wider boundary is not a longer pipeline, which is what makes this a free
+3.65 MHz.
+
+**The next conjunction to break is a synthesis one, not a logic one.** The new worst path runs
+`xok_q` → `completes_mem` → `writeback` → `csr_writing` → the PMP bank's own write enable. A CSR
+instruction is never a memory op, so the product is dead; but both facts come from the same `Op`,
+and Spade lowers an enum to a `priority casez` with `1'bx` defaults, so Quartus cannot prove the
+exclusion. Writing `csr_writing = completes_alu && is_csr` states the exclusion instead of asking
+synthesis to discover it — the same lesson as `fsm::no_conjunction_names_two_phases`.
+
 ## How to add to this journal
 
 One row per experiment, in the table it belongs to, with the number and one sentence of why. A
