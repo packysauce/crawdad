@@ -209,7 +209,7 @@ pub const STEPS: &[Step] = &[
     },
     Step {
         tag: "devices",
-        name: "devices — console, timer and bram",
+        name: "devices — console, timer, bram and the pad",
         cmd: Cmd::Script("riscv/verify/run_devices.sh"),
     },
     Step {

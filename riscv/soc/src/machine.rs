@@ -526,6 +526,13 @@ pub struct Region {
     pub device: Option<&'static str>,
     /// Which clock this region is synchronous to. `None` means the machine's first clock.
     pub clock: Option<&'static str>,
+    /// Does this region's entity take the carrier's **pad** word as well as the bus?
+    ///
+    /// The bus hands every device the same seven ports; a pad is the one thing a device can need
+    /// that is not on the bus at all — it is where a *person* is, and on this carrier that is
+    /// `cont1_key`, sixteen buttons the APF collects from whatever is plugged in. The flag is a
+    /// `bool` rather than a width because the width is the carrier's, not the device's: [`PAD`].
+    pub pad: bool,
 }
 
 impl Region {
@@ -541,6 +548,7 @@ impl Region {
         ports: &[],
         device: None,
         clock: None,
+        pad: false,
     };
 
     /// Where the region begins. A literal, so a 56-bit address is written the way a 32-bit one
@@ -898,6 +906,24 @@ pub struct Exit;
 #[device(spade = "mailbox::mailbox")]
 pub struct Mailbox;
 
+/// The pad: which buttons a person is holding, and which ones they just pressed.
+///
+/// The one device on this machine whose input does not come from the bus. `pocket` has a `keys`
+/// port, the carrier drives it from the APF's `cont1_key`, and the bus hands it to the device whose
+/// row says `pad` — this one. Everything else about it is a register, so a kernel reads it the way
+/// it reads anything: the word is the buttons pressed *since the last read*, and reading clears it.
+///
+/// A press is an edge, not a level, because that is what a keyboard is: holding a key is not typing
+/// it again. The device keeps last cycle's word and ORs the rises into the pending register, which
+/// is also the interrupt — so a kernel that never reads the word is interrupted once per press
+/// rather than once per clock.
+#[device(provides = "input", spade = "buttons::buttons", pad)]
+pub struct Buttons {
+    /// Buttons pressed since this was last read. Sixteen bits, one per button; reading clears it.
+    #[ro]
+    keys: u32,
+}
+
 /// System memory: a window with no register map of its own.
 #[device(kind = Ram)]
 pub struct Memory;
@@ -962,6 +988,9 @@ impl Pocket {
             .ports = MMIO_PORTS;
         Mailbox::init::<cap::At<0x8008_0000, { 4 * KiB }>>(t, Rights::new(true, true, false))
             .ports = MMIO_PORTS;
+        // The pad, which is read-only because nothing on the bus can press a button.
+        Buttons::init::<cap::At<0x800c_0000, { 4 * KiB }>>(t, Rights::new(true, false, false))
+            .ports = MMIO_PORTS;
         // The DDR window nothing answers yet: declared, so an access there waits rather than
         // landing somewhere else, and with no port because there is no accessor to describe.
         Memory::init::<cap::At<0x9000_0000, { 64 * MiB }>>(t, Rights::new(true, true, false));
@@ -997,9 +1026,17 @@ impl Board for Pocket {
 
     const REGIONS: &'static [Region] = Self::TABLE.regions();
 
-    const IRQS: &'static [Irq] = &[irq("timer")
-        .cause(Cause::MACHINE_TIMER)
-        .doc("Layout timer interrupt; mcause reads 0x8000_0007.")];
+    const IRQS: &'static [Irq] = &[
+        irq("timer")
+            .cause(Cause::MACHINE_TIMER)
+            .doc("Layout timer interrupt; mcause reads 0x8000_0007."),
+        // The pad's line is the core's external interrupt, and there is no controller between: a
+        // button press raises `mip.MEIP` directly, which is why the row has a cause and no source.
+        // This is the first interrupt on this machine that a *person* causes.
+        irq("input")
+            .cause(Cause::MACHINE_EXTERNAL)
+            .doc("A button was pressed: mcause reads 0x8000_000b, and the word says which."),
+    ];
 
     const CLOCKS: &'static [&'static Clock<'static>] = &[
         &domains::crawdad::Core::CLOCK,
@@ -1010,8 +1047,10 @@ impl Board for Pocket {
     // and compare at the bottom of a 16-byte window.
     type Console = hal::ByteConsole<'static>;
     type Timer = hal::TimerPort<'static>;
-    // The entity has no input port: `pocket(clk, rst) -> SocOut` and nothing comes in.
-    type Input = hal::NoInput;
+    // The pad: sixteen buttons from the carrier, edge-detected in the device, so a press is a byte
+    // and an interrupt rather than a level to sample. It was `NoInput` while `pocket` had no port
+    // for one; now it has exactly one, and it is where a person is.
+    type Input = hal::ButtonInput<'static>;
 }
 
 // A machine that cannot exist does not compile. The const evaluator cannot format, so the
@@ -1125,6 +1164,13 @@ pub const DEVICE_OUT: &[Field] = &[
     field("tx", Repr::Byte),
     field("halt", Repr::Byte),
 ];
+
+/// How many buttons the carrier's pad reports.
+///
+/// The APF's `cont1_key` is 32 bits and only the low sixteen are buttons — the top nibble says what
+/// kind of pad player 1 is, which is a fact about the *host*, not a key a person pressed. So the
+/// machine takes the sixteen, and every pad region is this wide because there is one wire.
+pub const PAD: u32 = 16;
 
 /// Total width of the packed `DeviceOut`.
 pub const fn bus_bits(bus: u32) -> u32 {

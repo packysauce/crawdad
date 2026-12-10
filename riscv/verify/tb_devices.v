@@ -1,8 +1,9 @@
 `timescale 1ns/1ps
-// The three devices, driven through the interface the bus will use.
+// The devices, driven through the interface the bus will use.
 //
-// Nothing above them exists yet, so this is the bottom layer's harness: console bytes out,
-// time in, memory that remembers. If a port or a field position changes, this fails.
+// Nothing above them exists yet, so this is the bottom layer's harness: console bytes out, time in,
+// memory that remembers, and the pad — the one device whose input is not the bus. If a port or a
+// field position changes, this fails.
 `include "../build/generated/bench/device_io.vh"
 
 module tb_devices;
@@ -61,6 +62,39 @@ module tb_devices;
         .clk_i(clk), .rst_i(rst), .valid_i(b_valid), .write_i(b_write),
         .addr_i(b_addr), .wdata_i(b_wdata), .strb_i(b_strb), .output__(b_out)
     );
+
+    // ------------------------------------------------------------------- pad
+    //
+    // The only device with a port the bus does not provide: `keys`, sixteen buttons from the
+    // carrier. There is no way to press one from the bus, which is the point — a write here does
+    // nothing, and the register is the *rises*.
+    reg         p_valid = 0, p_write = 0;
+    reg  [31:0] p_addr = 0, p_wdata = 0;
+    reg  [3:0]  p_strb = 0;
+    reg  [15:0] p_keys = 0;
+    wire [DEVICE_BITS-1:0] p_out;
+    wire [31:0] p_rdata = p_out[DEVOUT_RDATA_MSB:DEVOUT_RDATA_LSB];
+    wire        p_irq = p_out[DEVOUT_IRQ_MSB];
+
+    buttons pad (
+        .clk_i(clk), .rst_i(rst), .valid_i(p_valid), .write_i(p_write),
+        .addr_i(p_addr), .wdata_i(p_wdata), .strb_i(p_strb), .keys_i(p_keys),
+        .output__(p_out)
+    );
+
+    task automatic pad_read(output [31:0] d);
+        begin
+            @(negedge clk);
+            p_valid = 1; p_write = 0;
+            @(posedge clk); #1;
+            d = p_rdata;
+            @(negedge clk);
+            p_valid = 0;
+            // `answered` is a register, so the word is on the wire the cycle after the request; one
+            // more edge lets the clear land before the next read.
+            @(negedge clk);
+        end
+    endtask
 
     // ---------------------------------------------------------------- helpers
     task automatic check(input [31:0] got, input [31:0] want, input [8*40-1:0] what);
@@ -178,9 +212,34 @@ module tb_devices;
         bram_read(32'h0000_3FFC, readback);
         check(readback, 32'h1234_5678, "bram last word");
 
+        // the pad: a press is a rise, the word is cleared by the read, and holding is not pressing
+        check({31'd0, p_irq}, 0, "no press, no interrupt");
+        pad_read(readback);
+        check(readback, 32'd0, "nothing pressed");
+
+        @(negedge clk); p_keys = 16'h0010;   // button 4
+        @(negedge clk);
+        check({31'd0, p_irq}, 1, "a press raises the pad's interrupt");
+        pad_read(readback);
+        check(readback, 32'h0000_0010, "the word says which button");
+        repeat (2) @(negedge clk);
+        check({31'd0, p_irq}, 0, "and the read took the news with it");
+
+        // Still held: no new rise, so no second interrupt. This is the difference between a pad and
+        // a level — a kernel that polled the keys word would see the button for ever.
+        repeat (4) @(negedge clk);
+        check({31'd0, p_irq}, 0, "holding a button is not pressing it again");
+
+        @(negedge clk); p_keys = 0;
+        @(negedge clk); p_keys = 16'h0400;   // button 10, released and pressed again
+        @(negedge clk);
+        check({31'd0, p_irq}, 1, "a second press interrupts again");
+        pad_read(readback);
+        check(readback, 32'h0000_0400, "and names the second button");
+
         if (errors == 0) begin
             $display("--- %0d checks, 0 failures", checks);
-            $display("RESULT: PASS - console, timer and bram behave");
+            $display("RESULT: PASS - console, timer, bram and the pad behave");
         end else begin
             $display("RESULT: FAIL - %0d of %0d checks failed", errors, checks);
         end
