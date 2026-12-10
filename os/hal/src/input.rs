@@ -13,7 +13,7 @@
 //! that. An interrupt-driven input can be added as a second implementation, which is the whole
 //! point of the trait being here.
 
-use crate::field::Field;
+use crate::Field;
 use crate::mmio::{MmioWindow, ReadOnly, ReadWrite};
 
 /// A source of bytes a person produced.

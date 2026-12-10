@@ -9,7 +9,7 @@
 //! The trait is deliberately tiny: `start` once, `putc` per byte. Everything above it — the text
 //! layer, the kernel's log — works against the trait and does not know which part it is on.
 
-use crate::field::Field;
+use crate::Field;
 use crate::mmio::{MmioWindow, ReadWrite, WriteOnly};
 
 /// A byte sink a machine provides.
