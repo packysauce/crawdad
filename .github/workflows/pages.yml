@@ -29,6 +29,19 @@ jobs:
           rustup target add wasm32-unknown-unknown
       - run: npm ci --prefix sim/vscode
       - run: npm run format:check --prefix sim/vscode
+      # `isa`'s build reads the instruction database and the machine chapter — the latter for
+      # `pmpcfg`'s bit ranges, which come out of the manual's own drawing. Neither is vendored.
+      - name: Cache the specification
+        uses: actions/cache@v4
+        with:
+          path: |
+            riscv/isa/spec/udb
+            riscv/isa/spec/priv
+          key: spec-${{ hashFiles('riscv/isa/spec/fetch.sh', 'riscv/isa/spec/priv.sh') }}
+
+      - name: spec
+        run: riscv/isa/spec/fetch.sh && riscv/isa/spec/priv.sh
+
       - name: Regenerate documentation and kernel
         run: make kernel && make machine && make report && make spans
       - name: Build browser simulator and site
