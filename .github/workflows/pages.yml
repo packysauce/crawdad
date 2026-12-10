@@ -37,10 +37,11 @@ jobs:
           path: |
             riscv/isa/spec/udb
             riscv/isa/spec/priv
-          key: spec-${{ hashFiles('riscv/isa/spec/fetch.sh', 'riscv/isa/spec/priv.sh') }}
+            riscv/isa/spec/plic
+          key: spec-${{ hashFiles('riscv/isa/spec/fetch.sh', 'riscv/isa/spec/priv.sh', 'riscv/isa/spec/plic.sh') }}
 
       - name: spec
-        run: riscv/isa/spec/fetch.sh && riscv/isa/spec/priv.sh
+        run: riscv/isa/spec/fetch.sh && riscv/isa/spec/priv.sh && riscv/isa/spec/plic.sh
 
       - name: Regenerate documentation and kernel
         run: make kernel && make machine && make report && make spans
