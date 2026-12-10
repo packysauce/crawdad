@@ -21,7 +21,10 @@ COMMIT="${PRIV_SPEC_COMMIT:-main}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/priv"
 
-if [ -f "$OUT/COMMIT" ] && [ "$(cat "$OUT/COMMIT")" = "$COMMIT" ]; then
+# The sentinel is only good if everything it promises is there: an older fetch had the chapters but
+# not the bytefields, and a cache that says "ok" while a file is missing is worse than no cache.
+if [ -f "$OUT/COMMIT" ] && [ "$(cat "$OUT/COMMIT")" = "$COMMIT" ] \
+    && [ -f "$OUT/images/bytefield/pmpcfg.edn" ]; then
     echo "ok: riscv/isa/spec/priv at ${COMMIT:0:12}"
     exit 0
 fi
