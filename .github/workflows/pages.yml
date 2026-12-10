@@ -38,10 +38,11 @@ jobs:
             riscv/isa/spec/udb
             riscv/isa/spec/priv
             riscv/isa/spec/plic
-          key: spec-${{ hashFiles('riscv/isa/spec/fetch.sh', 'riscv/isa/spec/priv.sh', 'riscv/isa/spec/plic.sh') }}
+            riscv/soc/spec/fu540
+          key: spec-${{ hashFiles('riscv/isa/spec/fetch.sh', 'riscv/isa/spec/priv.sh', 'riscv/isa/spec/plic.sh', 'riscv/soc/spec/dt.sh') }}
 
       - name: spec
-        run: riscv/isa/spec/fetch.sh && riscv/isa/spec/priv.sh && riscv/isa/spec/plic.sh
+        run: riscv/isa/spec/fetch.sh && riscv/isa/spec/priv.sh && riscv/isa/spec/plic.sh && riscv/soc/spec/dt.sh
 
       - name: Regenerate documentation and kernel
         run: make kernel && make machine && make report && make spans

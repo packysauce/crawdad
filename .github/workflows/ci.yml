@@ -65,13 +65,14 @@ jobs:
             riscv/isa/spec/udb
             riscv/isa/spec/priv
             riscv/isa/spec/plic
-          key: spec-${{ hashFiles('riscv/isa/spec/fetch.sh', 'riscv/isa/spec/priv.sh', 'riscv/isa/spec/plic.sh') }}
+            riscv/soc/spec/fu540
+          key: spec-${{ hashFiles('riscv/isa/spec/fetch.sh', 'riscv/isa/spec/priv.sh', 'riscv/isa/spec/plic.sh', 'riscv/soc/spec/dt.sh') }}
 
       # Both documents: the database the instruction and register tables are generated from, and
       # the machine chapter — which `pmpcfg`'s bit ranges are read out of, because PMP has no entry
       # in the database.
       - name: spec
-        run: riscv/isa/spec/fetch.sh && riscv/isa/spec/priv.sh && riscv/isa/spec/plic.sh
+        run: riscv/isa/spec/fetch.sh && riscv/isa/spec/priv.sh && riscv/isa/spec/plic.sh && riscv/soc/spec/dt.sh
 
       # The two crates every machine links, on every target, with the features a kernel asks
       # for. `isa`'s defaults are the host's set — `std` and `trace`, and `tracing` brings

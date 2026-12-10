@@ -23,6 +23,10 @@ pub mod lease;
 pub mod consts {
     include!("../gen/consts.rs");
 }
+/// A board's published device tree, read as a table — so a row's addresses and source numbers can
+/// be checked against the one description of the part that is not prose. See `spec/dt.sh`.
+#[cfg(any(test, feature = "std"))]
+pub mod dts;
 #[cfg(feature = "std")]
 pub mod facts;
 #[cfg(feature = "std")]

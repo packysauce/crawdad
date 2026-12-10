@@ -671,11 +671,15 @@ pub use hal::{Cause, IrqSource};
 /// An interrupt source.
 ///
 /// **The cause is a [`Cause`] and the controller's number is a [`Source`], and they are different
-/// types on purpose.** The FU540's UART0 is *source 10* in the PLIC and arrives at the core as
+/// types on purpose.** The FU540's UART0 is *source 4* in the PLIC and arrives at the core as
 /// `mcause` **11** (machine external); this table once wrote 10 as a cause, and the compiler could
 /// not see the difference. Now it can, and [`Irq::via`] is the only way to describe a sourced
 /// interrupt — which also settles its cause, because on RISC-V everything a controller routes is
 /// external.
+///
+/// The number 4 is the board's, and the board's device tree is what says so — a row that names a
+/// source gets checked against it, because a source is the one fact in a row that no address can
+/// corroborate.
 #[derive(Clone, Copy)]
 pub struct Irq {
     pub name: &'static str,
@@ -724,6 +728,45 @@ impl Irq {
 
 pub const fn irq(name: &'static str) -> Irq {
     Irq { name, ..Irq::EMPTY }
+}
+
+/// The controller source a board names `name`.
+///
+/// The kernel asks for `"uart0"` and gets the number the table holds, so the number is written once
+/// — in the row — and a caller cannot carry another board's number across. That is not hypothetical:
+/// this row said 10, which is `virt`'s 16550 and the FU540's GPIO3, and the kernel's own copy of it
+/// said 10 as well, so the two agreed with each other and with neither datasheet.
+///
+/// Panics at compile time if the board does not name that interrupt, or names it without a
+/// controller source — a `const` is evaluated in the build, so a typo is a build error.
+pub const fn source_of<B: Board>(name: &'static str) -> IrqSource {
+    let mut i = 0;
+    while i < B::IRQS.len() {
+        if same(B::IRQS[i].name, name) {
+            return match B::IRQS[i].source {
+                Some(source) => source,
+                None => panic!("source_of: that interrupt has a cause, not a controller source"),
+            };
+        }
+        i += 1;
+    }
+    panic!("source_of: the board's table does not name that interrupt")
+}
+
+/// `str` equality in a `const fn`, which has no `PartialEq` to call.
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1197,16 +1240,23 @@ pub const fn cpu_fetch_align<M: Machine>() -> u32 {
 
 /// A second board, for the day the same description has to describe different silicon.
 ///
-/// The SiFive HiFive Unleashed (FU540): four RV64GC cores, 2 GiB of DDR, a UART and a PLIC at
-/// the addresses the ISA ecosystem expects. Nothing here is generated for it yet — the machine
-/// is not the one this repository builds — but it is a `Board`, so every view already renders
-/// it, and the places where it does not fit are the places where the abstraction is not yet
-/// general enough.
+/// The SiFive HiFive Unleashed (FU540): four RV64GC cores, 8 GiB of DDR, a UART and a PLIC at the
+/// addresses the ISA ecosystem expects. Nothing here is generated for it yet — the machine is not
+/// the one this repository builds — but it is a `Board`, so every view already renders it, and the
+/// places where it does not fit are the places where the abstraction is not yet general enough.
+///
+/// **This row is checked against the board's published device tree** — SiFive's `fu540-c000.dtsi`
+/// and the Unleashed's own `.dts`, which is the table Linux boots from. That is not ceremony: the
+/// row said UART0 was PLIC source 10 and the DTSI says 4, and since the kernel read its own copy of
+/// 10, the two agreed with each other and with nothing else. With 4 the keyboard's interrupt fires,
+/// so the polling fallback the kernel carries was covering a wrong number, not a gap in the model.
+/// `the_row_is_the_boards_published_device_tree` is the test, and `riscv/soc/spec/dt.sh` fetches the
+/// two files.
 ///
 /// What it forces, and what is not done:
-/// - **addresses wider than 32 bits.** `Region::base` is a `u32`, which covers 0x8000_0000 but
-///   not a 56-bit physical address. `u64` is the fix, and it is a one-line change everywhere
-///   that assumes a word.
+/// - **a memory window wider than a `u32`.** The board has 8 GiB and `Region::size` is a `u32`, so
+///   the row maps 2 GiB of it and says so. `u64` is the fix, and it is a one-line change everywhere
+///   that assumes a word — the addresses are already `isa::Addr`.
 /// - **RV64.** `riscv/isa` is RV32I only. A second board needs the ISA to be a parameter
 ///   alongside the machine, which is the point of the table being data.
 /// - **real devices.** The UART here has a register map from the manual, not from our RTL:
@@ -1216,10 +1266,12 @@ pub struct Hifive;
 /// Core local interrupts: the software poke, the timer compare, and the shared counter.
 ///
 /// The FU540 manual puts `msip` at 0x0000, `mtimecmp[N]` at 0x4000 + 8·N and the shared `mtime` at
-/// 0xBFF8, in a 48 KiB window. Each 64-bit register is two naturally-aligned 32-bit halves on this
-/// bus and the order matters — low half first on a write, high half first on a read, or a carry
-/// between the halves moves the value by 2³². `mtime` is here as well as the compare because a
-/// driver that cannot read the counter cannot arm a deadline against it.
+/// 0xBFF8, in a 64 KiB block of which the first 48 KiB is defined — 16 KiB of software interrupts
+/// and 32 KiB of timer, whose last word is the counter. Each 64-bit register is two
+/// naturally-aligned 32-bit halves on this bus and the order matters — low half first on a write,
+/// high half first on a read, or a carry between the halves moves the value by 2³². `mtime` is here
+/// as well as the compare because a driver that cannot read the counter cannot arm a deadline
+/// against it.
 #[device(provides = "timer")]
 pub struct Clint {
     /// Software interrupt, written to poke another hart.
@@ -1265,7 +1317,8 @@ pub struct Uart {
 /// Platform-level interrupt controller: 53 sources, one enable bit each.
 #[device]
 pub struct Plic {
-    /// Priority of source 1 (uart0).
+    /// Priority of source 1: one word per source, from 0x0. The FU540's UART0 is source **4**, so
+    /// its priority word is at 0x10 — see the row's `IRQS`, and the device tree that settles it.
     #[at(0x4)] priority1: u32,
     /// Enable bits for hart 0, context 0.
     #[at(0x2000)] enable: u32,
@@ -1275,7 +1328,13 @@ impl Hifive {
     const fn init(t: &mut cap::Table) {
         Clint::init::<cap::At<0x0200_0000, { 64 * KiB }>>(t, Rights::new(true, true, false));
         Uart::init::<cap::At<0x1001_0000, { 4 * KiB }>>(t, Rights::new(true, true, false));
-        Plic::init::<cap::At<0x0c00_0000, { 4 * MiB }>>(t, Rights::new(true, true, false));
+        // 64 MiB, which is the block the device tree declares — `reg = <0x0 0xc000000 0x0
+        // 0x4000000>` — and QEMU's model too. The driver's highest register is context 1's claim at
+        // 0x201_004, so this row used to say 4 MiB: a window that covered the registers and
+        // understated the part.
+        Plic::init::<cap::At<0x0c00_0000, { 64 * MiB }>>(t, Rights::new(true, true, false));
+        // The board has 8 GiB, in two banks. This is a 2 GiB window into the first one, because a
+        // `Region`'s size is a `u32` — see the note on `Hifive`.
         Memory::init::<cap::At<0x8000_0000, { 2 * GiB }>>(t, Rights::new(true, true, true));
     }
 }
@@ -1323,11 +1382,12 @@ impl Board for Hifive {
         irq("timer")
             .cause(Cause::MACHINE_TIMER)
             .doc("Machine timer interrupt from the CLINT; mcause reads 0x8000_0007."),
-        // Source 10 is the *PLIC's* number for UART0; the cause is machine external, and `via`
-        // settles that rather than making the table write 11 beside it.
+        // Source 4 is the *PLIC's* number for UART0 — from the FU540 device tree's
+        // `interrupts = <4>` and QEMU's `SIFIVE_U_UART0_IRQ`, not from a guess; the cause is
+        // machine external, and `via` settles that rather than making the table write 11 beside it.
         irq("uart0")
-            .via(IrqSource::new(10))
-            .doc("UART0 interrupt: PLIC source 10, arriving as mcause 11 (machine external)."),
+            .via(IrqSource::new(4))
+            .doc("UART0 interrupt: PLIC source 4, arriving as mcause 11 (machine external)."),
     ];
 
     const CLOCKS: &'static [&'static Clock<'static>] = &[&domains::hifive::Core::CLOCK];
@@ -1477,6 +1537,74 @@ mod tests {
             offsets,
             [("msip0", 0x0000), ("mtimecmp0", 0x4000), ("mtime", 0xbff8)]
         );
+    }
+
+    /// The row, against the board's published device tree.
+    ///
+    /// `fu540-c000.dtsi` is SiFive's own description of the SoC and `hifive-unleashed-a00.dts` the
+    /// board's; both are in the Linux tree because both are the tables Linux boots from. Nothing
+    /// else in the gate can check a source number: an address can be corroborated by a map, but "the
+    /// UART is source 10" is a claim only the part's own table can settle.
+    ///
+    /// The two facts the DTSI states larger than the row does are stated as such, with the reason in
+    /// the row: the board has 8 GiB and a `Region`'s size is a `u32`.
+    #[test]
+    fn the_row_is_the_boards_published_device_tree() {
+        use crate::dts::{self, Dts};
+
+        let spec = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("spec/fu540");
+        let (Ok(soc), Ok(board)) = (
+            std::fs::read_to_string(spec.join("fu540-c000.dtsi")),
+            std::fs::read_to_string(spec.join("hifive-unleashed-a00.dts")),
+        ) else {
+            // Not fetched: `riscv/soc/spec/dt.sh` downloads them, and the crate tests do not require
+            // the download. The gate's own run has them, which is where this fails when a row drifts.
+            return;
+        };
+
+        // What the row says, by capability key: the region a name asks for.
+        let row = |key: &str| {
+            let region = crate::Hifive::REGIONS
+                .iter()
+                .find(|r| r.capability.key == key)
+                .unwrap_or_else(|| panic!("the HiFive row has no {key}"));
+            (region.base.get(), region.size as u64)
+        };
+
+        let dts = Dts::new(&soc);
+        // The parent declares two cells of address and two of size, which is what `reg` is split by.
+        assert_eq!(dts.cells_declared("#address-cells"), Some(2));
+        assert_eq!(dts.cells_declared("#size-cells"), Some(2));
+
+        // The controller: the row's base is the DTSI's, and its window is the whole block.
+        let plic = dts.find("sifive,fu540-c000-plic").expect("the DTSI has a PLIC");
+        assert_eq!(dts::reg(plic, 2, 2), Some(row("plic")), "the PLIC's address and window");
+
+        // The console: the address, the window, and the source number no address can check.
+        let uart = dts.find("sifive,fu540-c000-uart").expect("the DTSI has UART0");
+        assert_eq!(dts::reg(uart, 2, 2), Some(row("console")), "UART0 address and window");
+        let source = dts::cells(uart, "interrupts").expect("UART0 declares its source");
+        assert_eq!(
+            source.first().copied(),
+            Some(u64::from(source_of::<crate::Hifive>("uart0").get())),
+            "the row's `uart0` source is the DTSI's `interrupts`"
+        );
+
+        // The board's memory is in the board's file: `reg = <0x0 0x80000000 0x2 0x00000000>`, which
+        // is 8 GiB — `0x2` in the high half of the size, and the one fact the row cannot state.
+        let memory = Dts::new(&board).find("memory").expect("the board file describes its memory");
+        let (base, size) = dts::reg(memory, 2, 2).expect("memory's reg is two cells of each");
+        let (row_base, row_size) = row("memory");
+        assert_eq!(row_base, base, "the DDR starts where the board file says");
+        assert_eq!(size, 8 * GiB as u64, "the board file says 8 GiB");
+        assert!(row_size <= size, "the row's window is inside it: {row_size:#x} > {size:#x}");
+    }
+
+    /// The source number is written once, in the row, and a caller names the interrupt instead —
+    /// so a kernel cannot carry another board's number across.
+    #[test]
+    fn a_source_is_read_from_the_row_by_name() {
+        assert_eq!(source_of::<crate::Hifive>("uart0").get(), 4);
     }
 
     #[test]

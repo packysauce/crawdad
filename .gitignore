@@ -84,3 +84,4 @@ docs/15-timeline.html
 riscv/isa/spec/priv
 
 riscv/isa/spec/plic
+riscv/soc/spec/fu540
