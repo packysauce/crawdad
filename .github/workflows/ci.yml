@@ -58,14 +58,19 @@ jobs:
       # vendored, so a fresh checkout has no instruction set to compile against. The fetch is
       # pinned to a commit and is a no-op once the database is there, so the cache is a shortcut
       # and a miss is just the download.
-      - name: Cache the instruction database
+      - name: Cache the specification
         uses: actions/cache@v4
         with:
-          path: riscv/isa/spec/udb
-          key: udb-${{ hashFiles('riscv/isa/spec/fetch.sh') }}
+          path: |
+            riscv/isa/spec/udb
+            riscv/isa/spec/priv
+          key: spec-${{ hashFiles('riscv/isa/spec/fetch.sh', 'riscv/isa/spec/priv.sh') }}
 
+      # Both documents: the database the instruction and register tables are generated from, and
+      # the machine chapter — which `pmpcfg`'s bit ranges are read out of, because PMP has no entry
+      # in the database.
       - name: spec
-        run: riscv/isa/spec/fetch.sh
+        run: riscv/isa/spec/fetch.sh && riscv/isa/spec/priv.sh
 
       # The two crates every machine links, on every target, with the features a kernel asks
       # for. `isa`'s defaults are the host's set — `std` and `trace`, and `tracing` brings

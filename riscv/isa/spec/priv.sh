@@ -21,12 +21,23 @@ COMMIT="${PRIV_SPEC_COMMIT:-main}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/priv"
 
-if [ -f "$OUT/COMMIT" ] && [ "$(cat "$OUT/COMMIT")" = "$COMMIT" ]; then
+# The sentinel is only good if everything it promises is there: an older fetch had the chapters but
+# not the bytefields, and a cache that says "ok" while a file is missing is worse than no cache.
+if [ -f "$OUT/COMMIT" ] && [ "$(cat "$OUT/COMMIT")" = "$COMMIT" ] \
+    && [ -f "$OUT/images/bytefield/pmpcfg.edn" ]; then
     echo "ok: riscv/isa/spec/priv at ${COMMIT:0:12}"
     exit 0
 fi
 
 mkdir -p "$OUT"
+mkdir -p "$OUT/images/bytefield"
+if ! curl -fsSL -o "$OUT/images/bytefield/pmpcfg.edn" \
+    "https://raw.githubusercontent.com/riscv/riscv-isa-manual/$COMMIT/src/priv/images/bytefield/pmpcfg.edn"
+then
+    echo "priv.sh: could not fetch the pmpcfg bytefield at ${COMMIT:0:12}" >&2
+    exit 1
+fi
+
 for chapter in machine csrs; do
     if ! curl -fsSL -o "$OUT/$chapter.adoc" \
         "https://raw.githubusercontent.com/riscv/riscv-isa-manual/$COMMIT/src/priv/$chapter.adoc"

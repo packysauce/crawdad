@@ -912,6 +912,12 @@ pub use field::Field;
 
 include!(concat!(env!("OUT_DIR"), "/codes.rs"));
 
+/// `pmpcfg`'s fields, from the manual's bytefield drawing — the one register the database does not
+/// declare. See `riscv/isa/build/bytefield.rs`.
+pub mod pmp_field {
+    include!(concat!(env!("OUT_DIR"), "/pmp_field.rs"));
+}
+
 // The control registers this machine touches, generated from the same database — `csr/*.yaml`,
 // where a field is a `location: 3` or a `location_rv32`/`location_rv64` pair.
 pub mod csr {
