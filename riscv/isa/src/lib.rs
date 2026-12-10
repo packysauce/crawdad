@@ -912,6 +912,12 @@ pub use field::Field;
 
 include!(concat!(env!("OUT_DIR"), "/codes.rs"));
 
+/// The interrupt controller's memory map, from the PLIC specification. `hal::plic` reads these, so
+/// the driver has no offsets of its own.
+pub mod plic {
+    include!(concat!(env!("OUT_DIR"), "/plic_map.rs"));
+}
+
 /// `pmpcfg`'s fields, from the manual's bytefield drawing — the one register the database does not
 /// declare. See `riscv/isa/build/bytefield.rs`.
 pub mod pmp_field {

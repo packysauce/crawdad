@@ -82,3 +82,5 @@ docs/generated/
 docs/15-timeline.html
 
 riscv/isa/spec/priv
+
+riscv/isa/spec/plic
