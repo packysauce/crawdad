@@ -902,19 +902,17 @@ pub enum Trap {
     InstructionMisaligned(Addr),
 }
 
-/// The `mcause` values this machine can raise, as a list a view can render.
-///
-/// [`Trap::cause`] computes the same numbers one variant at a time. This is the set as data, for
-/// the RTL — the Spade wrote ten `let CAUSE_*: uint<32> = N;` by hand while this arithmetic
-/// already existed — and `tests::every_cause_is_the_one_the_trap_computes` joins the two, so a
-/// code cannot be changed in one place and left in the other.
-///
-/// The interrupt bit is the top one, as the ISA says; `timer` is `0x8000_0007`.
 // The two code tables, generated from the database the manual's `mcause` table is rendered from —
 // see `riscv/isa/build/codes.rs`. `spec/udb/exception_code` and `spec/udb/interrupt_code` are the
 // YAML `csr/mcause.yaml` loops over, so these numbers are the specification's own and no literal
 // below has to be trusted.
 include!(concat!(env!("OUT_DIR"), "/codes.rs"));
+
+// The control registers this machine touches, generated from the same database — `csr/*.yaml`,
+// where a field is a `location: 3` or a `location_rv32`/`location_rv64` pair.
+pub mod csr {
+    include!(concat!(env!("OUT_DIR"), "/csr.rs"));
+}
 
 /// `mcause` with the interrupt bit set, at a given XLEN — the bit is the top one, so 31 on RV32 and
 /// 63 on RV64. The one place a width has to be known, and it is stated rather than assumed: the
@@ -924,6 +922,15 @@ pub const fn interrupt_cause(code: InterruptCode, xlen: u32) -> u64 {
     (1u64 << (xlen - 1)) | code.num() as u64
 }
 
+/// The `mcause` values this machine can raise, as a list a view can render.
+///
+/// [`Trap::cause`] computes the same numbers one variant at a time. This is the set as data, for
+/// the RTL — the Spade wrote ten `let CAUSE_*: uint<32> = N;` by hand while this arithmetic
+/// already existed — and `tests::every_cause_is_the_one_the_trap_computes` joins the two, so a
+/// code cannot be changed in one place and left in the other.
+///
+/// The interrupt bit is the top one, as the ISA says; `timer` is `0x8000_0007`. Every number here is
+/// an enum's, from the generated tables above.
 pub const CAUSES: &[(&str, Word)] = &[
     (
         "misaligned_fetch",
@@ -1836,6 +1843,62 @@ mod tests {
             0,
             "misaligned fetch is code zero, and a zero looks like 'no cause' without an enum"
         );
+    }
+
+    /// Two documents, one answer: `mie`'s bits are the interrupt codes.
+    ///
+    /// The `csr` table says `mie.MTIE` is bit 7 and the `interrupt_code` table says the machine timer
+    /// is code 7 — two independent files in the same database, and the specification says they agree
+    /// because `mip`/`mie` are laid out like `mcause`. A hand-typed `1 << 7` would be right today and
+    /// silently wrong the day one of them moved; this is the check that they are the same fact.
+    #[test]
+    fn the_mie_bits_are_the_interrupt_codes() {
+        for (xlen, field) in [
+            (32, crate::csr::mie::MTIE),
+            (32, crate::csr::mie::MEIE),
+            (32, crate::csr::mie::MSIE),
+        ] {
+            let _ = (xlen, field);
+        }
+        assert_eq!(
+            crate::csr::mie::MTIE.offset(32),
+            Some(InterruptCode::MachineTimer.num() as u8)
+        );
+        assert_eq!(
+            crate::csr::mie::MEIE.offset(32),
+            Some(InterruptCode::MachineExternal.num() as u8)
+        );
+        assert_eq!(
+            crate::csr::mie::MSIE.offset(32),
+            Some(InterruptCode::MachineSoftware.num() as u8)
+        );
+        // `mip` is the same layout, from a different file.
+        assert_eq!(
+            crate::csr::mip::MTIP.offset(32),
+            Some(InterruptCode::MachineTimer.num() as u8)
+        );
+    }
+
+    /// The three fields this machine used to spell by hand, now generated.
+    #[test]
+    fn the_csr_fields_this_machine_uses_are_the_specification_s() {
+        // `mstatus.MIE`, which the kernel enables with `csrs`.
+        assert_eq!(crate::csr::mstatus::MIE.offset(64), Some(3));
+        assert_eq!(crate::csr::mstatus::MIE.mask(64), 1 << 3);
+        // `mtvec.MODE` is the low two bits: 0 direct, 1 vectored.
+        assert_eq!(crate::csr::mtvec::MODE.offset(32), Some(0));
+        assert_eq!(crate::csr::mtvec::MODE.mask(32), 0b11);
+        // `mtvec.BASE` is everything above them.
+        assert_eq!(crate::csr::mtvec::BASE.offset(32), Some(2));
+        // The field that moves: `mcause.INT` is the top bit, so 31 or 63 and never both.
+        assert_eq!(crate::csr::mcause::INT.offset(32), Some(31));
+        assert_eq!(crate::csr::mcause::INT.offset(64), Some(63));
+
+        // The CSR numbers themselves.
+        assert_eq!(crate::csr::mstatus::ADDRESS, 0x300);
+        assert_eq!(crate::csr::mtvec::ADDRESS, 0x305);
+        assert_eq!(crate::csr::mcause::ADDRESS, 0x342);
+        assert_eq!(crate::csr::mepc::ADDRESS, 0x341);
     }
 
     /// A code this machine cannot raise still has a name, because the database defines it. The
