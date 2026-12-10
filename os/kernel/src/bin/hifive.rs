@@ -13,7 +13,8 @@
 //!   kernel: halted
 //! ```
 //!
-//! Every address comes from `soc::machine::Hifive`'s table. Nothing here spells one.
+//! Every address and every interrupt number comes from `soc::machine::Hifive`'s table — by
+//! name, so a number written there twice cannot disagree with itself. Nothing here spells one.
 
 #![no_std]
 #![no_main]
@@ -25,9 +26,16 @@ use hal::{
     ConsoleDevice, HartContext, InputDevice, IrqSource, Link, Msg, Plic, TimerDevice,
 };
 
-/// The PLIC's number for UART0 — a controller source, not an `mcause`.
-const UART0: IrqSource = IrqSource::new(10);
-use soc::machine::Hifive;
+use soc::machine::{source_of, Hifive};
+
+/// The PLIC's number for UART0, read out of the board's row by name — a controller source, not an
+/// `mcause`, and not a number this file is allowed to spell.
+///
+/// It used to be `IrqSource::new(10)` here and `IrqSource::new(10)` in the row, which is worse than
+/// one wrong number: the two agreed with each other, so a reviewer comparing them saw a match. The
+/// FU540's UART0 is source 4 (from its device tree, and QEMU's `SIFIVE_U_UART0_IRQ`), and 10 is the
+/// FU540's GPIO3.
+const UART0: IrqSource = source_of::<Hifive>("uart0");
 
 /// What the timer sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -289,15 +297,18 @@ extern "C" fn kernel_main() -> ! {
     let start = computer.timer.now();
 
     loop {
-        // The timer is always an interrupt. The keyboard is *meant* to be — and on the machine this
-        // is developed on it cannot be, because QEMU's `sifive_u` does not connect the UART's IRQ
-        // line to the PLIC: the part asserts (`ip` bit 1 reads back set), the controller is
-        // configured (priority, enable, threshold all read back correct) and **no source ever goes
-        // pending**, measured across sources 1..=53. That is a gap in the model, not in the wiring
-        // here, and the honest response is a fallback that says so rather than a silent poll.
+        // The timer is always an interrupt, and the keyboard is too: on `sifive_u` the UART's line
+        // is wired to the controller (QEMU's `sifive_u.c` hands UART0's IRQ to
+        // `SIFIVE_U_UART0_IRQ`), so with the right source number the interrupt path runs and this
+        // loop never polls.
         //
-        // So: if nothing has arrived by the fifth tick, poll. A board that wires the line never
-        // takes this path, and reports `keyboard irq`; this one reports `keyboard poll`.
+        // It used to, and the reason is worth keeping: this file and the row both said source 10,
+        // which is `virt`'s 16550 and the FU540's GPIO3. The UART asserted and the PLIC was
+        // configured, and no source went pending — because the configured one was the wrong one.
+        // The conclusion drawn at the time was that the model had a gap. The fallback stays for a
+        // board that really does leave the line unconnected; the report says which path ran, so a
+        // model that stops wiring it is visible rather than silent.
+        //
         // The fallback only *produces*; the drain below is the one place a key is counted, so the
         // accounting cannot double-count a byte that came in this way.
         if ticks_seen >= 5 && keys_seen == 0 {

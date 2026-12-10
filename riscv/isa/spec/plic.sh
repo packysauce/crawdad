@@ -11,8 +11,9 @@
 # about what the controller does.
 set -euo pipefail
 
-# `master`, not `main`: this repository predates the rename and kept the old name.
-COMMIT="${PLIC_SPEC_COMMIT:-master}"
+# `master`, not `main`: this repository predates the rename and kept the old name. This is that
+# branch's head at the time of writing, pinned as the other fetches are.
+COMMIT="${PLIC_SPEC_COMMIT:-f8ec1b7e9b1a92c34af8e0ab7eb33838813785a3}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/plic"
 
