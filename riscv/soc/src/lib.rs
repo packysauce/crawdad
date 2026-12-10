@@ -103,7 +103,7 @@ pub use machine::{
     addr_space, bus_bits, data_align, fetch, fetch_align, irq, lanes, port, region, register,
     shamt_bits, clock, pin, pll_output, shamt_mask, space, xlen, Access, Addr, Board, Clock, Ext,
     Field, Hifive, Irq, Isa, KiB, Kind, Machine, MiB, Mos, Pocket, Port, Region, Register, Repr,
-    packed_bits, Rights, Riscv, Shape, Source, BUS_OUT, DEVICE_OUT, MACHINE_OUT, VIDEO_OUT,
+    packed_bits, Rights, Riscv, Shape, Source, BUS_OUT, DEVICE_OUT, MACHINE_OUT, PAD, VIDEO_OUT,
 };
 pub use validate::{check, check_parts, Align, Invalid, Space};
 

@@ -622,6 +622,9 @@ mod tests {
                 "timer",
                 "exit",
                 "mailbox",
+                // The pad, at 0x800c_0000: the first region on this machine whose data comes from
+                // outside it.
+                "input",
                 "memory"
             ]
         );
@@ -700,7 +703,12 @@ mod tests {
             .iter()
             .map(|r| r.rights.unwrap().as_str())
             .collect();
-        assert_eq!(rights, ["r-x", "-w-", "rw-", "-w-", "rw-", "-w-", "rw-", "rw-"]);
+        // The pad is the first read-only device on this machine: nothing on the bus presses a
+        // button, and its `keys` register says so.
+        assert_eq!(
+            rights,
+            ["r-x", "-w-", "rw-", "-w-", "rw-", "-w-", "rw-", "r--", "rw-"]
+        );
         for region in &Pocket::REGIONS[..3] {
             // The three RAM windows: one accessor, and it registers its read.
             assert_eq!(region.ports, crate::machine::RAM_PORTS);

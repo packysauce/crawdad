@@ -5,13 +5,16 @@
 //!
 //! - the FU540's **UART** is full duplex, so its input is the *other half of the console's
 //!   window* — `rxdata` at 0x04, whose bit 31 reads `EMPTY`;
-//! - the Pocket has **no input at all** today: `pocket(clk, rst) -> SocOut` has no port for one,
-//!   so its answer is [`NoInput`] and that is a statement about the machine, not a stub.
+//! - the Pocket has a **pad**: sixteen buttons on the `keys` port, edge-detected in the device so a
+//!   press is a word and an interrupt. Its input is [`ButtonInput`], and the difference from a UART
+//!   is what the bytes *mean* rather than how they arrive.
 //!
 //! The trait is a poll rather than an interrupt: the kernel already has one interrupt source it
 //! understands (the timer), and a keyboard that arrives as "ask me again later" needs no more than
 //! that. An interrupt-driven input can be added as a second implementation, which is the whole
 //! point of the trait being here.
+
+use core::cell::Cell;
 
 use crate::Field;
 use crate::mmio::{MmioWindow, ReadOnly, ReadWrite};
@@ -222,6 +225,76 @@ impl Input for Ns16550Input<'_> {
     }
 }
 
+/// The Pocket's pad: a sixteen-bit word of buttons pressed since the last read.
+///
+/// Not a UART wearing a hat. The device hands over a *set* of buttons rather than a queue of bytes,
+/// reading clears it, and the interrupt is the same word being non-zero — so a driver that polls and
+/// a driver that takes the interrupt are reading the same fact. The bytes this produces are
+/// scancodes, not characters: a button's bit, in hex (`0`..`9`, `a`..`f`), which is a name for the
+/// key that does not need a table and cannot silently drift from the wiring.
+///
+/// The word can hold more than one button, because a person can press two at once and the device
+/// reports the set. So the rest of the set is kept in a `Cell` and handed out one scancode per
+/// `poll`, which is what the trait's shape asks for: one byte, or none.
+pub struct ButtonInput<'a> {
+    window: MmioWindow<'a, ReadWrite>,
+    /// Buttons from the last read that have not been handed out yet.
+    queued: Cell<u16>,
+}
+
+impl ButtonInput<'_> {
+    /// The key register: pressed-since-last-read, cleared by the read.
+    pub const KEYS: usize = 0x00;
+    /// Bytes the window needs: one word.
+    pub const BYTES: usize = 0x04;
+}
+
+impl<'a> ButtonInput<'a> {
+    /// The window must map the machine's pad and remain mapped and exclusive for `'a`.
+    pub const unsafe fn from_window(window: MmioWindow<'a, ReadWrite>) -> Self {
+        Self {
+            window,
+            queued: Cell::new(0),
+        }
+    }
+}
+
+impl ButtonInput<'_> {
+    /// The scancode for a button bit: the bit's number in hex, so button 0 is `b'0'` and button 10
+    /// is `b'a'`. A key's *name* is the wiring's, and this is the wiring in a character.
+    pub const fn scancode(bit: u32) -> u8 {
+        const DIGITS: &[u8; 16] = b"0123456789abcdef";
+        DIGITS[(bit & 15) as usize]
+    }
+
+    /// Every button currently held, as the device last reported it. For a diagnostic, not a
+    /// keyboard: taking the set is the same as reading the register, so this consumes it.
+    pub fn take(&self) -> u16 {
+        let register = unsafe { self.window.register::<u32, ReadOnly>(Self::KEYS) }
+            .expect("the bound input port was validated");
+        register.read() as u16
+    }
+}
+
+impl Input for ButtonInput<'_> {
+    const BYTES: usize = ButtonInput::BYTES;
+
+    fn poll(&self) -> Option<u8> {
+        let mut pending = self.queued.get();
+        if pending == 0 {
+            pending = self.take();
+        }
+        if pending == 0 {
+            return None;
+        }
+        // The lowest set bit, so a two-button press comes out in a fixed order rather than in the
+        // order the wires happen to settle.
+        let bit = pending.trailing_zeros();
+        self.queued.set(pending & (pending - 1));
+        Some(Self::scancode(bit))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -270,6 +343,39 @@ mod tests {
         unsafe { base.add(Ns16550Input::RBR).write_volatile(b'x') };
         unsafe { base.add(Ns16550Input::LSR).write_volatile(b'\x01') };
         assert_eq!(input.poll(), Some(b'x'));
+    }
+
+    /// The pad's contract: reading takes the set, so two buttons pressed at once come out as two
+    /// scancodes and the second `poll` reads nothing — the device's word is a set, not a queue, and
+    /// this is where that is made to look like one.
+    #[test]
+    fn a_button_press_is_a_scancode_and_the_set_is_drained() {
+        let mut device = Device([0; 7]);
+        let base = device.0.as_mut_ptr();
+        let input = unsafe { ButtonInput::from_window(window_at(base, 7)) };
+
+        // The register is a word (`rdata as u32`), not a halfword: the device zero-extends.
+        unsafe { base.write_volatile(0) };
+        assert_eq!(input.poll(), None, "nobody is holding anything");
+
+        // Buttons 4 and 10: A and, say, R1.
+        unsafe { base.write_volatile(1 << 4 | 1 << 10) };
+        assert_eq!(input.poll(), Some(b'4'), "the lowest bit first");
+        assert_eq!(input.poll(), Some(b'a'), "then the other, from the held set");
+        // In silicon the read that took the word cleared it; a stack array cannot. Writing the zero
+        // that clear would have produced is this fixture's way of saying the device is empty.
+        unsafe { base.write_volatile(0) };
+        assert_eq!(input.poll(), None, "and the set is drained");
+    }
+
+    /// The scancode is the bit's number in hex, which is the wiring's own name for the key — so a
+    /// kernel that prints what it got is printing the truth rather than a table's opinion.
+    #[test]
+    fn a_scancode_names_the_bit() {
+        assert_eq!(ButtonInput::scancode(0), b'0');
+        assert_eq!(ButtonInput::scancode(9), b'9');
+        assert_eq!(ButtonInput::scancode(10), b'a');
+        assert_eq!(ButtonInput::scancode(15), b'f');
     }
 
     /// And a machine with no keyboard says so, truthfully, rather than reading a zero.

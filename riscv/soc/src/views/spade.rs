@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::views::{banner, hex32};
-use soc::{Board, Machine, Region, BUS_OUT, DEVICE_OUT};
+use soc::{Board, Machine, Region, BUS_OUT, DEVICE_OUT, PAD};
 
 pub fn render<M: Board>() -> String {
     let mut out = String::new();
@@ -150,15 +150,19 @@ fn bus<M: Board>(out: &mut String) {
     let _ = writeln!(out, "    addr: {},", crate::views::addr::<M>());
     let _ = writeln!(out, "    wdata: {},", crate::views::word::<M>());
     let _ = writeln!(out, "    strb: uint<{}>,", M::LANES);
+    // The carrier's pad: where a person is. Not part of the request — it is not addressed and it
+    // does not answer — so it is a port beside `clk`, and only the device whose row says so sees it.
+    let _ = writeln!(out, "    pad: uint<{PAD}>,");
     let _ = writeln!(out, ") -> BusOut {{");
     let _ = writeln!(out, "    let d = inst bus_decode(addr);");
     let _ = writeln!(out, "    let base = region_bases();");
     out.push('\n');
 
     for r in &live {
+        let pad = if r.pad { ", pad" } else { "" };
         let _ = writeln!(
             out,
-            "    let {}_out = inst {}(clk, rst, valid && d.{}, write, addr -. base.{}, wdata, strb);",
+            "    let {}_out = inst {}(clk, rst, valid && d.{}, write, addr -. base.{}, wdata, strb{pad});",
             r.name(),
             r.device.unwrap(),
             r.name(),
@@ -219,7 +223,7 @@ fn bus<M: Board>(out: &mut String) {
             continue;
         };
         terms.push(format!(
-            "(if {}_out.irq {{ 0x{bit:08x} }} else {{ 0 }})",
+            "(if {}_out.irq {{ 0x{bit:08x}u32 }} else {{ 0u32 }})",
             r.name()
         ));
     }

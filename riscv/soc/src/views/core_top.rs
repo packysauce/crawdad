@@ -97,6 +97,14 @@ pub fn render<M: Board>() -> String {
     let _ = writeln!(out, "pocket spade_machine_inst (");
     let _ = writeln!(out, "    .clk_i    ( {} ),", net::<M>("core"));
     let _ = writeln!(out, "    .rst_i    ( ~reset_n ),");
+    // Where a person is: the APF's button word, the low `PAD` bits of it. `core_top.v` already has
+    // `cont1_key` as a port — the carrier collects it from the built-in buttons or from whatever the
+    // dock translated into them — and this is the wire that had nowhere to go.
+    let _ = writeln!(
+        out,
+        "    .keys_i   ( cont1_key[{}:0] ),",
+        soc::PAD - 1
+    );
     let _ = writeln!(out, "    .output__ ( spade_machine )");
     let _ = writeln!(out, ");");
     out.push('\n');
@@ -127,6 +135,10 @@ mod tests {
         };
 
         let text = render::<Pocket>();
+        assert!(
+            text.contains(&format!(".keys_i   ( cont1_key[{}:0] )", soc::PAD - 1)),
+            "the pad is wired at the carrier's width:\n{text}"
+        );
         for (module, width) in [
             ("video", packed_bits(VIDEO_OUT, Pocket::BUS)),
             // The machine, whole: core and bus. The carrier instantiates `pocket`, so `pocket`'s

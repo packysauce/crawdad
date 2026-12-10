@@ -51,6 +51,15 @@ pub const MAILBOX0_SIZE: u32 = 0x0000_1000;
 /// Requested policy; not evidence of hardware enforcement.
 pub const MAILBOX0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, true, false);
 
+/// The pad: which buttons a person is holding, and which ones they just pressed. The one device on this machine whose input does not come from the bus. `pocket` has a `keys` port, the carrier drives it from the APF's `cont1_key`, and the bus hands it to the device whose row says `pad` — this one. Everything else about it is a register, so a kernel reads it the way it reads anything: the word is the buttons pressed *since the last read*, and reading clears it. A press is an edge, not a level, because that is what a keyboard is: holding a key is not typing it again. The device keeps last cycle's word and ORs the rises into the pending register, which is also the interrupt — so a kernel that never reads the word is interrupted once per press rather than once per clock.
+pub const INPUT0_BASE: u32 = 0x800C_0000;
+pub const INPUT0_SIZE: u32 = 0x0000_1000;
+/// Requested policy; not evidence of hardware enforcement.
+pub const INPUT0_RIGHTS: crate::machine::Rights = crate::machine::Rights::new(true, false, false);
+
+/// Buttons pressed since this was last read. Sixteen bits, one per button; reading clears it
+pub const INPUT0_KEYS: u32 = 0x0000_0000;
+
 /// System memory: a window with no register map of its own.
 pub const MEMORY1_BASE: u32 = 0x9000_0000;
 pub const MEMORY1_SIZE: u32 = 0x0400_0000;
@@ -65,3 +74,6 @@ pub const CLK_PIXEL_HZ: u32 = 12288000;
 
 /// Layout timer interrupt; mcause reads 0x8000_0007.
 pub const IRQ_TIMER: u32 = 7;
+
+/// A button was pressed: mcause reads 0x8000_000b, and the word says which.
+pub const IRQ_INPUT: u32 = 11;

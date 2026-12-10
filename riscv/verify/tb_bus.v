@@ -28,9 +28,13 @@ module tb_bus;
     wire        halt_valid = out[BUSOUT_HALT_MSB];
     wire [7:0]  halt_code = out[BUSOUT_HALT_LSB+7:BUSOUT_HALT_LSB];
 
+    // The carrier's pad. Nobody is pressing anything in this bench, and an unconnected input is an
+    // `x` that lands in the interrupt mask — which is how this was found.
+    reg  [15:0] keys = 0;
+
     bus dut (
         .clk_i(clk), .rst_i(rst), .valid_i(valid), .write_i(write),
-        .addr_i(addr), .wdata_i(wdata), .strb_i(strb), .output__(out)
+        .addr_i(addr), .wdata_i(wdata), .strb_i(strb), .pad_i(keys), .output__(out)
     );
 
     reg [7:0] printed [0:15];
