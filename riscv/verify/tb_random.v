@@ -21,7 +21,7 @@ module tb_random;
     reg         rst = 1;
     reg         ready = 0;
     reg  [31:0] rdata = 0;
-    reg         irq = 0;   // random programs take no trap, so the timer stays quiet
+    reg  [31:0] irq = 32'd0;   // random programs take no trap, so the timer stays quiet
     reg  [4:0]  dbg_sel = 0;
     wire [CORE_BITS-1:0] out;
 

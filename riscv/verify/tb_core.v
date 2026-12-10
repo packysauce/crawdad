@@ -25,7 +25,8 @@ module tb_core;
     reg  [4:0]  dbg_sel = 0;
     // The timer's level, held high for the whole run: the program arms `mie` when it wants it,
     // exactly as it would with a device that is always asserting.
-    reg         irq = 1;
+    // The bus hands the core a *mask*, one bit per `mcause`: bit 7 is the machine timer.
+    reg  [31:0] irq = 32'h80;
     wire [CORE_BITS-1:0] out;
 
     core dut (

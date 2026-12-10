@@ -11,7 +11,7 @@ module tb_pmp;
     reg [31:0] rdata = 0;
     wire [CORE_BITS-1:0] out;
     core dut (.clk_i(clk), .rst_i(rst), .ready_i(ready), .rdata_i(rdata),
-              .irq_i(1'b0), .dbg_sel_i(5'b0), .output__(out));
+              .irq_i(32'd0), .dbg_sel_i(5'b0), .output__(out));
 
     wire valid = out[CORE_VALID_MSB:CORE_VALID_LSB];
     wire write = out[CORE_WRITE_MSB:CORE_WRITE_LSB];

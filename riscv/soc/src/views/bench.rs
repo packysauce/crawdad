@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use soc::{bus_bits, Board, Field, DEVICE_OUT};
+use soc::{bus_bits, Board, Field, BUS_OUT, DEVICE_OUT};
 
 /// Decode bit positions and bounds from the machine's region table.
 pub fn region_decode<M: Board>() -> String {
@@ -94,12 +94,12 @@ pub fn render<M: Board>() -> String {
     let _ = writeln!(out, "    begin");
     let mut args = Vec::new();
     for f in DEVICE_OUT {
-        args.push(label(f));
+        args.push(label("DEVOUT", f));
     }
     let _ = writeln!(
         out,
         "        $display(\"%08x  {}\", addr, {});",
-        fmt_specs(),
+        fmt_specs(DEVICE_OUT),
         args.join(", ")
     );
     let _ = writeln!(out, "    end");
@@ -166,6 +166,48 @@ pub fn core_io() -> String {
     )
 }
 
+/// Where the bus's output fields sit, for the bus bench.
+///
+/// A separate set of offsets from `device_io.vh` on purpose: `BusOut` and `DeviceOut` looked
+/// alike until the bus's `irq` became a mask, and a bench that used one struct's offsets for the
+/// other read every field shifted by 31 bits. The two lists are the two structs.
+pub fn bus_io<M: Board>() -> String {
+    let fields: Vec<(&str, u32)> = BUS_OUT
+        .iter()
+        .map(|f| (f.name, f.repr.bits(M::BUS)))
+        .collect();
+    let mut out = flat_io(
+        &[
+            "",
+            "Where each field of the bus's output sits. The struct it describes is `BusOut` in",
+            "`src/soc/main.spade`, which is `/the bus/` and not `/a device/`: its `irq` is a",
+            "mask, one bit per `mcause`, because that is how `mip` numbers its bits.",
+        ],
+        "BUSOUT",
+        &fields,
+    );
+
+    out.push('\n');
+    let _ = writeln!(
+        out,
+        "// One line per transaction, in names rather than bits."
+    );
+    let _ = writeln!(out, "task automatic describe_bus_out;");
+    let _ = writeln!(out, "    input [BUSOUT_BITS-1:0] v;");
+    let _ = writeln!(out, "    input [31:0] addr;");
+    let _ = writeln!(out, "    begin");
+    let args: Vec<String> = BUS_OUT.iter().map(|f| label("BUSOUT", f)).collect();
+    let _ = writeln!(
+        out,
+        "        $display(\"%08x  {}\", addr, {});",
+        fmt_specs(BUS_OUT),
+        args.join(", ")
+    );
+    let _ = writeln!(out, "    end");
+    let _ = writeln!(out, "endtask");
+    out
+}
+
 /// Where the whole machine's output fields sit, for the integration bench.
 pub fn soc_io() -> String {
     flat_io(
@@ -214,9 +256,9 @@ fn upper(name: &str) -> String {
 }
 
 /// The format string's placeholders, in field order.
-fn fmt_specs() -> String {
+fn fmt_specs(fields: &[Field]) -> String {
     let mut parts = Vec::new();
-    for f in DEVICE_OUT {
+    for f in fields {
         parts.push(match f.repr {
             soc::Repr::Bool => format!("{} %0d", f.name),
             soc::Repr::Word => format!("{} %08x", f.name),
@@ -228,14 +270,14 @@ fn fmt_specs() -> String {
 }
 
 /// The value for one field: a slice, or `Option`'s tag and payload turned into text.
-fn label(f: &Field) -> String {
+fn label(prefix: &str, f: &Field) -> String {
     let up = upper(f.name);
     match f.repr {
         soc::Repr::Bool | soc::Repr::Word | soc::Repr::Octet => {
-            format!("v[DEVOUT_{up}_MSB:DEVOUT_{up}_LSB]")
+            format!("v[{prefix}_{up}_MSB:{prefix}_{up}_LSB]")
         }
         soc::Repr::Byte => format!(
-            "v[DEVOUT_{up}_MSB] ? $sformatf(\"%02x\", v[DEVOUT_{up}_LSB+7:DEVOUT_{up}_LSB]) : \"none\""
+            "v[{prefix}_{up}_MSB] ? $sformatf(\"%02x\", v[{prefix}_{up}_LSB+7:{prefix}_{up}_LSB]) : \"none\""
         ),
     }
 }

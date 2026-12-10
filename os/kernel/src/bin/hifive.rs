@@ -29,13 +29,14 @@ use hal::{
 use soc::machine::{source_of, Hifive};
 
 /// The PLIC's number for UART0, read out of the board's row by name — a controller source, not an
-/// `mcause`, and not a number this file is allowed to spell.
+/// `mcause`, and not a number this file is allowed to spell. The name is the *capability*
+/// (`console`), which is how the table keys every device; UART0 is the part.
 ///
 /// It used to be `IrqSource::new(10)` here and `IrqSource::new(10)` in the row, which is worse than
 /// one wrong number: the two agreed with each other, so a reviewer comparing them saw a match. The
 /// FU540's UART0 is source 4 (from its device tree, and QEMU's `SIFIVE_U_UART0_IRQ`), and 10 is the
 /// FU540's GPIO3.
-const UART0: IrqSource = source_of::<Hifive>("uart0");
+const UART0: IrqSource = source_of::<Hifive>("console");
 
 /// What the timer sends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

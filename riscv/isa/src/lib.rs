@@ -960,7 +960,27 @@ pub const CAUSES: &[(&str, Word)] = &[
     ("store_misaligned", ExceptionCode::StoreAmoAddressMisaligned.num()),
     ("store_access", ExceptionCode::StoreAmoAccessFault.num()),
     ("ecall", ExceptionCode::Mcall.num()),
+    // The same order as the `mip` priority below: the timer first because it is the one a machine
+    // of ours could raise before it had any way to be interrupted from outside.
     ("timer", interrupt_cause(InterruptCode::MachineTimer, 32) as Word),
+    (
+        "external",
+        interrupt_cause(InterruptCode::MachineExternal, 32) as Word,
+    ),
+];
+
+/// The interrupts this core implements, **highest priority first**.
+///
+/// The order is the specification's, and here it is also the arbitration rule: more than one can be
+/// pending at once, and the core takes the first of these whose bit is set in `mip & mie`. Written
+/// as a list rather than as a chain of `if`s in the RTL for the usual reason — the RTL is generated
+/// from this, so adding an interrupt to the core is adding a row.
+///
+/// `mip`'s bit for each is [`Interrupt::bit`], which is the enum's `mcause` code; that is why the
+/// bus can hand the core a mask and the core needs no map from a bit to its own name.
+pub const INTERRUPTS: &[(&str, Interrupt)] = &[
+    ("external", Interrupt::MachineExternal),
+    ("timer", Interrupt::MachineTimer),
 ];
 
 impl Trap {
@@ -1936,7 +1956,7 @@ mod tests {
 
     #[test]
     fn every_cause_is_the_one_the_trap_computes() {
-        let traps: [Trap; 10] = [
+        let traps: [Trap; 11] = [
             Trap::InstructionMisaligned(Addr::ZERO),
             Trap::InstructionAccessFault(Addr::ZERO),
             Trap::Illegal(0),
@@ -1947,6 +1967,7 @@ mod tests {
             Trap::StoreAccessFault(Addr::ZERO),
             Trap::Ecall,
             Trap::Interrupt(Interrupt::MachineTimer),
+            Trap::Interrupt(Interrupt::MachineExternal),
         ];
         assert_eq!(CAUSES.len(), traps.len());
         for (at, trap) in traps.iter().enumerate() {
