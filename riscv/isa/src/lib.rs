@@ -906,6 +906,10 @@ pub enum Trap {
 // see `riscv/isa/build/codes.rs`. `spec/udb/exception_code` and `spec/udb/interrupt_code` are the
 // YAML `csr/mcause.yaml` loops over, so these numbers are the specification's own and no literal
 // below has to be trusted.
+/// A field of a register: an offset, a width, and the arithmetic between them.
+pub mod field;
+pub use field::Field;
+
 include!(concat!(env!("OUT_DIR"), "/codes.rs"));
 
 // The control registers this machine touches, generated from the same database — `csr/*.yaml`,

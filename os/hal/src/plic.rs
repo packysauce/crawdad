@@ -21,7 +21,7 @@
 //! pair at +0x200000. A *context* is one hart's view in one privilege mode; hart 0 in machine mode
 //! is context 0.
 
-use crate::field::Field;
+use crate::Field;
 use crate::irq::IrqSource;
 use crate::mmio::{MmioWindow, ReadWrite};
 
