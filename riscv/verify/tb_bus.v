@@ -4,7 +4,7 @@
 // This is the test that matters for the table: every address below comes from
 // riscv/machine/src/spec.rs, and the decode, the per-device offset and the mux are all
 // generated. If a region changes in the table and the bus is not regenerated, this fails.
-`include "../build/generated/bench/device_io.vh"
+`include "../build/generated/bench/bus_io.vh"
 `include "trace.vh"
 
 module tb_bus;
@@ -16,14 +16,17 @@ module tb_bus;
     reg         valid = 0, write = 0;
     reg  [31:0] addr = 0, wdata = 0;
     reg  [3:0]  strb = 0;
-    wire [DEVICE_BITS-1:0] out;
-    wire        ready = out[DEVOUT_READY_MSB];
-    wire [31:0] rdata = out[DEVOUT_RDATA_MSB:DEVOUT_RDATA_LSB];
-    wire        irq = out[DEVOUT_IRQ_MSB];
-    wire        tx_valid = out[DEVOUT_TX_MSB];
-    wire [7:0]  tx = out[DEVOUT_TX_LSB+7:DEVOUT_TX_LSB];
-    wire        halt_valid = out[DEVOUT_HALT_MSB];
-    wire [7:0]  halt_code = out[DEVOUT_HALT_LSB+7:DEVOUT_HALT_LSB];
+    wire [BUSOUT_BITS-1:0] out;
+    wire        ready = out[BUSOUT_READY_MSB];
+    wire [31:0] rdata = out[BUSOUT_RDATA_MSB:BUSOUT_RDATA_LSB];
+    // The bus's `irq` is a mask, one bit per `mcause` code — the way `mip` is numbered. The timer
+    // is code 7, so this is the bit the bench is about.
+    wire [31:0] irq = out[BUSOUT_IRQ_MSB:BUSOUT_IRQ_LSB];
+    wire        timer_irq = irq[7];
+    wire        tx_valid = out[BUSOUT_TX_MSB];
+    wire [7:0]  tx = out[BUSOUT_TX_LSB+7:BUSOUT_TX_LSB];
+    wire        halt_valid = out[BUSOUT_HALT_MSB];
+    wire [7:0]  halt_code = out[BUSOUT_HALT_LSB+7:BUSOUT_HALT_LSB];
 
     bus dut (
         .clk_i(clk), .rst_i(rst), .valid_i(valid), .write_i(write),
@@ -60,7 +63,7 @@ module tb_bus;
             @(posedge clk); #1;
             acked = ready;
             got = rdata;
-            if (trace_verbose) describe_out(out, a);
+            if (trace_verbose) describe_bus_out(out, a);
             @(negedge clk);
             valid = 0; write = 0; strb = 0;
             @(negedge clk);
@@ -128,12 +131,15 @@ module tb_bus;
         xact(1'b1, 32'h8004_000c, 32'h0, 4'b1111, got, acked);
         xact(1'b1, 32'h8004_0008, t1 + 32'd30, 4'b1111, got, acked);
         repeat (60) @(negedge clk);
-        check({31'd0, irq}, 1, "timer irq");
+        check({31'd0, timer_irq}, 1, "timer irq");
         xact(1'b0, 32'h0000_0010, 32'd0, 4'b1111, got, acked);
-        check({31'd0, irq}, 1, "irq off addr");
+        check({31'd0, timer_irq}, 1, "irq off addr");
         xact(1'b1, 32'h8004_0008, 32'hFFFF_FF00, 4'b1111, got, acked);
         repeat (2) @(negedge clk);
-        check({31'd0, irq}, 0, "irq clears");
+        check({31'd0, timer_irq}, 0, "irq clears");
+        // And the mask is the whole word: the timer's bit is bit 7 (`mcause` 7's bit), so a `mip`
+        // readback of 0x80 is what a handler would see.
+        check(irq, 32'd0, "the mask is empty when nothing is pending");
 
         // exit: a byte here halts the machine with it
         check({31'd0, halted}, 0, "halt initial");

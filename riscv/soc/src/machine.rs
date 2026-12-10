@@ -732,7 +732,7 @@ pub const fn irq(name: &'static str) -> Irq {
 
 /// The controller source a board names `name`.
 ///
-/// The kernel asks for `"uart0"` and gets the number the table holds, so the number is written once
+/// The kernel asks for `"console"` and gets the number the table holds, so the number is written once
 /// — in the row — and a caller cannot carry another board's number across. That is not hypothetical:
 /// this row said 10, which is `virt`'s 16550 and the FU540's GPIO3, and the kernel's own copy of it
 /// said 10 as well, so the two agreed with each other and with neither datasheet.
@@ -1131,6 +1131,22 @@ pub const fn bus_bits(bus: u32) -> u32 {
     packed_bits(DEVICE_OUT, bus)
 }
 
+/// What the *bus* hands back, which is not what a device hands back.
+///
+/// The two shapes were identical until the bus's `irq` stopped being a wire. It is a mask now —
+/// one bit per `mcause` code, so every device's line lands where `mip` has a name for it — and a
+/// bench that sliced the bus's packed output with `DeviceOut`'s offsets read the mask as a single
+/// bit and every field above it as shifted. `tb_bus` caught it in one run; this list is why it
+/// cannot happen twice, because the offsets come from a declaration instead of from a belief that
+/// the two structs look alike.
+pub const BUS_OUT: &[Field] = &[
+    field("ready", Repr::Bool),
+    field("rdata", Repr::Word),
+    field("irq", Repr::Word),
+    field("tx", Repr::Byte),
+    field("halt", Repr::Byte),
+];
+
 /// The width of a packed struct: the sum of its fields, which is what a port declaration needs.
 pub const fn packed_bits(fields: &[Field], bus: u32) -> u32 {
     let mut i = 0;
@@ -1382,10 +1398,12 @@ impl Board for Hifive {
         irq("timer")
             .cause(Cause::MACHINE_TIMER)
             .doc("Machine timer interrupt from the CLINT; mcause reads 0x8000_0007."),
-        // Source 4 is the *PLIC's* number for UART0 — from the FU540 device tree's
-        // `interrupts = <4>` and QEMU's `SIFIVE_U_UART0_IRQ`, not from a guess; the cause is
-        // machine external, and `via` settles that rather than making the table write 11 beside it.
-        irq("uart0")
+        // Keyed by *capability*, like every region: the thing that interrupts is the console, and
+        // `uart0` is the PLIC's name for that source rather than the table's name for the device.
+        // Source 4 is from the FU540 device tree's `interrupts = <4>` and QEMU's
+        // `SIFIVE_U_UART0_IRQ`, not from a guess; `via` settles the cause as machine external so
+        // the table never writes 11 beside it.
+        irq("console")
             .via(IrqSource::new(4))
             .doc("UART0 interrupt: PLIC source 4, arriving as mcause 11 (machine external)."),
     ];
@@ -1586,8 +1604,8 @@ mod tests {
         let source = dts::cells(uart, "interrupts").expect("UART0 declares its source");
         assert_eq!(
             source.first().copied(),
-            Some(u64::from(source_of::<crate::Hifive>("uart0").get())),
-            "the row's `uart0` source is the DTSI's `interrupts`"
+            Some(u64::from(source_of::<crate::Hifive>("console").get())),
+            "the row's `console` source is the DTSI's `interrupts`"
         );
 
         // The board's memory is in the board's file: `reg = <0x0 0x80000000 0x2 0x00000000>`, which
@@ -1604,7 +1622,7 @@ mod tests {
     /// so a kernel cannot carry another board's number across.
     #[test]
     fn a_source_is_read_from_the_row_by_name() {
-        assert_eq!(source_of::<crate::Hifive>("uart0").get(), 4);
+        assert_eq!(source_of::<crate::Hifive>("console").get(), 4);
     }
 
     #[test]

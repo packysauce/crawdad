@@ -19,6 +19,8 @@ use std::mem::read_memory;
 use super::soc::core_csr::csr_addresses;
 use super::soc::core_pmp::enabled;
 use super::soc::core_cause::causes;
+use super::soc::core_cause::irq_bits;
+use super::soc::core_cause::interrupt_cause;
 use super::soc::decode::decode;
 use super::soc::decode::immediate;
 use super::soc::decode::Op;
@@ -117,13 +119,17 @@ pub struct CoreOut {
 // `Phase` is rendered: `soc/core_phase.spade` from `typestate::STATES`. A phase cannot exist in
 // the transition table and be missing here, and the predicates below are that same list.
 
+/// `irq` is a *mask*, one bit per `mcause` code — not a wire. The bus ORs each device's line into
+/// the bit for the cause that device raises, so a machine with two interrupts is the same port as a
+/// machine with ten. The bit positions are `mip`'s, which is the ISA's own arrangement (the bit *is*
+/// the code), so `mip` is the mask with a name for every bit this core implements.
 #[no_mangle]
 pub entity core(
     clk: clock,
     rst: bool,
     ready: bool,
     rdata: uint<32>,
-    irq: bool,
+    irq: uint<32>,
     dbg_sel: uint<5>,
 ) -> CoreOut {
     // Two stages, and no phase machine.
@@ -344,7 +350,10 @@ pub entity core(
     let mepc: uint<32> = csrs.0.mepc;
     let mcause: uint<32> = csrs.0.mcause;
     let mtval: uint<32> = csrs.0.mtval;
-    let mip: uint<32> = if irq { 0x80 } else { 0 };
+    // The bus's mask, cut down to the interrupts this core implements: every other bit of `mip` is
+    // read-only zero here, which is what a core with no such source should say.
+    let irqs = irq_bits();
+    let mip: uint<32> = irq & (irqs.external | irqs.timer);
 
     let is_csr: bool = match eop {
         Op::Csrrw => true,
@@ -445,7 +454,10 @@ pub entity core(
     };
 
     // ===== traps ==========================================================================
-    let pending: bool = ((mip & mie) != 0) && ((mstatus & MIE) != 0);
+    // `armed` rather than the conjunction inline: the cause below is a choice *between* the armed
+    // bits, and computing it twice is how the two answers drift apart.
+    let armed: uint<32> = mip & mie;
+    let pending: bool = (armed != 0) && ((mstatus & MIE) != 0);
     let illegal: bool = match eop {
         Op::Illegal => true,
         Op::Mul => true,
@@ -543,7 +555,11 @@ pub entity core(
     let d_load: bool = ivalid.0 && d_free && !redirect && !pmp_engine.busy;
 
     let cause: uint<32> = if pending {
-        codes.timer
+        // Which one, by the specification's priority order. This used to be `codes.timer`
+        // unconditionally — the timer was the only interrupt the core could take — and the bus's
+        // single `irq` wire was ORed into `mip`'s timer bit, so a second device would have arrived
+        // claiming to be the timer.
+        interrupt_cause(armed)
     } else if fetch_denied {
         codes.fetch_access
     } else if denied_access {

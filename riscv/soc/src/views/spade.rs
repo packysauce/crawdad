@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::views::{banner, hex32};
-use soc::{Board, Machine, Region, DEVICE_OUT};
+use soc::{Board, Machine, Region, BUS_OUT, DEVICE_OUT};
 
 pub fn render<M: Board>() -> String {
     let mut out = String::new();
@@ -125,12 +125,11 @@ fn bus<M: Board>(out: &mut String) {
     let silent: Vec<&Region> = M::REGIONS.iter().filter(|r| r.device.is_none()).collect();
 
     out.push('\n');
+    let w = crate::views::word::<M>();
     let _ = writeln!(out, "pub struct BusOut {{");
-    let _ = writeln!(out, "    ready: bool,");
-    let _ = writeln!(out, "    rdata: {},", crate::views::word::<M>());
-    let _ = writeln!(out, "    irq: bool,");
-    let _ = writeln!(out, "    tx: Option<uint<8>>,");
-    let _ = writeln!(out, "    halt: Option<uint<8>>,");
+    for f in BUS_OUT {
+        let _ = writeln!(out, "    {}: {},", f.name, f.repr.spade(&w));
+    }
     let _ = writeln!(out, "}}");
     out.push('\n');
 
@@ -197,17 +196,39 @@ fn bus<M: Board>(out: &mut String) {
     };
     let _ = writeln!(out, "    let ready: bool = {ready};");
 
-    // Interrupts are device levels, not responses to the current address on the bus.
-    let irqs: Vec<String> = live
-        .iter()
-        .map(|r| format!("{}_out.irq", r.name()))
-        .collect();
-    let irq = if irqs.is_empty() {
-        "false".to_string()
+    // Interrupts are device levels, not responses to the current address on the bus. Each one goes
+    // into the bit for the cause its device raises — the `mcause` code, which is what `mip` numbers
+    // its bits by — so two devices that raise the same cause are one bit, and the core reads a mask
+    // rather than a wire per interrupt.
+    //
+    // The pairing is the table's: an `Irq` row names a capability, and the region with that key is
+    // the device whose line it describes. `validate` refuses a row that names no device, so a line
+    // cannot be described and then dropped here.
+    let mut terms: Vec<String> = Vec::new();
+    for r in &live {
+        let Some(row) = M::IRQS.iter().find(|i| i.name == r.capability.key) else {
+            // A device with no `Irq` row: it can only ever answer the bus, never interrupt.
+            continue;
+        };
+        let Some(cause) = row.cause else {
+            // Routed through a controller, so the controller's line is the one on the bus. A board
+            // with no controller has no way to say this, which `validate` is the place to catch.
+            continue;
+        };
+        let Some(bit) = 1u32.checked_shl(cause.get()) else {
+            continue;
+        };
+        terms.push(format!(
+            "(if {}_out.irq {{ 0x{bit:08x} }} else {{ 0 }})",
+            r.name()
+        ));
+    }
+    let irq = if terms.is_empty() {
+        "0".to_string()
     } else {
-        irqs.join(" || ")
+        terms.join(" | ")
     };
-    let _ = writeln!(out, "    let irq: bool = {irq};");
+    let _ = writeln!(out, "    let irq: uint<32> = {irq};");
 
     let mut tx_chain = String::new();
     for r in &live {

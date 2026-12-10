@@ -60,7 +60,7 @@ pub struct View {
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
 pub const PROGRESS: &str = "docs/generated/11-progress.html";
 
-pub fn all<M: Board>() -> [View; 30] {
+pub fn all<M: Board>() -> [View; 31] {
     [
         // The carrier's Verilog half: what `core_top.v` includes. A build input to Quartus, not
         // a committed file — it is generated from the table like the Spade it instantiates.
@@ -167,6 +167,14 @@ pub fn all<M: Board>() -> [View; 30] {
             path: "riscv/build/generated/bench/soc_io.vh",
             committed: true,
             render: |_| bench::soc_io(),
+            stable: true,
+        },
+        View {
+            // The bus's own output shape, which is not a device's: its `irq` is a mask rather than
+            // a wire, and a bench that slices it with the device offsets reads every field shifted.
+            path: "riscv/build/generated/bench/bus_io.vh",
+            committed: true,
+            render: |_| bench::bus_io::<M>(),
             stable: true,
         },
         View {
