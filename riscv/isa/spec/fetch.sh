@@ -32,19 +32,18 @@ curl -fsSL -o "$TMP/udb.tgz" \
 
 rm -rf "$OUT"
 mkdir -p "$OUT"
-# The instructions land in the root; the two code directories the manual's `mcause` table is
-# *rendered from* keep their names, because `implemented_exception_codes` and
-# `implemented_interrupt_codes` in `csr/mcause.yaml` are loops over exactly these files. This is the
-# machine-readable form of the numbers, not a transcription of a table somebody formatted.
-tar xzf "$TMP/udb.tgz" -C "$OUT" --strip-components=5 \
-    "riscv-unified-db-$COMMIT/spec/std/isa/inst"
-for codes in exception_code interrupt_code; do
-    mkdir -p "$OUT/$codes"
-    tar xzf "$TMP/udb.tgz" -C "$OUT/$codes" --strip-components=5 \
-        "riscv-unified-db-$COMMIT/spec/std/isa/$codes"
+# One extraction, then a move: the database files an instruction under `inst/<ext>/` and a code under
+# `exception_code/`, and extracting each with its own `--strip-components` merges them — two different
+# `M/` directories, one from the M extension and one from M-mode CSRs. So the whole `isa` directory
+# comes out once and what is wanted is moved into place.
+tar xzf "$TMP/udb.tgz" -C "$TMP" --strip-components=4 \
+    "riscv-unified-db-$COMMIT/spec/std/isa"
+mv "$TMP/inst"/* "$OUT"/
+for beside in exception_code interrupt_code csr; do
+    mv "$TMP/$beside" "$OUT/$beside"
 done
 curl -fsSL -o "$OUT/LICENSE" \
     "https://raw.githubusercontent.com/riscv/riscv-unified-db/$COMMIT/LICENSE-BSD-3-Clause-Clear.txt"
 echo "$COMMIT" > "$OUT/COMMIT"
 
-echo "ok: riscv/isa/spec/udb — $(find "$OUT" -name '*.yaml' | wc -l | tr -d ' ') instructions at ${COMMIT:0:12}"
+echo "ok: riscv/isa/spec/udb — $(find "$OUT" -mindepth 2 -maxdepth 2 -name '*.yaml' | wc -l | tr -d ' ') instructions, $(ls "$OUT/csr" | wc -l | tr -d ' ') CSRs, at ${COMMIT:0:12}"
