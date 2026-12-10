@@ -27,6 +27,14 @@ if [ -f "$OUT/COMMIT" ] && [ "$(cat "$OUT/COMMIT")" = "$COMMIT" ]; then
 fi
 
 mkdir -p "$OUT"
+mkdir -p "$OUT/images/bytefield"
+if ! curl -fsSL -o "$OUT/images/bytefield/pmpcfg.edn" \
+    "https://raw.githubusercontent.com/riscv/riscv-isa-manual/$COMMIT/src/priv/images/bytefield/pmpcfg.edn"
+then
+    echo "priv.sh: could not fetch the pmpcfg bytefield at ${COMMIT:0:12}" >&2
+    exit 1
+fi
+
 for chapter in machine csrs; do
     if ! curl -fsSL -o "$OUT/$chapter.adoc" \
         "https://raw.githubusercontent.com/riscv/riscv-isa-manual/$COMMIT/src/priv/$chapter.adoc"
