@@ -27,9 +27,14 @@ pub fn start() -> Phasor {
     Phasor { a0: 2, a1: 1, a2: 1, a3: 1 }
 }
 
-/// `-a` on the biased encoding: two is one, zero is minus one, and one is zero.
+/// `-a` on the biased encoding, where the stored value is `a + 1`: two is one, one is zero, zero is minus one.
+///
+/// So the negation is `2 - a`, not `3 - a`. Three is not a value this encoding has -- it would read as
+/// plus two -- and `3 - a` sends `+1` to "zero" and `-1` to "plus two", which leaves the phasor turning
+/// through states that are not phasors. The bench did not catch it because a wrong-but-bijective negate
+/// still has period eight, and period eight was all the bench asked.
 fn negate(biased: uint<2>) -> uint<2> {
-    trunc(3 -. biased)
+    trunc(2 -. biased)
 }
 
 /// One turn by an eighth.
