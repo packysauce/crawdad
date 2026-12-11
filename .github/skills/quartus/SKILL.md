@@ -98,6 +98,39 @@ So: **change the port list and the experiment is about placement; keep it fixed 
 cell.** The 12-bit cluster near offset 1,479 is metadata (a checksum or hash) and moves in every diff —
 subtract it before counting.
 
+## What a bit *means* — Mistral already knows
+
+`Ravenslofty/mistral` is a Cyclone V bitstream library, BSD-3, and its die table starts with
+**`{ "e50f", "5CEBA4F23C7" }`** — our die. The model list has `5CEBA4F23C8` by name.
+
+```sh
+cmake -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j32     # ~5 min on 32 cores
+mistral-cv models                                    # 5CEBA4F23C8 is listed
+mistral-cv cycle 5CEBA4F23C8 in.rbf out.rbf          # load and save
+mistral-cv diff  5CEBA4F23C8 a.rbf b.rbf             # what changed, in block coordinates
+mistral-cv routes 5CEBA4F23C8 in.rbf                 # every active route
+mistral-cv timing 5CEBA4F23C8 in.rbf 25 tt           # delay from the *bitstream*, not the fitter
+```
+
+**`cycle` on this design's bitstream is byte-identical.** So the format is not something to derive: it is
+already derived, for exactly this part, and `soc bitdiff`'s raw bit offsets are the wrong coordinate
+system — Mistral's are `(blockX.blockY+localX.localY)`, which is what makes a diff readable.
+
+Worked example, two one-LUT designs pinned to `LABCELL_X36_Y6_N54`, `a & b` → `a | b`:
+
+| | `soc bitdiff` | `mistral-cv diff` |
+| --- | --- | --- |
+| count | 46 bits in 5 clusters | **3 bits**: 1 `oram`, 2 `cram` |
+| where | offsets near 13.2 M | `(036.006+004.37)` and `(036.006+012.37)` |
+
+The two CRAM bits are the two minterms that differ between AND and OR, in the LAB we pinned — and the
+other 43 were replication (the same field again 8 frames later) plus checksum. Mistral is the tool that
+tells those apart; `soc bitdiff` is the tool that says a change happened at all, and is worth keeping for
+the determinism control.
+
+What Mistral does **not** do is place and route, so it does not remove Quartus: it removes the *guesswork*
+about what Quartus produced.
+
 ## What the three maps answer
 
 | command | answers | cost |
