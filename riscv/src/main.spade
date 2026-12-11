@@ -3,6 +3,7 @@ mod machine;
 mod pmp;
 mod pmp_bank;
 mod pmp_match;
+mod phasor;
 mod soc;
 
 // Video generator for an Analogue Pocket openFPGA core, written in Spade.
@@ -23,12 +24,6 @@ struct VideoOut {
     hs: bool,
 }
 
-// Scrolling diagonal gradient. Cheap on purpose: no comparators, just add+widen.
-fn pixel(x: uint<10>, y: uint<10>, frame: uint<8>) -> (uint<8>, uint<8>, uint<8>) {
-    let x8: uint<8> = trunc(x);
-    let y8: uint<8> = trunc(y);
-    (x8 +. frame, y8, x8 +. y8 +. frame)
-}
 
 #[no_mangle]
 entity video(clk: clock, rst: bool) -> VideoOut {
@@ -38,14 +33,18 @@ entity video(clk: clock, rst: bool) -> VideoOut {
         if y == 511 { 0 } else { trunc(y +. 1) }
     } else { y };
 
-    // Free-running frame counter, used as the animation phase.
-    reg(clk) frame: uint<8> reset(rst: 0) =
-        if (x == 0) && (y == 0) { trunc(frame +. 1) } else { frame };
+    // Two exact phasors, each a rewire per frame. The upper turns one eighth a frame, the lower three, so it
+    // laps -- and neither can drift, because the state is eight bits and the update is `(a0,a1,a2,a3) -> (-a3,a0,a1,a2)`.
+    let frame_start = (x == 0) && (y == 0);
+    reg(clk) slow: phasor::Phasor reset(rst: phasor::start()) =
+        if frame_start { phasor::rotate(slow) } else { slow };
+    reg(clk) fast: phasor::Phasor reset(rst: phasor::start()) =
+        if frame_start { phasor::rotate(phasor::rotate(phasor::rotate(fast))) } else { fast };
 
     // Visible region is 320x240 inset by the 10 px back porch.
     let visible = (x >= 10) && (x < 330) && (y >= 10) && (y < 250);
     let (r, g, b) = if visible {
-        pixel(x -. 10, y -. 10, frame)
+        phasor::picture(x -. 10, y -. 10, slow, fast)
     } else {
         (0u8, 0u8, 0u8)
     };
