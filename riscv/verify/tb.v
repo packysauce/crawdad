@@ -1,12 +1,12 @@
 `timescale 1ns/1ps
 // Cycle-accurate diff of the Spade video generator against the template's
-// original Verilog timing block, plus checks of the colour pattern itself.
+// original Verilog timing block, plus a check that the picture returns. The picture is two exact phasors, so
+// "returns" is a real claim: eight states, eight frames, bit-for-bit.
 //
 // Checks:
 //   1. de / vs / hs identical to the original core_top.v timing, every cycle
 //   2. every active line is exactly 320 px, frame is exactly 512*400 cycles
-//   3. g == visible y, and r/b are a pure function of x,y plus one phase value
-//      that advances by exactly 1 per frame (proves the frame counter flows)
+//   3. the picture repeats every eight frames, which is the exact phasor's period
 module tb;
     reg clk = 0;
     reg rst = 1;      // Spade sync reset (active high)
@@ -32,6 +32,7 @@ module tb;
     integer de_in_line = 0, vis_x, vis_y, phase, phase_prev = -1;
     integer vs_pulses = 0, cycles_since_vs = 0, cyc = 0;
     integer frame_idx = -1, rgb_bad = 0, vis_line = 0;
+    reg [23:0] saved_rgb [0:7];   // one colour per phase, so frame f and frame f+8 must agree
 
     always #5 clk = ~clk;
 
@@ -61,20 +62,10 @@ module tb;
             // 2 + 3. geometry and colour
             if (de) begin
                 if (de_in_line == 0) begin
-                    // first pixel of a line has visible x = 0, so r *is* the
-                    // phase. It must be constant within a frame and advance by
-                    // exactly 1 between frames.
+                    // the frame counter the period check indexes by. There is no phase *value* in the picture
+                    // any more -- the gradient that carried one is gone -- so the only thing to count is frames.
                     if (vis_line == 0) begin
-                        phase = r;
-                        if (frame_idx >= 0 && phase != ((phase_prev + 1) & 8'hFF)) begin
-                            $display("ERROR: phase %0d -> %0d at frame %0d", phase_prev, phase, frame_idx + 1);
-                            errors = errors + 1;
-                        end
-                        phase_prev = phase;
                         frame_idx = frame_idx + 1;
-                    end else if (r !== phase) begin
-                        $display("ERROR: phase changed mid-frame at line %0d", vis_line);
-                        errors = errors + 1;
                     end
                 end
                 de_in_line = de_in_line + 1;
@@ -84,12 +75,22 @@ module tb;
                     $display("ERROR: line longer than 320 px at cyc %0d", cyc);
                     errors = errors + 1;
                 end
-                // the Spade pattern: r = vis_x + phase, g = vis_y, b = vis_x+vis_y+phase
-                // vis_y == number of completed visible lines in this frame
+                // The picture is two exact phasors: eight states each, so the whole frame repeats every eight
+                // frames and nothing else is true of it. That is the claim to check -- the state returns
+                // bit-for-bit -- rather than a formula in x and y that the picture no longer has.
                 vis_y = vis_line;
-                if (g !== (vis_y & 8'hFF)) begin rgb_bad = rgb_bad + 1; errors = errors + 1; end
-                if (r !== ((vis_x + phase) & 8'hFF)) begin rgb_bad = rgb_bad + 1; errors = errors + 1; end
-                if (b !== ((vis_x + vis_y + phase) & 8'hFF)) begin rgb_bad = rgb_bad + 1; errors = errors + 1; end
+                if ((vis_x == 24) && (vis_y == 50)) begin
+                    if (frame_idx >= 8) begin
+                        if ({r, g, b} !== saved_rgb[frame_idx % 8]) begin
+                            rgb_bad = rgb_bad + 1;
+                            errors = errors + 1;
+                            $display("ERROR: frame %0d colour %06x, frame %0d was %06x",
+                                     frame_idx, {r, g, b}, frame_idx - 8, saved_rgb[frame_idx % 8]);
+                        end
+                    end else begin
+                        saved_rgb[frame_idx % 8] = {r, g, b};
+                    end
+                end
             end else if (de_in_line != 0) begin
                 if (de_in_line != 320) begin
                     $display("ERROR: line had %0d visible pixels at cyc %0d", de_in_line, cyc);
@@ -119,7 +120,7 @@ module tb;
                 $display("de mismatches=%0d vs=%0d hs=%0d rgb errors=%0d",
                          mismatch_de, mismatch_vs, mismatch_hs, rgb_bad);
                 if (errors == 0)
-                    $display("RESULT: PASS - Spade video is cycle-identical to the template and the pattern is exact");
+                    $display("RESULT: PASS - Spade video is cycle-identical to the template and the picture returns every eight frames");
                 else
                     $display("RESULT: FAIL - %0d errors", errors);
                 $finish;

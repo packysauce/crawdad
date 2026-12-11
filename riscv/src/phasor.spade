@@ -1,0 +1,98 @@
+// An exact phasor in Z[ζ₈], and where it sits on the screen.
+//
+// The state is four coefficients, each in {-1, 0, 1} and stored **biased by one** in two bits, because a
+// phasor that starts at 1 and turns by eighths of a turn never needs anything else. Multiplying by ζ is
+//
+//   (a0, a1, a2, a3)  ->  (-a3, a0, a1, a2)
+//
+// one negation and a rewire, so the oscillator is **eight flip-flops and no arithmetic at all**. It cannot
+// drift because there is nothing to drift: after eight turns it is bit-for-bit where it started, and the
+// same eight states come round in the same order forever.
+//
+// A floating-point oscillator is the thing this is not. Its state is an approximation re-rounded every step,
+// so the error accumulates and the phase walks away from the truth by an ulp at a time. Here the state is a
+// shift register and the picture is a comparison against it.
+
+use std::num::zext;
+
+pub struct Phasor {
+    a0: uint<2>,
+    a1: uint<2>,
+    a2: uint<2>,
+    a3: uint<2>,
+}
+
+/// `1`: the phasor at angle zero, which is `a0` one and the rest zero.
+pub fn start() -> Phasor {
+    Phasor { a0: 2, a1: 1, a2: 1, a3: 1 }
+}
+
+/// `-a` on the biased encoding: two is one, zero is minus one, and one is zero.
+fn negate(biased: uint<2>) -> uint<2> {
+    trunc(3 -. biased)
+}
+
+/// One turn by an eighth.
+pub fn rotate(p: Phasor) -> Phasor {
+    Phasor {
+        a0: negate(p.a3),
+        a1: p.a0,
+        a2: p.a1,
+        a3: p.a2,
+    }
+}
+
+/// Which eighth of a turn the phasor is at, read off which coefficient is the nonzero one.
+///
+/// A coefficient of two is `+1` and one of zero is `-1`, so the first coefficient that is not zero names both
+/// the state and the sign -- the whole oscillator in one mux tree.
+fn index(p: Phasor) -> uint<3> {
+    if p.a0 == 2 {
+        0
+    } else if p.a1 == 2 {
+        1
+    } else if p.a2 == 2 {
+        2
+    } else if p.a3 == 2 {
+        3
+    } else if p.a0 == 0 {
+        4
+    } else if p.a1 == 0 {
+        5
+    } else if p.a2 == 0 {
+        6
+    } else {
+        7
+    }
+}
+
+/// Is this column in a stripe? One bit of the pixel, so the eight cells are visible.
+fn striped(px: uint<10>) -> bool {
+    let shifted: uint<10> = px >> 5;
+    let low: uint<10> = shifted & 1;
+    low == 1
+}
+
+/// The screen: eight cells, and a cursor on each of two rows for one exact phasor.
+///
+/// The upper cursor turns one eighth per frame; the lower one turns three eighths and so laps it. Both visit
+/// the same eight cells in different orders, and neither can miss one, because the state they read is exact.
+pub fn picture(px: uint<10>, py: uint<10>, slow: Phasor, fast: Phasor) -> (uint<8>, uint<8>, uint<8>) {
+    let step: uint<10> = 32;
+    let slow_index: uint<10> = zext(index(slow));
+    let fast_index: uint<10> = zext(index(fast));
+    let slow_left: uint<10> = trunc(slow_index * step);
+    let fast_left: uint<10> = trunc(fast_index * step);
+    let slow_right: uint<10> = slow_left +. step;
+    let fast_right: uint<10> = fast_left +. step;
+
+    if (px >= slow_left) && (px < slow_right) && (py >= 40) && (py < 100) {
+        (255, 96, 0)
+    } else if (px >= fast_left) && (px < fast_right) && (py >= 140) && (py < 200) {
+        (0, 200, 255)
+    } else if (striped(px)) {
+        (28, 28, 28)
+    } else {
+        (0, 0, 0)
+    }
+}
