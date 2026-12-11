@@ -1,4 +1,5 @@
 mod core;
+mod guard;
 mod machine;
 mod pmp;
 mod pmp_bank;

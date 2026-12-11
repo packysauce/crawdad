@@ -1,0 +1,132 @@
+// The protection seam: one request in, one verdict out, and no knowledge of who asked.
+//
+// The PMP is 3,543 ALMs -- 38% of this machine -- and all of that is in `pmp_match`: sixteen range
+// comparators, the TOR and NAPOT decode, and the priority walk. None of it needs to know that a CPU
+// is asking. So this module is the **only** thing a memory path has to talk to, and it says so in
+// two structs:
+//
+//   Request   one physical operation: address, width, kind, privilege
+//   Verdict   allow, and the code a trap frame carries when it is not
+//
+// # Why a seam and not just an entity
+//
+// A guard in front of the bus decode is the only arrangement where a denied access **never reaches
+// a device**. Today the core checks in two places -- `fetch_allowed` in A's cone, `data_allowed`
+// registered out of D -- and a denied fetch is never *requested*, which is the property that has to
+// survive the move. Put the guard behind the decode and a refused console write would still bump
+// the transmitter.
+//
+// # What is state and what is not
+//
+// `Policy` arrives from the CSR file, which stays in the core: a `csrrw pmpcfg0` cannot become a bus
+// round-trip. The **comparators** are what moves. `engine` is the shared ALU that turns sixteen
+// `(cfg, addr)` pairs into sixteen `Region` bounds, so a write costs a sixteen-cycle walk rather than
+// sixteen copies of the arithmetic every cycle -- that was the 2,441-ALM surprise, and it is already
+// history.
+//
+// # Sharing
+//
+// Because the check is a function of `(policy, request)` and nothing else, one guard serves every
+// hart that shares the bus. That is the whole argument for a seam: sixteen cores would need sixteen
+// copies of 3,543 ALMs, and they would all compute the same sixteen comparators on the same
+// addresses.
+
+use super::pmp_match;
+use super::pmp_match::Region;
+use super::soc::core_pmp::enabled;
+
+/// One memory operation, as the memory path sees it.
+pub struct Request {
+    address: uint<32>,
+    // Bytes: one, two or four. Anything else is declined rather than guessed at.
+    size: uint<3>,
+    // The access kind, in the encoding `core_pmp::permission_bit` reads: 0 load, 1 store, 2 fetch.
+    access: uint<2>,
+    // Is the requester in machine mode? PMP ignores unlocked entries for M-mode.
+    machine: bool,
+}
+
+/// What the guard answers. `code` is zero for an allowed access and one of `core_pmp::codes()`
+/// otherwise, so the trap frame needs no second vocabulary.
+pub struct Verdict {
+    allow: bool,
+    code: uint<3>,
+}
+
+/// The policy, as it arrives from the CSR file. Sixteen entries is a parameter of the build, not of
+/// this module: `count` is what `pmpcfg` writes left in effect.
+pub struct Policy {
+    count: uint<5>,
+    configs: [uint<8>; 16],
+    addresses: [uint<32>; 16],
+}
+
+/// The verdict, as a pure function of the policy and the request.
+///
+/// No clock, no state, no core. This is the shape a harness wants: the same vectors `tb_pmp.v`
+/// asserts against can drive it with no CPU in the loop, and the answer is comparable to
+/// `isa::pmp`'s reference on the host.
+pub fn judge(policy: Policy, request: Request) -> Verdict {
+    let code: uint<3> = if !enabled() {
+        0
+    } else {
+        pmp_match::check(
+            policy.configs,
+            policy.addresses,
+            policy.count,
+            request.machine,
+            request.access,
+            request.address,
+            request.size,
+        )
+    };
+    Verdict { allow: code == 0, code: code }
+}
+
+/// The verdict against bounds that are already known, which is what a running bus has.
+///
+/// `regions` come from `engine`, so the only thing between the address and the answer is one add and
+/// sixteen comparisons. `judge` is for harnesses; this is for the machine.
+pub fn judge_held(
+    regions: [Region; 16],
+    policy: Policy,
+    request: Request,
+) -> Verdict {
+    let code: uint<3> = if !enabled() {
+        0
+    } else {
+        pmp_match::check_regions(
+            regions,
+            policy.configs,
+            policy.count,
+            request.machine,
+            request.access,
+            request.address,
+            request.size,
+        )
+    };
+    Verdict { allow: code == 0, code: code }
+}
+
+/// How the guard reports itself: whether a walk is running, so the requester holds rather than
+/// reading a half-rebuilt table.
+pub struct GuardOut {
+    verdict: Verdict,
+    busy: bool,
+}
+
+/// The seam, with its own copy of the engine. One per bus, not one per core.
+#[no_mangle]
+pub entity guard(
+    clk: clock,
+    rst: bool,
+    policy_written: bool,
+    policy: Policy,
+    request: Request,
+) -> GuardOut {
+    let engine = inst pmp_match::engine(clk, rst, policy_written, policy.configs, policy.addresses);
+    GuardOut {
+        verdict: judge_held(engine.regions, policy, request),
+        busy: engine.busy,
+    }
+}
