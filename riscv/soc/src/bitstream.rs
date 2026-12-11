@@ -121,9 +121,191 @@ pub fn diff(left_path: &Path, right_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// One configured block, as a `.bt` describes it.
+pub struct Block {
+    pub name: String,
+    pub settings: Vec<(String, String)>,
+    pub routes: Vec<(String, String)>,
+}
+
+/// Read a `.bt` and print what it configures, grouped by block.
+///
+/// The format is Mistral's, and it is four kinds of line: `m` names the model, `o` sets a header option,
+/// `r` records a route, `s` records a block setting. That is the whole of a bitstream once it is
+/// decompiled — a netlist in text — and printing it by block turns 75 lines of alphabet into something a
+/// person can read:
+///
+/// ```text
+///   LAB.036.006
+///     LE 9     LUT_MASK  00000000.00110010
+///              TDFF0     NLUT
+///     in       TD.036.006.0015 -> :C
+///              TD.036.006.0013 -> :F0
+///     out      :FFT0 -> TD.037.006.0018
+/// ```
+///
+/// The point is not the listing; it is that a *design change* becomes a diff of this listing, which is the
+/// thing a bitstream could never give.
+/// The block a node belongs to: `LAB.036.006.9:C` and `LAB.036.006:LUT_MASK.9` both name `LAB.036.006`.
+///
+/// A node is `BLOCK.x.y[.n][:port]` and a setting is `BLOCK.x.y:SETTING[.le]`, so the block is the first
+/// three dotted fields before the colon. Which is why the two forms have to agree about where the block
+/// ends — they are the same block, written two ways.
+fn block_of(node: &str) -> String {
+    let head = node.split(':').next().unwrap_or(node);
+    let mut parts = head.split('.').collect::<Vec<_>>();
+    if parts.len() > 3 {
+        parts.truncate(3);
+    }
+    parts.join(".")
+}
+
+/// A `.bt`, parsed: the model line, the header options, and the blocks.
+pub struct Design {
+    pub model: String,
+    pub options: Vec<(String, String)>,
+    pub blocks: Vec<Block>,
+}
+
+/// Read the four kinds of line a `.bt` has.
+pub fn parse(text: &str) -> Result<Design, String> {
+    let mut model = String::new();
+    let mut options: Vec<(String, String)> = Vec::new();
+    let mut blocks: Vec<Block> = Vec::new();
+
+    for line in text.lines() {
+        let mut fields = line.split_whitespace();
+        match fields.next() {
+            Some("m") => model = fields.next().unwrap_or("").to_string(),
+            Some("o") => options.push((
+                fields.next().unwrap_or("").to_string(),
+                fields.next().unwrap_or("").to_string(),
+            )),
+            Some("r") => {
+                let (from, to) = match (fields.next(), fields.next()) {
+                    (Some(f), Some(t)) => (f.to_string(), t.to_string()),
+                    _ => return Err(format!("route without two ends: {line}")),
+                };
+                for end in [&from, &to] {
+                    let name = block_of(end);
+                    let slot = match blocks.iter().position(|b| b.name == name) {
+                        Some(index) => index,
+                        None => {
+                            blocks.push(Block {
+                                name: name.clone(),
+                                settings: Vec::new(),
+                                routes: Vec::new(),
+                            });
+                            blocks.len() - 1
+                        }
+                    };
+                    blocks[slot].routes.push((from.clone(), to.clone()));
+                }
+            }
+            Some("s") => {
+                let node = fields.next().unwrap_or("");
+                let value = fields.next().unwrap_or("").to_string();
+                let (place, setting) = match node.split_once(':') {
+                    Some(pair) => pair,
+                    None => return Err(format!("setting without a block: {line}")),
+                };
+                // `LUT_MASK.9` is setting `LUT_MASK` on LE 9
+                let (setting, le) = match setting.rsplit_once('.') {
+                    Some((name, le)) => (name.to_string(), le.to_string()),
+                    None => (setting.to_string(), String::new()),
+                };
+                let name = block_of(place);
+                let slot = match blocks.iter().position(|b| b.name == name) {
+                    Some(index) => index,
+                    None => {
+                        blocks.push(Block {
+                            name: name.clone(),
+                            settings: Vec::new(),
+                            routes: Vec::new(),
+                        });
+                        blocks.len() - 1
+                    }
+                };
+                let key = if le.is_empty() {
+                    setting
+                } else {
+                    format!("{setting}.{le}")
+                };
+                blocks[slot].settings.push((key, value));
+            }
+            _ => {}
+        }
+    }
+
+    blocks.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Design {
+        model,
+        options,
+        blocks,
+    })
+}
+
+/// Print a parsed design.
+pub fn net(path: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let design = parse(&text)?;
+    render(&design);
+    Ok(())
+}
+
+fn render(design: &Design) {
+    let Design {
+        model,
+        options,
+        blocks,
+    } = design;
+    println!("{model}, {} block(s)", blocks.len());
+    for (key, value) in options {
+        println!("  {key} = {value}");
+    }
+    for block in blocks {
+        // a block with settings is configured; one that only routes is a pass-through
+        println!();
+        println!("{}", block.name);
+        for (key, value) in &block.settings {
+            println!("  {key:<12} {value}");
+        }
+        // a route shows up on both ends; print it once, under the block that starts it
+        for (from, to) in &block.routes {
+            if block_of(from) == block.name {
+                println!("  ->  {from}  to  {to}");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bt_parses_into_blocks_both_ways() {
+        // the two ways one block is named: an endpoint `LAB.036.006.9:C` and a setting `LAB.036.006:LUT_MASK.9`
+        let text = "m 5CEBA4F23C8\n\
+                    o JTAG_ID 004dd5de\n\
+                    r TD.036.006.0015 LAB.036.006.9:C\n\
+                    s LAB.036.006:LUT_MASK.9 00000000.00110010\n";
+        let design = super::parse(text).expect("parses");
+        assert_eq!(design.model, "5CEBA4F23C8");
+        assert_eq!(design.options.len(), 1);
+        let lab = design
+            .blocks
+            .iter()
+            .find(|b| b.name == "LAB.036.006")
+            .expect("the destination names a LAB block");
+        assert_eq!(
+            lab.settings,
+            vec![("LUT_MASK.9".to_string(), "00000000.00110010".to_string())]
+        );
+        // the route is recorded on both ends, so each block knows what touches it
+        assert_eq!(lab.routes.len(), 1);
+        assert!(design.blocks.iter().any(|b| b.name == "TD.036.006"));
+    }
 
     #[test]
     fn identical_bytes_have_no_clusters() {

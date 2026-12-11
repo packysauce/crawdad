@@ -111,7 +111,7 @@ fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
     let (src, dst) = match paths {
         [src, dst] => (*src, *dst),
         _ => {
-            if matches!(tool, "sanitize" | "hoist" | "ppm2png" | "bitdiff") {
+            if matches!(tool, "sanitize" | "hoist" | "ppm2png" | "bitdiff" | "bitnet") {
                 eprintln!("usage: soc {tool} <input> <output>");
                 return Some(ExitCode::FAILURE);
             }
@@ -131,6 +131,8 @@ fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
         // Two bitstreams, and what a difference between them means. The report goes to stdout so it can
         // be read, grepped or diffed; nothing is written.
         "bitdiff" => soc::bitstream::diff(src, dst),
+        // `bitnet` reads one file, so the two-path form is only there to keep the dispatch uniform
+        "bitnet" => soc::bitstream::net(src),
         _ => return None,
     };
     Some(match result {
