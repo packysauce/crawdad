@@ -142,6 +142,11 @@ pub const STEPS: &[Step] = &[
         cmd: Cmd::Task(tasks::pmp_target),
     },
     Step {
+        tag: "guard",
+        name: "guard — the PMP seam and the matcher it was cut from agree",
+        cmd: Cmd::Script("riscv/verify/run_guard.sh"),
+    },
+    Step {
         tag: "video",
         name: "video — cycle-identical to the template",
         cmd: Cmd::Script("riscv/verify/run.sh"),
