@@ -142,6 +142,11 @@ pub const STEPS: &[Step] = &[
         cmd: Cmd::Task(tasks::pmp_target),
     },
     Step {
+        tag: "phasor",
+        name: "phasor — the eight states in order, and the negation",
+        cmd: Cmd::Script("riscv/verify/run_phasor.sh"),
+    },
+    Step {
         tag: "guard",
         name: "guard — the PMP seam and the matcher it was cut from agree",
         cmd: Cmd::Script("riscv/verify/run_guard.sh"),
