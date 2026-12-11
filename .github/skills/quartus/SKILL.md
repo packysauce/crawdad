@@ -63,6 +63,41 @@ there.** It does not rebuild the Spade. Two experiments came back byte-identical
 decimals, before anyone checked. `quartus.sh` now runs `board/build.sh` first — never remove that
 step, and treat *exactly unchanged* results as a stale netlist until proven otherwise.
 
+## The assembler is a step, and leaving it out fails silently
+
+`quartus_map && quartus_fit && quartus_cpf` reads like the whole flow and is not: **`quartus_asm` is what
+writes the `.sof`.** Without it `quartus_cpf` fails with `File name "output_files/x.sof" does not exist`
+while `quartus_map` and `quartus_fit` both report success — so the failure surfaces three steps away from
+its cause, as "the bitstream is missing".
+
+`quartus_sh --flow compile <top>` is every step in the order it has to happen, and it is what
+`board/quartus.sh` runs. `board/bitstream.sh fit <dir>` is the lab's version of the same call.
+
+## Bitstream diffs: the control first
+
+`board/bitstream.sh` plus `soc bitdiff` turn "what did that change do to the netlist" into a number. Two
+rules, both learned the hard way:
+
+- **Fit the same design twice before believing any diff.** It must report `identical`. It does at
+  `FITTER_EFFORT "STANDARD FIT"`, which is what makes every other diff a statement about the design.
+- **The shipping bitstream is compressed, and a diff of compressed streams is noise.** `quartus.sh` asks
+  for `bitstream_compression=on`; the lab asks for the plain form, which is 2,632,660 bytes against
+  1,045,028.
+
+What the first grid measured on a 5CEBA4F23C8, all against `a & b`:
+
+| change | bits | clusters | reading |
+| --- | --- | --- | --- |
+| `a & b` → `b & a` | **0** | 0 | the fitter canonicalises; the design is fitted, not the syntax |
+| `a & ~b` | 42 | 2 | one LUT-input inversion is **inside one cell's 26 bits** |
+| `a \| b` | 64 | 3 | two cells, 41,856 bits apart |
+| `a & b & c` | 1,300 | 63 | an added **pin** — routing moves everywhere |
+| registering the output | 1,280 | 66 | also a pin (`clk`), same explosion |
+
+So: **change the port list and the experiment is about placement; keep it fixed and the diff is about the
+cell.** The 12-bit cluster near offset 1,479 is metadata (a checksum or hash) and moves in every diff —
+subtract it before counting.
+
 ## What the three maps answer
 
 | command | answers | cost |

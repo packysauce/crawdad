@@ -111,7 +111,7 @@ fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
     let (src, dst) = match paths {
         [src, dst] => (*src, *dst),
         _ => {
-            if matches!(tool, "sanitize" | "hoist" | "ppm2png") {
+            if matches!(tool, "sanitize" | "hoist" | "ppm2png" | "bitdiff") {
                 eprintln!("usage: soc {tool} <input> <output>");
                 return Some(ExitCode::FAILURE);
             }
@@ -128,6 +128,9 @@ fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
         "ppm2png" => text::ppm2png(src, dst).map(|(w, h)| {
             eprintln!("{w}x{h} -> {}", dst.display());
         }),
+        // Two bitstreams, and what a difference between them means. The report goes to stdout so it can
+        // be read, grepped or diffed; nothing is written.
+        "bitdiff" => soc::bitstream::diff(src, dst),
         _ => return None,
     };
     Some(match result {

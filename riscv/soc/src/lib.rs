@@ -11,6 +11,8 @@
 
 extern crate self as soc;
 
+#[cfg(feature = "std")]
+pub mod bitstream;
 pub mod cap;
 /// One request outstanding, as a type — the bus is a `&mut` and a `Lease` is the borrow.
 pub mod lease;
