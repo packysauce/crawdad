@@ -37,5 +37,24 @@ The carrier instantiates `pocket` — the core *and* its bus, with the program a
 RAM — and reads its packed output at the bridge window `0x1000_0000`. That read is what keeps the
 machine in the fit; nothing else observes the CPU, and the fitter deletes logic nothing observes.
 
+## Cutting Quartus out of the loop
+
+Quartus is needed to *place and route*, and for nothing else after the first fit of a given shape.
+
+```sh
+board/mistral.sh build                     # one time, ~5 min
+board/mistral.sh decomp out.rbf design.bt  # bitstream -> 75 lines of text
+$EDITOR design.bt                          # `s LAB.036.006:LUT_MASK.9 ...`, `r <from> <to>`
+board/mistral.sh comp design.bt new.rbf    # text -> bitstream, no Quartus
+```
+
+Measured on a one-LUT design: `cycle` (load and save) is **byte-identical**, and a hand-edited
+`LUT_MASK` re-emits a bitstream that matches Quartus's own fit to **10 bits** — all of them header
+metadata in bytes 188–295. Mistral writes the per-frame `crc16` and the CRAM `crc32` itself, so the ten
+are a design identity field, not a checksum it skipped.
+
+So a change that is a *setting* — a LUT mask, a register enable, a route — needs no fitter. A new
+*structure* still does, once, and its `.bt` is then the template.
+
 The bitstream is a build output: it is not tracked, because a stale one beside a changed design is a
 lie.
