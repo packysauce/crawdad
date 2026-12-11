@@ -44,8 +44,8 @@ pub struct Carrier {
 
 pub const CRAWDAD: Carrier = Carrier {
     name: "pocket-spade",
-    shortname: "Spade Test",
-    description: "Spade-language video test: scrolling RGB gradient, 320x240 @ 60Hz.",
+    shortname: "SpadeTest",
+    description: "Spade-language video test: two exact phasors over Z[zeta_8], 320x240 @ 60Hz.",
     author: "Packy",
     url: "https://github.com/packysauce",
     version: env!("CARGO_PKG_VERSION"),

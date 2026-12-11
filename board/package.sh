@@ -8,11 +8,17 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CORE=board/pocket
 
-NAME="Packy.SpadeTest"
 SOC="cargo run --quiet --manifest-path riscv/soc/Cargo.toml --"
 # The carrier's files are rendered from the machine, not checked in: `core.json`'s version and
 # `video.json`'s scaler mode are facts the table already states.
 $SOC board >/dev/null
+# The APF folder name is `<author>.<shortname>` and the Pocket compares it with `core.json`, so
+# deriving it from `core.json` is what makes the two unable to disagree. A hand-typed `NAME` beside a
+# rendered `shortname` is how a core ships with a space in one and not the other, and the Pocket
+# reports "error in core setup" while showing the template's platform name.
+AUTHOR="$($SOC field "$CORE/core.json" author)"
+SHORTNAME="$($SOC field "$CORE/core.json" shortname)"
+NAME="$AUTHOR.$SHORTNAME"
 VERSION="$($SOC field "$CORE/core.json" version)"
 DATE="$($SOC field "$CORE/core.json" date_release)"
 ZIP="${NAME}_${VERSION}_${DATE}.zip"
