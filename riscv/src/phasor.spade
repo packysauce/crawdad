@@ -73,10 +73,11 @@ fn striped(px: uint<10>) -> bool {
     low == 1
 }
 
-/// The screen: eight cells, and a cursor on each of two rows for one exact phasor.
+/// The screen: stripes, and a cursor on each of two rows for one exact phasor.
 ///
 /// The upper cursor turns one eighth per frame; the lower one turns three eighths and so laps it. Both visit
-/// the same eight cells in different orders, and neither can miss one, because the state they read is exact.
+/// the same eight positions in different orders, and neither can miss one, because the state they read is exact.
+/// The stripes are drawn from one bit of the pixel so the positions are countable by eye.
 pub fn picture(px: uint<10>, py: uint<10>, slow: Phasor, fast: Phasor) -> (uint<8>, uint<8>, uint<8>) {
     let step: uint<10> = 32;
     let slow_index: uint<10> = zext(index(slow));
