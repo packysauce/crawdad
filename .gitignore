@@ -59,6 +59,7 @@ board/pocket/src/fpga/generated/
 # The bitstream is what `make bitstream` produces, and a stale one beside the design is a lie:
 # rebuild it rather than reading a copy from git.
 board/pocket/output/bitstream.rbf_r
+board/pocket/output/bitstream.*.rbf_r
 
 # Everything `make machine` writes lives under `riscv/build/generated`, next to the other build
 # output. `riscv/src/soc` and `riscv/build/generated/bench` used to be committed; they are not

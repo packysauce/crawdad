@@ -28,6 +28,17 @@ Quartus once   →  .rbf  --decomp-->  .bt  --edit-->  .bt  --comp-->  .rbf
 | those 10 bits | `o JTAG_ID` — Quartus's own header field, and settable by hand |
 | the real core, edited and re-emitted | byte-identical once `JTAG_ID` matches |
 
+And on the **compressed** stream that actually ships (`bitstream.rbf_r`, 1,042,656 bytes, reversed
+and decompiled to 174,136 lines), the same holds in both directions:
+
+| step | result |
+| --- | --- |
+| `decomp` of the shipping stream | 174,136 lines — the compressed form carries only configured resources |
+| `comp` back, untouched | **byte-identical** (SHA-256 `8a73e218…`) and **still compressed**: 1,042,656 bytes in, 1,042,656 out |
+
+So compression survives the round trip. That matters because the compressed form is the thing on the
+SD card, and it is not the same file as the lab's uncompressed one.
+
 `soc bitnet` reads that text back as a netlist: this design is **9,372 blocks**, **6,669 `LUT_MASK`
 settings**, and **119 distinct setting names** — against the 125 that exist on the device. Most
 settings announce what they are (`A_DATA_WIDTH 20`, `TRUE_DUAL_PORT`, `USE_WEAK_PULLUP`); the diff,
@@ -96,10 +107,12 @@ it is exactly what the fits in this repo are. It is not enough for arbitrary Spa
 
 ## Next, in order
 
-1. **Flash a bitstream no fitter produced.** The one experiment nobody has run. Change one LUT mask
-   in the real core, `comp`, `pf reverse`, boot it. Boots-and-looks-the-same proves the device
-   accepts our output; booting-with-a-glitch proves the bit is live. Either answer closes the
-   question, and a blank screen is also information (something is still being checked).
+1. **Flash a bitstream no fitter produced.** The one experiment nobody has run, and the file is
+   built: `board/pocket/output/bitstream.flip-test.rbf_r` — the shipping bitstream with **4 CRAM
+   bits** changed inside one LAB (`007.016`), rebuilt from text with no Quartus in the loop. Copy it
+   over the core's `bitstream.rbf_r` and boot. Boots-and-looks-the-same proves the device accepts
+   our output; booting-with-a-glitch proves both that and that the bit is live; a blank screen is
+   also information, and it turns the acceptance rules into a small, named target.
 2. **Edit by name, not by hand.** `soc bitset design.bt <block>:<setting>.<le> <value>` so a change
    is a command a Makefile can run and a test can assert, rather than an `$EDITOR` session.
 3. **Only then the router** — and start from the measurement above: a hand-placed circuit of a few
