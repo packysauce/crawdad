@@ -27,6 +27,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 MODEL="${MISTRAL_MODEL:-5CEBA4F23C8}"
 HERE="$PWD"
+MISTRAL_DIR="${MISTRAL_DIR:-}"
+for candidate in "$HOME/mistral" "$HOME/src/mistral"; do
+  [ -n "$MISTRAL_DIR" ] && break
+  [ -x "$candidate/build/mistral-cv/mistral-cv" ] && MISTRAL_DIR="$candidate"
+done
 MISTRAL_DIR="${MISTRAL_DIR:-$HOME/mistral}"
 
 bin() { echo "$MISTRAL_DIR/build/mistral-cv/mistral-cv"; }
