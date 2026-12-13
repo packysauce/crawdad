@@ -413,7 +413,49 @@ The Quartus column's timing is deliberately blank: the first run had no `.sdc`, 
 −2.102 ns against a default period and printed four "Timing requirements not met" critical warnings that
 mean nothing. `np/blinky.sdc` now constrains `clk_74a` to 13.468 ns so the next comparison is real.
 
+### What a Pocket core would take, sized
+
+The three megafunctions are not the problem. They are three instantiations and about ninety lines of
+stand-in RTL (`np/stubs.v`):
+
+| megafunction | where | stand-in | honest gap |
+| --- | --- | --- | --- |
+| `mf_pllbase` (altera_pll) | `core/core_top.v` | divide-by-6 counter | 12.375 MHz not 12.288 (frames 0.7% fast), `outclk_1` not 90° shifted |
+| `mf_ddio_bidir_12` ×3 | `apf/apf_top.v` | single-edge register | video repeats each word instead of alternating → picture half width; syncs and the clock pad are exact |
+| `mf_datatable` (altsyncram) | `core/core_bridge_cmd.v` | inferred dual-port RAM, 256 × 32 | none, if yosys maps it to a block |
+
+Three things learned getting that far, all of which would have cost an evening each:
+
+1. **The top is `apf_top`, not `core_top`.** `apf_top` owns all 89 pads and instantiates the user core;
+   `core_top` is the core. Synthesis against `core_top` gives a 102-port module whose pads do not match
+   the qsf (the test core exposes `video_vs`, `audio_mclk` and friends for probing, and its `cram0_a` is
+   6 bits where the qsf wants 22), and nextpnr refuses unconstrained IO outright.
+2. **yosys will not tie an unused output pad to `x`.** The error is `Output port ... connected to
+   constants: 1'x`, and the fix is `synth_intel_alm ... -noiopad`, then `setundef -zero -undriven`, then
+   an explicit `iopadmap` — same options, run by hand in the right order.
+3. **The clock model is the wall.** With all of that applied, the design synthesises (13.4 MB JSON,
+   3,818 ALUTs, 8,877 FFs) and nextpnr packs it, then stops:
+
+   ```
+   MISTRAL_CLKENA:  5/ 2  250%
+   ERROR: Unable to place cell 'ic.audgen_sclk_..._CLKBUF_A',
+          no BELs remaining to implement cell type 'MISTRAL_CLKBUF'
+   ```
+
+   The backend creates clock buffers only from `cmuxh_get_pos()` — two on this die — and models two
+   clock-enable bels. Our design wants five enables and three derived clocks, because that is what a
+   design with a PLL and an audio divider looks like.
+
+So the remaining work is one of two things, and they are different projects:
+
+- **Restructure the core to one clock.** No PLL, no divided audio clock, enables instead of clocks. That
+  is the right shape for a PLL-less core anyway, and it is a change to *our* test core, not to the tools.
+- **Or extend the backend's clock model** (`arch.cc: create_clkbuf`, the CLKENA bel) so a derived clock
+  can be placed at all. Upstream, useful to everyone, and a much better understood piece of work now
+  that the failure is one line of utilisation report.
+
 ## Next, in order
+
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
    onto `scal_vid[11]`, complemented — `ffffc0cc.ffffbb33` → `ffffc0cc.000044cc`. Complementing a
