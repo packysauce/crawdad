@@ -1,0 +1,145 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>routes as drawn</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden}
+  body{font:12px/1.4 var(--font, ui-monospace, Menlo, monospace);color:var(--foreground,#ddd);background:transparent}
+  #wrap{position:absolute;inset:0}
+  canvas{display:block;width:100%;height:100%}
+  .panel{position:absolute;top:10px;left:10px;padding:10px 12px;border:1px solid var(--border,#333);border-radius:8px;
+         background:color-mix(in srgb, var(--card,#111) 82%, transparent);backdrop-filter:blur(6px);max-width:340px}
+  .panel h1{margin:0 0 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted-foreground,#888)}
+  .row{display:flex;gap:6px;align-items:center;margin-top:6px;flex-wrap:wrap}
+  button{font:inherit;padding:3px 8px;border-radius:6px;border:1px solid var(--border,#333);background:transparent;color:inherit;cursor:pointer}
+  button.on{border-color:var(--accent,#6cf);color:var(--accent,#6cf)}
+  .k{color:var(--muted-foreground,#888)}
+  #read{margin-top:8px;font-size:11px;min-height:3em;white-space:pre-wrap}
+</style></head><body><div id="wrap"><canvas id="c"></canvas></div>
+<div class="panel">
+  <h1>routing, drawn where it happens</h1>
+  <div class="row">
+    <button id="bTest" class="on">test core</button>
+    <button id="bReal">real core</button>
+    <button id="bHeat">heat</button>
+  </div>
+  <div class="row">
+    <button data-k="H6">H6</button><button data-k="H3">H3</button><button data-k="H14">H14</button>
+    <button data-k="V2">V2</button><button data-k="V4">V4</button><button data-k="V12">V12</button>
+    <button data-k="TD">TD</button>
+  </div>
+  <div class="row"><span class="k">hops</span><input id="hops" type="range" min="1" max="20" value="1"><span id="hopsv" class="k">≥1</span></div>
+  <div id="read" class="k">hover a wire to read its net</div>
+</div>
+<script>
+const DATA = __DATA__;
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let set = 'test', heat = false, kinds = new Set(), minHops = 1, view = {x0:0,y0:0,z:1}, hover = null;
+let zoom = 1, panX = 0, panY = 0;
+
+function resize(){ const r = cv.parentElement.getBoundingClientRect(); cv.width = r.width*devicePixelRatio; cv.height = r.height*devicePixelRatio;
+  ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0); draw(); }
+window.addEventListener('resize', resize);
+
+function nets(){ return DATA[set]; }
+function bounds(){ let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for (const n of nets()) for (const p of n.p) { x0=Math.min(x0,p[0]); x1=Math.max(x1,p[0]); y0=Math.min(y0,p[1]); y1=Math.max(y1,p[1]); }
+  return {x0,y0,x1,y1}; }
+function fit(){ // fit the middle 90% of the points: the long card and clock hauls are real but they
+  // squash the logic into a dot if you take the whole extent.
+  const xs=[], ys=[];
+  for (const n of nets()) for (const p of n.p){ xs.push(p[0]); ys.push(p[1]); }
+  xs.sort((a,b)=>a-b); ys.sort((a,b)=>a-b);
+  const lo=0.05, hi=0.95;
+  const b={x0:xs[(xs.length*lo)|0], x1:xs[(xs.length*hi)|0], y0:ys[(ys.length*lo)|0], y1:ys[(ys.length*hi)|0]};
+  const W = cv.width/devicePixelRatio, H = cv.height/devicePixelRatio;
+  const z = Math.min(W/(b.x1-b.x0+4), H/(b.y1-b.y0+4))*zoom;
+  view = {x0:(b.x0+b.x1)/2 - W/(2*z) + panX/z, y0:(b.y0+b.y1)/2 - H/(2*z) + panY/z, z:z, W, H};
+}
+function P(p){ return [ (p[0]-view.x0)*view.z, (p[1]-view.y0)*view.z ]; }
+
+const COLOUR = {H6:'#4ea1ff',H3:'#7bd88f',H14:'#ffd166',V2:'#ef6f6c',V4:'#c792ea',V12:'#f78fb3',TD:'#8ab4f8',GIN:'#666',GOUT:'#666',WM:'#555'};
+function draw(){
+  const W = cv.width/devicePixelRatio, H = cv.height/devicePixelRatio;
+  ctx.clearRect(0,0,W,H); fit();
+  if (heat) {
+    const cells = new Map(); const B = 4;
+    for (const n of nets()) for (const p of n.p){ const k = ((p[0]/B)|0)+','+((p[1]/B)|0); cells.set(k,(cells.get(k)||0)+1); }
+    let max=1; for (const v of cells.values()) max = Math.max(max,v);
+    for (const [k,v] of cells){ const [cx,cy]=k.split(',').map(Number); const [x,y]=P([cx*B,cy*B]);
+      const a = Math.pow(v/max,0.5);
+      ctx.fillStyle = `rgba(255,120,80,${a*0.75})`; ctx.fillRect(x,y,view.z*B,view.z*B); }
+  }
+  ctx.lineWidth = Math.max(0.6, Math.min(1.6, view.z*0.12));
+  for (const n of nets()){
+    const hops = n.p.length-1;
+    if (hops < minHops) continue;
+    for (let i=1;i<n.p.length;i++){
+      const a=n.p[i-1], b=n.p[i];
+      if (kinds.size && (!kinds.has(a[2]) || !kinds.has(b[2]))) continue;
+      const [x1,y1]=P(a), [x2,y2]=P(b);
+      ctx.strokeStyle = (n===hover) ? '#fff' : (COLOUR[a[2]]||'#9aa');
+      ctx.globalAlpha = (n===hover) ? 1 : (kinds.size?0.8:0.55);
+      ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // the tile grid, every 10 tiles: orientation matters more than precision here
+  const step = 10*view.z;
+  if (step > 18) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)'; ctx.lineWidth = 0.5;
+    for (let x=Math.ceil(view.x0/10)*10; x*view.z - view.x0*view.z < W; x+=10){
+      const sx=(x-view.x0)*view.z; ctx.beginPath(); ctx.moveTo(sx,0); ctx.lineTo(sx,H); ctx.stroke();
+    }
+    for (let y=Math.ceil(view.y0/10)*10; y*view.z - view.y0*view.z < H; y+=10){
+      const sy=(y-view.y0)*view.z; ctx.beginPath(); ctx.moveTo(0,sy); ctx.lineTo(W,sy); ctx.stroke();
+    }
+  }
+}
+
+cv.addEventListener('wheel', e=>{ e.preventDefault();
+  const r=cv.getBoundingClientRect(); const mx=(e.clientX-r.left)/view.z + view.x0, my=(e.clientY-r.top)/view.z + view.y0;
+  const f = e.deltaY<0 ? 1.15 : 1/1.15; zoom *= f;
+  panX = 0; panY = 0;
+  draw();
+  view.x0 = mx - (e.clientX-r.left)/view.z; view.y0 = my - (e.clientY-r.top)/view.z;
+  draw();
+}, {passive:false});
+let drag=null;
+cv.addEventListener('mousedown', e=>{ drag=[e.clientX,e.clientY]; });
+cv.addEventListener('mouseup', ()=> drag=null);
+cv.addEventListener('mousemove', e=>{
+  if (drag){ const dx=e.clientX-drag[0], dy=e.clientY-drag[1]; drag=[e.clientX,e.clientY];
+    view.x0 -= dx/view.z; view.y0 -= dy/view.z; draw(); return; }
+});
+function netAt(mx,my){
+  let best=null, bd=36;
+  for (const n of nets()) for (let i=1;i<n.p.length;i++){
+    const [x1,y1]=P(n.p[i-1]), [x2,y2]=P(n.p[i]);
+    const dx=x2-x1, dy=y2-y1, L2=dx*dx+dy*dy||1;
+    let t=((mx-x1)*dx+(my-y1)*dy)/L2; t=Math.max(0,Math.min(1,t));
+    const px=x1+t*dx, py=y1+t*dy, d=(px-mx)**2+(py-my)**2;
+    if (d<bd){ bd=d; best=n; }
+  }
+  return best;
+}
+cv.addEventListener('mousemove', e=>{
+  const r=cv.getBoundingClientRect(); const n=netAt(e.clientX-r.left, e.clientY-r.top);
+  hover=n; draw();
+  document.getElementById('read').textContent = n ? `${n.s}  ->  ${n.d}\n${n.p.length-1} hops: ` + n.p.map(p=>p[2]).join(' ') : 'hover a wire to read its net';
+});
+document.getElementById('bTest').onclick = ()=>{ set='test'; ui(); };
+document.getElementById('bReal').onclick = ()=>{ set='real'; ui(); };
+document.getElementById('bHeat').onclick = ()=>{ heat=!heat; ui(); };
+document.querySelectorAll('button[data-k]').forEach(b=> b.onclick = ()=>{ const k=b.dataset.k; kinds.has(k)?kinds.delete(k):kinds.add(k); ui(); });
+document.getElementById('hops').oninput = e=>{ minHops=+e.target.value; document.getElementById('hopsv').textContent='≥'+minHops; ui(); };
+function ui(){
+  document.getElementById('bTest').className = set==='test'?'on':'';
+  document.getElementById('bReal').className = set==='real'?'on':'';
+  document.getElementById('bHeat').className = heat?'on':'';
+  document.querySelectorAll('button[data-k]').forEach(b=> b.className = kinds.has(b.dataset.k)?'on':'');
+  hover=null; draw();
+  document.getElementById('read').textContent = `${set} core · ${nets().length} nets drawn`;
+}
+cv.addEventListener('dblclick', ()=>{ zoom=1; panX=0; panY=0; draw(); });
+resize(); ui();
+</script></body></html>

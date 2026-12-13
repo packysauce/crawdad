@@ -86,3 +86,4 @@ riscv/isa/spec/priv
 
 riscv/isa/spec/plic
 riscv/soc/spec/fu540
+docs/route-map.html
