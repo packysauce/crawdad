@@ -352,6 +352,41 @@ chain, not routing. The lesson transfers directly to the machine: **the CSR read
 that will eat `clk_74a`**, and it is worth deciding how wide it is before it is written, because now the
 decision can be priced.
 
+### nextpnr-mistral, tried
+
+The backend builds, but not against the Mistral anyone has. It wants `mistral@ebfc0dd` (2022-03-18),
+which is the revision nextpnr's CI pins (`MISTRAL_REVISION` in `.github/workflows/arch_ci.yml`). Public
+Mistral HEAD is four years newer and has no `CycloneV::pos_t`, so every translation unit fails on
+`archdefs.h:79`. With the pinned revision checked out into a worktree, it builds clean:
+
+```
+git -C ~/mistral worktree add ~/mistral-ebfc0dd ebfc0dd
+cmake -S ~/nextpnr -B ~/nextpnr/build -G Ninja -DARCH=mistral \
+      -DMISTRAL_ROOT=$HOME/mistral-ebfc0dd -DBUILD_GUI=OFF -DBUILD_PYTHON=OFF \
+      -DCMAKE_BUILD_TYPE=Release
+ninja -C ~/nextpnr/build nextpnr-mistral
+```
+
+The first design through it is `np/blinky.v` — a 24-bit counter on the real video pads, chosen because
+it needs no Altera IP, no PLL and no framework, which are the three things that stop yosys at the door
+(our actual test core instantiates `mf_pllbase`, `mf_ddio_bidir_12` and `mf_datatable`, none of which
+`synth_intel_alm` can elaborate). `board/nextpnr.sh` is the whole flow.
+
+| | |
+| --- | --- |
+| yosys `synth_intel_alm -family cyclonev` | 24 `MISTRAL_ALUT_ARITH`, 24 `MISTRAL_FF`, 1 `MISTRAL_NOT`, 7 `MISTRAL_OB`, 1 `MISTRAL_IB` |
+| nextpnr-mistral | placed, routed, wrote `blinky.rbf` |
+| bitstream size | **2,632,660 bytes** — the same size as every Pocket fit |
+| our `decomp` reads it | 454 lines, 171 routes, 22 `GPIO` and 14 `DQS16` settings, logic in columns 51–54 by the pads |
+| `decomp` → `comp` | **3 bytes differ, all in the header** (offsets 133, 295, 296); the CRAM is byte-identical |
+
+That last row is the one that matters beyond the experiment: a bitstream no Quartus built is fully
+representable in our `.bt` vocabulary, so `soc bitset` can edit nextpnr's fit and `comp` can write it
+back. The two toolchains now share a readable artifact.
+
+What is not yet known: whether it boots (blinky has no `core_bridge_cmd`, so the carrier would report a
+host framework error regardless), and whether it survives a design with memory, a PLL or a carry chain.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered

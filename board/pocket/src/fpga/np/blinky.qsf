@@ -1,0 +1,10 @@
+# Pins for np/blinky.v -- the real Analogue Pocket video pads, taken verbatim
+# from ap_core_test.qsf so that anything this produces could be flashed.
+set_location_assignment PIN_V15 -to clk_74a
+set_location_assignment PIN_R21 -to scal_vid[0]
+set_location_assignment PIN_P22 -to scal_vid[1]
+set_location_assignment PIN_N16 -to scal_vid[2]
+set_location_assignment PIN_P18 -to scal_vid[3]
+set_location_assignment PIN_N20 -to scal_de
+set_location_assignment PIN_P17 -to scal_hs
+set_location_assignment PIN_T15 -to scal_vs
