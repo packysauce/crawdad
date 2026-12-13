@@ -221,9 +221,9 @@ Where the gaps are, and which ones can bite us:
 | clock-network inversion | we move a clock between network levels |
 | timing | always: `tnet`/`trun` are RC network models "subject to availability", not a characterised delay table |
 
-And one thing that is not a gap in *knowledge* at all: place and route. Nobody has written it for this
-die, so no amount of further mapping would produce one. That is the missing program, not the missing
-fact.
+And one thing that is not a gap in *knowledge* at all: place and route. Further mapping does not produce
+a router — see the correction in "What a router of our own would need" below, where it turns out one
+does exist and the real question is whether it works here.
 
 ## Reading the picture
 
@@ -244,22 +244,33 @@ the cluster.
 
 ## What a router of our own would need
 
-The chain has five links, and the second is the only one nobody has written:
+**Correction, after looking properly: the program exists.** `nextpnr` ships a `mistral` architecture
+backend (`nextpnr-mistral`, upstream in YosysHQ/nextpnr) that does the whole chain — `pack.cc` to ALM
+and M10K cells, the standard placer, the PathFinder router, and `bitstream.cc`, which writes a `.bt`
+through Mistral's own library. It even reads the Quartus `.qsf` for pin constraints (`qsf.cc`). Its
+`bitstream.cc` contains the things this repo has been calling unknown: the ALM's LUT-mask construction,
+the M10K init permutation (a 40-bit shuffle, then inverted), the IO/DQS16 bypasses, and signoff timing
+through Mistral's analogue models.
 
-| link | state | what it needs |
-| --- | --- | --- |
-| a netlist | **have** (Verilog → yosys, or hand-written) | a techmap to the ALM: LUT4/5/6, the register, the carry chain |
-| **placement** | **missing** | legality (10 LEs per LAB, which LE carries what), then a placer — annealing on wirelength is the standard shape |
-| routing | **have the graph, missing the program** | shortest path + rip-up/reroute over TD/GOUT/GIN, with congestion bookkeeping |
-| emitting the `.bt` | **half have** | routes are written; the LUT mask encoding is *not* — that is needed to synthesise a new function, and not to re-route an existing one |
-| checking it | **missing** | either a delay table (none published) or a bitstream-level simulator: our reader plus a cycle model of the ALM is enough to prove a routed design is the same function |
+So the state of the world is: **it exists, it is marked experimental, and nobody has shown it booting a
+Pocket core.** Another project (Silinx) reports it building for `5CEBA4F23C7` and `5CSEBA6` with
+`synth_intel_alm -nodsp`, with the `.rbf` **not yet checked on hardware**, no DSP support, and no PLLs.
 
-The LUT encoding is the keystone for synthesis but not for routing, which is why the next experiment is
-the cheap one: take an existing net — say the audio MCLK's 12-hop dogleg — re-route it along a
-different legal path, and boot it. Nothing about the logic changes, so the only thing under test is
-whether *we* can emit an `r` line Quartus did not. If the picture and the 60 Hz sync survive, the
-routing half is proven on hardware; synthesis and placement can then be attacked separately, in that
-order, because each one has a smaller blast radius than the one before it.
+What that changes: the work is not "write a router", it is "make this one work on our board, or find out
+precisely where it stops". The remaining chain, in order of what would kill it first:
+
+| link | state |
+| --- | --- |
+| netlist | `synth_intel_alm -family cyclonev` — exists, no DSP |
+| placement | `nextpnr-mistral` — exists, untested here |
+| routing | `nextpnr-mistral` (PathFinder) — exists, untested here |
+| PLL | **not supported** — and our video clock comes from one, so the test core is the awkward case |
+| emitting the `.bt` | `bitstream.cc` — written, unverified on this die |
+| checking it | signoff timing via Mistral's models; no independent simulator |
+
+The first experiment is therefore cheap and decisive: build `nextpnr-mistral` against our Mistral, feed
+it the test core's Verilog, and compare its `.bt` with Quartus's. Either it boots and the thread is
+finished, or the failure is specific and small enough to be interesting.
 
 ## Next, in order
 
