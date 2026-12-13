@@ -121,12 +121,37 @@ fit — `JTAG_ID` is answered for shipping, not just for round-tripping a file Q
 That bit is inert in this picture, which is the boring outcome and the useful one: nothing about
 acceptance depends on the change being visible.
 
+## The video pins, and the logic behind them
+
+`ap_core.qsf` names the panel bus: `scal_vid[11:0]`, `scal_de`, `scal_hs`, `scal_vs`. Every one of them
+carries a `; <pin>` comment in the `.bt`, so the pin is the entry point and the logic is a walk away.
+
+**Routes are written source first** — `r <src> <dst>` — so the driver of a node is the line whose
+*second* field is that node. (Reading it as destination-first walks into the pin and stops, which is
+what happened the first time.) Walking back from each pad:
+
+| signal | pin | driven by |
+| --- | --- | --- |
+| `scal_vid[11]` | R16 | `LAB.053.016` LE 2 / LE 3 |
+| `scal_vid[10]` | R15 | `LAB.053.016` LE 5 / LE 2 |
+| `scal_vid[9]` | R22 | `LAB.053.016` LE 2 |
+| `scal_vid[2]` | N16 | `LAB.053.016` LE 8 / LE 3 |
+| `scal_vid[0]` | R21 | `LAB.053.016` LE 0 / LE 5 |
+| `scal_de` | N20 | `LAB.053.017` LE 8 |
+| `scal_hs` | P17 | `MLAB.049.016` LE 2 |
+| `scal_vs` | T15 | `LAB.050.016` LE 4 |
+
+So the picture is one LAB of output registers (`LAB.053.016`), the data enable is the LE beside it, and
+the syncs come from a pantry two tiles down. Which means a *visible* edit is a one-line one: pick a
+pin, take its LE, change the mask.
+
 ## Next, in order
 
-1. **A change you can see.** The probe flipped a bit whose effect nobody knows. The next one should be
-   chosen from the design rather than at random: walk the `.bt` back from the LCD pin routes to the
-   LUTs that drive them, flip one, and expect the picture to move. A visible change is the difference
-   between "the device took the file" and "the device is running our logic".
+1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
+   onto `scal_vid[11]`, complemented — `ffffc0cc.ffffbb33` → `ffffc0cc.000044cc`. Complementing a
+   half complements that 5-LUT's truth table, so the register now carries the inverse of the colour
+   bit. **32 CRAM bits** move, all inside `(053.016)`, 152 bytes in the file once CRCs are counted,
+   and nothing else in the design moves at all — no route, no placement, no other block.
 2. **Edit by name, not by hand.** Done: `soc bitset <in.bt> <block>:<setting>[.le] <value> <out.bt>`
    rewrites exactly one line, keeps every other byte (line order, trailing `; pin` comments, the
    file's own line endings), prints a diff-shaped line, and refuses a name that is missing or
