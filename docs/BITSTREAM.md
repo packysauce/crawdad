@@ -320,7 +320,30 @@ independent check of one instrument against another.
 
 What this is *not* yet: a register-to-register slack. `timing` walks routed nets and their hops; it does
 not know the ALM delays between them, so a path that spans two nets and a LUT is the sum of our numbers
-and somebody else's. The calibration against the real core's −3.166 ns is running.
+and somebody else's.
+
+### Calibration, first pass
+
+Quartus's own full-path report for the same test-core fit, same corner, `clk_74a`:
+
+| | Quartus | ours |
+| --- | --- | --- |
+| relationship | 13.468 ns | 81.4 ns (pixel clock, not this one) |
+| worst setup slack | 7.387 ns | — |
+| data delay on the worst path | 5.635 ns | 4.416 ns worst single net |
+| clock skew | −0.166 ns | — |
+| worst path | `pmp_addr[25]` → `bridge_rd_data_out[6]~DUPLICATE` | `LAB.041.015.9:FFB1` → `K16`, 15 hops |
+
+The two agree in shape: their worst path spends 5.6 ns end to end, our worst *net* is 4.4 ns, and the
+difference — about 1.2 ns — is exactly the launch and setup of the two ALMs at its ends, which `timing`
+does not model. That is a consistent first calibration on the dominant term, not a proof: their path and
+our net are not yet proven to be the same wire, because their endpoints are named by *atom*
+(`pmp_addr[25]`) and ours by *block* (`LAB.041.015.9:FFB1`), and joining the two names needs the fitter's
+placement database.
+
+Which is the next thing to build, and it is worth building: an atom-to-block map turns every future
+Quartus report into a cross-check of our own tooling, and it is the same map a placer needs in order to
+place the design the way the fitter did.
 
 ## Next, in order
 
