@@ -387,6 +387,32 @@ back. The two toolchains now share a readable artifact.
 What is not yet known: whether it boots (blinky has no `core_bridge_cmd`, so the carrier would report a
 host framework error regardless), and whether it survives a design with memory, a PLL or a carry chain.
 
+### The same netlist through both fitters
+
+`np/blinky.v` was compiled by each toolchain, unchanged, same pins, same device:
+
+| | Quartus | nextpnr-mistral |
+| --- | --- | --- |
+| LAB tiles | **3** | **5** |
+| routes | **66** | **171** |
+| Manhattan sum | 93 | 282 |
+| mean hop distance | 1.41 | 1.65 |
+| intra-LAB routes | 48 | 80 |
+| ALMs / registers (Quartus's report) | 13 | 24 FFs, no carry chain |
+| `.rbf` | 2,632,660 B | 2,632,660 B |
+| its own timing | *not measurable* — no SDC | 210.04 MHz, 4.76 ns critical path |
+
+Two readings worth keeping. First, **the wirelength gap is a packing gap**: mean hop distance is only
+17% worse, but there are 2.6× as many routes, because Quartus puts a carry chain across 13 ALMs in three
+LABs while nextpnr leaves 24 registers standing alone in five. Second, **nextpnr's own timing says the
+design is idle** — 210 MHz against a 74.25 MHz clock, with the critical path entirely inside one tile
+(`cnt_MISTRAL_FF_Q[21]` at (53,15) to itself, through a `ROUTETHRU`). So the extra routes are not paying
+for speed; they are simply waste.
+
+The Quartus column's timing is deliberately blank: the first run had no `.sdc`, so Quartus reported
+−2.102 ns against a default period and printed four "Timing requirements not met" critical warnings that
+mean nothing. `np/blinky.sdc` now constrains `clk_74a` to 13.468 ns so the next comparison is real.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
