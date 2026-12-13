@@ -278,6 +278,33 @@ pixel clock has 74 ns of room; the 74.25 MHz system clock does not. So the machi
 budget on its own clock, in the vendor's own fit, and everything below is measured against a design
 that is out of time.
 
+### The delay table, tried
+
+The obvious source of delays is Mistral's own analogue models, so the command was run. The invocation is
+not the documented one — `timing` takes the temperature slot by name (`n55`, `n40`, `0`, `85`, `100`,
+`125`) and a delay type from a table that only contains `max` and `min`, whatever the help says:
+
+```
+mistral-cv timing 5CEBA4F23C8 ap_core_test.rbf 85 max
+```
+
+It segfaults, consistently, on the test core with a binary built from the same commit as the checkout:
+
+```
+SIGSEGV in mistral::CycloneV::ri2ro(unsigned int)
+  #1 rnode_to_pnode(unsigned int)
+  #2 timing(char**)
+```
+
+`ri2ro` is three lines: `ri_info[ri]`, `nullptr` if `0xffffffff`, else a pointer into `ro_begin`. So either
+`route_frontier_links_with_path()` hands back an rnode index outside the die's table, or the table was
+never loaded for this path — both are small, and both are worth a report upstream rather than a fork.
+Until then **there is no delay number from this chip that we produced ourselves**, slack is Quartus's
+statement alone, and the −3.166 ns above cannot be confirmed or explained by our own tooling.
+
+The acceptance test for fixing it is already written down: run it on the same bitstream, follow the same
+path, and see whether the sum of the hops lands near 3.166 ns of violation.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
