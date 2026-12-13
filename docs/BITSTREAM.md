@@ -187,6 +187,44 @@ The DDR split shows up here too: each pin has two of them, one per phase, becaus
 12 pins on both edges. That is what a synthesised "assign" looks like once it has been fitted, and it
 is why an edit to these cells moves a *bit of a colour*, not a colour.
 
+## What Mistral knows about this die, and what it does not
+
+`mistral-cv bels 5CEBA4F23C8` enumerates the die's 2,354 blocks, and the text tables say what each one's
+bits mean:
+
+| block | count | state |
+| --- | --- | --- |
+| `lab` | 1,364 | LUT bits, the six-way split, `TMODE`/`BMODE`, carry and share chains documented; the **common control** sub-block (clock/enable/clear routing) is "very unsure" |
+| `mlab` | 484 | identical wiring to `lab`; RAM/ROM mode is the part marked unknown |
+| `m10k` | 308 | ports listed, **mux usage not understood** |
+| `dsp` | 66 | "we are only able to do 18x18 multipliers, 18x19 configuration is not understood"; the data-input → multiplier-port table *is* published |
+| `gpio` | 68 | ports and DDIO mapped — this is what the video bus uses |
+| `dqs16` | 17 | serdes blocks, used by the panel clock |
+| `fpll`/`dll`/`cmuxc`/`cmuxv`/`cmuxh` | 4/4/4/2/2 | clock tree, five levels: GCLK/RCLK → SCLK → HCLK → TCLK |
+| `serpar`, `lvl`, `cbuf`, `term`, `hmc`, `ctrl` | 10/8/8/3/1/1 | memory interface and housekeeping |
+
+On the routing side the model is 695,446 muxed destinations and 11.9 million legal pips, in 70 driver
+patterns, with inversion polarity recorded per port.
+
+**What that means in practice, measured rather than asserted:** `mistral-cv routes2` (unresolved active
+routes) reports **zero** on both our designs, and the generated tables carry **no** `?` inversion flags
+at all — 0 of 1,408 recorded port connections. So the prose is more cautious than the tables: for the
+blocks we actually instantiate, nothing is unmapped.
+
+Where the gaps are, and which ones can bite us:
+
+| gap | bites when |
+| --- | --- |
+| LAB common control (clock/enable/clear) | we route a new clock, or need an enable that is not tied |
+| MLAB RAM/ROM mode | we want 640-bit storage without an M10K |
+| M10K and DSP mux usage | we want a multiplier or block RAM — i.e. almost any real machine |
+| clock-network inversion | we move a clock between network levels |
+| timing | always: `tnet`/`trun` are RC network models "subject to availability", not a characterised delay table |
+
+And one thing that is not a gap in *knowledge* at all: place and route. Nobody has written it for this
+die, so no amount of further mapping would produce one. That is the missing program, not the missing
+fact.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
