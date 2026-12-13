@@ -225,6 +225,23 @@ And one thing that is not a gap in *knowledge* at all: place and route. Nobody h
 die, so no amount of further mapping would produce one. That is the missing program, not the missing
 fact.
 
+## Reading the picture
+
+`tools/routemap.py` draws a routed design where it physically is, and the first four things that stand
+out in the test core are the whole vocabulary of a placed design:
+
+| what you see | what it is |
+| --- | --- |
+| `CMUXHG.054.022.0:CLKOUT` runs "up" to row 0, then back down into a video pin | the pixel clock leaves the right-edge clock mux, enters the clock tree at the top row, and returns to the pad's DDIO clock port (`T18` = `scal_vid[7]`) |
+| `LAB.041.015.9:FFB1` runs to the bottom with a dogleg | it is the **audio MCLK** pin (`K16` = `scal_audmclk`), 12 hops from the logic band at y≈15 to a pad at y=45; the dogleg is the vertical network, which steps 12 tiles at a time (`V12` + a `WM` wire mux at y=40, 28, 16) |
+| `GPIO.042.045.0:DATAIN.0` is also at the bottom | an **input** pin (`H14` = `bridge_spiss`), 9 hops up into `LAB.048.014` |
+| `CMUXVG.021.000.0:CLKOUT` reaches 64 clock inputs, all from one trunk | the design is single-clock: one SCLK at (39,0) fans out to every `CLKIN` between x=37 and x=53, and `CLKFBOUT` carries the PLL feedback to `FPLL.054.000` |
+
+So the shape is not a routing curiosity: pads sit on the die edges, clocks enter at row 0, and the
+logic itself is a thin band at y≈14–24 because nothing forced the fitter to spread it. Every long
+vertical line in the picture is a boundary crossing — a pad or a clock trunk — and every short one is
+the cluster.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
