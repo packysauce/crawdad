@@ -272,6 +272,12 @@ The first experiment is therefore cheap and decisive: build `nextpnr-mistral` ag
 it the test core's Verilog, and compare its `.bt` with Quartus's. Either it boots and the thread is
 finished, or the failure is specific and small enough to be interesting.
 
+**And a number that should be on the wall:** the real core's current fit **fails setup on `clk_74a` —
+worst-case slack −3.166 ns, TNS −1,759 ns** (`ap_core.sta.summary`, Slow 1100 mV 85 °C). The 12.288 MHz
+pixel clock has 74 ns of room; the 74.25 MHz system clock does not. So the machine is already over
+budget on its own clock, in the vendor's own fit, and everything below is measured against a design
+that is out of time.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
