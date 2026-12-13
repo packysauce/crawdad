@@ -253,6 +253,61 @@ pub fn net(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Change one setting, and nothing else.
+///
+/// A bitstream edit is only worth anything if the file that comes back differs from the input exactly
+/// where the edit says, so this rewrites *lines* rather than a parsed design: line order, spacing and
+/// every untouched byte survive, which is what makes `mistral-cv diff` a statement about the setting
+/// instead of about the printer. Measured on the real core, one `LUT_MASK` bit is one CRAM bit and
+/// seven bytes (its frame's `crc16` and the CRAM's `crc32` are recomputed on the way out).
+///
+/// The target is written the way the `.bt` writes it — `LAB.010.018:LUT_MASK.0` — so a name copied out
+/// of `soc bitnet` pastes back in. A target that matches no line, or more than one, is an error rather
+/// than a `sed`: "changed the wrong cell" and "changed two cells" are the two ways an edit like this
+/// gets believed when it is wrong.
+///
+/// Returns the line it changed and the value that was there, so a caller can print a diff-shaped line.
+pub fn set(src: &Path, target: &str, value: &str, dst: &Path) -> Result<(usize, String), String> {
+    let text = std::fs::read_to_string(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    let (out, line, old) = rewrite(&text, target, value)?;
+    std::fs::write(dst, out).map_err(|e| format!("{}: {e}", dst.display()))?;
+    Ok((line, old))
+}
+
+/// The edit itself, on text, so the tests do not need a filesystem.
+fn rewrite(text: &str, target: &str, value: &str) -> Result<(String, usize, String), String> {
+    if value.is_empty() || value.split_whitespace().count() != 1 {
+        return Err(format!("`{value}` is not one field"));
+    }
+    let mut out = String::with_capacity(text.len() + value.len());
+    let mut found: Option<(usize, String)> = None;
+
+    for (index, line) in text.split_inclusive('\n').enumerate() {
+        // the terminator is kept as it was, so a CRLF file stays a CRLF file
+        let body = line.trim_end_matches('\n').trim_end_matches('\r');
+        let terminator = &line[body.len()..];
+        let tokens: Vec<&str> = body.split_whitespace().collect();
+        if tokens.len() >= 3 && tokens[0] == "s" && tokens[1] == target {
+            if found.is_some() {
+                return Err(format!("{target} is set more than once; name a single line"));
+            }
+            found = Some((index + 1, tokens[2].to_string()));
+            // every field after the value is kept -- the trailing `; <pin>` comments are part of the file
+            let tail = if tokens.len() > 3 {
+                format!(" {}", tokens[3..].join(" "))
+            } else {
+                String::new()
+            };
+            out.push_str(&format!("s {} {value}{tail}{terminator}", tokens[1]));
+        } else {
+            out.push_str(line);
+        }
+    }
+
+    let (line, old) = found.ok_or_else(|| format!("no line sets {target}"))?;
+    Ok((out, line, old))
+}
+
 fn render(design: &Design) {
     let Design {
         model,
@@ -338,5 +393,51 @@ mod tests {
         assert_eq!(runs.len(), 2);
         assert_eq!(runs[0], &[0, 10, 20]);
         assert_eq!(runs[1], &[20 + GAP + 1, 20 + GAP + 5]);
+    }
+
+    // A setting edit has to leave everything it did not name alone -- that is the whole claim, and the
+    // reason `mistral-cv diff` reads as one CRAM bit rather than as a reprinted file.
+    const DESIGN: &str = "m 5CEBA4F23C8\n\
+                          o JTAG_ID 004dd5de\n\
+                          r TD.036.006.0015 LAB.036.006.9:C\n\
+                          s LAB.036.006:LUT_MASK.9 00000000.00110010\n\
+                          s LAB.036.006:TDFF0.9 NLUT\n\
+                          r GPIO.054.014.1:DATAIN.0 H14.053.014.0001 ; T17\n";
+
+    #[test]
+    fn a_setting_changes_on_its_own_line() {
+        let (out, line, old) = rewrite(DESIGN, "LAB.036.006:LUT_MASK.9", "00000000.00110011")
+            .expect("the mask is in the file");
+        assert_eq!(line, 4);
+        assert_eq!(old, "00000000.00110010");
+        // exactly one line differs, and it is the one named
+        let before: Vec<&str> = DESIGN.lines().collect();
+        let after: Vec<&str> = out.lines().collect();
+        assert_eq!(before.len(), after.len());
+        let changed: Vec<usize> = (0..before.len()).filter(|i| before[*i] != after[*i]).collect();
+        assert_eq!(changed, vec![3]);
+        assert_eq!(after[3], "s LAB.036.006:LUT_MASK.9 00000000.00110011");
+    }
+
+    #[test]
+    fn the_line_ending_is_the_files_not_ours() {
+        // a file that ends without a newline must not gain one, and a CRLF file must stay CRLF: the
+        // edit is one field, so anything else that moved would show up as a byte the setting did not ask for
+        let last_without_newline = "m 5CEBA4F23C8\ns LAB.036.006:TDFF0.9 NLUT";
+        let (out, line, _) = rewrite(last_without_newline, "LAB.036.006:TDFF0.9", "DFF").unwrap();
+        assert_eq!(line, 2);
+        assert_eq!(out, "m 5CEBA4F23C8\ns LAB.036.006:TDFF0.9 DFF");
+
+        let crlf = "m 5CEBA4F23C8\r\ns LAB.036.006:TDFF0.9 NLUT\r\n";
+        let (out, _, _) = rewrite(crlf, "LAB.036.006:TDFF0.9", "DFF").unwrap();
+        assert_eq!(out, "m 5CEBA4F23C8\r\ns LAB.036.006:TDFF0.9 DFF\r\n");
+    }
+
+    #[test]
+    fn a_name_that_is_not_there_is_an_error_not_a_no_op() {
+        // "changed nothing" and "changed the wrong cell" must not both look like success
+        assert!(rewrite(DESIGN, "LAB.036.006:LUT_MASK.8", "00000000.00000000").is_err());
+        // and a target that is ambiguous would edit a block the caller did not name
+        assert!(rewrite(DESIGN, "LAB.036.006:LUT_MASK.9", "a b").is_err());
     }
 }

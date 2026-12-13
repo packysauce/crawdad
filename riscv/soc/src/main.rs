@@ -108,6 +108,30 @@ fn run_tool(tool: &str, paths: &[&Path]) -> Option<ExitCode> {
         });
     }
 
+    // `bitset` changes one setting in a decompiled `.bt`: four paths, because a setting is a name and a
+    // value, and the value is what makes the change. Prints the line and the old value, diff-shaped.
+    if tool == "bitset" {
+        return Some(match paths {
+            [src, target, value, dst] => {
+                let (target, value) = (target.to_string_lossy(), value.to_string_lossy());
+                match soc::bitstream::set(src, &target, &value, dst) {
+                    Ok((line, old)) => {
+                        eprintln!("{line}  s {target}  {old} -> {value}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("bitset: {e}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            _ => {
+                eprintln!("usage: soc bitset <in.bt> <block>:<setting>[.le] <value> <out.bt>");
+                ExitCode::FAILURE
+            }
+        });
+    }
+
     let (src, dst) = match paths {
         [src, dst] => (*src, *dst),
         _ => {

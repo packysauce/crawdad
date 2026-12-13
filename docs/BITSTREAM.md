@@ -105,20 +105,32 @@ patcher**: one fit bootstraps the structure, and every later change is a setting
 register mode, an existing route's mux. That is enough for a phasor, a strobe, a fixed circuit, and
 it is exactly what the fits in this repo are. It is not enough for arbitrary Spade.
 
+## What the flash settled
+
+A bitstream with **no fitter in its history** boots the Pocket:
+
+| | |
+| --- | --- |
+| what was written | the fit already on the card, `decomp`'d, one mask bit flipped, `comp`'d, reversed |
+| the edit | `LAB.010.018:LUT_MASK.0 00330032.…` → `00330033.…` |
+| the file | **one** CRAM bit differs, `(010.018+002.78)`; seven bytes in total, counting the frame's `crc16` and the CRAM `crc32` |
+| the result | twinkling, **no observable difference** |
+
+So: the device accepts a bitstream we emitted, and it accepts one that is not byte-identical to any
+fit — `JTAG_ID` is answered for shipping, not just for round-tripping a file Quartus already made.
+That bit is inert in this picture, which is the boring outcome and the useful one: nothing about
+acceptance depends on the change being visible.
+
 ## Next, in order
 
-1. **Flash a bitstream no fitter produced.** On the card now, waiting for a boot:
-   `Cores/Packy.SpadeTest/bitstream.rbf_r` — the fit that was already there with **one CRAM bit**
-   changed, `(010.018+002.78)`, from `LAB.010.018:LUT_MASK.0 00330032.…` to `00330033.…`, rebuilt
-   from text and recompiled. Seven bytes differ from the file it replaced (the bit, its frame's
-   `crc16`, the CRAM `crc32`), and the round trip through `decomp` is exact. The previous card
-   contents are kept as `board/pocket/output/bitstream.oncard-2026-12-11.rbf_r`.
-
-   What it settles if it boots: the device accepts a bitstream we emitted, and it accepts one that is
-   **not byte-identical to any fit** — so `JTAG_ID` is answered for shipping, not just for
-   round-tripping a file Quartus already produced. (An earlier uncompressed fit, 2,632,660 bytes,
-   already booted from this card, so the uncompressed form itself is known good.)
-2. **Edit by name, not by hand.** `soc bitset design.bt <block>:<setting>.<le> <value>` so a change
-   is a command a Makefile can run and a test can assert, rather than an `$EDITOR` session.
+1. **A change you can see.** The probe flipped a bit whose effect nobody knows. The next one should be
+   chosen from the design rather than at random: walk the `.bt` back from the LCD pin routes to the
+   LUTs that drive them, flip one, and expect the picture to move. A visible change is the difference
+   between "the device took the file" and "the device is running our logic".
+2. **Edit by name, not by hand.** Done: `soc bitset <in.bt> <block>:<setting>[.le] <value> <out.bt>`
+   rewrites exactly one line, keeps every other byte (line order, trailing `; pin` comments, the
+   file's own line endings), prints a diff-shaped line, and refuses a name that is missing or
+   ambiguous rather than quietly changing the wrong cell. Checked against the file on the card: the
+   tool's output compiles to the same bitstream a hand edit did, byte for byte.
 3. **Only then the router** — and start from the measurement above: a hand-placed circuit of a few
    hundred nets is a 10^4-per-net search, which is a weekend. Thirty-two thousand nets is a project.
