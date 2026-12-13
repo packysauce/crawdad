@@ -161,12 +161,18 @@ Measured, on the same host and flow as the real core:
 
 | | real core | test core |
 | --- | --- | --- |
-| ALMs (our side, `core_top`) | thousands | **32.5** (61 ALUTs, 51 registers) |
-| `.bt` after `decomp` | 174,806 lines | **5,746 lines** |
-| blocks in the `.bt` | 9,372 | **379** (most of them the carrier) |
+| ALMs (our side, `core_top`) | thousands | **235** — of which the picture is ~12; the rest is the carrier's own command handler |
+| `.bt` after `decomp` | 174,806 lines | **13,184 lines** |
 | fit time | minutes | **40 s** |
 
-The point is not the demo, it is that 5,746 lines is a document you can read while holding the design
+**A core that drops `core_bridge_cmd` does not run.** The first cut of this was the video generator and
+nothing else, 32.5 ALMs, and the Pocket answered with a host framework error: that module *is* the
+framework — it answers the commands at `0xF8xxxxxx` and hands out `reset_n`. It is the carrier's, not
+machinery to be trimmed, so the second cut keeps it and drops only the machine, the SDRAM controller
+and the phasor. The lesson generalises: the smallest thing that boots is *carrier plus whatever you
+wanted to test*, and the carrier is about 200 ALMs.
+
+The point is not the demo, it is that 13,184 lines is a document you can read while holding the design
 source. Every LE in it has a one-line Verilog equation behind it, so an edit has a prediction attached
 *before* it is flashed — which the full core cannot offer at 6,669 unnamed LUTs.
 

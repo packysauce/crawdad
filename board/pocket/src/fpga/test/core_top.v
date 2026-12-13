@@ -1,3 +1,11 @@
+//
+// User core top-level
+//
+// Instantiated by the real top-level: apf_top
+//
+
+`default_nettype none
+
 module core_top (
 
 //
@@ -217,44 +225,312 @@ input   wire    [15:0]  cont4_trig
     
 );
 
+// not using the IR port, so turn off both the LED, and
+// disable the receive circuit to save power
+assign port_ir_tx = 0;
+assign port_ir_rx_disable = 1;
+
+// bridge endianness
+assign bridge_endian_little = 0;
+
+// cart is unused, so set all level translators accordingly
+// directions are 0:IN, 1:OUT
+assign cart_tran_bank3 = 8'hzz;
+assign cart_tran_bank3_dir = 1'b0;
+assign cart_tran_bank2 = 8'hzz;
+assign cart_tran_bank2_dir = 1'b0;
+assign cart_tran_bank1 = 8'hzz;
+assign cart_tran_bank1_dir = 1'b0;
+assign cart_tran_bank0 = 4'hf;
+assign cart_tran_bank0_dir = 1'b1;
+assign cart_tran_pin30 = 1'b0;      // reset or cs2, we let the hw control it by itself
+assign cart_tran_pin30_dir = 1'bz;
+assign cart_pin30_pwroff_reset = 1'b0;  // hardware can control this
+assign cart_tran_pin31 = 1'bz;      // input
+assign cart_tran_pin31_dir = 1'b0;  // input
+
+// link port is unused, set to input only to be safe
+// each bit may be bidirectional in some applications
+assign port_tran_so = 1'bz;
+assign port_tran_so_dir = 1'b0;     // SO is output only
+assign port_tran_si = 1'bz;
+assign port_tran_si_dir = 1'b0;     // SI is input only
+assign port_tran_sck = 1'bz;
+assign port_tran_sck_dir = 1'b0;    // clock direction can change
+assign port_tran_sd = 1'bz;
+assign port_tran_sd_dir = 1'b0;     // SD is input and not used
+
+// tie off the rest of the pins we are not using
+assign cram0_a = 'h0;
+assign cram0_dq = {16{1'bZ}};
+assign cram0_clk = 0;
+assign cram0_adv_n = 1;
+assign cram0_cre = 0;
+assign cram0_ce0_n = 1;
+assign cram0_ce1_n = 1;
+assign cram0_oe_n = 1;
+assign cram0_we_n = 1;
+assign cram0_ub_n = 1;
+assign cram0_lb_n = 1;
+
+assign cram1_a = 'h0;
+assign cram1_dq = {16{1'bZ}};
+assign cram1_clk = 0;
+assign cram1_adv_n = 1;
+assign cram1_cre = 0;
+assign cram1_ce0_n = 1;
+assign cram1_ce1_n = 1;
+assign cram1_oe_n = 1;
+assign cram1_we_n = 1;
+assign cram1_ub_n = 1;
+assign cram1_lb_n = 1;
+
 // ---------------------------------------------------------------------------
-// A test core: the picture is the counters, and nothing else.
-//
-// Two colour ramps straight off the pixel counters, one blue bit that flips
-// about once a second, and the timing the Spade generator uses — 12.288 MHz,
-// 400 clocks a line, 512 lines a frame, 320x240 visible with a 10-pixel back
-// porch. No machine, no SDRAM, no bridge.
-//
-// The point is the size. Forty-odd LEs means the bitstream for this design can
-// be read, so an edit to it has a prediction attached before it is flashed,
-// which is the thing the full core cannot offer.
-//
-//   make testcore      fit it (one Quartus run, on the host that has one)
-//   board/mistral.sh decomp  board/test/output_files/test.rbf  test.bt
-//   soc bitnet test.bt
 // ---------------------------------------------------------------------------
+// SDRAM: idle. A test core does not need memory, so the pins are held where a
+// controller's idle state would hold them, and nothing here is loaded.
+// ---------------------------------------------------------------------------
+assign dram_a     = 13'd0;
+assign dram_ba    = 2'd0;
+assign dram_dq    = 16'hzzzz;
+assign dram_dqm   = 2'b11;
+assign dram_cke   = 1'b0;
+assign dram_ras_n = 1'b1;
+assign dram_cas_n = 1'b1;
+assign dram_we_n  = 1'b1;
 
-    // the pixel clock: the PLL's 12.2880 MHz, and the 90-degree phase the
-    // DDIO output to the scaler needs.
-    wire clk_core_12288;
-    wire clk_core_12288_90deg;
-    wire pll_core_locked;
+assign sram_a = 'h0;
+assign sram_dq = {16{1'bZ}};
+assign sram_oe_n  = 1;
+assign sram_we_n  = 1;
+assign sram_ub_n  = 1;
+assign sram_lb_n  = 1;
 
-    mf_pllbase mp1 (
-        .refclk   ( clk_74a ),
-        .rst      ( 1'b0 ),
-        .outclk_0 ( clk_core_12288 ),
-        .outclk_1 ( clk_core_12288_90deg ),
-        .locked   ( pll_core_locked )
-    );
+assign dbg_tx = 1'bZ;
+assign user1 = 1'bZ;
+assign aux_scl = 1'bZ;
+assign vpll_feed = 1'bZ;
 
-    // the APF holds the core until the PLL locks; there is no other reset here
-    wire reset_n = pll_core_locked;
 
-    assign video_rgb_clock    = clk_core_12288;
-    assign video_rgb_clock_90 = clk_core_12288_90deg;
+// for bridge write data, we just broadcast it to all bus devices
+// for bridge read data, we have to mux it
+// add your own devices here
+always @(*) begin
+    casex(bridge_addr)
+    default: begin
+        bridge_rd_data <= 0;
+    end
+    32'h10xxxxxx: begin
+        // no machine in a test core, so nothing to report here
+        bridge_rd_data <= 32'd0;
+    end
+    32'hF8xxxxxx: begin
+        bridge_rd_data <= cmd_bridge_rd_data;
+    end
+    endcase
+end
 
-    // timing: 400 clocks a line, 512 lines a frame, 320x240 visible
+
+//
+// host/target command handler
+//
+    wire            reset_n;                // driven by host commands, can be used as core-wide reset
+    wire    [31:0]  cmd_bridge_rd_data;
+    
+// bridge host commands
+// synchronous to clk_74a
+    wire            status_boot_done = pll_core_locked_s; 
+    wire            status_setup_done = pll_core_locked_s; // rising edge triggers a target command
+    wire            status_running = reset_n; // we are running as soon as reset_n goes high
+
+    wire            dataslot_requestread;
+    wire    [15:0]  dataslot_requestread_id;
+    wire            dataslot_requestread_ack = 1;
+    wire            dataslot_requestread_ok = 1;
+
+    wire            dataslot_requestwrite;
+    wire    [15:0]  dataslot_requestwrite_id;
+    wire    [31:0]  dataslot_requestwrite_size;
+    wire            dataslot_requestwrite_ack = 1;
+    wire            dataslot_requestwrite_ok = 1;
+
+    wire            dataslot_update;
+    wire    [15:0]  dataslot_update_id;
+    wire    [31:0]  dataslot_update_size;
+    
+    wire            dataslot_allcomplete;
+
+    wire     [31:0] rtc_epoch_seconds;
+    wire     [31:0] rtc_date_bcd;
+    wire     [31:0] rtc_time_bcd;
+    wire            rtc_valid;
+
+    wire            savestate_supported;
+    wire    [31:0]  savestate_addr;
+    wire    [31:0]  savestate_size;
+    wire    [31:0]  savestate_maxloadsize;
+
+    wire            savestate_start;
+    wire            savestate_start_ack;
+    wire            savestate_start_busy;
+    wire            savestate_start_ok;
+    wire            savestate_start_err;
+
+    wire            savestate_load;
+    wire            savestate_load_ack;
+    wire            savestate_load_busy;
+    wire            savestate_load_ok;
+    wire            savestate_load_err;
+    
+    wire            osnotify_inmenu;
+
+// bridge target commands
+// synchronous to clk_74a
+
+    reg             target_dataslot_read;       
+    reg             target_dataslot_write;
+    reg             target_dataslot_getfile;    // require additional param/resp structs to be mapped
+    reg             target_dataslot_openfile;   // require additional param/resp structs to be mapped
+    
+    wire            target_dataslot_ack;        
+    wire            target_dataslot_done;
+    wire    [2:0]   target_dataslot_err;
+
+    reg     [15:0]  target_dataslot_id;
+    reg     [31:0]  target_dataslot_slotoffset;
+    reg     [31:0]  target_dataslot_bridgeaddr;
+    reg     [31:0]  target_dataslot_length;
+    
+    wire    [31:0]  target_buffer_param_struct; // to be mapped/implemented when using some Target commands
+    wire    [31:0]  target_buffer_resp_struct;  // to be mapped/implemented when using some Target commands
+    
+// bridge data slot access
+// synchronous to clk_74a
+
+    wire    [9:0]   datatable_addr;
+    wire            datatable_wren;
+    wire    [31:0]  datatable_data;
+    wire    [31:0]  datatable_q;
+
+core_bridge_cmd icb (
+
+    .clk                ( clk_74a ),
+    .reset_n            ( reset_n ),
+
+    .bridge_endian_little   ( bridge_endian_little ),
+    .bridge_addr            ( bridge_addr ),
+    .bridge_rd              ( bridge_rd ),
+    .bridge_rd_data         ( cmd_bridge_rd_data ),
+    .bridge_wr              ( bridge_wr ),
+    .bridge_wr_data         ( bridge_wr_data ),
+    
+    .status_boot_done       ( status_boot_done ),
+    .status_setup_done      ( status_setup_done ),
+    .status_running         ( status_running ),
+
+    .dataslot_requestread       ( dataslot_requestread ),
+    .dataslot_requestread_id    ( dataslot_requestread_id ),
+    .dataslot_requestread_ack   ( dataslot_requestread_ack ),
+    .dataslot_requestread_ok    ( dataslot_requestread_ok ),
+
+    .dataslot_requestwrite      ( dataslot_requestwrite ),
+    .dataslot_requestwrite_id   ( dataslot_requestwrite_id ),
+    .dataslot_requestwrite_size ( dataslot_requestwrite_size ),
+    .dataslot_requestwrite_ack  ( dataslot_requestwrite_ack ),
+    .dataslot_requestwrite_ok   ( dataslot_requestwrite_ok ),
+
+    .dataslot_update            ( dataslot_update ),
+    .dataslot_update_id         ( dataslot_update_id ),
+    .dataslot_update_size       ( dataslot_update_size ),
+    
+    .dataslot_allcomplete   ( dataslot_allcomplete ),
+
+    .rtc_epoch_seconds      ( rtc_epoch_seconds ),
+    .rtc_date_bcd           ( rtc_date_bcd ),
+    .rtc_time_bcd           ( rtc_time_bcd ),
+    .rtc_valid              ( rtc_valid ),
+    
+    .savestate_supported    ( savestate_supported ),
+    .savestate_addr         ( savestate_addr ),
+    .savestate_size         ( savestate_size ),
+    .savestate_maxloadsize  ( savestate_maxloadsize ),
+
+    .savestate_start        ( savestate_start ),
+    .savestate_start_ack    ( savestate_start_ack ),
+    .savestate_start_busy   ( savestate_start_busy ),
+    .savestate_start_ok     ( savestate_start_ok ),
+    .savestate_start_err    ( savestate_start_err ),
+
+    .savestate_load         ( savestate_load ),
+    .savestate_load_ack     ( savestate_load_ack ),
+    .savestate_load_busy    ( savestate_load_busy ),
+    .savestate_load_ok      ( savestate_load_ok ),
+    .savestate_load_err     ( savestate_load_err ),
+
+    .osnotify_inmenu        ( osnotify_inmenu ),
+    
+    .target_dataslot_read       ( target_dataslot_read ),
+    .target_dataslot_write      ( target_dataslot_write ),
+    .target_dataslot_getfile    ( target_dataslot_getfile ),
+    .target_dataslot_openfile   ( target_dataslot_openfile ),
+    
+    .target_dataslot_ack        ( target_dataslot_ack ),
+    .target_dataslot_done       ( target_dataslot_done ),
+    .target_dataslot_err        ( target_dataslot_err ),
+
+    .target_dataslot_id         ( target_dataslot_id ),
+    .target_dataslot_slotoffset ( target_dataslot_slotoffset ),
+    .target_dataslot_bridgeaddr ( target_dataslot_bridgeaddr ),
+    .target_dataslot_length     ( target_dataslot_length ),
+
+    .target_buffer_param_struct ( target_buffer_param_struct ),
+    .target_buffer_resp_struct  ( target_buffer_resp_struct ),
+    
+    .datatable_addr         ( datatable_addr ),
+    .datatable_wren         ( datatable_wren ),
+    .datatable_data         ( datatable_data ),
+    .datatable_q            ( datatable_q )
+
+);
+
+
+
+////////////////////////////////////////////////////////////////////////////////////////
+
+
+
+// video generation
+// ~12,288,000 hz pixel clock
+//
+// we want our video mode of 320x240 @ 60hz, this results in 204800 clocks per frame
+// we need to add hblank and vblank times to this, so there will be a nondisplay area. 
+// it can be thought of as a border around the visible area.
+// to make numbers simple, we can have 400 total clocks per line, and 320 visible.
+// dividing 204800 by 400 results in 512 total lines per frame, and 240 visible.
+// this pixel clock is fairly high for the relatively low resolution, but that's fine.
+// PLL output has a minimum output frequency anyway.
+
+
+assign video_rgb_clock = clk_core_12288;
+assign video_rgb_clock_90 = clk_core_12288_90deg;
+assign video_rgb = vidout_rgb;
+assign video_de = vidout_de;
+assign video_skip = vidout_skip;
+assign video_vs = vidout_vs;
+assign video_hs = vidout_hs;
+
+    // ---------------------------------------------------------------------
+    // the Spade half: the video generator and the machine.
+    //   source: `riscv/src`, built by `swim build`, widened and wired by
+    //   `board/pocket/src/fpga/core/machine.vh` — a generated file, so the
+    //   port widths come from the table instead of from this comment.
+    // ---------------------------------------------------------------------
+    // ---------------------------------------------------------------------
+    // the picture is the counters and nothing else: red ramps across the
+    // line, green down the frame, blue is one bit that flips about once a
+    // second. Timing is the Spade generator's own -- 12.288 MHz, 400 clocks a
+    // line, 512 lines a frame, 320x240 visible behind a 10-pixel porch.
+    // ---------------------------------------------------------------------
     reg  [9:0] x;
     reg  [9:0] y;
     always @(posedge clk_core_12288) begin
@@ -272,104 +548,92 @@ input   wire    [15:0]  cont4_trig
     wire visible = (x >= 10'd10) && (x < 10'd330) && (y >= 10'd10) && (y < 10'd250);
     wire frame_start = (x == 10'd0) && (y == 10'd0);
 
-    // one flip a second, so the picture proves the clock is running
     reg  [5:0] frames;
     always @(posedge clk_core_12288) begin
-        if (!reset_n)              frames <= 6'd0;
-        else if (frame_start)      frames <= frames + 6'd1;
+        if (!reset_n)         frames <= 6'd0;
+        else if (frame_start) frames <= frames + 6'd1;
     end
     wire blue = frames[5];
 
-    // the picture: red ramps across the line, green down the frame, blue is that one bit
-    reg  [23:0] rgb_out;
-    reg         de_out;
-    reg         vs_out;
-    reg         hs_out;
+    reg  [23:0] vidout_rgb;
+    reg         vidout_de;
+    reg         vidout_vs;
+    reg         vidout_hs;
+    wire        vidout_skip = 1'b0;
     always @(posedge clk_core_12288) begin
-        rgb_out <= visible ? { x[9:2], y[9:2], {8{blue}} } : 24'h000000;
-        de_out  <= visible;
-        vs_out  <= frame_start;
-        hs_out  <= (x == 10'd3);
+        vidout_rgb <= visible ? { x[9:2], y[9:2], {8{blue}} } : 24'h000000;
+        vidout_de  <= visible;
+        vidout_vs  <= frame_start;
+        vidout_hs  <= (x == 10'd3);
     end
 
-    assign video_rgb  = rgb_out;
-    assign video_de   = de_out;
-    assign video_vs   = vs_out;
-    assign video_hs   = hs_out;
-    assign video_skip = 1'b0;
+//
+// audio i2s silence generator
+// see other examples for actual audio generation
+//
 
-    // ---------------------------------------------------------------------
-    // everything else the carrier asks for, held at a constant. A test core
-    // should not need a story about the cartridge bus, the memories or the
-    // debug UART, and holding them at an idle level is the whole of it.
-    // ---------------------------------------------------------------------
-    assign cart_tran_bank0_dir = 1'b0;
-    assign cart_tran_bank1_dir = 1'b0;
-    assign cart_tran_bank2_dir = 1'b0;
-    assign cart_tran_bank3_dir = 1'b0;
-    assign cart_tran_pin30_dir = 1'b0;
-    assign cart_tran_pin31_dir = 1'b0;
-    // the comment on this pin is emphatic: drive it high or the level
-    // translators fight a GBC cartridge's /RES
-    assign cart_pin30_pwroff_reset = 1'b1;
+assign audio_mclk = audgen_mclk;
+assign audio_dac = audgen_dac;
+assign audio_lrck = audgen_lrck;
 
-    assign port_ir_tx         = 1'b0;
-    assign port_ir_rx_disable = 1'b0;
-    assign port_tran_si_dir   = 1'b0;
-    assign port_tran_so_dir   = 1'b0;
-    assign port_tran_sck_dir  = 1'b0;
-    assign port_tran_sd_dir   = 1'b0;
+// generate MCLK = 12.288mhz with fractional accumulator
+    reg         [21:0]  audgen_accum;
+    reg                 audgen_mclk;
+    parameter   [20:0]  CYCLE_48KHZ = 21'd122880 * 2;
+always @(posedge clk_74a) begin
+    audgen_accum <= audgen_accum + CYCLE_48KHZ;
+    if(audgen_accum >= 21'd742500) begin
+        audgen_mclk <= ~audgen_mclk;
+        audgen_accum <= audgen_accum - 21'd742500 + CYCLE_48KHZ;
+    end
+end
 
-    // psram, sdram, sram: idle, deselected, outputs off
-    assign cram0_a       = 6'd0;
-    assign cram0_clk     = 1'b0;
-    assign cram0_adv_n   = 1'b1;
-    assign cram0_cre     = 1'b0;
-    assign cram0_ce0_n   = 1'b1;
-    assign cram0_ce1_n   = 1'b1;
-    assign cram0_oe_n    = 1'b1;
-    assign cram0_we_n    = 1'b1;
-    assign cram0_ub_n    = 1'b1;
-    assign cram0_lb_n    = 1'b1;
+// generate SCLK = 3.072mhz by dividing MCLK by 4
+    reg [1:0]   aud_mclk_divider;
+    wire        audgen_sclk = aud_mclk_divider[1] /* synthesis keep*/;
+    reg         audgen_lrck_1;
+always @(posedge audgen_mclk) begin
+    aud_mclk_divider <= aud_mclk_divider + 1'b1;
+end
 
-    assign cram1_a       = 6'd0;
-    assign cram1_clk     = 1'b0;
-    assign cram1_adv_n   = 1'b1;
-    assign cram1_cre     = 1'b0;
-    assign cram1_ce0_n   = 1'b1;
-    assign cram1_ce1_n   = 1'b1;
-    assign cram1_oe_n    = 1'b1;
-    assign cram1_we_n    = 1'b1;
-    assign cram1_ub_n    = 1'b1;
-    assign cram1_lb_n    = 1'b1;
+// shift out audio data as I2S 
+// 32 total bits per channel, but only 16 active bits at the start and then 16 dummy bits
+//
+    reg     [4:0]   audgen_lrck_cnt;    
+    reg             audgen_lrck;
+    reg             audgen_dac;
+always @(negedge audgen_sclk) begin
+    audgen_dac <= 1'b0;
+    // 48khz * 64
+    audgen_lrck_cnt <= audgen_lrck_cnt + 1'b1;
+    if(audgen_lrck_cnt == 31) begin
+        // switch channels
+        audgen_lrck <= ~audgen_lrck;
+        
+    end 
+end
 
-    assign dram_a     = 13'd0;
-    assign dram_ba    = 2'd0;
-    assign dram_dqm   = 2'b11;
-    assign dram_clk   = 1'b0;
-    assign dram_cke   = 1'b0;
-    assign dram_ras_n = 1'b1;
-    assign dram_cas_n = 1'b1;
-    assign dram_we_n  = 1'b1;
 
-    assign sram_a    = 17'd0;
-    assign sram_oe_n = 1'b1;
-    assign sram_we_n = 1'b1;
-    assign sram_ub_n = 1'b1;
-    assign sram_lb_n = 1'b1;
+///////////////////////////////////////////////
 
-    assign dbg_tx     = 1'b1;
-    assign user1      = 1'b0;
-    assign aux_scl    = 1'b0;
-    assign vpll_feed  = 1'b0;
 
-    assign audio_mclk = 1'b0;
-    assign audio_dac  = 1'b0;
-    assign audio_lrck = 1'b0;
+    wire    clk_core_12288;
+    wire    clk_core_12288_90deg;
+    
+    wire    pll_core_locked;
+    wire    pll_core_locked_s;
+synch_3 s01(pll_core_locked, pll_core_locked_s, clk_74a);
 
-    // the bridge: little-endian and no data, so a host read sees zeroes rather
-    // than a fabricated answer
-    assign bridge_endian_little = 1'b1;
-    always @(*) bridge_rd_data = 32'd0;   // the port is a `reg` in the carrier's list
+mf_pllbase mp1 (
+    .refclk         ( clk_74a ),
+    .rst            ( 0 ),
+    
+    .outclk_0       ( clk_core_12288 ),
+    .outclk_1       ( clk_core_12288_90deg ),
+    
+    .locked         ( pll_core_locked )
+);
 
+
+    
 endmodule
