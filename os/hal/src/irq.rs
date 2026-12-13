@@ -5,8 +5,12 @@
 //! namespaces, same-looking small integers, and writing one where the other belongs is the bug
 //! this file exists to make impossible:
 //!
-//! > the FU540's UART0 is **source 10** in the PLIC and arrives as **mcause 11** (machine
+//! > the FU540's UART0 is **source 4** in the PLIC and arrives as **mcause 11** (machine
 //! > external). A table once wrote 10 in the cause field, and nothing could see it.
+//!
+//! (The table then went on to write 10 as the *source* as well, which is `virt`'s 16550 and the
+//! FU540's GPIO3 — and the kernel copied it, so the two agreed. Both now read the number from the
+//! board's row, and the row is checked against the board's device tree.)
 //!
 //! The vocabulary lives in `hal` rather than in the machine table because the controller driver
 //! is here, and because a cause is the ISA's idea rather than one board's.
@@ -14,7 +18,7 @@
 /// A `mcause` code: the class of trap the ISA names.
 ///
 /// A newtype rather than a `u32`, because the bug this replaces was two different numbers in one
-/// field — the PLIC's source 10 was written where a cause goes, and a cause there is 11 (machine
+/// field — the PLIC's source was written where a cause goes, and a cause there is 11 (machine
 /// external). A cause and a source are as different as a postal code and a street number, and the
 /// compiler can keep them apart at no cost.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -24,7 +24,7 @@ module tb_arch;
     reg         ready = 0;
     reg  [31:0] rdata = 0;
     reg  [4:0]  dbg_sel = 0;
-    reg         irq = 0;
+    reg  [31:0] irq = 32'd0;
     wire [CORE_BITS-1:0] out;
 
     // The properties read `out`, so they are included where `out` exists. The header declares its

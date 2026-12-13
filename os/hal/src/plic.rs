@@ -52,17 +52,22 @@ pub struct Plic<'a> {
 
 impl Plic<'_> {
     /// Priority of source `n`: a word per source, from offset 0.
-    pub const PRIORITY: usize = 0x0000;
+    ///
+    /// Every offset and stride below is `isa::plic`'s — generated from the controller's own
+    /// specification (`riscv-plic-spec`), where the three block bases are sentences and the two
+    /// strides are the gap between context 0's copy of a register and context 1's. They were typed
+    /// here by hand first.
+    pub const PRIORITY: usize = isa::plic::PRIORITY;
     /// Pending bits, one per source, read-only.
-    pub const PENDING: usize = 0x1000;
+    pub const PENDING: usize = isa::plic::PENDING;
     /// Enable bits, a word per 32 sources per context.
-    pub const ENABLE: usize = 0x2000;
-    /// One context's enable block is 0x80 bytes: 1024 sources' worth of bits.
-    pub const ENABLE_STRIDE: usize = 0x80;
+    pub const ENABLE: usize = isa::plic::ENABLE;
+    /// One context's enable block: 1024 sources' worth of bits.
+    pub const ENABLE_STRIDE: usize = isa::plic::ENABLE_STRIDE;
     /// First word of the per-context threshold/claim pair.
-    pub const CONTEXT: usize = 0x20_0000;
-    /// One context's threshold and claim/complete pair is 0x1000 apart.
-    pub const CONTEXT_STRIDE: usize = 0x1000;
+    pub const CONTEXT: usize = isa::plic::CONTEXT;
+    /// One context's threshold and claim/complete pair is this far from the next.
+    pub const CONTEXT_STRIDE: usize = isa::plic::CONTEXT_STRIDE;
     /// Sources are numbered from 1; zero is "no source".
     pub const FIRST_SOURCE: u32 = 1;
     /// The window must cover the claim/complete register of context 1 at worst, so two contexts.

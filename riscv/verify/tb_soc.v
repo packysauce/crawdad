@@ -16,7 +16,7 @@ module tb_soc;
     wire                tx_tag    = out[SOC_TX_TAG_MSB:SOC_TX_TAG_LSB];
     wire [7:0]          tx        = out[SOC_TX_BYTE_MSB:SOC_TX_BYTE_LSB];
 
-    pocket dut (.clk_i(clk), .rst_i(rst), .output__(out));
+    pocket dut (.clk_i(clk), .rst_i(rst), .keys_i(16'd0), .output__(out));
 
     reg [7:0] seen [0:15];
     integer seen_n = 0;

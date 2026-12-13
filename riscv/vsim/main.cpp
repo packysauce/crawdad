@@ -7,6 +7,8 @@ int main() {
     Vpocket dut;
     dut.clk_i = 0;
     dut.rst_i = 1;
+    // Nobody is holding anything: the kernel under this harness takes no input.
+    dut.keys_i = 0;
     for (int i = 0; i < 4; i++) { dut.clk_i = !dut.clk_i; dut.eval(); }
     dut.rst_i = 0;
 

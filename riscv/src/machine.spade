@@ -15,7 +15,7 @@ pub struct SocOut {
 }
 
 #[no_mangle]
-pub entity pocket(clk: clock, rst: bool) -> SocOut {
+pub entity pocket(clk: clock, rst: bool, keys: uint<16>) -> SocOut {
     // What the core asks of the bus.
     let valid = port();
     let write = port();
@@ -29,7 +29,8 @@ pub entity pocket(clk: clock, rst: bool) -> SocOut {
     // straight through. The bus answers from registers, so there is no combinational loop — and
     // registering the reply as well cost a cycle of latency that the core's handshake could not
     // see, which is what left a store waiting for a `ready` that had already gone by.
-    let bus = inst soc::bus(clk, rst, valid.0, write.0, addr.0, wdata.0, strb.0);
+    // `keys` is the carrier's pad — the APF's sixteen button bits, which `core_top.v` passes in.
+    let bus = inst soc::bus(clk, rst, valid.0, write.0, addr.0, wdata.0, strb.0, keys);
     let cpu = inst core::core(clk, rst, bus.ready, bus.rdata, bus.irq, 0u5);
 
     set valid.1 = cpu.valid;

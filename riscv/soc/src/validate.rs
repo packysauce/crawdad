@@ -363,6 +363,33 @@ pub const fn check_parts(
             }
             j += 1;
         }
+        // The row is how the *bus* finds the line: the render matches it against the regions'
+        // capability keys, so a row keyed by something else is a line described here and dropped
+        // there — a silent unwiring, which is the same shape as the source number that was wrong in
+        // two places and agreed with itself.
+        let mut named = None;
+        let mut k = 0;
+        while k < regions.len() {
+            if named.is_none() && str_eq(regions[k].capability.key, a.name) {
+                named = Some(k);
+            }
+            k += 1;
+        }
+        let Some(at_region) = named else {
+            return Err(Invalid::at_irq(
+                "names no region: a row is keyed by the capability it interrupts",
+                i,
+            ));
+        };
+        // A board that is actually built hands each device's line to the bus, so a region with no
+        // device has no line to hand over. A sketch board has no bus to generate, and its rows are
+        // assertions about the part rather than wiring.
+        if buildable && regions[at_region].device.is_none() {
+            return Err(Invalid::at_irq(
+                "names a region with no device: nothing on the bus could raise it",
+                i,
+            ));
+        }
         i += 1;
     }
 
@@ -595,6 +622,9 @@ mod tests {
                 "timer",
                 "exit",
                 "mailbox",
+                // The pad, at 0x800c_0000: the first region on this machine whose data comes from
+                // outside it.
+                "input",
                 "memory"
             ]
         );
@@ -673,7 +703,12 @@ mod tests {
             .iter()
             .map(|r| r.rights.unwrap().as_str())
             .collect();
-        assert_eq!(rights, ["r-x", "-w-", "rw-", "-w-", "rw-", "-w-", "rw-", "rw-"]);
+        // The pad is the first read-only device on this machine: nothing on the bus presses a
+        // button, and its `keys` register says so.
+        assert_eq!(
+            rights,
+            ["r-x", "-w-", "rw-", "-w-", "rw-", "-w-", "rw-", "r--", "rw-"]
+        );
         for region in &Pocket::REGIONS[..3] {
             // The three RAM windows: one accessor, and it registers its read.
             assert_eq!(region.ports, crate::machine::RAM_PORTS);
@@ -910,7 +945,10 @@ mod tests {
 
     #[test]
     fn rejects_two_interrupts_with_one_source() {
-        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let regions = [
+            region("a").at(0x0000_0000).size(0x1000).device("a::a"),
+            region("b").at(0x0000_1000).size(0x1000).device("b::b"),
+        ];
         let irqs = [
             irq("a").via(crate::machine::IrqSource::new(1)),
             irq("b").via(crate::machine::IrqSource::new(1)),
@@ -922,7 +960,10 @@ mod tests {
     /// the two a machine raises itself, and they are different classes.
     #[test]
     fn rejects_two_interrupts_with_one_cause() {
-        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let regions = [
+            region("a").at(0x0000_0000).size(0x1000).device("a::a"),
+            region("b").at(0x0000_1000).size(0x1000).device("b::b"),
+        ];
         let irqs = [
             irq("a").cause(crate::machine::Cause::MACHINE_TIMER),
             irq("b").cause(crate::machine::Cause::MACHINE_TIMER),
@@ -934,12 +975,36 @@ mod tests {
     /// is exactly the distinction the newtypes exist for.
     #[test]
     fn a_source_and_a_cause_do_not_collide() {
-        let regions = [region("a").at(0x0000_0000).size(0x1000)];
+        let regions = [
+            region("timer").at(0x0000_0000).size(0x1000).device("timer::timer"),
+            region("console")
+                .at(0x0000_1000)
+                .size(0x1000)
+                .device("console::console"),
+        ];
         let irqs = [
             irq("timer").cause(crate::machine::Cause::MACHINE_TIMER),
-            irq("uart0").via(crate::machine::IrqSource::new(7)),
+            irq("console").via(crate::machine::IrqSource::new(7)),
         ];
         assert!(check_parts(&regions, &irqs, CLOCKS, Space::of::<Pocket>(), false).is_ok());
+    }
+
+    /// A row keyed by something the table does not have is a line the render would skip.
+    #[test]
+    fn rejects_an_interrupt_that_names_no_region() {
+        let regions = [region("timer").at(0x0000_0000).size(0x1000)];
+        let irqs = [irq("uart0").cause(crate::machine::Cause::MACHINE_TIMER)];
+        assert!(why(&regions, &irqs).contains("names no region"));
+    }
+
+    /// And on a board that is actually built, naming a region with no device is the same mistake one
+    /// layer down: the bus would have nothing to OR.
+    #[test]
+    fn rejects_an_interrupt_whose_region_has_no_device() {
+        let regions = [region("timer").at(0x0000_0000).size(0x1000)];
+        let irqs = [irq("timer").cause(crate::machine::Cause::MACHINE_TIMER)];
+        let bad = check_parts(&regions, &irqs, CLOCKS, Space::of::<Pocket>(), true).unwrap_err();
+        assert!(describe(bad, &regions, &irqs).contains("no device"));
     }
 
     /// An interrupt that names neither is not an interrupt.

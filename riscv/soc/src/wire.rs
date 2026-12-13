@@ -121,6 +121,7 @@ impl Pocket {
     > {
         let (console_base, console_size) = extent::<Self>("console");
         let (timer_base, timer_size) = extent::<Self>("timer");
+        let (input_base, input_size) = extent::<Self>("input");
         hal::Computer {
             console: unsafe {
                 hal::ByteConsole::from_window(hal::MmioWindow::from_address(
@@ -128,7 +129,9 @@ impl Pocket {
                     console_size,
                 ))
             },
-            input: hal::NoInput,
+            input: unsafe {
+                hal::ButtonInput::from_window(hal::MmioWindow::from_address(input_base, input_size))
+            },
             timer: unsafe {
                 hal::TimerPort::from_mmio(hal::MmioWindow::from_address(timer_base, timer_size))
             },
@@ -323,6 +326,7 @@ mod tests {
         let mut timer_encodable = false;
         let mut mailbox_encodable = false;
         let mut memory1_encodable = false;
+        let mut input_encodable = false;
         let mut framebuffer_blocked = false;
         let mut console_blocked = false;
         let mut exit_blocked = false;
@@ -340,6 +344,8 @@ mod tests {
                         "timer0" => timer_encodable = true,
                         "mailbox0" => mailbox_encodable = true,
                         "memory1" => memory1_encodable = true,
+                        // Read-only is `R` with `W` clear, which PMP spells without widening.
+                        "input0" => input_encodable = true,
                         other => panic!("unexpected encodable Pocket region: {other}"),
                     }
                 }
@@ -368,11 +374,11 @@ mod tests {
             }
         }
 
-        assert_eq!(representable_regions, 5);
-        assert_eq!(representable_entries, 5);
+        assert_eq!(representable_regions, 6);
+        assert_eq!(representable_entries, 6);
         assert!(
             memory0_encodable && dataram_encodable && timer_encodable
-                && mailbox_encodable && memory1_encodable
+                && mailbox_encodable && memory1_encodable && input_encodable
         );
         assert!(framebuffer_blocked && console_blocked && exit_blocked);
 

@@ -22,7 +22,7 @@ module tb_pmp_faults;
         .rst_i(rst),
         .ready_i(ready),
         .rdata_i(rdata),
-        .irq_i(1'b0),
+        .irq_i(32'd0),
         .dbg_sel_i(5'b0),
         .output__(out)
     );

@@ -22,7 +22,7 @@ pub fn device(attr: TokenStream, item: TokenStream) -> TokenStream {
 }
 
 fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
-    let (kind, spade, as_key) = args(attr)?;
+    let (kind, spade, as_key, pad) = args(attr)?;
     let ident = &item.ident;
     // The capability a device *provides* is not the device. The HiFive's console is a SiFive UART
     // called `Uart`, and the kernel asks for `console`; `provides = "console"` is that sentence.
@@ -34,6 +34,9 @@ fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
         Some(path) => quote!(Some(#path)),
         None => quote!(None),
     };
+    // A device whose entity takes the carrier's pad word as well as the bus. Nothing else on the
+    // bus gets an input that is not on the bus, so this is a flag rather than a port list.
+    let pad = quote!(#pad);
 
     // Re-emit the struct with the field attributes stripped, so rustc never sees `#[at]`/`#[ro]`.
     let mut cleaned = item.clone();
@@ -94,6 +97,7 @@ fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
             ) -> &mut ::soc::machine::Region {
                 let r = t.region::<Self>(W::BASE, W::SIZE, Self::REGISTERS);
                 r.rights = Some(rights);
+                r.pad = #pad;
                 r
             }
 
@@ -106,19 +110,23 @@ fn expand(attr: TokenStream2, item: &ItemStruct) -> syn::Result<TokenStream2> {
                 let r = t.region::<Self>(W::BASE, W::SIZE, Self::REGISTERS);
                 r.rights = Some(rights);
                 r.device = device;
+                r.pad = #pad;
                 r
             }
         }
     })
 }
 
-/// `kind = Ram` (default `Mmio`), `spade = "timer::timer"` (default: no module).
-fn args(attr: TokenStream2) -> syn::Result<(String, Option<syn::LitStr>, Option<String>)> {
+/// `kind = Ram` (default `Mmio`), `spade = "timer::timer"` (default: no module),
+/// `provides = "console"` (default: the struct's name), `pad` (the entity also takes the carrier's
+/// pad word).
+fn args(attr: TokenStream2) -> syn::Result<(String, Option<syn::LitStr>, Option<String>, bool)> {
     let mut kind = "Mmio".to_string();
     let mut spade = None;
     let mut as_key = None;
+    let mut pad = false;
     if attr.is_empty() {
-        return Ok((kind, spade, as_key));
+        return Ok((kind, spade, as_key, pad));
     }
     let metas = Punctuated::<Meta, Token![,]>::parse_terminated.parse2(attr)?;
     for meta in metas {
@@ -160,6 +168,7 @@ fn args(attr: TokenStream2) -> syn::Result<(String, Option<syn::LitStr>, Option<
                     ));
                 }
             }
+            Meta::Path(path) if path.is_ident("pad") => pad = true,
             other => return Err(syn::Error::new_spanned(other, "unknown device argument")),
         }
     }
@@ -169,7 +178,7 @@ fn args(attr: TokenStream2) -> syn::Result<(String, Option<syn::LitStr>, Option<
             "kind must be Mmio or Ram",
         ));
     }
-    Ok((kind, spade, as_key))
+    Ok((kind, spade, as_key, pad))
 }
 
 fn width(ty: &Type) -> syn::Result<u32> {

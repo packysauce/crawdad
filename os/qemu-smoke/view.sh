@@ -2,10 +2,13 @@
 # Two views of one machine: what QEMU thinks its devices are doing, next to what the kernel thinks.
 #
 # The kernel can only print what it *reads back*; the emulator can be asked directly. When those two
-# disagree, the question is which one is wrong — and this is how that got answered once: the SiFive
-# UART's `ip` read back with the receive watermark set (`0x2`) while the PLIC's pending word, with
-# every source enabled, priority set and threshold zero, stayed `0x0`. The part was raising and the
-# controller was not hearing it: QEMU's `sifive_u` does not connect the UART's IRQ line to the PLIC.
+# disagree, the question is which one is wrong — and this is how that got answered once. The SiFive
+# UART's `ip` read back with the receive watermark set (`0x2`) while the PLIC's pending word stayed
+# `0x0`, and the conclusion drawn was that QEMU's `sifive_u` does not connect the UART's IRQ line to
+# the PLIC. It does: `sifive_u.c` hands UART0's IRQ to `SIFIVE_U_UART0_IRQ`, which is **4**. The
+# kernel was enabling source 10 — `virt`'s 16550, and this board's GPIO3 — so the line asserted into
+# a source nobody was listening to. Read back what you write: `0x0` in pending is evidence about the
+# number you enabled, not only about the wiring.
 #
 #     os/qemu-smoke/view.sh virt|sifive_u <elf> [seconds] [addr ...]
 #

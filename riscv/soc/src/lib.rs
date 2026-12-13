@@ -25,6 +25,10 @@ pub mod lease;
 pub mod consts {
     include!("../gen/consts.rs");
 }
+/// A board's published device tree, read as a table — so a row's addresses and source numbers can
+/// be checked against the one description of the part that is not prose. See `spec/dt.sh`.
+#[cfg(any(test, feature = "std"))]
+pub mod dts;
 #[cfg(feature = "std")]
 pub mod facts;
 #[cfg(feature = "std")]
@@ -101,7 +105,7 @@ pub use machine::{
     addr_space, bus_bits, data_align, fetch, fetch_align, irq, lanes, port, region, register,
     shamt_bits, clock, pin, pll_output, shamt_mask, space, xlen, Access, Addr, Board, Clock, Ext,
     Field, Hifive, Irq, Isa, KiB, Kind, Machine, MiB, Mos, Pocket, Port, Region, Register, Repr,
-    packed_bits, Rights, Riscv, Shape, Source, DEVICE_OUT, MACHINE_OUT, VIDEO_OUT,
+    packed_bits, Rights, Riscv, Shape, Source, BUS_OUT, DEVICE_OUT, MACHINE_OUT, PAD, VIDEO_OUT,
 };
 pub use validate::{check, check_parts, Align, Invalid, Space};
 

@@ -100,7 +100,7 @@ pub use display::{ConsolePort, Display};
 pub use console::{ByteConsole, Console as ConsoleDevice, FifoConsole};
 pub use exit::ExitPort;
 pub use isa::field::Field;
-pub use input::{Input as InputDevice, NoInput, Ns16550Input, UartInput};
+pub use input::{ButtonInput, Input as InputDevice, NoInput, Ns16550Input, UartInput};
 pub use link::{Link, Msg};
 pub use irq::{Cause, IrqSource};
 pub use plic::{Claimed, HartContext, Plic};
