@@ -145,6 +145,31 @@ So the picture is one LAB of output registers (`LAB.053.016`), the data enable i
 the syncs come from a pantry two tiles down. Which means a *visible* edit is a one-line one: pick a
 pin, take its LE, change the mask.
 
+## The test core
+
+`board/testcore.sh` fits `ap_core_test.qsf` — the same device, pins and constraints as the real core,
+with `test/core_top.v` in place of the Spade build. The picture is the counters and nothing else:
+
+| signal | value |
+| --- | --- |
+| red | `x[9:2]` — ramps across the line |
+| green | `y[9:2]` — ramps down the frame |
+| blue | one bit that flips about once a second |
+| `de` / `vs` / `hs` | 400×512 total, 320×240 visible, 10-pixel porch — the same numbers as the Spade generator |
+
+Measured, on the same host and flow as the real core:
+
+| | real core | test core |
+| --- | --- | --- |
+| ALMs (our side, `core_top`) | thousands | **32.5** (61 ALUTs, 51 registers) |
+| `.bt` after `decomp` | 174,806 lines | **5,746 lines** |
+| blocks in the `.bt` | 9,372 | **379** (most of them the carrier) |
+| fit time | minutes | **40 s** |
+
+The point is not the demo, it is that 5,746 lines is a document you can read while holding the design
+source. Every LE in it has a one-line Verilog equation behind it, so an edit has a prediction attached
+*before* it is flashed — which the full core cannot offer at 6,669 unnamed LUTs.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
