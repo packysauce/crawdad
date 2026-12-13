@@ -107,12 +107,17 @@ it is exactly what the fits in this repo are. It is not enough for arbitrary Spa
 
 ## Next, in order
 
-1. **Flash a bitstream no fitter produced.** The one experiment nobody has run, and the file is
-   built: `board/pocket/output/bitstream.flip-test.rbf_r` — the shipping bitstream with **4 CRAM
-   bits** changed inside one LAB (`007.016`), rebuilt from text with no Quartus in the loop. Copy it
-   over the core's `bitstream.rbf_r` and boot. Boots-and-looks-the-same proves the device accepts
-   our output; booting-with-a-glitch proves both that and that the bit is live; a blank screen is
-   also information, and it turns the acceptance rules into a small, named target.
+1. **Flash a bitstream no fitter produced.** On the card now, waiting for a boot:
+   `Cores/Packy.SpadeTest/bitstream.rbf_r` — the fit that was already there with **one CRAM bit**
+   changed, `(010.018+002.78)`, from `LAB.010.018:LUT_MASK.0 00330032.…` to `00330033.…`, rebuilt
+   from text and recompiled. Seven bytes differ from the file it replaced (the bit, its frame's
+   `crc16`, the CRAM `crc32`), and the round trip through `decomp` is exact. The previous card
+   contents are kept as `board/pocket/output/bitstream.oncard-2026-12-11.rbf_r`.
+
+   What it settles if it boots: the device accepts a bitstream we emitted, and it accepts one that is
+   **not byte-identical to any fit** — so `JTAG_ID` is answered for shipping, not just for
+   round-tripping a file Quartus already produced. (An earlier uncompressed fit, 2,632,660 bytes,
+   already booted from this card, so the uncompressed form itself is known good.)
 2. **Edit by name, not by hand.** `soc bitset design.bt <block>:<setting>.<le> <value>` so a change
    is a command a Makefile can run and a test can assert, rather than an `$EDITOR` session.
 3. **Only then the router** — and start from the measurement above: a hand-placed circuit of a few
