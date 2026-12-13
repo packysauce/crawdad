@@ -288,22 +288,39 @@ not the documented one — `timing` takes the temperature slot by name (`n55`, `
 mistral-cv timing 5CEBA4F23C8 ap_core_test.rbf 85 max
 ```
 
-It segfaults, consistently, on the test core with a binary built from the same commit as the checkout:
+It segfaulted, consistently, on the test core with a binary built from the same commit as the checkout:
 
 ```
-SIGSEGV in mistral::CycloneV::ri2ro(unsigned int)
+SIGSEGV in mistral::CycloneV::ri2ro(unsigned int)   ri = 0xffffffff
   #1 rnode_to_pnode(unsigned int)
   #2 timing(char**)
 ```
 
-`ri2ro` is three lines: `ri_info[ri]`, `nullptr` if `0xffffffff`, else a pointer into `ro_begin`. So either
-`route_frontier_links_with_path()` hands back an rnode index outside the die's table, or the table was
-never loaded for this path — both are small, and both are worth a report upstream rather than a fork.
-Until then **there is no delay number from this chip that we produced ourselves**, slack is Quartus's
-statement alone, and the −3.166 ns above cannot be confirmed or explained by our own tooling.
+The cause is in `mistral-cv/main.cc`, not the library. The per-hop loop marks the last hop with
+`dst = 0xffffffff`, then calls `rnode_to_pnode(dst)` *before* the `dst != 0xffffffff` test that only guards
+the printing. `rnode_to_pnode` → `ri2rc` → `ri2ro` → `ri_info[0xffffffff]`, which is 16 GB past the end of
+a table indexed by rnode count. Resolve the destination only when it exists and the crash is gone; the
+patch is `board/mistral-timing-guard.patch`, one hunk, no library change.
 
-The acceptance test for fixing it is already written down: run it on the same bitstream, follow the same
-path, and see whether the sum of the hops lands near 3.166 ns of violation.
+With it applied, the delay table exists. Test core, slow 85 °C:
+
+| | |
+| --- | --- |
+| paths | 2,714 |
+| hops | 10,476 |
+| median path | 723 ps |
+| worst path | **4,415.8 ps, 15 hops** — `LAB.041.015.9:FFB1` → … , the audio MCLK dogleg to `K16` |
+| max single hop | 485.7 ps |
+| typical hop | TD→LAB 200–275 ps, H6→TD 290–362 ps, TD→MLAB 179–192 ps, MLAB→TD 80–107 ps |
+
+Two things follow. First, 4.4 ns against an 81 ns pixel period is 5% of the budget — the slowest net in
+the test core is nowhere near binding, which is what the hand-drawn route map said and now has a number.
+Second, the worst path is the same net that was found by eye from `tools/routemap.py`, which is the first
+independent check of one instrument against another.
+
+What this is *not* yet: a register-to-register slack. `timing` walks routed nets and their hops; it does
+not know the ALM delays between them, so a path that spans two nets and a LUT is the sum of our numbers
+and somebody else's. The calibration against the real core's −3.166 ns is running.
 
 ## Next, in order
 

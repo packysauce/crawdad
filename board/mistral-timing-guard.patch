@@ -1,0 +1,24 @@
+diff --git a/mistral-cv/main.cc b/mistral-cv/main.cc
+index 1370619..3ac3449 100644
+--- a/mistral-cv/main.cc
++++ b/mistral-cv/main.cc
+@@ -1121,11 +1121,17 @@ static void timing(char **args)
+       auto dst = i+1 == path.size() ? 0xffffffff : path[i+1];
+ 
+       auto psrc = model->rnode_to_pnode(src);
+-      auto pdst = model->rnode_to_pnode(dst);
++      // 0xffffffff means "no next hop". Handing it to rnode_to_pnode() indexes
++      // ri_info[] 16 GB out of range and segfaults, so resolve it only when real.
++      std::string dststr = "-";
++      if(dst != 0xffffffff) {
++	auto pdst = model->rnode_to_pnode(dst);
++	dststr = pdst ? pdst.to_string() : model->ri2rc(dst).to_string();
++      }
+ 
+       printf("  %-30s %-30s",
+ 	     (psrc ? psrc.to_string() : model->ri2rc(src).to_string()).c_str(),
+-	     dst != 0xffffffff ? (pdst ? pdst.to_string() : model->ri2rc(dst).to_string()).c_str() : "-");
++	     dststr.c_str());
+ 
+       auto mode = model->rnode_timing_get_mode(src);
+       if(mode == mistral::CycloneV::RTM_UNSUPPORTED) {
