@@ -242,6 +242,25 @@ logic itself is a thin band at y≈14–24 because nothing forced the fitter to 
 vertical line in the picture is a boundary crossing — a pad or a clock trunk — and every short one is
 the cluster.
 
+## What a router of our own would need
+
+The chain has five links, and the second is the only one nobody has written:
+
+| link | state | what it needs |
+| --- | --- | --- |
+| a netlist | **have** (Verilog → yosys, or hand-written) | a techmap to the ALM: LUT4/5/6, the register, the carry chain |
+| **placement** | **missing** | legality (10 LEs per LAB, which LE carries what), then a placer — annealing on wirelength is the standard shape |
+| routing | **have the graph, missing the program** | shortest path + rip-up/reroute over TD/GOUT/GIN, with congestion bookkeeping |
+| emitting the `.bt` | **half have** | routes are written; the LUT mask encoding is *not* — that is needed to synthesise a new function, and not to re-route an existing one |
+| checking it | **missing** | either a delay table (none published) or a bitstream-level simulator: our reader plus a cycle model of the ALM is enough to prove a routed design is the same function |
+
+The LUT encoding is the keystone for synthesis but not for routing, which is why the next experiment is
+the cheap one: take an existing net — say the audio MCLK's 12-hop dogleg — re-route it along a
+different legal path, and boot it. Nothing about the logic changes, so the only thing under test is
+whether *we* can emit an `r` line Quartus did not. If the picture and the 60 Hz sync survive, the
+routing half is proven on hardware; synthesis and placement can then be attacked separately, in that
+order, because each one has a smaller blast radius than the one before it.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
