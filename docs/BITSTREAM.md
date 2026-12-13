@@ -345,6 +345,13 @@ Which is the next thing to build, and it is worth building: an atom-to-block map
 Quartus report into a cross-check of our own tooling, and it is the same map a placer needs in order to
 place the design the way the fitter did.
 
+One thing the list of twelve worst paths says without any join at all: they all land between 7.387 and
+7.470 ns, and they cluster on two structures — `pmp_addr[25..27]` driving `bridge_rd_data_out[*]`, and
+`audgen_accum[*]` feeding `audgen_accum[18]`. That is a wide read multiplexer and an accumulator adder
+chain, not routing. The lesson transfers directly to the machine: **the CSR read mux is the structure
+that will eat `clk_74a`**, and it is worth deciding how wide it is before it is written, because now the
+decision can be priced.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
