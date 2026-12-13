@@ -176,6 +176,17 @@ The point is not the demo, it is that 13,184 lines is a document you can read wh
 source. Every LE in it has a one-line Verilog equation behind it, so an edit has a prediction attached
 *before* it is flashed — which the full core cannot offer at 6,669 unnamed LUTs.
 
+It runs: the panel reports **60.000 Hz, sync ok**, with the ramps and the once-a-second blue flip, at
+39.3 °C. So the carrier, the handshake, the timing and the pin mapping are all confirmed by a design
+whose every net is one line of Verilog.
+
+The output stage is worth reading, because it is not logic. Every `scal_vid` pin is driven by one LE
+in `LAB.053.014`/`LAB.053.015`, and most of those LEs carry the *same* mask — `fbfbffff.fbfbffff`, or
+`ffffff3f.fff3ffff` — which is a LUT programmed as a **wire**: a five-input mux with one input kept.
+The DDR split shows up here too: each pin has two of them, one per phase, because 24 bits go out over
+12 pins on both edges. That is what a synthesised "assign" looks like once it has been fitted, and it
+is why an edit to these cells moves a *bit of a colour*, not a colour.
+
 ## Next, in order
 
 1. **A change you can see.** On the card: `LAB.053.016:LUT_MASK.3`, the E-half of the LUT registered
