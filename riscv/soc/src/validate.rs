@@ -404,7 +404,7 @@ pub const fn check_parts(
         }
         // A cycle and a dangling parent are compile errors now — the parent is borrowed — so the
         // only thing left to check is a pin claimed twice at different rates.
-        if let Source::Pin { pin, hz } = c.source {
+        if let Source::Pin { pin, hz, .. } = c.source {
             if hz == 0 || !is_ident(pin) {
                 return Err(Invalid::whole("a clock's pin has a bad name or no rate"));
             }
@@ -413,6 +413,7 @@ pub const fn check_parts(
                 if let Source::Pin {
                     pin: other,
                     hz: other_hz,
+                    ..
                 } = clocks[k].source
                 {
                     if str_eq(other, pin) && other_hz != hz {

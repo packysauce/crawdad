@@ -186,7 +186,7 @@ pub fn clocks<M: Board>() -> String {
     let mut seen: Vec<String> = Vec::new();
     let mut roots = String::new();
     for clock in M::CLOCKS {
-        if let soc::Source::Pin { pin, hz } = clock.source {
+        if let soc::Source::Pin { pin, hz, .. } = clock.source {
             let id = format!("pin_{}", slug(pin));
             if !seen.contains(&id) {
                 let _ = writeln!(roots, "    {id}([\"{pin} · {} MHz\"])", mhz(hz));

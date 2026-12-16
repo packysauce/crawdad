@@ -122,7 +122,7 @@ pub mod domains {
         pub struct Pixel;
 
         impl Domain for Core {
-            const CLOCK: Clock<'static> = clock("core", pin("clk_74a", 74_250_000))
+            const CLOCK: Clock<'static> = clock("core", pin("clk_74a", 74_250_000).ball("V15"))
                 .doc("The CPU, the bus and every device on it run here.");
         }
         impl Domain for Pixel {
@@ -443,7 +443,16 @@ pub struct Clock<'a> {
 pub enum Source<'a> {
     /// Straight from a pin, which has a rate: a pin is not a free parameter, and two clocks that
     /// name the same pin have to agree about it.
-    Pin { pin: &'static str, hz: u32 },
+    ///
+    /// `ball` is the package ball the pad is placed on — the physical end of the same fact, and
+    /// `None` for a machine whose pins are nominal (an emulator has no package to place one on).
+    /// `Source::ball` is how it is written; the `qsf` that also has to state it is checked against
+    /// the table rather than believed.
+    Pin {
+        pin: &'static str,
+        ball: Option<&'static str>,
+        hz: u32,
+    },
     /// From the clock it borrows: out = in * mult / div.
     Pll {
         from: &'a Clock<'a>,
@@ -459,6 +468,23 @@ pub enum Source<'a> {
     },
 }
 
+impl Source<'_> {
+    /// The package ball this pin is on.
+    ///
+    /// A ball is a property of a pin and nothing else has one: a PLL output is a net inside the
+    /// fabric, and saying it had a ball would be a fact about the device that is not true.
+    pub const fn ball(self, ball: &'static str) -> Self {
+        match self {
+            Source::Pin { pin, hz, .. } => Source::Pin {
+                pin,
+                ball: Some(ball),
+                hz,
+            },
+            _ => panic!("only a pin is on a ball"),
+        }
+    }
+}
+
 pub const fn clock<'a>(name: &'static str, source: Source<'a>) -> Clock<'a> {
     Clock {
         name,
@@ -469,7 +495,11 @@ pub const fn clock<'a>(name: &'static str, source: Source<'a>) -> Clock<'a> {
 
 /// A source that is a pin at a rate, which is most of them.
 pub const fn pin(pin: &'static str, hz: u32) -> Source<'static> {
-    Source::Pin { pin, hz }
+    Source::Pin {
+        pin,
+        ball: None,
+        hz,
+    }
 }
 
 /// A PLL in the carrier's top, and the output that becomes a clock.
@@ -1887,10 +1917,28 @@ mod tests {
         })
     }
 
+    /// A ball is one ball: `set_location_assignment PIN_V15 -to clk_74a`, however the project file
+    /// spells its whitespace.
+    fn ball_of(qsf: &str, pin: &str) -> Option<String> {
+        qsf.lines().find_map(|line| {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            match tokens.as_slice() {
+                ["set_location_assignment", ball, "-to", to] if *to == pin => {
+                    ball.strip_prefix("PIN_").map(str::to_string)
+                }
+                _ => None,
+            }
+        })
+    }
+
     /// A clock has to name something the carrier has. A pin that is not a port is a fact nothing
     /// can constrain, and a PLL output that is not in the top is a promise the fitter cannot keep.
     /// The period the vendor SDC states is then checked against the rate the table declares, so a
     /// toolchain file is a second copy only until the build disagrees with it.
+    ///
+    /// And a pin names its ball, which is the one fact in the table a *placer* can use: the
+    /// project file already states where every pad goes, and this is where the table says the
+    /// table is right rather than a second opinion.
     #[test]
     fn every_clock_names_a_net_the_carrier_has() {
         use std::path::Path;
@@ -1901,12 +1949,23 @@ mod tests {
             root.join("board/pocket/src/fpga/apf/apf_constraints.sdc"),
         )
         .expect("the carrier's constraints");
+        let qsf = std::fs::read_to_string(root.join("board/pocket/src/fpga/ap_core.qsf"))
+            .expect("the fitter's project");
         for clock in Pocket::CLOCKS {
             match clock.source {
-                Source::Pin { pin, hz } => {
+                Source::Pin { pin, ball, hz } => {
                     assert!(
                         declares_port(&top, pin),
                         "{} names `{pin}`, which is not a port of core_top",
+                        clock.name
+                    );
+                    let ball = ball.unwrap_or_else(|| {
+                        panic!("{}: a pin on this board is on a ball, and `{pin}` names none", clock.name)
+                    });
+                    assert_eq!(
+                        ball_of(&qsf, pin).as_deref(),
+                        Some(ball),
+                        "{}: the table puts `{pin}` on {ball}, the project elsewhere",
                         clock.name
                     );
                     let line = sdc
@@ -1938,6 +1997,7 @@ mod tests {
             }
         }
     }
+
 }
 
 // region: a-machine-that-is-not-this-one
