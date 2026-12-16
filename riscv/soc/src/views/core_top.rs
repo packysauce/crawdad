@@ -4,7 +4,9 @@
 //! generator, the bridge and the PLL wizard are theirs, and transcribing them would be a copy that
 //! goes stale. What is *ours* is two module instances and the slices that read their outputs, and
 //! every number in them is a fact the table already states: `VIDEO_OUT` and `MACHINE_OUT` are the
-//! packing, and `M::CLOCKS` names the nets.
+//! packing, and each entity is clocked by a **domain type** — `domains::crawdad::Pixel` for the
+//! video generator, `domains::crawdad::Core` for the machine — so the net that clocks an instance
+//! comes from the domain's own `CLOCK` and not from a string looked up in the table at render time.
 //!
 //! So this renders a `.vh` that `core_top.v` includes inside its module. The widths are computed,
 //! which is the point: a port that changes in Spade changes here, and a fragment whose width no
@@ -13,19 +15,17 @@
 
 use std::fmt::Write as _;
 
-use soc::{packed_bits, Board, Field, Source, MACHINE_OUT, VIDEO_OUT};
+use soc::machine::domains::crawdad;
+use soc::{packed_bits, Board, Clock, Domain, Field, Source, MACHINE_OUT, VIDEO_OUT};
 
-/// The Verilog net the carrier drives for a clock domain, as the table names it.
-fn net<M: Board>(domain: &str) -> String {
-    M::CLOCKS
-        .iter()
-        .find(|clock| clock.name == domain)
-        .map(|clock| match clock.source {
-            Source::Pin { pin, .. } => pin.to_string(),
-            Source::PllOutput { output, .. } => output.to_string(),
-            Source::Pll { from, .. } => from.name.to_string(),
-        })
-        .unwrap_or_else(|| panic!("{domain}: no such clock in the table"))
+/// The Verilog net the carrier drives for a clock domain: the pin it is on, the PLL output that
+/// makes it, or — for a clock derived from another — the parent's name.
+fn net(clock: Clock<'static>) -> String {
+    match clock.source {
+        Source::Pin { pin, .. } => pin.to_string(),
+        Source::PllOutput { output, .. } => output.to_string(),
+        Source::Pll { from, .. } => from.name.to_string(),
+    }
 }
 
 /// One field's slice of a packed port: `(msb, lsb)`.
@@ -36,8 +36,12 @@ fn slice(field: &Field, high: u32, bus: u32) -> (u32, u32) {
 
 pub fn render<M: Board>() -> String {
     // Only the Pocket has a carrier to sit in. Every other board is a table that exists to prove
-    // the description generalises, and a fragment for a device it never lands on is noise.
-    if !M::CLOCKS.iter().any(|clock| clock.name == "pixel") {
+    // the description generalises, and a fragment for a device it never lands on is noise. The
+    // probe is the video domain's own clock, so there is no second spelling of its name here.
+    if !M::CLOCKS
+        .iter()
+        .any(|clock| clock.name == <crawdad::Pixel as Domain>::CLOCK.name)
+    {
         return format!(
             "// {} has no carrier: this file is the Pocket's Spade half, and is empty elsewhere.\n",
             M::NAME
@@ -59,7 +63,11 @@ pub fn render<M: Board>() -> String {
     let _ = writeln!(out, "// video: {{{}}} = {video_bits} bits", names(VIDEO_OUT));
     let _ = writeln!(out, "wire [{}:0] spade_video;", video_bits - 1);
     let _ = writeln!(out, "video spade_video_inst (");
-    let _ = writeln!(out, "    .clk_i    ( {} ),", net::<M>("pixel"));
+    let _ = writeln!(
+        out,
+        "    .clk_i    ( {} ),",
+        net(<crawdad::Pixel as Domain>::CLOCK)
+    );
     let _ = writeln!(out, "    .rst_i    ( ~reset_n ),");
     let _ = writeln!(out, "    .output__ ( spade_video )");
     let _ = writeln!(out, ");");
@@ -95,7 +103,11 @@ pub fn render<M: Board>() -> String {
     let _ = writeln!(out, "// the machine: machine.spade's `pocket`, {machine_bits} bits packed");
     let _ = writeln!(out, "wire [{}:0] spade_machine;", machine_bits - 1);
     let _ = writeln!(out, "pocket spade_machine_inst (");
-    let _ = writeln!(out, "    .clk_i    ( {} ),", net::<M>("core"));
+    let _ = writeln!(
+        out,
+        "    .clk_i    ( {} ),",
+        net(<crawdad::Core as Domain>::CLOCK)
+    );
     let _ = writeln!(out, "    .rst_i    ( ~reset_n ),");
     // Where a person is: the APF's button word, the low `PAD` bits of it. `core_top.v` already has
     // `cont1_key` as a port — the carrier collects it from the built-in buttons or from whatever the

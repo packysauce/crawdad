@@ -94,13 +94,25 @@ pub const fn space<M: Machine>() -> u64 {
     addr_space(M::Shape::ADDR)
 }
 
+/// A clock domain, as a type.
+///
+/// The marker is the identity; [`Domain::CLOCK`] is the one place the domain's name, source and
+/// rate are written, and everything else reads it through the trait — `hal::ClockDomain`'s two
+/// consts, the top's wiring (`views::core_top`), the generated per-domain constants. A reader that
+/// names a domain takes the *type*, so a domain that is not in the table is a compile error rather
+/// than a string that matched nothing at render time.
+pub trait Domain {
+    /// The edge: where it comes from, how fast, and what it is called in the machine's table.
+    const CLOCK: Clock<'static>;
+}
+
 /// Every machine's clock domains, as types.
 ///
 /// Each machine's table is built from these, so a name cannot drift from the type that carries it
 /// — and two domains are two types even if their rates ever coincide. The same move as
 /// `Riscv<WORD, ADDR>`: identity is the type, and the numbers are what you print.
 pub mod domains {
-    use super::{clock, pin, pll_output, Clock};
+    use super::{clock, pin, pll_output, Clock, Domain};
 
     pub mod crawdad {
         use super::*;
@@ -109,12 +121,12 @@ pub mod domains {
         /// The video generator, and nothing else.
         pub struct Pixel;
 
-        impl Core {
-            pub const CLOCK: Clock<'static> = clock("core", pin("clk_74a", 74_250_000))
+        impl Domain for Core {
+            const CLOCK: Clock<'static> = clock("core", pin("clk_74a", 74_250_000))
                 .doc("The CPU, the bus and every device on it run here.");
         }
-        impl Pixel {
-            pub const CLOCK: Clock<'static> = // The carrier's PLL, not a pin: `mf_pllbase` takes `clk_74a` and generates
+        impl Domain for Pixel {
+            const CLOCK: Clock<'static> = // The carrier's PLL, not a pin: `mf_pllbase` takes `clk_74a` and generates
             // `clk_core_12288`. 74.25/12.288 is 6.04, so no integer ratio could say it, and a
             // pin that is not a port is a fact Quartus can never constrain.
             clock("pixel", pll_output("mf_pllbase", "clk_core_12288", 12_288_000)).doc(
@@ -128,8 +140,8 @@ pub mod domains {
         /// QEMU's `virt` machine: the emulator's clock is nominal, and saying so is better than
         /// inventing a rate. The table wants a domain because every region names one.
         pub struct Core;
-        impl Core {
-            pub const CLOCK: Clock<'static> = clock("core", pin("emulated", 1_000_000_000))
+        impl Domain for Core {
+            const CLOCK: Clock<'static> = clock("core", pin("emulated", 1_000_000_000))
                 .doc("QEMU's nominal rate. Nothing measures it; the emulator does not run in time.");
         }
     }
@@ -137,8 +149,8 @@ pub mod domains {
     pub mod hifive {
         use super::*;
         pub struct Core;
-        impl Core {
-            pub const CLOCK: Clock<'static> = clock("core", pin("coreclk", 1_000_000_000))
+        impl Domain for Core {
+            const CLOCK: Clock<'static> = clock("core", pin("coreclk", 1_000_000_000))
                 .doc("1 GHz from the on-board PLL; one domain for all four harts.");
         }
     }
@@ -146,8 +158,8 @@ pub mod domains {
     pub mod mos {
         use super::*;
         pub struct Core;
-        impl Core {
-            pub const CLOCK: Clock<'static> = clock("core", pin("clk", 1_790_000))
+        impl Domain for Core {
+            const CLOCK: Clock<'static> = clock("core", pin("clk", 1_790_000))
                 .doc("1.79 MHz, the 6502's clock.");
         }
     }
@@ -159,10 +171,10 @@ macro_rules! typed_domain {
     ($($t:ty),* $(,)?) => {
         $(
             impl hal::ClockDomain for $t {
-                const NAME: &'static str = Self::CLOCK.name;
+                const NAME: &'static str = <Self as Domain>::CLOCK.name;
                 // The clock answers for itself: no machine and no index, because the rate is
                 // already a property of the clock the marker holds.
-                const HZ: u32 = Self::CLOCK.hz();
+                const HZ: u32 = <Self as Domain>::CLOCK.hz();
             }
         )*
     };

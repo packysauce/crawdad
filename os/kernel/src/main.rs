@@ -19,6 +19,7 @@ use hal::schedule::{Scheduler, Task, Ticker};
 use isa::asm::Body;
 use isa::Xreg;
 use soc::machine::domains::crawdad::Core;
+use soc::Domain;
 
 /// The typed device consumers bound from the machine table. This is the kernel's one unsafe
 /// platform boundary; policy metadata does not grant these MMIO handles.
