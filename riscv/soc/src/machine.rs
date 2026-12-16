@@ -1998,6 +1998,75 @@ mod tests {
         }
     }
 
+    /// `12.287999 MHz` -> 12287999.0. The wizard states whole hertz at six decimals of a MHz.
+    fn megahertz(value: &str) -> f64 {
+        value
+            .split_whitespace()
+            .next()
+            .and_then(|v| v.parse::<f64>().ok())
+            .map(|mhz| mhz * 1e6)
+            .unwrap_or_else(|| panic!("`{value}` is not a frequency"))
+    }
+
+    /// A PLL output's rate is the wizard's, not this table's opinion of it.
+    ///
+    /// `altera_pll` states 12.287999 MHz for `outclk_0` and the carrier's top names the net it
+    /// drives; the table declares 12.288 MHz on that net. Neither number derives from the other —
+    /// the ratio is fractional, which is why the table could not compute it — so the check is the
+    /// two files agreeing, which is what the open issue said nothing did. And the PLL's reference
+    /// is the pin the tree already names, at the rate the tree gives that pin.
+    #[test]
+    fn a_pll_output_is_the_rate_the_wizard_made() {
+        use std::path::Path;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let facts = crate::facts::Facts::collect(&root);
+        for clock in Pocket::CLOCKS {
+            let Source::PllOutput {
+                instance,
+                output,
+                hz,
+            } = clock.source
+            else {
+                continue;
+            };
+            let pll = format!("board/pocket/src/fpga/core/{instance}/{instance}_0002.v");
+            let made = facts
+                .clocks(&pll, "board/pocket/src/fpga/core/core_top.v")
+                .unwrap_or_else(|| panic!("{}: {pll} is not a PLL this table can read", clock.name));
+            let root_hz = Pocket::CLOCKS
+                .iter()
+                .find_map(|c| match c.source {
+                    Source::Pin { pin, hz, .. } if pin == made.reference => Some(hz),
+                    _ => None,
+                })
+                .unwrap_or_else(|| {
+                    panic!(
+                        "{}: the PLL's reference `{}` is not a clock in the table",
+                        clock.name, made.reference
+                    )
+                });
+            let fed = megahertz(&made.reference_mhz);
+            assert!(
+                (fed - root_hz as f64).abs() < 2.0,
+                "{}: the wizard is fed {}, the table says the pin is {root_hz} Hz",
+                clock.name,
+                made.reference_mhz
+            );
+            let out = made
+                .outputs
+                .iter()
+                .find(|out| out.net == output)
+                .unwrap_or_else(|| panic!("{}: no PLL output drives `{output}`", clock.name));
+            let wizard = megahertz(&out.mhz);
+            assert!(
+                (wizard - hz as f64).abs() < 2.0,
+                "{}: the wizard sets {} on {}, the table declares {hz} Hz",
+                clock.name,
+                out.mhz,
+                out.port
+            );
+        }
+    }
 }
 
 // region: a-machine-that-is-not-this-one

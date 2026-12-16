@@ -72,58 +72,86 @@ impl Facts {
 }
 
 impl Facts {
-    /// The PLL's reference clock and the clocks it drives: frequencies and phases come from
-    /// the wizard parameters (`pll`), the net names from the instance in `top`.
+    /// The PLL a carrier instantiates: the reference it is fed, and the outputs it drives.
+    ///
+    /// Both halves are the wizard's, not this repository's: the frequencies and phase shifts are
+    /// the `altera_pll` parameters in `pll`, and the net names are the wiring in `top`. A clock the
+    /// machine table declares differently from this is the table disagreeing with the part that
+    /// makes the edge — which is the one check a fractional PLL's output rate can have, because no
+    /// integer ratio of the reference would derive it.
     pub fn clocks(&self, pll: &str, top: &str) -> Option<Clocks> {
         let params = self.text(pll)?;
         let wiring = self.text(top)?;
-        let reference_mhz = xml_value(&params, "gui_reference_clock_frequency")?;
+        let reference_mhz = pll_param(&params, "reference_clock_frequency")?;
+        let count: u32 = pll_param(&params, "number_of_clocks")?.parse().ok()?;
         let mut outputs = Vec::new();
-        let mut i = 0;
-        while let Some(net) = paren_net(&wiring, &format!(".outclk_{i}")) {
-            let mhz = xml_value(&params, &format!("gui_output_clock_frequency{i}"))?;
-            let phase: f64 = xml_value(&params, &format!("gui_phase_shift{i}"))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0.0);
-            let hz: f64 = mhz.parse().unwrap_or(0.0);
-            let degrees = (phase * 1e-12 * hz * 1e6 * 360.0).round() as u32 % 360;
-            outputs.push(ClockOut { net, mhz, degrees });
-            i += 1;
+        for i in 0..count {
+            // The wiring stops where the carrier stopped using outputs: a PLL has more ports than
+            // the design has nets, and the ones past the end drive nothing.
+            let Some(net) = paren_net(&wiring, &format!(".outclk_{i}")) else {
+                break;
+            };
+            let mhz = pll_param(&params, &format!("output_clock_frequency{i}"))?;
+            let shift = pll_param(&params, &format!("phase_shift{i}")).unwrap_or_default();
+            outputs.push(ClockOut {
+                port: format!("outclk_{i}"),
+                net,
+                mhz: mhz.clone(),
+                degrees: degrees(&shift, &mhz),
+            });
         }
         Some(Clocks {
             reference: paren_net(&wiring, ".refclk")?,
             reference_mhz,
-            mult: xml_value(&params, "gui_multiply_factor").unwrap_or_else(|| "1".into()),
-            div: xml_value(&params, "gui_divide_factor_n").unwrap_or_else(|| "1".into()),
             outputs,
         })
     }
 }
 
 pub struct Clocks {
+    /// The net wired to the PLL's `.refclk` port in the carrier's top.
     pub reference: String,
+    /// `74.25 MHz`, as the wizard wrote it.
     pub reference_mhz: String,
-    pub mult: String,
-    pub div: String,
     pub outputs: Vec<ClockOut>,
 }
 
 pub struct ClockOut {
+    /// `outclk_0`: the PLL's own port name.
+    pub port: String,
+    /// The net the top wires that port to.
     pub net: String,
+    /// `12.287999 MHz`, as the wizard wrote it.
     pub mhz: String,
     /// Phase shift, in degrees.
     pub degrees: u32,
 }
 
-/// `FF_X37_Y5_N59` and friends -> (37, 5).
-/// The `value` of `<generic name="key" value="...">` in a wizard-generated file.
-fn xml_value(text: &str, key: &str) -> Option<String> {
-    let at = text.find(&format!("name=\"{key}\""))?;
-    let rest = &text[at..];
-    let open = rest.find("value=\"")? + 7;
-    let rest = &rest[open..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
+/// `reference_clock_frequency` -> `74.25 MHz`, `number_of_clocks` -> `5`: the wizard writes
+/// Verilog parameters (`.name("value")`, or a bare number), not the XML-attribute form an earlier
+/// flow used.
+fn pll_param(text: &str, key: &str) -> Option<String> {
+    let at = text.find(&format!(".{key}("))?;
+    let rest = &text[at + key.len() + 2..];
+    let close = rest.find(')')?;
+    let value = rest[..close].trim().trim_matches('"').trim();
+    (!value.is_empty()).then(|| value.to_string())
+}
+
+/// A phase shift in picoseconds at the output's rate, as degrees of that output's period.
+fn degrees(shift: &str, mhz: &str) -> u32 {
+    let Some(ps) = shift.split_whitespace().next().and_then(|v| v.parse::<f64>().ok()) else {
+        return 0;
+    };
+    let Some(hz) = mhz
+        .split_whitespace()
+        .next()
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|mhz| mhz * 1e6)
+    else {
+        return 0;
+    };
+    ((ps * 1e-12 * hz * 360.0).round() as u32) % 360
 }
 
 /// The net inside the parentheses after `port`, e.g. `.refclk ( clk_74a ),`.
