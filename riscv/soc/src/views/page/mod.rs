@@ -22,7 +22,7 @@
 //!   already formatted.
 
 use crate::facts::Facts;
-use crate::report::{mhz, size, RegionRow, Report};
+use crate::report::{mhz, size, Origin, RegionRow, Report};
 use crate::{Board, Kind};
 
 use crate::html::{to_html, Attr, Class, Element, Node, Tag};
@@ -342,11 +342,12 @@ fn clocks(report: &Report) -> Node {
                     .class(Class::ClockMhz)
                     .child(mhz(clock.hz)),
             );
-        // A PLL branch reads `clk_74a ×2 ÷1`; a pin is its own source.
-        let source = if clock.source == clock.name {
-            format!("pin {}", clock.source)
-        } else {
-            format!("from {}", clock.source)
+        // A PLL branch reads `clk_74a ×2 ÷1`; a pin is a pin. The kind decides the sentence — the
+        // source string is the same field either way, and comparing it with the clock's name was
+        // true only when a clock happened to be called what its pin is called.
+        let source = match clock.origin {
+            Origin::Pin => format!("pin {}", clock.source),
+            Origin::Derived => format!("from {}", clock.source),
         };
         box_ = box_.child(
             Element::new(Tag::Div)
@@ -527,6 +528,42 @@ mod tests {
                 region.name
             );
         }
+    }
+
+    /// The kind decides the sentence, not the source string against the clock's own name.
+    ///
+    /// Both clocks on this machine read `from …` while the check was a string comparison: nothing
+    /// here is called `clk_74a`, so a pin got the PLL's wording.
+    #[test]
+    fn a_pin_clock_reads_pin_and_a_pll_output_reads_from() {
+        let report = report();
+        let html = to_html(&tree(&report));
+        let mut pins = 0;
+        let mut derived = 0;
+        for clock in &report.clocks {
+            let want = match clock.origin {
+                Origin::Pin => {
+                    pins += 1;
+                    format!("pin {}", clock.source)
+                }
+                Origin::Derived => {
+                    derived += 1;
+                    format!("from {}", clock.source)
+                }
+            };
+            assert!(
+                html.contains(&want),
+                "{}: the page does not say `{want}`",
+                clock.name
+            );
+        }
+        assert!(pins > 0 && derived > 0, "both kinds must be on the page");
+        assert!(html.contains("pin clk_74a"));
+        assert!(html.contains("from mf_pllbase::clk_core_12288"));
+        assert!(
+            !html.contains("from clk_74a"),
+            "a pin is not derived from itself"
+        );
     }
 }
 

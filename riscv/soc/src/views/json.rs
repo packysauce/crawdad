@@ -12,7 +12,7 @@
 use crate::facts::Facts;
 use crate::html::{hex32, tree_to_json, Json};
 use crate::page;
-use crate::report::{mhz, size};
+use crate::report::{mhz, size, Origin};
 use crate::{Board, ClockRow, RegionRow, Report};
 
 /// The document a webview renderer reads.
@@ -137,8 +137,9 @@ fn clock(row: &ClockRow) -> Json {
         ("mhz", Json::text(mhz(row.hz))),
         ("source", Json::text(row.source.clone())),
         ("doc", Json::text(row.doc)),
-        // A PLL branch reads `clk_74a ×2 ÷1`; a pin is its own source.
-        ("pll", Json::Bool(row.source != row.name)),
+        // A PLL branch reads `clk_74a ×2 ÷1`; a pin is a pin. The key is `pll` because the editor's
+        // clocks tree reads it, so the answer comes from the kind and not from a string guess.
+        ("pll", Json::Bool(row.origin == Origin::Derived)),
     ])
 }
 
@@ -199,6 +200,34 @@ mod tests {
         assert!(json.contains("not evidence of enforcement"));
         // And the palette travels with it, so the renderer cannot invent one.
         assert!(json.contains("--text:"), "the role block is part of the document");
+    }
+
+    /// `pll` is the kind, not `source != name`: the core's clock is called `core` and its pin
+    /// `clk_74a`, so the string comparison called a pin a PLL. The editor's clocks tree reads this
+    /// key, so the answer has to be the origin's and not a guess.
+    #[test]
+    fn a_pin_clock_is_not_a_pll() {
+        let json = render::<Pocket>(&facts());
+        let report = Report::of::<Pocket>(&facts());
+        for clock in &report.clocks {
+            let want = if clock.origin == Origin::Derived {
+                "true"
+            } else {
+                "false"
+            };
+            // The entry for this clock, by its name, and its `pll` value inside that entry.
+            let at = json
+                .find(&format!("\"name\":\"{}\"", clock.name))
+                .unwrap_or_else(|| panic!("{} has no row in the document", clock.name));
+            let row = &json[at..at + 400.min(json.len() - at)];
+            assert!(
+                row.contains(&format!("\"pll\":{want}")),
+                "{}: expected `pll` {want} in {row}",
+                clock.name
+            );
+        }
+        let pins = report.clocks.iter().filter(|c| c.origin == Origin::Pin).count();
+        assert!(pins > 0, "this machine has a pin clock for the check to bite on");
     }
 
     #[test]

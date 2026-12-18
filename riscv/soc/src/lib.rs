@@ -95,7 +95,7 @@ pub use soc_macros::device;
 
 pub use consts::*;
 #[cfg(feature = "std")]
-pub use report::{ClockRow, FieldRow, IrqRow, RegionRow, Report};
+pub use report::{ClockRow, FieldRow, IrqRow, Origin, RegionRow, Report};
 #[cfg(feature = "std")]
 pub use roles::{Category, Role};
 #[cfg(feature = "std")]

@@ -53,11 +53,27 @@ impl RegionRow {
     }
 }
 
+/// Where a clock's edge comes from, as a kind.
+///
+/// The prose is one string either way; *which* sentence it is was being decided by comparing that
+/// string with the clock's own name, which is true only for a clock that happens to be called what
+/// its pin is called. A kind makes it a fact instead of a coincidence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// A pin on the package.
+    Pin,
+    /// A clock derived from another: a ratio in the table, or a PLL output a wizard makes.
+    Derived,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClockRow {
     pub name: &'static str,
     pub hz: u32,
-    /// `clk_74a` for a pin, `core x2 / 1` for a PLL branch.
+    /// Which kind of source [`ClockRow::source`] names.
+    pub origin: Origin,
+    /// `clk_74a` for a pin, `core x2 / 1` for a PLL branch, `mf_pllbase::clk_core_12288` for a PLL
+    /// output.
     pub source: String,
     pub doc: &'static str,
 }
@@ -140,16 +156,17 @@ fn region_row(r: &Region) -> RegionRow {
 }
 
 fn clock_row(c: &Clock) -> ClockRow {
-    let source = match c.source {
-        Source::Pin { pin, .. } => pin.to_string(),
-        Source::Pll { from, mult, div } => format!("{} ×{mult} ÷{div}", from.name),
+    let (origin, source) = match c.source {
+        Source::Pin { pin, .. } => (Origin::Pin, pin.to_string()),
+        Source::Pll { from, mult, div } => (Origin::Derived, format!("{} ×{mult} ÷{div}", from.name)),
         Source::PllOutput {
             instance, output, ..
-        } => format!("{instance}::{output}"),
+        } => (Origin::Derived, format!("{instance}::{output}")),
     };
     ClockRow {
         name: c.name,
         hz: c.hz(),
+        origin,
         source,
         doc: c.doc,
     }
@@ -188,8 +205,12 @@ impl Report {
 
         out.push_str("\nclocks\n");
         for clock in &self.clocks {
+            let verb = match clock.origin {
+                Origin::Pin => "pin",
+                Origin::Derived => "from",
+            };
             out.push_str(&format!(
-                "  {:<10} {:>12}  from {}\n",
+                "  {:<10} {:>12}  {verb} {}\n",
                 clock.name,
                 mhz(clock.hz),
                 clock.source
