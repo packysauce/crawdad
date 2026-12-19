@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use crate::views::{banner, hex32};
-use soc::{Board, Machine, Region, BUS_OUT, DEVICE_OUT, PAD};
+use soc::{Board, Clock, Machine, Region, BUS_OUT, DEVICE_OUT, PAD};
 
 pub fn render<M: Board>() -> String {
     let mut out = String::new();
@@ -116,13 +116,55 @@ pub fn render<M: Board>() -> String {
     out
 }
 
+/// The clocks the bus has to carry: the machine's first, and every other domain a device actually
+/// sits on.
+///
+/// A machine whose devices are all on one clock carries one clock — the generated RTL is byte for
+/// byte what it was before a second domain entered the table. The day a region names another
+/// domain, the bus grows a port for it and the Spade build fails until the top is given that edge:
+/// the compiler names the file, which is the point.
+fn carried(
+    regions: &[Region],
+    clocks: &[&'static Clock<'static>],
+) -> Vec<&'static Clock<'static>> {
+    let Some(first) = clocks.first() else {
+        return Vec::new();
+    };
+    let mut out = vec![*first];
+    for r in regions {
+        for c in std::iter::once(r.clock)
+            .chain(r.ports.iter().map(|p| p.clock))
+            .flatten()
+        {
+            if !out.iter().any(|held| held.name == c.name) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+/// The name a domain's clock arrives on inside the generated bus: `clk` for the machine's first
+/// clock, `clk_<domain>` for any other — the same name the carrier's top uses for the net.
+fn clock_port(clock: Option<&'static Clock<'static>>, first: Option<&'static Clock<'static>>) -> String {
+    match (clock, first) {
+        (Some(c), Some(f)) if c.name != f.name => format!("clk_{}", c.name),
+        _ => "clk".to_string(),
+    }
+}
+
 /// The interconnect: the decode above, one instance per device, and a mux.
 ///
 /// All of it is generated because all of it is glue — there is no logic here worth
 /// hand-writing, and a region added to the table cannot be forgotten by it.
+///
+/// Each device is clocked by its *region's* domain, so the clock a device sees is a fact of the
+/// table rather than of whoever wrote the instantiation.
 fn bus<M: Board>(out: &mut String) {
     let live: Vec<&Region> = M::REGIONS.iter().filter(|r| r.device.is_some()).collect();
     let silent: Vec<&Region> = M::REGIONS.iter().filter(|r| r.device.is_none()).collect();
+    let carried = carried(M::REGIONS, M::CLOCKS);
+    let first = carried.first().copied();
 
     out.push('\n');
     let w = crate::views::word::<M>();
@@ -144,6 +186,9 @@ fn bus<M: Board>(out: &mut String) {
     let _ = writeln!(out, "#[no_mangle]");
     let _ = writeln!(out, "pub entity bus(");
     let _ = writeln!(out, "    clk: clock,");
+    for clock in carried.iter().skip(1) {
+        let _ = writeln!(out, "    {}: clock,", clock_port(Some(clock), first));
+    }
     let _ = writeln!(out, "    rst: bool,");
     let _ = writeln!(out, "    valid: bool,");
     let _ = writeln!(out, "    write: bool,");
@@ -162,9 +207,10 @@ fn bus<M: Board>(out: &mut String) {
         let pad = if r.pad { ", pad" } else { "" };
         let _ = writeln!(
             out,
-            "    let {}_out = inst {}(clk, rst, valid && d.{}, write, addr -. base.{}, wdata, strb{pad});",
+            "    let {}_out = inst {}({}, rst, valid && d.{}, write, addr -. base.{}, wdata, strb{pad});",
             r.name(),
             r.device.unwrap(),
+            clock_port(r.clock, first),
             r.name(),
             r.name()
         );
@@ -289,5 +335,62 @@ fn hex_addr<M: Machine>(v: u64) -> String {
         format!("0x{v:016X}")
     } else {
         hex32(v as u32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soc::{clock, pin, Source};
+
+    const CORE: Clock<'static> = clock("core", pin("clk", 74_250_000));
+    const PIXEL: Clock<'static> = clock(
+        "pixel",
+        Source::Pll {
+            from: &CORE,
+            mult: 1,
+            div: 6,
+        },
+    );
+    const CLOCKS: &[&Clock<'static>] = &[&CORE, &PIXEL];
+
+    fn device_on(name: &'static str, clock: Option<&'static Clock<'static>>) -> Region {
+        let r = soc::region(name)
+            .at(0x8000_0000)
+            .size(0x1000)
+            .kind(soc::Kind::Mmio)
+            .device("console");
+        match clock {
+            Some(c) => r.clock(c),
+            None => r,
+        }
+    }
+
+    /// Every device on the machine's first clock: one clock port, and no port named for a domain
+    /// that no device is on. That is what keeps today's generated RTL unchanged.
+    #[test]
+    fn a_machine_whose_devices_share_one_clock_carries_one_clock() {
+        let regions = [device_on("console", None), device_on("timer", Some(&CORE))];
+        let clocks = carried(&regions, CLOCKS);
+        assert_eq!(clocks.len(), 1);
+        assert_eq!(clocks[0].name, "core");
+        assert_eq!(clock_port(regions[0].clock, clocks.first().copied()), "clk");
+        assert_eq!(clock_port(regions[1].clock, clocks.first().copied()), "clk");
+        let pocket = render::<soc::Pocket>();
+        assert!(pocket.contains("    clk: clock,\n"), "the bus's one clock port");
+        assert!(!pocket.contains("clk_pixel"), "nothing on this machine is on pixel");
+    }
+
+    /// A region on a second domain puts that clock on the bus and gives the device the port of its
+    /// own domain — the tag, in the emitted RTL.
+    #[test]
+    fn a_region_on_a_second_domain_puts_that_clock_on_the_bus() {
+        let regions = [device_on("console", None), device_on("framebuffer", Some(&PIXEL))];
+        let clocks = carried(&regions, CLOCKS);
+        assert_eq!(clocks.len(), 2);
+        assert_eq!(clocks[1].name, "pixel");
+        let first = clocks.first().copied();
+        assert_eq!(clock_port(regions[0].clock, first), "clk");
+        assert_eq!(clock_port(regions[1].clock, first), "clk_pixel");
     }
 }
