@@ -431,7 +431,7 @@ pub const fn video(width: u16, height: u16, aspect: (u8, u8)) -> Video {
 /// cannot be written down: a dangling parent has no value to borrow, and two clocks that feed each
 /// other is `E0391: cycle detected`. The rate is then a consequence, computed by walking back to
 /// a pin — there is no second place for it to disagree with.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Clock<'a> {
     pub name: &'static str,
     pub source: Source<'a>,
@@ -439,7 +439,7 @@ pub struct Clock<'a> {
 }
 
 /// Where an edge comes from.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source<'a> {
     /// Straight from a pin, which has a rate: a pin is not a free parameter, and two clocks that
     /// name the same pin have to agree about it.
@@ -567,7 +567,11 @@ pub struct Region {
     /// answers for it yet.
     pub device: Option<&'static str>,
     /// Which clock this region is synchronous to. `None` means the machine's first clock.
-    pub clock: Option<&'static str>,
+    ///
+    /// The clock itself, not its name: a region on a clock the machine does not have is a
+    /// reference to something that is not in `Board::CLOCKS`, which the validator can still
+    /// refuse, and there is nowhere left to misspell `"pixel"`.
+    pub clock: Option<&'static Clock<'static>>,
     /// Does this region's entity take the carrier's **pad** word as well as the bus?
     ///
     /// The bus hands every device the same seven ports; a pad is the one thing a device can need
@@ -638,7 +642,7 @@ impl Region {
     }
 
     /// Put this region in a clock domain other than the machine's first.
-    pub const fn clock(mut self, clock: &'static str) -> Self {
+    pub const fn clock(mut self, clock: &'static Clock<'static>) -> Self {
         self.clock = Some(clock);
         self
     }
@@ -868,7 +872,7 @@ impl Access {
 pub struct Port {
     pub name: &'static str,
     /// The clock it is synchronous to. `None` is the machine's first clock.
-    pub clock: Option<&'static str>,
+    pub clock: Option<&'static Clock<'static>>,
     pub access: Access,
     /// Bits per transfer.
     pub width: u32,
@@ -901,7 +905,7 @@ impl Port {
         self
     }
 
-    pub const fn clock(mut self, clock: &'static str) -> Self {
+    pub const fn clock(mut self, clock: &'static Clock<'static>) -> Self {
         self.clock = Some(clock);
         self
     }

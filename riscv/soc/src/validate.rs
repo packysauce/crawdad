@@ -286,7 +286,7 @@ pub const fn check_parts(
                 let mut c = 0;
                 let mut found = false;
                 while c < clocks.len() {
-                    if str_eq(clocks[c].name, clock) {
+                    if str_eq(clocks[c].name, clock.name) {
                         found = true;
                     }
                     c += 1;
@@ -451,11 +451,11 @@ pub const fn check_parts(
     // Every region runs on a clock that exists; silence means the first one.
     let mut i = 0;
     while i < regions.len() {
-        if let Some(name) = regions[i].clock {
+        if let Some(clock) = regions[i].clock {
             let mut found = false;
             let mut k = 0;
             while k < clocks.len() {
-                if str_eq(clocks[k].name, name) {
+                if str_eq(clocks[k].name, clock.name) {
                     found = true;
                 }
                 k += 1;
@@ -898,13 +898,17 @@ mod tests {
 
     #[test]
     fn rejects_a_region_on_a_clock_that_does_not_exist() {
-        let regions = [region("a").at(0x0000_0000).size(0x1000).clock("bogus")];
+        const BOGUS: Clock<'static> = clock("bogus", pin("elsewhere", 1));
+        let regions = [region("a")
+            .at(0x0000_0000)
+            .size(0x1000)
+            .clock(&BOGUS)];
         assert!(why(&regions, &[]).contains("clock that does not exist"));
     }
 
     #[test]
     fn accepts_a_region_on_a_declared_clock() {
-        let regions = [region("a").at(0x0000_0000).size(0x1000).clock("core")];
+        let regions = [region("a").at(0x0000_0000).size(0x1000).clock(&PINNED)];
         assert!(check_parts(&regions, &[], CLOCKS, Space::of::<Pocket>(), false).is_ok());
     }
 

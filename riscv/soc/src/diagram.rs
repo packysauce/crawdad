@@ -202,7 +202,9 @@ pub fn clocks<M: Board>() -> String {
     for clock in M::CLOCKS {
         let mut load: Vec<String> = M::REGIONS
             .iter()
-            .filter(|r| r.clock.unwrap_or(M::CLOCKS[0].name) == clock.name)
+            .filter(|r| {
+                r.clock.map(|c| c.name).unwrap_or(M::CLOCKS[0].name) == clock.name
+            })
             .map(|r| r.name())
             .collect();
         load.sort_unstable();
