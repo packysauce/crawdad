@@ -117,31 +117,13 @@ pub fn render<M: Board>() -> String {
 }
 
 /// The clocks the bus has to carry: the machine's first, and every other domain a device actually
-/// sits on.
-///
-/// A machine whose devices are all on one clock carries one clock — the generated RTL is byte for
-/// byte what it was before a second domain entered the table. The day a region names another
-/// domain, the bus grows a port for it and the Spade build fails until the top is given that edge:
-/// the compiler names the file, which is the point.
+/// sits on. The list itself lives in [`soc::clocks`], so the fitter's budget and the RTL agree
+/// about which domains exist in the netlist.
 fn carried(
     regions: &[Region],
     clocks: &[&'static Clock<'static>],
 ) -> Vec<&'static Clock<'static>> {
-    let Some(first) = clocks.first() else {
-        return Vec::new();
-    };
-    let mut out = vec![*first];
-    for r in regions {
-        for c in std::iter::once(r.clock)
-            .chain(r.ports.iter().map(|p| p.clock))
-            .flatten()
-        {
-            if !out.iter().any(|held| held.name == c.name) {
-                out.push(c);
-            }
-        }
-    }
-    out
+    soc::clocks::carried(regions, clocks)
 }
 
 /// The name a domain's clock arrives on inside the generated bus: `clk` for the machine's first

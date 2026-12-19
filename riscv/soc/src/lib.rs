@@ -31,6 +31,10 @@ pub mod consts {
 pub mod dts;
 #[cfg(feature = "std")]
 pub mod facts;
+/// The clock tree as a fitter reads it: which clocks the netlist carries, and what the fabric has
+/// to have for them.
+#[cfg(feature = "std")]
+pub mod clocks;
 #[cfg(feature = "std")]
 pub mod image;
 #[cfg(feature = "std")]

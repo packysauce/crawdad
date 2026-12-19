@@ -13,6 +13,8 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::SystemTime;
 
+use crate::Board;
+
 /// The Pocket's target. Not a wish: it is the clock the rest of the core runs on.
 pub const TARGET_MHZ: f64 = 74.25;
 
@@ -193,6 +195,41 @@ pub fn report(directory: &Path, random: &Path) -> Result<String, String> {
             let _ = writeln!(out, "    paths unavailable — {e}");
         }
     }
+
+    // --- clocks ------------------------------------------------------------------------
+    // No file to read and nothing to age: this half of the report is the table's own claim about
+    // what the netlist will hold, against the clock model the fitter actually has.
+    out.push_str("\n  clocks\n");
+    let budget = crate::clocks::budget::<crate::Pocket>();
+    let names: Vec<String> = crate::Pocket::CLOCKS
+        .iter()
+        .map(|c| format!("{} {:.3} MHz", c.name, c.hz() as f64 / 1e6))
+        .collect();
+    let _ = writeln!(
+        out,
+        "    domains  {:<24} {}",
+        budget.declared,
+        names.join(", ")
+    );
+    let _ = writeln!(
+        out,
+        "    carried  {:<24} on the bus — the rest of the declared clocks are the carrier's to wire",
+        budget.carried
+    );
+    let over = budget.over();
+    let verdict = if over > 0 {
+        format!("{over} over the modelled clock buffers — cannot be placed as it stands")
+    } else {
+        "the table fills them exactly, and the carrier's own clocks are not in this count"
+            .to_string()
+    };
+    let _ = writeln!(
+        out,
+        "    buffers  {:<24} nextpnr-mistral models {} buffers and {} enables; {verdict}",
+        format!("{}/{}", budget.declared, budget.limits.buffers),
+        budget.limits.buffers,
+        budget.limits.enables
+    );
 
     // --- area --------------------------------------------------------------------------
     out.push_str("\n  area\n");
