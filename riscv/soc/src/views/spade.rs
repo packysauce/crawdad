@@ -54,6 +54,7 @@ pub fn render<M: Board>() -> String {
     let _ = writeln!(out, "pub mod alu;");
     let _ = writeln!(out, "pub mod core_cause;");
     let _ = writeln!(out, "pub mod core_csr;");
+    let _ = writeln!(out, "pub mod core_mstatus;");
     let _ = writeln!(out, "pub mod core_phase;");
     let _ = writeln!(out, "pub mod core_pmp;");
     let _ = writeln!(out, "pub mod decode;");

@@ -324,11 +324,11 @@ pub struct Mstatus(pub Word);
 
 impl Mstatus {
     /// Global interrupt enable.
-    const MIE: Word = 1 << 3;
+    pub const MIE: Word = 1 << 3;
     /// The enable `mret` restores.
-    const MPIE: Word = 1 << 7;
+    pub const MPIE: Word = 1 << 7;
     /// The mode `mret` returns to. Machine, because there is no other mode yet.
-    const MPP: Word = 0b11 << 11;
+    pub const MPP: Word = 0b11 << 11;
 
     /// Every bit software may write. The rest read as zero rather than as a claim this core
     /// cannot honour.
@@ -1204,7 +1204,7 @@ pub fn count() -> usize {
 }
 
 /// Sign-extend the low `bits` of `value`.
-pub(crate) const fn sext(value: Word, bits: Word) -> Word {
+pub const fn sext(value: Word, bits: Word) -> Word {
     let shift = 32 - bits;
     (((value << shift) as i32) >> shift) as Word
 }

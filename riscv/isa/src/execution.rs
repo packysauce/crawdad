@@ -29,7 +29,9 @@ pub enum CsrHow {
 }
 
 impl CsrHow {
-    const fn apply(self, old: Word, source: Word) -> Word {
+    /// The combine itself, which the CSR file's bench uses as the oracle for the same rule
+    /// in hardware.
+    pub const fn apply(self, old: Word, source: Word) -> Word {
         match self {
             CsrHow::Replace => source,
             CsrHow::Set => old | source,

@@ -1,9 +1,13 @@
 mod core;
+mod csr_file;
+mod lanes;
 mod machine;
 mod pmp;
 mod pmp_bank;
 mod pmp_match;
 mod phasor;
+mod regfile;
+mod rvfi;
 mod soc;
 
 // Video generator for an Analogue Pocket openFPGA core, written in Spade.

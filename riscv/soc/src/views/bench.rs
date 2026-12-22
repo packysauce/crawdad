@@ -166,6 +166,149 @@ pub fn core_io() -> String {
     )
 }
 
+/// Where the register file's output fields sit, for the bench that drives it.
+pub fn regfile_io() -> String {
+    flat_io(
+        &[
+            "",
+            "Where each field of the register file's output sits. The struct it describes is",
+            "`RegfileOut` in `riscv/src/regfile.spade`; a field added there is a field added",
+            "here and to the bench.",
+        ],
+        "REGFILE",
+        &[("r1", 32), ("r2", 32), ("dbg", 32)],
+    )
+}
+
+/// Where the lane unit's output fields sit, for the bench that drives it.
+pub fn lanes_io() -> String {
+    let access = flat_io(
+        &[
+            "",
+            "Where each field of the lane unit's `Access` sits. The struct it describes is",
+            "`Access` in `riscv/src/lanes.spade`.",
+        ],
+        "LANES_ACCESS",
+        &[("bits", 32), ("lanes", 4), ("misaligned", 1), ("size", 3), ("store", 1)],
+    );
+    let store = flat_io(
+        &[
+            "",
+            "Where each field of the lane unit's `StoreData` sits, in the same include.",
+        ],
+        "LANES_STORE",
+        &[("data", 32), ("strb", 4)],
+    );
+    format!("{access}\n{store}")
+}
+
+/// Where the CSR file's ports sit, for the bench that drives it. The input is one packed
+/// struct (`CsrIn`) and the output another (`CsrOut`, whose first field is the nested `Csrs`),
+/// so both are flattened in declaration order — the order Spade packs them.
+pub fn csr_io() -> String {
+    let input = flat_io(
+        &[
+            "",
+            "Where each field of the CSR file's ask sits. The struct it describes is `CsrIn` in",
+            "`riscv/src/csr_file.spade`.",
+        ],
+        "CSRIN",
+        &[
+            ("op", 7),
+            ("addr", 12),
+            ("src", 32),
+            ("we", 1),
+            ("trap_now", 1),
+            ("cause", 32),
+            ("tval", 32),
+            ("epc", 32),
+            ("mret", 1),
+            ("mip", 32),
+        ],
+    );
+    let output = flat_io(
+        &[
+            "",
+            "Where each field of the CSR file's answer sits: the seven registers first (the",
+            "nested `Csrs` struct, in declaration order), then the read, the flag and the combine.",
+        ],
+        "CSRFILE",
+        &[
+            ("mstatus", 32),
+            ("mie", 32),
+            ("mtvec", 32),
+            ("mscratch", 32),
+            ("mepc", 32),
+            ("mcause", 32),
+            ("mtval", 32),
+            ("old", 32),
+            ("known", 1),
+            ("new", 32),
+        ],
+    );
+    format!("{input}\n{output}")
+}
+
+/// Where the RVFI unit's ports sit, for the bench that drives it. The input is one packed
+/// struct (`RvfiIn`) and the output the retirement record (`Rvfi`), both flattened in
+/// declaration order.
+pub fn rvfi_io() -> String {
+    let input = flat_io(
+        &[
+            "",
+            "Where each field of the RVFI unit's ask sits. The struct it describes is `RvfiIn` in",
+            "`riscv/src/rvfi.spade`.",
+        ],
+        "RVFIIN",
+        &[
+            ("valid", 1),
+            ("insn", 32),
+            ("pc_rdata", 32),
+            ("pc_wdata", 32),
+            ("rs1_addr", 5),
+            ("rs2_addr", 5),
+            ("rs1_rdata", 32),
+            ("rs2_rdata", 32),
+            ("rd_addr", 5),
+            ("rd_wdata", 32),
+            ("mem_addr", 32),
+            ("mem_rmask", 4),
+            ("mem_wmask", 4),
+            ("mem_rdata", 32),
+            ("mem_wdata", 32),
+        ],
+    );
+    let output = flat_io(
+        &[
+            "",
+            "Where each field of the retirement record sits, in the same include.",
+        ],
+        "RVFI",
+        &[
+            ("valid", 1),
+            ("order", 32),
+            ("insn", 32),
+            ("trap", 1),
+            ("halt", 1),
+            ("intr", 1),
+            ("pc_rdata", 32),
+            ("pc_wdata", 32),
+            ("rs1_addr", 5),
+            ("rs2_addr", 5),
+            ("rs1_rdata", 32),
+            ("rs2_rdata", 32),
+            ("rd_addr", 5),
+            ("rd_wdata", 32),
+            ("mem_addr", 32),
+            ("mem_rmask", 4),
+            ("mem_wmask", 4),
+            ("mem_rdata", 32),
+            ("mem_wdata", 32),
+        ],
+    );
+    format!("{input}\n{output}")
+}
+
 /// Where the bus's output fields sit, for the bus bench.
 ///
 /// A separate set of offsets from `device_io.vh` on purpose: `BusOut` and `DeviceOut` looked

@@ -20,11 +20,14 @@ pub mod core_csr;
 pub mod core_phase;
 pub mod core_pmp;
 pub mod core_top;
+pub mod csr_file;
 pub mod docs;
 pub mod exec;
 pub mod isa;
 pub mod kernel;
+pub mod lanes;
 pub mod manual;
+pub mod mstatus;
 pub mod pmp;
 pub mod ram;
 pub mod gates;
@@ -60,7 +63,7 @@ pub struct View {
 /// The one page that counts files on disk, so `report` can write it without touching the rest.
 pub const PROGRESS: &str = "docs/generated/11-progress.html";
 
-pub fn all<M: Board>() -> [View; 31] {
+pub fn all<M: Board>() -> [View; 38] {
     [
         // The carrier's Verilog half: what `core_top.v` includes. A build input to Quartus, not
         // a committed file — it is generated from the table like the Spade it instantiates.
@@ -98,6 +101,14 @@ pub fn all<M: Board>() -> [View; 31] {
             path: "riscv/build/generated/soc/core_phase.spade",
             committed: true,
             render: |_| core_phase::render::<M>(),
+            stable: true,
+        },
+        View {
+            // `mstatus` across a trap, printed from `Mstatus::enter_trap`/`leave_trap` — the
+            // model the simulator's own trap entry calls, so the RTL cannot drift from it.
+            path: "riscv/build/generated/soc/core_mstatus.spade",
+            committed: true,
+            render: |_| mstatus::spade(),
             stable: true,
         },
         View {
@@ -140,6 +151,48 @@ pub fn all<M: Board>() -> [View; 31] {
             path: "riscv/build/generated/bench/core_io.vh",
             committed: true,
             render: |_| bench::core_io(),
+            stable: true,
+        },
+        View {
+            // The register file unit's output, for its own bench. A unit the sequencer
+            // instantiates gets its offsets the same way the whole core does.
+            path: "riscv/build/generated/bench/regfile_io.vh",
+            committed: true,
+            render: |_| bench::regfile_io(),
+            stable: true,
+        },
+        View {
+            // The lane unit's vectors: the simulator's own memory is the oracle, so a store's
+            // expected word and a load's expected value are answered by `Ram`, not re-derived.
+            path: "riscv/build/generated/bench/lanes_vectors.vh",
+            committed: true,
+            render: |_| lanes::vectors(),
+            stable: true,
+        },
+        View {
+            path: "riscv/build/generated/bench/lanes_io.vh",
+            committed: true,
+            render: |_| bench::lanes_io(),
+            stable: true,
+        },
+        View {
+            // The CSR file's vectors: the `isa` crate's own `Csrs` model answers every row —
+            // the read mux, the combine, the write masks and the trap entry.
+            path: "riscv/build/generated/bench/csr_vectors.vh",
+            committed: true,
+            render: |_| csr_file::vectors(),
+            stable: true,
+        },
+        View {
+            path: "riscv/build/generated/bench/csr_io.vh",
+            committed: true,
+            render: |_| bench::csr_io(),
+            stable: true,
+        },
+        View {
+            path: "riscv/build/generated/bench/rvfi_io.vh",
+            committed: true,
+            render: |_| bench::rvfi_io(),
             stable: true,
         },
         View {

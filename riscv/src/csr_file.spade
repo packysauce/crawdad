@@ -1,0 +1,190 @@
+// The machine-mode CSR file: what a CSR instruction does to it, and what a trap does to it,
+// in one place.
+//
+// The read mux, the six instructions' combine, the write masks (`mstatus` keeps only its
+// implemented bits, `mepc` keeps its low two clear) and the trap entry all live here, so the
+// sequencer above them cannot get any of it wrong. The `mstatus` transitions are not written
+// here at all: they are `core_mstatus.spade`, printed from `Mstatus::enter_trap` and
+// `leave_trap` — the model the simulator's own trap entry calls.
+//
+// The protection file is not here. It answers on the same instructions, but it is a bank of
+// its own (`pmp_bank.spade`); the sequencer offers its value when this file says the address is
+// not one of the machine's.
+//
+// The bench is `riscv/verify/tb_csr.v`, against vectors the `isa` crate's own `Csrs` model
+// answers.
+
+use super::soc::core_csr::csr_addresses;
+use super::soc::core_mstatus::enter_trap;
+use super::soc::core_mstatus::implemented;
+use super::soc::core_mstatus::leave_trap;
+use super::soc::decode::Op;
+
+/// The machine-mode CSRs, as one value: what the trap unit reads and writes, and what a `csrrw`
+/// reaches.
+pub struct Csrs {
+    mstatus: uint<32>,
+    mie: uint<32>,
+    mtvec: uint<32>,
+    mscratch: uint<32>,
+    mepc: uint<32>,
+    mcause: uint<32>,
+    mtval: uint<32>,
+}
+
+/// What the sequencer asks of the file this cycle.
+pub struct CsrIn {
+    // A CSR instruction completing: the op (whose combine says what the write is), the file
+    // address, and the source operand — a register for three ops, a five-bit field for the rest.
+    op: Op,
+    addr: uint<12>,
+    src: uint<32>,
+    // Whether that instruction is really completing. The op is a don't-care when it is not.
+    we: bool,
+    // A trap taken this cycle, and what it records. A trap outranks a CSR instruction.
+    trap_now: bool,
+    cause: uint<32>,
+    tval: uint<32>,
+    epc: uint<32>,
+    // An `mret` completing this cycle.
+    mret: bool,
+    // The bus's interrupt mask, which `mip` reads as. It is not stored: a device's line is level.
+    mip: uint<32>,
+}
+
+/// What the file answers.
+pub struct CsrOut {
+    csrs: Csrs,
+    // The value a CSR instruction reads at `addr`, and whether the file knows that address.
+    old: uint<32>,
+    known: bool,
+    // The value a CSR instruction writes: the op's combine of `old` and `src`. The protection
+    // bank's write port wants the same number, so it is answered once here.
+    new: uint<32>,
+}
+
+#[no_mangle]
+pub entity csr_file(clk: clock, rst: bool, i: CsrIn) -> CsrOut {
+    let csr = csr_addresses();
+
+    // The file's state, as a port: read here, driven by the registers at the bottom.
+    let state = port();
+
+    let mstatus: uint<32> = state.0.mstatus;
+    let mie: uint<32> = state.0.mie;
+    let mtvec: uint<32> = state.0.mtvec;
+    let mscratch: uint<32> = state.0.mscratch;
+    let mepc: uint<32> = state.0.mepc;
+    let mcause: uint<32> = state.0.mcause;
+    let mtval: uint<32> = state.0.mtval;
+
+    // The read mux. `mip` is the live mask, not a stored value, because a device's line is level.
+    let old: uint<32> = if i.addr == csr.mstatus {
+        mstatus
+    } else if i.addr == csr.mie {
+        mie
+    } else if i.addr == csr.mtvec {
+        mtvec
+    } else if i.addr == csr.mscratch {
+        mscratch
+    } else if i.addr == csr.mepc {
+        mepc
+    } else if i.addr == csr.mcause {
+        mcause
+    } else if i.addr == csr.mtval {
+        mtval
+    } else if i.addr == csr.mip {
+        i.mip
+    } else {
+        0
+    };
+    let known: bool = i.addr == csr.mstatus
+        || i.addr == csr.mie
+        || i.addr == csr.mtvec
+        || i.addr == csr.mscratch
+        || i.addr == csr.mepc
+        || i.addr == csr.mcause
+        || i.addr == csr.mtval
+        || i.addr == csr.mip;
+
+    // The combine: six instructions, three rules. The immediate forms carry their five-bit field
+    // in `src`, already widened, so the rule does not care which spelling it is.
+    let new: uint<32> = match i.op {
+        Op::Csrrw => i.src,
+        Op::Csrrwi => i.src,
+        Op::Csrrs => old | i.src,
+        Op::Csrrsi => old | i.src,
+        Op::Csrrc => old & (i.src ^ 0xFFFF_FFFF),
+        Op::Csrrci => old & (i.src ^ 0xFFFF_FFFF),
+        _ => old,
+    };
+
+    // A trap outranks a CSR instruction: the sequencer never raises both at once (a trapping
+    // instruction does not complete), and the ranking is stated here rather than left to that
+    // fact — the bench drives the impossible combination and expects the trap to win.
+    let we: bool = i.we && !i.trap_now;
+
+    // The next values, in the order the machine ranks them: a trap first, an `mret` next, a CSR
+    // instruction last. `mstatus` keeps only its implemented bits and `mepc` keeps its low two
+    // clear, so a program cannot write a state this core cannot honour.
+    let mstatus_next: uint<32> = if i.trap_now {
+        enter_trap(mstatus)
+    } else if i.mret {
+        leave_trap(mstatus)
+    } else if we && i.addr == csr.mstatus {
+        new & implemented()
+    } else {
+        mstatus
+    };
+    let mie_next: uint<32> = if we && i.addr == csr.mie { new } else { mie };
+    let mtvec_next: uint<32> = if we && i.addr == csr.mtvec { new } else { mtvec };
+    let mscratch_next: uint<32> = if we && i.addr == csr.mscratch { new } else { mscratch };
+    let mepc_next: uint<32> = if i.trap_now {
+        i.epc
+    } else if we && i.addr == csr.mepc {
+        new & 0xFFFF_FFFC
+    } else {
+        mepc
+    };
+    // `mcause` and `mtval` are writable diagnostics: the old core had no write arm for either,
+    // so a `csrw` to them did nothing while the simulator wrote them — a drift the unit's bench
+    // against the model caught.
+    let mcause_next: uint<32> = if i.trap_now {
+        i.cause
+    } else if we && i.addr == csr.mcause {
+        new
+    } else {
+        mcause
+    };
+    let mtval_next: uint<32> = if i.trap_now {
+        i.tval
+    } else if we && i.addr == csr.mtval {
+        new
+    } else {
+        mtval
+    };
+
+    reg(clk) mstatus_q: uint<32> reset(rst: 0) = mstatus_next;
+    reg(clk) mie_q: uint<32> reset(rst: 0) = mie_next;
+    reg(clk) mtvec_q: uint<32> reset(rst: 0) = mtvec_next;
+    reg(clk) mscratch_q: uint<32> reset(rst: 0) = mscratch_next;
+    reg(clk) mepc_q: uint<32> reset(rst: 0) = mepc_next;
+    reg(clk) mcause_q: uint<32> reset(rst: 0) = mcause_next;
+    reg(clk) mtval_q: uint<32> reset(rst: 0) = mtval_next;
+    set state.1 = Csrs {
+        mstatus: mstatus_q,
+        mie: mie_q,
+        mtvec: mtvec_q,
+        mscratch: mscratch_q,
+        mepc: mepc_q,
+        mcause: mcause_q,
+        mtval: mtval_q,
+    };
+
+    CsrOut {
+        csrs: state.0,
+        old: old,
+        known: known,
+        new: new,
+    }
+}

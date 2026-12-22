@@ -198,6 +198,26 @@ pub const STEPS: &[Step] = &[
         cmd: Cmd::Script("riscv/verify/run_exec.sh"),
     },
     Step {
+        tag: "regfile",
+        name: "regfile — the register file unit, x0 and the edge",
+        cmd: Cmd::Script("riscv/verify/run_regfile.sh"),
+    },
+    Step {
+        tag: "lanes",
+        name: "lanes — the byte lanes against the simulator's memory",
+        cmd: Cmd::Script("riscv/verify/run_lanes.sh"),
+    },
+    Step {
+        tag: "csr",
+        name: "csr — the CSR file against the isa crate's model",
+        cmd: Cmd::Script("riscv/verify/run_csr.sh"),
+    },
+    Step {
+        tag: "rvfi",
+        name: "rvfi — the retirement record and its order",
+        cmd: Cmd::Script("riscv/verify/run_rvfi.sh"),
+    },
+    Step {
         tag: "soc-program",
         name: "soc — the machine runs its first program",
         cmd: Cmd::Script("riscv/verify/run_soc.sh"),

@@ -1,0 +1,99 @@
+// One retired instruction, in the shape `riscv-formal` reads.
+//
+// This is the RVFI contract, and it exists for the same reason the `dbg` port does: a core that
+// cannot say what it just retired can only be tested by what it prints. `rvfi_valid` lags the
+// instruction by a cycle — the snapshot is registered at the edge it retires on — and a trapping
+// instruction is not reported at all, which the insn checks allow and which keeps "the
+// instruction completed" true for everything that is reported.
+//
+// The order counter lives here: it is the one piece of state the contract has, and `rvfi_order`
+// counting every valid pulse — and nothing else — is the property the formal checks read.
+
+/// One retired instruction, in the shape `riscv-formal` reads.
+pub struct Rvfi {
+    valid: bool,
+    order: uint<32>,
+    insn: uint<32>,
+    trap: bool,
+    halt: bool,
+    intr: bool,
+    pc_rdata: uint<32>,
+    pc_wdata: uint<32>,
+    rs1_addr: uint<5>,
+    rs2_addr: uint<5>,
+    rs1_rdata: uint<32>,
+    rs2_rdata: uint<32>,
+    rd_addr: uint<5>,
+    rd_wdata: uint<32>,
+    mem_addr: uint<32>,
+    mem_rmask: uint<4>,
+    mem_wmask: uint<4>,
+    mem_rdata: uint<32>,
+    mem_wdata: uint<32>,
+}
+
+/// The facts of one cycle's retirement. Meaningful only when `valid` is set.
+pub struct RvfiIn {
+    valid: bool,
+    insn: uint<32>,
+    pc_rdata: uint<32>,
+    pc_wdata: uint<32>,
+    rs1_addr: uint<5>,
+    rs2_addr: uint<5>,
+    rs1_rdata: uint<32>,
+    rs2_rdata: uint<32>,
+    rd_addr: uint<5>,
+    rd_wdata: uint<32>,
+    mem_addr: uint<32>,
+    mem_rmask: uint<4>,
+    mem_wmask: uint<4>,
+    mem_rdata: uint<32>,
+    mem_wdata: uint<32>,
+}
+
+#[no_mangle]
+pub entity rvfi(clk: clock, rst: bool, i: RvfiIn) -> Rvfi {
+    reg(clk) order: uint<32> reset(rst: 0) = if i.valid { order +. 1 } else { order };
+    reg(clk) snapshot: Rvfi reset(rst: Rvfi {
+        valid: false,
+        order: 0,
+        insn: 0,
+        trap: false,
+        halt: false,
+        intr: false,
+        pc_rdata: 0,
+        pc_wdata: 0,
+        rs1_addr: 0,
+        rs2_addr: 0,
+        rs1_rdata: 0,
+        rs2_rdata: 0,
+        rd_addr: 0,
+        rd_wdata: 0,
+        mem_addr: 0,
+        mem_rmask: 0,
+        mem_wmask: 0,
+        mem_rdata: 0,
+        mem_wdata: 0,
+    }) = Rvfi {
+        valid: i.valid,
+        order: order,
+        insn: i.insn,
+        trap: false,
+        halt: false,
+        intr: false,
+        pc_rdata: i.pc_rdata,
+        pc_wdata: i.pc_wdata,
+        rs1_addr: i.rs1_addr,
+        rs2_addr: i.rs2_addr,
+        rs1_rdata: i.rs1_rdata,
+        rs2_rdata: i.rs2_rdata,
+        rd_addr: i.rd_addr,
+        rd_wdata: i.rd_wdata,
+        mem_addr: i.mem_addr,
+        mem_rmask: i.mem_rmask,
+        mem_wmask: i.mem_wmask,
+        mem_rdata: i.mem_rdata,
+        mem_wdata: i.mem_wdata,
+    };
+    snapshot
+}

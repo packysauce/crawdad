@@ -1,0 +1,47 @@
+// The register file: thirty-two words, two read ports and a debugger's third.
+//
+// `x0` is stuck at zero here rather than at every write site: a write to it disappears inside
+// the unit, the way it disappears inside `Cpu::set`, so the sequencer never has to remember.
+// The array is the `dp_bram` idiom — one write port, registered at the edge, read
+// combinationally — which is what let the core's handshake see a BRAM's answer a cycle late.
+//
+// The bench is `riscv/verify/tb_regfile.v`.
+
+use std::mem::clocked_memory_init;
+use std::mem::read_memory;
+
+pub struct RegfileOut {
+    r1: uint<32>,
+    r2: uint<32>,
+    dbg: uint<32>,
+}
+
+#[no_mangle]
+pub entity regfile(
+    clk: clock,
+    we: bool,
+    wa: uint<5>,
+    wd: uint<32>,
+    ra1: uint<5>,
+    ra2: uint<5>,
+    ra3: uint<5>,
+) -> RegfileOut {
+    let regs: Memory<uint<32>, 32> = inst clocked_memory_init(
+        clk,
+        [(we && wa != 0, wa, wd)],
+        [
+            0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+            0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+            0u32, 0u32, 0u32, 0u32,
+        ],
+    );
+    let raw1: uint<32> = inst read_memory(regs, ra1);
+    let raw2: uint<32> = inst read_memory(regs, ra2);
+    let raw3: uint<32> = inst read_memory(regs, ra3);
+
+    RegfileOut {
+        r1: if ra1 == 0 { 0 } else { raw1 },
+        r2: if ra2 == 0 { 0 } else { raw2 },
+        dbg: if ra3 == 0 { 0 } else { raw3 },
+    }
+}

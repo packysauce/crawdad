@@ -1,0 +1,99 @@
+// The memory byte lanes: which bytes an access touches, where a store puts its data,
+// and what a load does to the bus's answer.
+//
+// One place for arithmetic the sequencer used to smear across two stages. Every function here is
+// pure over (opcode, address), so the bench can drive it with generated vectors — and the
+// vectors are not hand-written either: the expected answers come out of `riscv/isa`'s own
+// memory, the same `Ram` the simulator runs programs against.
+//
+// `misaligned` is the sequencer's question, not the bus's: a misaligned access never issues,
+// so the data functions are only asked about addresses the flag says are aligned.
+//
+// The bench is `riscv/verify/tb_lanes.v`.
+
+use super::soc::decode::Op;
+
+/// Sign-extend the low bits of a value from the bit named by `sign`.
+///
+/// The alternative is a signed shift, and a shift that changes width cannot be written in Spade
+/// without an `int` cast. The mask is the same answer without one.
+pub fn sext(value: uint<32>, sign: uint<32>) -> uint<32> {
+    let mask: uint<32> = 0xFFFF_FFFF << sign;
+    if ((value >> sign) & 1) == 1 { value | mask } else { value }
+}
+
+/// The shape of one memory access: pure arithmetic over the opcode and the address.
+pub struct Access {
+    // The shift that moves the addressed byte to the bottom of the word.
+    bits: uint<32>,
+    // Which byte lanes of the aligned word the access touches — a store's strobes, a load's rmask.
+    lanes: uint<4>,
+    // The address puts the access across a word boundary. The sequencer traps; the bus never sees it.
+    misaligned: bool,
+    // How many bytes, for the protection file's question.
+    size: uint<3>,
+    // Which way the data moves, for the protection file's question.
+    store: bool,
+}
+
+#[no_mangle]
+pub fn access_shape(op: Op, addr: uint<32>) -> Access {
+    let lane: uint<32> = addr & 3;
+    let size: uint<3> = match op {
+        Op::Lb => 1,
+        Op::Lbu => 1,
+        Op::Sb => 1,
+        Op::Lh => 2,
+        Op::Lhu => 2,
+        Op::Sh => 2,
+        _ => 4,
+    };
+    let width: uint<32> = if size == 1 { 1 } else if size == 2 { 3 } else { 0xF };
+    Access {
+        bits: lane << 3,
+        lanes: trunc(width << lane),
+        misaligned: if size == 4 {
+            lane != 0
+        } else if size == 2 {
+            (lane & 1) != 0
+        } else {
+            false
+        },
+        size: size,
+        store: match op {
+            Op::Sb => true,
+            Op::Sh => true,
+            Op::Sw => true,
+            _ => false,
+        },
+    }
+}
+
+/// What a store drives, and the strobes that say where it lands.
+pub struct StoreData {
+    data: uint<32>,
+    strb: uint<4>,
+}
+
+#[no_mangle]
+pub fn store_lanes(op: Op, addr: uint<32>, rs2: uint<32>) -> StoreData {
+    let a = access_shape(op, addr);
+    StoreData {
+        data: rs2 << a.bits,
+        strb: a.lanes,
+    }
+}
+
+/// What a load writes back, extracted from the bus's aligned word.
+#[no_mangle]
+pub fn load_lanes(op: Op, addr: uint<32>, rdata: uint<32>) -> uint<32> {
+    let a = access_shape(op, addr);
+    let pulled: uint<32> = rdata >> a.bits;
+    match op {
+        Op::Lb => sext(pulled & 0xFF, 7),
+        Op::Lbu => pulled & 0xFF,
+        Op::Lh => sext(pulled & 0xFFFF, 15),
+        Op::Lhu => pulled & 0xFFFF,
+        _ => pulled,
+    }
+}
