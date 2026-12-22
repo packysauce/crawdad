@@ -433,6 +433,47 @@ and Spade lowers an enum to a `priority casez` with `1'bx` defaults, so Quartus 
 exclusion. Writing `csr_writing = completes_alu && is_csr` states the exclusion instead of asking
 synthesis to discover it — the same lesson as `fsm::no_conjunction_names_two_phases`.
 
+## 2026-12-22 — the core rebuilt from benched units
+
+The 843-line monolith became a sequencer over four units — register file, byte lanes, CSR file,
+retirement record — each with its own bench and its own oracle: the lanes against the simulator's
+own `Ram`, the CSR file against `isa::Csrs` itself, the `mstatus` transitions printed from the model
+the simulator's trap entry calls. Same entity signature, same `CoreOut`, so every whole-core bench
+ran unchanged, and the gate grew from 23 steps to 27.
+
+| | three-stage (the record above) | **rebuilt from units** |
+| --- | --- | --- |
+| fmax | 56.27 MHz | **60.77** |
+| slack | — | −2.987 ns |
+| levels | 14 | **12** |
+| CPI (median of 24) | 3.08 | 3.08 |
+| MIPS | 18.3 | **19.7** |
+| ALMs | 5,925 | 5,858 |
+| registers | 4,303 | 4,293 |
+| gate | 23 / 23 | 27 / 27 |
+
+The levels dropped by two because the CSR read mux and the lane arithmetic moved behind unit
+boundaries; nothing else in the datapath changed, and the CPI did not move. A fit is only about the
+source if the source was built — `quartus.sh` compiles first, and the netlist was 26 minutes old
+against a 56-second-old fit.
+
+**Two real bugs the unit benches caught, both invisible to the whole-core benches.** The old core
+had no write arm for `mcause` or `mtval`, so a `csrw` to either did nothing while the simulator
+wrote it — the differential benches agreed with themselves because the programs never read those
+registers back. And the first stitch of the CSR file answered zero where the PMP bank answers, so
+the bank's write-back of a pure `csrr` erased the register it read — a contract the monolith could
+not even express, because its combine saw the PMP value inline. The unit takes the protection file
+as an input now, and the bench drives PMP rows through the model to check it.
+
+The random sweep at 48 ops fails seeds 22 and 50 **identically on the monolith** — `tb_random`
+samples when the fetch pc passes the end, before the tail's writeback lands (#140). Inherited, not
+introduced; the gate's 24×32 sweep passes on both.
+
+The typestate table still describes the seven-phase machine both cores abandoned (#141). The
+rebuild's plan said "extend `RULES` to the new phase alphabet"; the finding is that a two-stage
+machine has no phase alphabet, and the honest options are to render the bus protocol it does have
+or retire the machinery.
+
 ## Ideas, not results — 2026-12-09
 
 Everything above this line is a fit. **Nothing in this section has been measured**, and the rule
