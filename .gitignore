@@ -67,6 +67,7 @@ riscv/build/generated/
 # The rendered Spade modules are linked into the directory the compiler reads, one symlink each.
 riscv/src/soc/*.spade
 # ... except the devices, which are written by hand and tracked.
+!riscv/src/soc/buttons.spade
 !riscv/src/soc/console.spade
 !riscv/src/soc/exit.spade
 !riscv/src/soc/mailbox.spade

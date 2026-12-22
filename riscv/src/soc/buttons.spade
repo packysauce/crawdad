@@ -1,0 +1,40 @@
+// Sixteen buttons from the carrier: a press is a rise, and a read takes the news.
+//
+// `pad` is the level the APF's `cont1_key` presents, which the bus does not carry — the carrier
+// does. The register is the rises since the last read, and it is both the data and the interrupt,
+// so a kernel that never reads is interrupted once per press rather than once per clock.
+
+use super::DeviceOut;
+
+#[no_mangle]
+pub entity buttons(
+    clk: clock,
+    rst: bool,
+    valid: bool,
+    write: bool,
+    addr: uint<32>,
+    wdata: uint<32>,
+    strb: uint<4>,
+    keys: uint<16>,
+) -> DeviceOut {
+    reg(clk) last: uint<16> reset(rst: 0) = keys;
+
+    let reading: bool = valid && !write;
+    // A rise is a key that is down now and was not down last cycle. `keys & (keys ^ last)` says
+    // the same thing as `pad & !last` without needing a bitwise not on a sized word.
+    let pressed: uint<16> = keys & (keys ^ last);
+    reg(clk) pending: uint<16> reset(rst: 0) =
+        if reading { pressed } else { pending | pressed };
+    // The read register is sampled before `pending` is cleared, so the word the request asks for
+    // is the one on the wire the cycle after it.
+    reg(clk) rdata: uint<32> = zext(pending);
+    reg(clk) answered: bool reset(rst: false) = valid;
+
+    DeviceOut {
+        ready: answered,
+        rdata: if answered { rdata } else { 0 },
+        irq: pending != 0,
+        tx: None,
+        halt: None,
+    }
+}
