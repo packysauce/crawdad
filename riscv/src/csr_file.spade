@@ -50,6 +50,13 @@ pub struct CsrIn {
     mret: bool,
     // The bus's interrupt mask, which `mip` reads as. It is not stored: a device's line is level.
     mip: uint<32>,
+    // The protection file, which answers on the same instructions this one does. Its value is
+    // what a CSR read sees at an address this file does not own, and its combine is what the
+    // bank writes — so a pure read writes back what was there, and a `csrrs` sets bits in it.
+    // Without this input the file would answer zero where the bank answers, and a read would
+    // erase the register it read.
+    pmp_known: bool,
+    pmp_value: uint<32>,
 }
 
 /// What the file answers.
@@ -78,7 +85,8 @@ pub entity csr_file(clk: clock, rst: bool, i: CsrIn) -> CsrOut {
     let mcause: uint<32> = state.0.mcause;
     let mtval: uint<32> = state.0.mtval;
 
-    // The read mux. `mip` is the live mask, not a stored value, because a device's line is level.
+    // The read mux. `mip` is the live mask, not a stored value, because a device's line is
+    // level; the protection file answers where this one does not.
     let old: uint<32> = if i.addr == csr.mstatus {
         mstatus
     } else if i.addr == csr.mie {
@@ -95,6 +103,8 @@ pub entity csr_file(clk: clock, rst: bool, i: CsrIn) -> CsrOut {
         mtval
     } else if i.addr == csr.mip {
         i.mip
+    } else if i.pmp_known {
+        i.pmp_value
     } else {
         0
     };
@@ -105,7 +115,8 @@ pub entity csr_file(clk: clock, rst: bool, i: CsrIn) -> CsrOut {
         || i.addr == csr.mepc
         || i.addr == csr.mcause
         || i.addr == csr.mtval
-        || i.addr == csr.mip;
+        || i.addr == csr.mip
+        || i.pmp_known;
 
     // The combine: six instructions, three rules. The immediate forms carry their five-bit field
     // in `src`, already widened, so the rule does not care which spelling it is.

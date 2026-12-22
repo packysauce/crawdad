@@ -31,8 +31,13 @@ struct Row {
     mret: bool,
     /// The bus's interrupt mask, which a read of `mip` answers with.
     mip: Word,
+    /// The protection file's answer at this address, which the unit passes through: the bank
+    /// owns the registers, so a write to them does not change the file's own state.
+    pmp_known: bool,
+    pmp_value: Word,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row(
     we: bool,
     op: Op,
@@ -44,8 +49,10 @@ fn row(
     epc: Word,
     mret: bool,
     mip: Word,
+    pmp_known: bool,
+    pmp_value: Word,
 ) -> Row {
-    Row { we, op, addr, src, trap_now, cause, tval, epc, mret, mip }
+    Row { we, op, addr, src, trap_now, cause, tval, epc, mret, mip, pmp_known, pmp_value }
 }
 
 /// The index of an op in the table's order, which is the wire value the decoder emits.
@@ -75,45 +82,52 @@ fn program() -> Vec<Row> {
     let rc = Op::Csr(CsrOp::Rc);
     let rsi = Op::Csr(CsrOp::Rsi);
     let no = rw;
+    // The common row: no trap, no return, no interrupt, no protection answer.
+    let ask = |we, op, addr, src| row(we, op, addr, src, false, 0, 0, 0, false, 0, false, 0);
     vec![
         // Reads at reset: everything the file owns is zero, and it says so.
-        row(false, no, at(Csr::Mstatus), 0, false, 0, 0, 0, false, 0),
-        row(false, no, at(Csr::Mepc), 0, false, 0, 0, 0, false, 0),
+        ask(false, no, at(Csr::Mstatus), 0),
+        ask(false, no, at(Csr::Mepc), 0),
         // An address the machine does not name: zero, and `known` low.
-        row(false, no, 0x999, 0, false, 0, 0, 0, false, 0),
+        ask(false, no, 0x999, 0),
         // `mip` reads the live mask, not a stored value.
-        row(false, no, at(Csr::Mip), 0, false, 0, 0, 0, false, 0x80),
+        row(false, no, at(Csr::Mip), 0, false, 0, 0, 0, false, 0x80, false, 0),
         // Writes: every register holds what was written to it.
-        row(true, rw, at(Csr::Mstatus), 0x1888, false, 0, 0, 0, false, 0),
-        row(true, rw, at(Csr::Mie), 0x80, false, 0, 0, 0, false, 0),
-        row(true, rw, at(Csr::Mtvec), 0x123, false, 0, 0, 0, false, 0),
-        row(true, rw, at(Csr::Mscratch), 0x555, false, 0, 0, 0, false, 0),
+        ask(true, rw, at(Csr::Mstatus), 0x1888),
+        ask(true, rw, at(Csr::Mie), 0x80),
+        ask(true, rw, at(Csr::Mtvec), 0x123),
+        ask(true, rw, at(Csr::Mscratch), 0x555),
         // `mepc` keeps its low two clear, so a return cannot land mid-instruction.
-        row(true, rw, at(Csr::Mepc), 0x1001, false, 0, 0, 0, false, 0),
-        row(true, rw, at(Csr::Mcause), 5, false, 0, 0, 0, false, 0),
-        row(true, rw, at(Csr::Mtval), 0xabc, false, 0, 0, 0, false, 0),
+        ask(true, rw, at(Csr::Mepc), 0x1001),
+        ask(true, rw, at(Csr::Mcause), 5),
+        ask(true, rw, at(Csr::Mtval), 0xabc),
         // `mstatus` keeps only its implemented bits: a set of an unimplemented bit reads back
         // zero, and the immediate spelling combines the same as the register one.
-        row(true, rs, at(Csr::Mstatus), 0x40, false, 0, 0, 0, false, 0),
-        row(true, rsi, at(Csr::Mstatus), 0x8, false, 0, 0, 0, false, 0),
-        row(true, rc, at(Csr::Mstatus), 0x80, false, 0, 0, 0, false, 0),
+        ask(true, rs, at(Csr::Mstatus), 0x40),
+        ask(true, rsi, at(Csr::Mstatus), 0x8),
+        ask(true, rc, at(Csr::Mstatus), 0x80),
         // A trap: the entry's three records, and the `mstatus` transition the model owns.
-        row(
-            false, no, 0, 0, true, 0x8000_0007, 0, 0x40, false, 0,
-        ),
+        row(false, no, 0, 0, true, 0x8000_0007, 0, 0x40, false, 0, false, 0),
         // Reads after the trap: what the handler sees.
-        row(false, no, at(Csr::Mepc), 0, false, 0, 0, 0, false, 0),
-        row(false, no, at(Csr::Mcause), 0, false, 0, 0, 0, false, 0),
-        row(false, no, at(Csr::Mstatus), 0, false, 0, 0, 0, false, 0),
+        ask(false, no, at(Csr::Mepc), 0),
+        ask(false, no, at(Csr::Mcause), 0),
+        ask(false, no, at(Csr::Mstatus), 0),
         // The return: the exact inverse, with the saved enable left set.
-        row(false, no, 0, 0, false, 0, 0, 0, true, 0),
-        row(false, no, at(Csr::Mstatus), 0, false, 0, 0, 0, false, 0),
+        row(false, no, 0, 0, false, 0, 0, 0, true, 0, false, 0),
+        ask(false, no, at(Csr::Mstatus), 0),
         // A trap and a CSR instruction in the same cycle: the trap outranks the write, so
         // `mie` keeps what it had and the trap's records land.
-        row(
-            true, rw, at(Csr::Mie), 0xff, true, 3, 0x11, 0x88, false, 0,
-        ),
-        row(false, no, at(Csr::Mie), 0, false, 0, 0, 0, false, 0),
+        row(true, rw, at(Csr::Mie), 0xff, true, 3, 0x11, 0x88, false, 0, false, 0),
+        ask(false, no, at(Csr::Mie), 0),
+        // The protection file's registers, which this file passes through: the bank owns them,
+        // so a write does not change this file's state, and a pure read combines what was
+        // there — which is what the bank writes back, and why a read cannot erase it.
+        row(true, rw, 0x3a0, 0x1f, false, 0, 0, 0, false, 0, true, 0),
+        row(false, rs, 0x3a0, 0, false, 0, 0, 0, false, 0, true, 0x1f),
+        row(true, rs, 0x3b0, 0x8, false, 0, 0, 0, false, 0, true, 0x1234),
+        row(false, no, 0x3b0, 0, false, 0, 0, 0, false, 0, true, 0x123c),
+        // An address neither file names: still zero, and `known` low.
+        ask(false, no, 0x99a, 0),
     ]
 }
 
@@ -131,6 +145,8 @@ fn answer(csrs: &Csrs, r: &Row) -> Answer {
         // `mip` is the live mask; the model's stored copy is not the file's answer.
         Some(Csr::Mip) => r.mip,
         Some(c) => csrs.read(c),
+        // The protection file's registers answer from the bank, which owns them.
+        None if r.pmp_known => r.pmp_value,
         None => 0,
     };
     let how = match r.op {
@@ -151,11 +167,13 @@ fn answer(csrs: &Csrs, r: &Row) -> Answer {
     } else if r.mret {
         after.mstatus = after.mstatus.leave_trap();
     } else if r.we {
+        // The protection file's registers are the bank's, not this file's: the combine is
+        // answered (it is what the bank writes), but the file's own state does not move.
         if let Some(c) = csr {
             after.write(c, new);
         }
     }
-    Answer { old, known: csr.is_some(), new, after }
+    Answer { old, known: csr.is_some() || r.pmp_known, new, after }
 }
 
 /// The vectors, as a bench include.
@@ -206,7 +224,7 @@ pub fn vectors() -> String {
     let _ = writeln!(out, "localparam CSR_ROWS = {};", rows.len());
     out.push('\n');
 
-    let inputs: [(&str, Box<dyn Fn(&Row) -> String>); 10] = [
+    let inputs: [(&str, Box<dyn Fn(&Row) -> String>); 12] = [
         ("OP", Box::new(|r: &Row| format!("{}", op_index(&r.op)))),
         ("ADDR", Box::new(|r: &Row| format!("32'h{:08x}", r.addr))),
         ("SRC", Box::new(|r: &Row| format!("32'h{:08x}", r.src))),
@@ -217,6 +235,8 @@ pub fn vectors() -> String {
         ("EPC", Box::new(|r: &Row| format!("32'h{:08x}", r.epc))),
         ("MRET", Box::new(|r: &Row| bit(r.mret))),
         ("MIP", Box::new(|r: &Row| format!("32'h{:08x}", r.mip))),
+        ("PMPK", Box::new(|r: &Row| bit(r.pmp_known))),
+        ("PMPV", Box::new(|r: &Row| format!("32'h{:08x}", r.pmp_value))),
     ];
     for (name, get) in inputs.iter() {
         let width = if *name == "OP" { "[CSR_OP_WIDTH-1:0]" } else { "[31:0]" };

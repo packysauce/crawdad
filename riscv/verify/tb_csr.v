@@ -68,6 +68,8 @@ module tb_csr;
             ask[CSRIN_EPC_MSB:CSRIN_EPC_LSB]       = CSR_EPC[i];
             ask[CSRIN_MRET_MSB]                     = CSR_MRET[i] != 32'h0;
             ask[CSRIN_MIP_MSB:CSRIN_MIP_LSB]       = CSR_MIP[i];
+            ask[CSRIN_PMP_KNOWN_MSB]                = CSR_PMPK[i] != 32'h0;
+            ask[CSRIN_PMP_VALUE_MSB:CSRIN_PMP_VALUE_LSB] = CSR_PMPV[i];
             #1;
             // Before the edge: what the file reads, whether it knows the address, and what the
             // instruction's combine of the two would write.

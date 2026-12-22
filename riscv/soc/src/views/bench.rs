@@ -224,6 +224,8 @@ pub fn csr_io() -> String {
             ("epc", 32),
             ("mret", 1),
             ("mip", 32),
+            ("pmp_known", 1),
+            ("pmp_value", 32),
         ],
     );
     let output = flat_io(

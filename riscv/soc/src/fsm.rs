@@ -1,11 +1,11 @@
 //! The core's state machine as ever: a register is a list of guards, not a paragraph.
 //!
-//! `core.spade` writes eighteen of these by hand, and every one has the same shape —
+//! The registers the old core wrote by hand are units now, and each unit spells them the same
+//! way —
 //!
 //! ```spade
-//! let mepc_next = if fetch_fault { pc.0 }
-//!                 else if trapping { instr_pc }
-//!                 else if set_csr && csr_addr == csr.mepc { csr_new & 0xFFFF_FFFC }
+//! let mepc_next = if trap_now { epc }
+//!                 else if we && addr == csr.mepc { new & 0xFFFF_FFFC }
 //!                 else { mepc };
 //! ```
 //!
@@ -80,8 +80,11 @@ impl Held {
     }
 }
 
-/// `mepc` — the trapped instruction, or what a program wrote.
+/// `mepc` — the trap's record, or what a program wrote.
 ///
+/// The register lives in the CSR file unit now, and its guards are the unit's: the trap's `epc`
+/// arrives pre-ranked (the sequencer picks `pc` or the instruction's own pc before handing it
+/// over), so the two trap guards the old core spelled here have become the one the unit asks.
 /// A function rather than a `const`: the children are owned, a `Box` cannot be built in a
 /// constant, and this is model code that runs once in a generator.
 pub fn mepc() -> Held {
@@ -92,15 +95,11 @@ pub fn mepc() -> Held {
     reset: "0",
     hold: "mepc",
     when: vec![
-        // The core's guards, which are the same three questions the sequencer asked: a fetch the
-        // protection file refused, an instruction that trapped, and a `csrw mepc`. The names
-        // changed with each design — `trapping_b` became `trapping_e` when execution split — and
-        // the register did not.
-        ("fetch_denied", Expr::Bit("pc", 0)),
-        ("trapping_e", Expr::Bit("xipc", 0)),
+        // The trap's record, which the sequencer has already ranked and handed over as `epc`.
+        ("i.trap_now", Expr::Name("i.epc")),
         (
-            "csr_writing && csr_addr == csr.mepc",
-            Expr::Mask(Box::new(Expr::Name("csr_new")), "0xFFFF_FFFC"),
+            "we && i.addr == csr.mepc",
+            Expr::Mask(Box::new(Expr::Name("new")), "0xFFFF_FFFC"),
         ),
     ],
     }
@@ -115,20 +114,27 @@ mod tests {
         std::fs::read_to_string(path).expect("the core's Spade")
     }
 
-    /// The whole point of the emitter: what it writes is what the file already contains. Until
-    /// this holds for all eighteen registers, the hand-written Spade stays.
+    fn unit_spade() -> String {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/csr_file.spade");
+        std::fs::read_to_string(path).expect("the CSR file unit's Spade")
+    }
+
+    /// The whole point of the emitter: what it writes is what the file already contains. The
+    /// register moved into the CSR file unit with the rebuild — its guards are the unit's, with
+    /// the trap's `epc` arriving pre-ranked — and the hand-written Spade stays until the emitted
+    /// text diffs empty against it.
     #[test]
     fn the_emitter_reproduces_the_hand_written_register() {
-        let source = core_spade();
+        let source = unit_spade();
         let mepc = mepc();
         assert!(
             source.contains(&mepc.binding()),
-            "the emitted binding is not in core.spade:\n{}",
+            "the emitted binding is not in csr_file.spade:\n{}",
             mepc.binding()
         );
         assert!(
             source.contains(&mepc.register()),
-            "the emitted register is not in core.spade:\n{}",
+            "the emitted register is not in csr_file.spade:\n{}",
             mepc.register()
         );
     }

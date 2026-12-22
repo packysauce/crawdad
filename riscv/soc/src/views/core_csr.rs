@@ -82,19 +82,19 @@ mod tests {
         assert_eq!(out.matches(": uint<12>,").count(), CSRS.len(), "{out}");
     }
 
-    /// The field name is what `core.spade` reads, and the two must agree. The core is the only
-    /// consumer, so this is the join.
+    /// The field name is what the CSR file unit reads, and the two must agree. The unit is the
+    /// only consumer, so this is the join.
     #[test]
     fn the_core_reads_the_rendered_names() {
-        let core = std::fs::read_to_string(concat!(
+        let unit = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../src/core.spade"
+            "/../src/csr_file.spade"
         ))
-        .expect("the core's Spade");
+        .expect("the CSR file unit's Spade");
         for csr in CSRS {
             assert!(
-                core.contains(&format!("csr.{}", field(*csr))),
-                "core.spade never reads `csr.{}` ({csr:?})",
+                unit.contains(&format!("csr.{}", field(*csr))),
+                "csr_file.spade never reads `csr.{}` ({csr:?})",
                 field(*csr)
             );
         }
